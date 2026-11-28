@@ -144,8 +144,8 @@ fn a_conflict_fails_the_each_and_names_the_lane_and_the_files() {
 #[test]
 fn a_parallel_each_refuses_a_checkpoint_and_no_room() {
     let with_cp = fixture(
-        &[("      checks: [verifiers/made.sh]    # runs in the lane, with RLT_ITEM set\n",
-           "      checks: [verifiers/made.sh]\n    - { id: cp-unit, name: Approve, kind: checkpoint, doc: summary.txt, question: \"ok?\" }\n")],
+        &[("      verifiers: [verifiers/made.sh]    # runs in the lane, with RLT_ITEM set\n",
+           "      verifiers: [verifiers/made.sh]\n    - { id: cp-unit, name: Approve, kind: checkpoint, doc: summary.txt, question: \"ok?\" }\n")],
         &[], None);
     let out = Command::new(env!("CARGO_BIN_EXE_rlt")).args(["process"]).arg(&with_cp.process).arg("--check").output_bounded().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
