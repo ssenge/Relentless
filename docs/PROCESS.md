@@ -271,7 +271,8 @@ result file, and brings the clone back as a tar stream; `rlt install-remote <hos
 `docker run -d` on the image with the clone mounted; the container's state says when it ended. **Credentials** (`pass_env`) are
 passed by name: for `container` docker reads the value from this process's environment; for `ssh` the values go in a file of mode 0600
 inside the stream, which the lane's shell sources and removes; they are never on a command line or in a log. A key reaches a
-remote machine only this way or through the machine's own login. Recipes for a plain ssh launcher and for a cloud VM through a
+remote machine only this way or through the machine's own login. **On a macOS host the machine's own login is in the keychain, which an
+ssh session cannot read** (`claude` there says "Not logged in"): pass `CLAUDE_CODE_OAUTH_TOKEN` (made by `claude setup-token`) or an API key by name. Recipes for a plain ssh launcher and for a cloud VM through a
 provider's CLI are in [recipes/](recipes/).
 
 A remote `DOCKER_HOST` is not supported for the per-session container tier (`isolation: container`): the engine must see the project's
