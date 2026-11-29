@@ -56,6 +56,8 @@ other command is re-queued for the next boundary. `wake` outside a wait is a no-
   tokens `input`/`output`/`cache_write`/`cache_read`, `cost_usd` + `cost_source` reported|partial|unknown) and totals.
   Exit codes: 0 done · 3 abort_if · 4 max-sessions · 5 stopped (rlt stop / SIGTERM / SIGINT) · 1 error.
   Precedence at one session end: error > stopped > done > aborted. `--project <dir>` = `--dir <dir>` (global).
+- `rlt guard --spec <file>` (hidden) — the Stop hook of a guarded Claude Code session (`verifiers.<name>.guard`, `Step::guard`): prints the
+  block decision when a guard verifier is not met. rlt writes the spec and the settings under `rlt/private/guard/`; nobody runs it by hand.
 - `rlt process <file> <project> [--from <step> …]` — run a PROCESS FILE (phases of standard steps: script, agent with checks + critic,
   checkpoint, `each` over a list, exam; `docs/PROCESS.md`, `examples/process/`). `--check` validates it (verdict JSON, exit 1),
   `--list` prints its numbered steps. A step is its id; numbers and `CP<k>` names are computed from position. Exit 6 = a step's

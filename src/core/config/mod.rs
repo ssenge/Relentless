@@ -310,6 +310,50 @@ pub struct VerifierOverride {
     /// a TEMPLATE verifier (a process file's `verifiers:` only): a document filled in from a template.
     #[serde(default)]
     pub template: Option<TemplateSel>,
+    /// OBSERVE-ONLY: the verifier runs and is recorded, but never decides (it reads met), so a new one can be calibrated
+    /// before it is enforced. See [`Verifier::observe`](crate::core::model::Verifier::observe).
+    #[serde(default)]
+    pub observe: bool,
+    /// STOP GUARD: also run when the worker tries to stop (Claude Code only), at most `max_blocks` times a session. `true`
+    /// takes the default. See [`Verifier::guard`](crate::core::model::Verifier::guard).
+    #[serde(default)]
+    pub guard: Option<GuardSel>,
+}
+
+/// A verifier's `guard:`: `true`, `false`, or `{ max_blocks: n }`.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum GuardSel {
+    On(bool),
+    Blocks(GuardBlocks),
+}
+
+/// `guard: { max_blocks: n }`.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GuardBlocks {
+    pub max_blocks: u32,
+}
+
+impl GuardSel {
+    /// The guard this says: none for `false`.
+    pub fn guard(&self) -> Option<crate::core::model::Guard> {
+        use crate::core::model::Guard;
+        match self {
+            GuardSel::On(true) => Some(Guard::default()),
+            GuardSel::On(false) => None,
+            GuardSel::Blocks(b) => Some(Guard { max_blocks: b.max_blocks }),
+        }
+    }
+}
+
+impl VerifierOverride {
+    /// `verifier` with this block's marks: observe-only, and a stop guard.
+    pub fn marked(&self, mut verifier: crate::core::model::Verifier) -> crate::core::model::Verifier {
+        verifier.observe |= self.observe;
+        verifier.guard = self.guard.as_ref().and_then(GuardSel::guard).or(verifier.guard);
+        verifier
+    }
 }
 
 /// A template verifier's document and template.
@@ -849,6 +893,9 @@ pub struct ResolvedStep {
     /// the file `prompt` is read from at session start, as written.
     pub prompt_file: Option<String>,
     pub skip_verifiers: bool,
+    /// the verifiers that guard this step's stops beside the run-set's own (a driver step's [`Step::guard`](crate::driver::Step::guard)).
+    /// Always empty on the YAML path, where the run-set's guard verifiers apply.
+    pub guards: Vec<crate::core::model::Verifier>,
     /// resolved blast-radius isolation (step over defaults, default none) — [`crate::isolation`].
     pub isolation: crate::isolation::Isolation,
     /// the base image for `isolation: container` (step over defaults, else

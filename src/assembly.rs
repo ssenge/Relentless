@@ -104,7 +104,10 @@ pub fn build(cfg: &RelentlessConfig, config_base: &Path) -> std::result::Result<
                 state: Lifecycle::Pending,
                 last_verdict: None,
                 ever_met: false,
-            }),
+                observe: false,
+                guard: None,
+            }
+            .marked_by(cfg.verifiers.get(&n.name))),
             Err(e) => {
                 unresolved.push(&n.name);
                 problems.push(Problem::new(n.path.clone(), format!("{e:#}")));

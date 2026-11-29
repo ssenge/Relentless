@@ -144,6 +144,13 @@ enum Cmd {
         #[arg(long)]
         spec: PathBuf,
     },
+    /// What a stop-guarded Claude Code session runs when the agent tries to stop: `rlt guard --spec <file>` prints the block
+    /// decision when a guard verifier is not met (`docs/CONFIG.md`, "Stop guards").
+    #[command(hide = true)]
+    Guard {
+        #[arg(long)]
+        spec: PathBuf,
+    },
     /// A scripted coding agent for `rlt process --scenario` (installed as `claude` and `codex`).
     #[command(hide = true)]
     ScriptedAgent {
@@ -405,6 +412,12 @@ fn run_cli() -> Result<ExitCode> {
             })
         }
         Cmd::Lane { spec } => return Ok(relentless::workflow::process::lane_main::command(spec)),
+        Cmd::Guard { spec } => {
+            // the hook's input (the stop event) is not needed, but is read so its writer never meets a closed pipe
+            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            print!("{}", relentless::guard::hook(spec));
+            return Ok(ExitCode::SUCCESS);
+        }
         #[cfg(unix)]
         Cmd::ScriptedAgent { args } => return Ok(relentless::workflow::process::scripted::command(args)),
         #[cfg(not(unix))]

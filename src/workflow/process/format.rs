@@ -552,6 +552,12 @@ pub enum Check {
 pub struct DeclaredCheck {
     pub verifier: String,
     pub when: Option<String>,
+    /// observe only: it runs and is recorded, but never decides
+    #[serde(default)]
+    pub observe: bool,
+    /// a stop guard too: `true`, or `{ max_blocks: n }`
+    #[serde(default)]
+    pub guard: Option<crate::core::config::GuardSel>,
 }
 
 /// A check with more than its command.
@@ -562,6 +568,12 @@ pub struct CheckSpec {
     pub name: Option<String>,
     /// `last`: only the last item's instance of an `each` runs it
     pub when: Option<String>,
+    /// observe only: it runs and is recorded, but never decides
+    #[serde(default)]
+    pub observe: bool,
+    /// a stop guard too: `true`, or `{ max_blocks: n }`
+    #[serde(default)]
+    pub guard: Option<crate::core::config::GuardSel>,
 }
 
 impl Check {
@@ -585,6 +597,22 @@ impl Check {
             Check::Full(f) => f.name.as_deref(),
             _ => None,
         }
+    }
+    /// The marks this check puts on its verifier: observe-only, and the stop guard it asks for.
+    pub fn marks(&self) -> (bool, Option<crate::core::model::Guard>) {
+        let (observe, guard) = match self {
+            Check::Command(_) => return (false, None),
+            Check::Declared(d) => (d.observe, d.guard.as_ref()),
+            Check::Full(f) => (f.observe, f.guard.as_ref()),
+        };
+        (observe, guard.and_then(crate::core::config::GuardSel::guard))
+    }
+    /// `verifier` with the marks this check puts on it.
+    pub fn marked(&self, mut verifier: crate::core::model::Verifier) -> crate::core::model::Verifier {
+        let (observe, guard) = self.marks();
+        verifier.observe |= observe;
+        verifier.guard = guard.or(verifier.guard);
+        verifier
     }
     pub fn last_only(&self) -> bool {
         matches!(self, Check::Full(CheckSpec { when: Some(w), .. }) | Check::Declared(DeclaredCheck { when: Some(w), .. }) if w == "last")

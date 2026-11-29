@@ -98,6 +98,19 @@ pub fn run(
     }
 }
 
+/// A verifier's verdict as it counts: an observe-only verifier's is [`Verdict::observed`] (recorded with what it really said, but met),
+/// and one that would have blocked is said so, once, on stderr. Every other verdict counts as it is.
+pub fn counted(verifier: &crate::core::model::Verifier, verdict: Verdict) -> Verdict {
+    if !verifier.observe {
+        return verdict;
+    }
+    let seen = verdict.observed();
+    if seen.observed != Some(true) {
+        eprintln!("  observed only: `{}` would have blocked. {}", verifier.name, seen.rationale);
+    }
+    seen
+}
+
 /// Where swe-metrics runs for a verifier on `isolation`: that tier — except that a run whose verifiers
 /// are containerized measures in the verifiers' image even from an unconfined caller (`rlt verifier`,
 /// `rlt plan`): startup checked swe-metrics THERE, and a container run need not have it on the host.

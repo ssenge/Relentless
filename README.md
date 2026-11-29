@@ -316,6 +316,10 @@ A verifier decides whether one goal is met. It is the Definition of Done, made e
   Use one where only judgement can decide, and keep the rubric narrow.
 - **Declared verifiers.** A command met by its exit code, a metric of the code (complexity, coverage, duplication) with
   a bound, or a template a document must follow.
+- **Observe-only.** `observe: true` runs a new verifier and records what it says, but never lets it decide: calibrate it
+  against real work (how often it would have blocked, and whether it was right) before it is enforced.
+- **Stop guards.** `guard: true` also runs a verifier when a Claude Code worker tries to stop: one that is not met sends it back to
+  work in the same session, with the reason. It is a nudge; the verifier still runs at the gate, which is the contract.
 - **Conditions.** `done_if: "tests AND docs"` says what *done* means; `abort_if` says when to give up. A ratchet turns
   "never worse than the last kept result" into a gate.
 

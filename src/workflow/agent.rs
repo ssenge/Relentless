@@ -111,6 +111,8 @@ impl Flow {
         let cannot = self.scratch(&format!("{}-cannot-fix.md", self.key_of(&name)))?;
         let rubric = t.critic.as_ref().map(|c| self.absolute_verifier(c));
         let step = self.briefed(&name, &base, t, rubric.as_ref(), &cannot)?;
+        // the checks marked `guard` also guard the worker's own stop (the gate still holds them)
+        let step = t.checks.iter().filter(|c| c.guard.is_some()).fold(step, |s, c| s.guard(&self.absolute_verifier(c)));
         let landed = self.step(&step)?.landed;
         if landed == Landing::Nothing && since.is_some() {
             self.gate()?;

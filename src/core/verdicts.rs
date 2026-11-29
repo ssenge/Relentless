@@ -90,6 +90,9 @@ pub struct VerdictRecord {
     /// hides one. Absent on every other row.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub vacuous: bool,
+    /// the verifier is OBSERVE-ONLY and really said this (`false`: it would have blocked). Absent on every other row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed: Option<bool>,
     /// real wall-clock epoch seconds (this is the loop process — clocks are fine here).
     pub ts: u64,
 }
@@ -137,6 +140,7 @@ impl VerdictRecord {
             mixed: false,
             vacuous: self.vacuous,
             blocked_by: None,
+            observed: self.observed,
         }
     }
 }
@@ -237,6 +241,7 @@ pub fn append_full(
                 .find(|r| &r.verifier == verifier)
                 .map(|r| RatchetMark { from: r.from, to: r.to }),
             vacuous: v.vacuous,
+            observed: v.observed,
             ts,
         };
         let line = serde_json::to_string(&rec).context("serializing verdict record")?;
@@ -278,7 +283,7 @@ mod tests {
             rationale: "r".into(),
             evidence: vec![],
             error: None,
-            mixed: false, vacuous: false, blocked_by: None,
+            mixed: false, vacuous: false, blocked_by: None, observed: None,
         }
     }
 
@@ -421,7 +426,7 @@ mod tests {
             rationale: String::new(),
             evidence: vec![],
             error: None,
-            mixed: false, vacuous: false, blocked_by: None,
+            mixed: false, vacuous: false, blocked_by: None, observed: None,
         };
         append(&d, None, "baseline", &[("g".into(), numberless)], Outcome::Baseline).unwrap();
         let line = std::fs::read_to_string(crate::paths::verdicts_jsonl(&d)).unwrap();

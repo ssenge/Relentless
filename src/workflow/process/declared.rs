@@ -30,10 +30,11 @@ pub fn verifier_of(process: &Process, (project, home): (&Path, &Path), vars: &BT
         (_, _, _, Some(t)) => template(home, vars, name, t)?,
         _ => return Err(format!("verifier `{name}` declares none of `metric`, `score`, `command` or `template`")),
     };
-    Ok(match o.timeout {
+    let verifier = match o.timeout {
         Some(secs) => verifier.timeout(secs),
         None => verifier,
-    })
+    };
+    Ok(o.marked(verifier))
 }
 
 /// A template verifier: the document against the template, as [`super::form`] says.

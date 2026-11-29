@@ -193,6 +193,15 @@ the allow-list (a driver's steps never reach the YAML startup check, so the rule
 `Step::image("…")` picks a container step's image; under `Isolation::Container` the verifiers run in
 `.verifier_image()` (else `.image()`, else the base image), with the project read-only.
 
+**Observe-only and guard.** `Verifier::script("lint", "rlt/verifiers/lint.sh").observe()` runs and records, but never decides: its
+verdict reads met (and vacuous, so it cannot regress the gate), `verdict.observed` is `Some(what it really said)`, and the ledger keeps
+both. Use it to calibrate a new verifier before it is enforced. `Step::new("fix").guard(&tests)` makes the verifier a **stop guard**
+of that step: when the agent (Claude Code) tries to stop, the verifier runs in the session, and one that is not met sends it back to
+work, in the same session, with its reason; `Verifier::max_blocks(n)` limits the blocks (default 3). A guard is a nudge, not the
+contract: ask the same verifier at the gate (`rlt.verifier(&tests)`, then `rlt.gate()`). A script or a command verifier can guard; a
+native, rubric, metric or score verifier cannot (the step then runs without the guard and says so). The hook runs `rlt guard`, so
+`rlt` must be on `PATH` for a driver. See [CONFIG.md](CONFIG.md#stop-guards--guard).
+
 A driver that declares no tier anywhere runs its verifiers unconfined, exactly as it runs its workers
 unconfined. That is the default and it is the honest one — but if you sandbox the worker and not the
 verifiers, the verifier script is the way out, because a confined worker can rewrite `rlt/verifiers/*.sh` in

@@ -329,6 +329,7 @@ mod tests {
                 role_prompt_file: None,
                 prompt_file: None,
                 skip_verifiers: false,
+                guards: vec![],
                 isolation: tier,
                 image: crate::isolation::DEFAULT_IMAGE.into(),
                 readonly: vec![],
@@ -507,6 +508,8 @@ mod tests {
             state: Lifecycle::Pending,
             last_verdict: None,
             ever_met: false,
+            observe: false,
+            guard: None,
         };
         stuck.apply(Verdict {
             met: true,
@@ -516,7 +519,7 @@ mod tests {
             rationale: "KEPT — base truth is flat".into(),
             evidence: vec![],
             error: None,
-            mixed: false, vacuous: false, blocked_by: None,
+            mixed: false, vacuous: false, blocked_by: None, observed: None,
         });
         let eng = Engine::new(vec![stuck], Some("iterations > 999999".into()), None, Some("stuck.value >= 85".into())).unwrap();
         let mut st = state(&cfg, tmp.path(), eng, Isolation::None);

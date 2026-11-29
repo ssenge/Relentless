@@ -336,7 +336,9 @@ impl Engine {
                 // `g.timeout` is the `verifiers:` block's per-verifier override; `timeout` is the
                 // run-level `verifier.timeout`. Without this the override would parse and do nothing.
                 let secs = g.timeout.unwrap_or(timeout);
-                verifier::run(&g.kind, &g.name, cwd, ruler, verifier_model, "", secs, session, step, isolation, &src, self.base.as_deref())
+                let (verdict, usage) =
+                    verifier::run(&g.kind, &g.name, cwd, ruler, verifier_model, "", secs, session, step, isolation, &src, self.base.as_deref());
+                (verifier::counted(g, verdict), usage)
             })
             .collect()
     }
@@ -478,6 +480,8 @@ mod tests {
             state: Lifecycle::Pending,
             last_verdict: None,
             ever_met: false,
+            observe: false,
+            guard: None,
         }
     }
 
@@ -494,7 +498,7 @@ mod tests {
             rationale: String::new(),
             evidence: vec![],
             error: None,
-            mixed: false, vacuous: false, blocked_by: None,
+            mixed: false, vacuous: false, blocked_by: None, observed: None,
         });
         j
     }
@@ -511,7 +515,7 @@ mod tests {
             rationale: rationale.into(),
             evidence: vec![],
             error: None,
-            mixed: false, vacuous: false, blocked_by: None,
+            mixed: false, vacuous: false, blocked_by: None, observed: None,
         });
         j
     }
@@ -811,7 +815,7 @@ mod tests {
             rationale: rationale.into(),
             evidence: vec![],
             error: None,
-            mixed: false, vacuous: false, blocked_by: None,
+            mixed: false, vacuous: false, blocked_by: None, observed: None,
         });
         j
     }

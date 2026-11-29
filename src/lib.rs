@@ -39,6 +39,7 @@ pub mod doctor;
 pub mod driver;
 pub mod features;
 pub mod git;
+pub mod guard;
 pub mod images;
 pub mod lanes;
 pub mod hooks;

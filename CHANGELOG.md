@@ -2,6 +2,22 @@
 
 Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; the entries below 0.1.0 keep the old names). Newest first; each entry names the config keys and interfaces it touches.
 
+## Unreleased
+
+### Added
+
+- **Observe-only verifiers.** `verifiers.<name>.observe: true` (a check's `observe: true` in a process file, `Verifier::observe()` in
+  Rust): the verifier runs and is recorded but never decides. Its verdict reads met and vacuous, `Verdict::observed` and the ledger rows
+  (`verdicts.jsonl`, `calls.jsonl`: `"observed"`) say what it really said, and the log says when it would have blocked. For calibrating
+  a new verifier before it is enforced. See `docs/CONFIG.md`, "Observe-only verifiers".
+- **Stop guards.** `verifiers.<name>.guard: true | { max_blocks: n }` (a process check's `guard`, `Step::guard(&verifier)` and
+  `Verifier::max_blocks(n)` in Rust): a script or command verifier also runs when a Claude Code worker tries to stop; one that is not
+  met blocks the stop with its reason, and the worker goes on in the same session, at most `max_blocks` (default 3) times. The gate still
+  runs the verifier: a guard is a nudge, the gate is the contract. Settings and spec are written under `rlt/private/guard/`, the
+  hook is the hidden `rlt guard --spec <file>`, the blocks are counted in `rlt/state/guard/`. `rlt check` refuses a guard on a
+  verifier that is no script or command and `observe` with `guard`, and warns about a guard no condition names (advisory) and about steps
+  whose agent has no stop hook. New backend capability `supports_stop_guard` (Claude only).
+
 ## 0.6.0 (2026-11-28)
 
 ### Added

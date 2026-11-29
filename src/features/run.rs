@@ -18,6 +18,35 @@ fn failed(outcome: &SessionOutcome) -> bool {
     outcome.exit_code != Some(0) || outcome.killed_by_watchdog || outcome.timed_out
 }
 
+/// The flags that guard this session's stop, when the step has guard verifiers and its agent can run them: those of the step
+/// (a driver's `Step::guard`) and, on the YAML path, those of the run-set. A guard that cannot be set says why and the session
+/// runs without it: the gate is the contract, the guard only a nudge.
+fn guard_args(ctx: &LoopState, agent: &crate::backend::BackendRef, step: &crate::core::config::ResolvedStep) -> Vec<String> {
+    let mut verifiers = step.guards.clone();
+    if !step.skip_verifiers {
+        verifiers.extend(ctx.eng.verifiers.iter().filter(|v| v.guard.is_some()).cloned());
+    }
+    if verifiers.is_empty() {
+        return vec![];
+    }
+    // absolute: the hook runs from the agent's folder and reads the spec by this path
+    let dir = std::fs::canonicalize(&ctx.dir).unwrap_or_else(|_| ctx.dir.clone());
+    let planned = if !agent.capabilities().supports_stop_guard {
+        Err(format!("agent `{}` has no stop hook", step.agent))
+    } else if step.isolation == crate::isolation::Isolation::Container {
+        Err("a step in a container cannot run `rlt guard`".to_string())
+    } else {
+        crate::guard::plan(&verifiers, &dir, ctx.verifier_timeout)
+    };
+    match planned.and_then(|guards| crate::guard::launch(&guards, &dir, ctx.session)) {
+        Ok(args) => args,
+        Err(why) => {
+            eprintln!("  ⚠ step `{}` runs without its stop guard: {why}", step.name);
+            vec![]
+        }
+    }
+}
+
 /// One try of the step's worker.
 #[allow(clippy::too_many_arguments)]
 fn launch(
@@ -55,7 +84,7 @@ pub struct LaunchWorker;
 impl Handler for LaunchWorker {
     fn run(&self, ctx: &mut LoopState) -> Result<Flow> {
         let prompt = ctx.scratch.get::<RLTScratch>().prompt.take().expect("WriteInstructions set scratch.prompt");
-        let step = ctx.cur_step.clone().expect("PickStep set cur_step");
+        let mut step = ctx.cur_step.clone().expect("PickStep set cur_step");
         // `backend_ref`: an owned handle, so the stream-reader thread can hold a driver's own backend too
         let agent = match step.backend_ref() {
             Ok(a) => a,
@@ -66,6 +95,8 @@ impl Handler for LaunchWorker {
                 return Ok(Flow::Continue);
             }
         };
+        let guard = guard_args(ctx, &agent, &step);
+        step.worker_args.extend(guard);
         let model = step.model(&*agent).to_string();
         let effort = step.effort(&*agent).to_string();
         let isolation = step.isolation;
@@ -147,6 +178,9 @@ impl Handler for LaunchWorker {
             outcome.usage.cost_usd.unwrap_or(0.0),
             ctx.cost_spent,
         );
+        if let Some(said) = crate::guard::summary(&ctx.dir, ctx.session) {
+            eprintln!("  🛡 {said}");
+        }
         // warn (loudly) if the agent never touched its forward state file (§5.6 / OQ3).
         if let (Some(step), false) = (ctx.cur_step.as_ref().filter(|s| s.memory), outcome.rate_limited) {
             let now = std::fs::read_to_string(ctx.config_base.join(&step.state)).ok();

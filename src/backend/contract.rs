@@ -37,6 +37,10 @@ pub struct Capabilities {
     /// servers, hooks, personal instructions). Required by `Relentless::user_settings(false)`; without it
     /// the worker loads them and the step says so.
     pub supports_project_settings_only: bool,
+    /// Can run a check when the worker tries to stop and send it back to work in the same session. Required by a
+    /// stop guard ([`crate::core::model::Verifier::guard`]); without it the guard does nothing and the step says so.
+    /// **Only Claude Code does** (its Stop hook).
+    pub supports_stop_guard: bool,
     /// Can add text to the worker's system prompt, so it holds for the whole session rather than as a
     /// brief read in its first turn. Used by `Relentless::system_prompt`; without it the worker runs without the
     /// text and the step says so.

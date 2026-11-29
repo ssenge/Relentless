@@ -162,6 +162,8 @@ Plural `verifiers:` is not the ruler. It is a map of verifier NAME → per-verif
 | `metric` | none | declares a **metric verifier** — one number of the swe-metrics report ([below](#verifiers-built-on-swe-metrics--metric-and-score)). |
 | `score` | none | declares a **score verifier** — swe-metrics' quality score ([below](#verifiers-built-on-swe-metrics--metric-and-score)). |
 | `max` / `min` | none | the threshold of a metric or score verifier: met when the value is at most `max` / at least `min`. |
+| `observe` | `false` | **observe-only**: the verifier runs and is recorded, but never decides ([below](#observe-only-verifiers--observe)). |
+| `guard` | none | **stop guard**: the verifier also runs when the worker tries to stop; `true`, or `{ max_blocks: n }` ([below](#stop-guards--guard)). |
 
 ```yaml
 verifiers:
@@ -177,6 +179,58 @@ survived because it is not flow and not gating: a verifier slower than 300s simp
 step, so a 45-minute verifier costs 45 minutes per step. Short-circuiting an expensive verifier behind
 cheap ones is a Rust-path feature (`rlt.verifier(&tests).met() && rlt.verifier(&load).met()`); see
 `examples/workflow.yaml`, which spells out that trade in full.
+
+## Observe-only verifiers — `observe:`
+
+A new verifier is a guess: it may flag work that is fine (a false positive), and enforced from the first day it blocks good work
+and sends the agent after a problem that isn't one. `observe: true` runs it, records it, and never lets it decide:
+
+```yaml
+verifiers:
+  complexity: { observe: true }     # rlt/verifiers/complexity.sh; named in done_if like any other
+sequence: { steps: [worker], done_if: "tests AND complexity" }
+```
+
+An observed verifier's verdict reads **met** (and vacuous: it moves nothing at the gate, no improvement and no regression), so
+`done_if`, `abort_if`, groups, the gate and the regression rule behave as if it were not there. What it really said is kept: the
+verdict says `observed only, NOT met: <its reason>`, the ledger rows (`verdicts.jsonl`, `calls.jsonl`) carry
+`"observed": true|false`, and a verifier that would have blocked says so in the log (`observed only: `complexity` would have
+blocked`). Read the ledger after a few runs: how often it would have blocked, and whether the work it flagged was in fact bad.
+Then remove `observe` and it is enforced. A verifier that failed to run is observed too: it shows as `could not run`, and halts
+nothing. In a Rust driver: `Verifier::script(..).observe()`; in a process file, on a check: `{ run: x.sh, observe: true }` or
+`{ verifier: tests, observe: true }`.
+
+`rlt check` refuses `observe` together with `guard` (an observe-only verifier never blocks, a guard does) and on an invariant or a
+ratchet (they need a verifier that decides).
+
+## Stop guards — `guard:`
+
+The gate is the contract: after a session, rlt runs the verifiers itself and keeps the work only when they are met. A **stop
+guard** adds a nudge before that. When the agent tries to stop, Claude Code's Stop hook runs the guard verifiers; one that is not
+met **blocks the stop once**, with its reason, and the agent goes on **in the same session**, its context intact, instead of ending
+a session the gate would roll back.
+
+```yaml
+verifiers:
+  tests: { guard: true }                 # at most 3 blocks a session
+  docs:  { guard: { max_blocks: 1 } }
+sequence: { steps: [worker], done_if: "tests AND docs" }
+```
+
+- **The guard is not the contract.** A guard verifier runs at the gate too (name it in `done_if` or `invariants`); after
+  `max_blocks` blocks the agent may stop, and the gate decides. A verifier that is only a guard (no condition names it) is
+  advisory: the gate never runs it and nothing holds the work to it. `rlt check` warns.
+- **Which verifiers.** A script or a command verifier: the hook is a process of its own inside the session and runs it
+  as the gate would. A rubric, metric, score or native verifier needs the run's own machinery; `rlt check` refuses it.
+  There is no "cheap" limit: you decide what is worth running at every stop, and `timeout:` bounds it.
+- **Which agents.** Claude Code only (its Stop hook). Another agent runs without the guard, and `rlt check` and the log say so;
+  so does a step in a container (the hook runs the host's `rlt`).
+- **How.** rlt writes a spec and a settings file under `rlt/private/guard/s<N>/` (the worker can read, not change them, under
+  `sandbox`) and passes `--settings` to the session; the hook is `rlt guard --spec <file>`. A verifier that could not run blocks
+  nothing. The blocks a session made are counted in `rlt/state/guard/s<N>.json`, and the log says
+  `the stop guard sent the worker back to work: tests ×1`. With `RLT_CLAUDE_SETTINGS` set, its hooks are kept.
+- **Rust and process files.** `Step::new("fix").guard(&tests)` (`Verifier::max_blocks(n)` sets the limit); on a process check:
+  `{ run: x.sh, guard: true }` or `{ verifier: tests, guard: { max_blocks: 2 } }`.
 
 ## Command verifiers — `command:`
 

@@ -111,6 +111,10 @@ pub fn assess(cfg: &RelentlessConfig, verifiers: &[Verifier], dir: &Path) -> Ass
     for step_name in cfg.steps.keys() {
         step_demands(cfg, step_name, &mut a);
     }
+    // ── the verifiers marked `observe` or `guard` ──
+    let (problems, warnings) = crate::guard::findings(cfg, verifiers);
+    a.problems.extend(problems);
+    a.warnings.extend(warnings);
     // ── what an allow-list does NOT cover is said out loud, never left to be discovered ──
     if allow_list(cfg).is_some() {
         uncovered_by_allow_list(cfg, &mut a.warnings);
@@ -343,6 +347,8 @@ mod tests {
             state: Lifecycle::Pending,
             last_verdict: None,
             ever_met: false,
+            observe: false,
+            guard: None,
         }
     }
 
@@ -358,6 +364,8 @@ mod tests {
             state: Lifecycle::Pending,
             last_verdict: None,
             ever_met: false,
+            observe: false,
+            guard: None,
         }
     }
 

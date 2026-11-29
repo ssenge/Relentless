@@ -69,6 +69,8 @@ pub struct Relentless {
     span: Locked<HashMap<String, Verdict>>,
     /// the verifiers the driver asked BY NAME (`verifier()`) since the last gate — held one by one there.
     span_direct: Locked<HashSet<String>>,
+    /// the verifiers that guarded the stop of a step since the last gate (`Step::guard`): a guard no gate asks for is only a nudge.
+    span_guards: Locked<HashSet<String>>,
     /// the groups asked (`group()`) since the last gate: a member asked only through one is verified
     /// with its group, net (`core::groups`).
     span_groups: Locked<BTreeMap<String, Vec<String>>>,
@@ -220,6 +222,7 @@ impl Relentless {
             verdicts: Locked::new(HashMap::new()),
             span: Locked::new(HashMap::new()),
             span_direct: Locked::new(HashSet::new()),
+            span_guards: Locked::new(HashSet::new()),
             span_groups: Locked::new(BTreeMap::new()),
             span_goals: Locked::new(Vec::new()),
             iso_seen: Slot::new(crate::isolation::Isolation::None),
@@ -763,6 +766,7 @@ impl Relentless {
         // 2. a fresh step is a fresh world: this is what makes memoization PER-STEP.
         self.verdicts.borrow_mut().clear();
         let body = self.resolve(step)?;
+        self.span_guards.borrow_mut().extend(body.guards.iter().map(|g| g.name.clone()));
         // the run's tier is the STRONGEST any step declared — recorded here because a driver's steps
         // never reach `cfg.steps`, so `cfg.run_isolation()` cannot see them (see `iso_seen`).
         self.iso_seen.set(self.iso_seen.get().strongest(body.isolation));
@@ -930,6 +934,7 @@ impl Relentless {
             // span, while `StageMerge`/`RunVerifiers`/`GateKeepRollback` become no-ops. There is no
             // run-set to run here — verifiers are lazy and the driver asks.
             skip_verifiers: true,
+            guards: step.guards.clone(),
             isolation: step.isolation,
             image: step
                 .image
@@ -1042,6 +1047,7 @@ impl Relentless {
         //    A verifier asked ONLY through `group()` is verified with its group, net (`core::groups`);
         //    everything else one by one — which, for a driver that never asks a group, is all of it.
         let landed = crate::core::verdicts::landed_met(&st.dir);
+        self.warn_guards_not_asked(&fresh);
         let progress = {
             let direct = self.span_direct.borrow();
             let groups = self.span_groups.borrow();
@@ -1194,8 +1200,19 @@ impl Relentless {
         lazy.verdict_for(j)
     }
 
+    /// Say it when a verifier that guarded a step's stop was not asked at this gate: a guard is a nudge, and nothing holds the
+    /// work to a verifier the gate never saw.
+    fn warn_guards_not_asked(&self, asked: &[(String, Verdict)]) {
+        let mut names: Vec<String> = self.span_guards.borrow().iter().filter(|n| !asked.iter().any(|(a, _)| a == *n)).cloned().collect();
+        names.sort();
+        for name in names {
+            eprintln!("  ⚠ `{name}` guarded a step's stop, but this gate never asked it: nothing holds the work to it (ask it with `rlt.verifier(..)` before `rlt.gate()`)");
+        }
+    }
+
     /// Forget which verifiers and groups the closed span asked for — the gate decided on them.
     fn clear_span_asks(&self) {
+        self.span_guards.borrow_mut().clear();
         self.span.borrow_mut().clear();
         self.span_direct.borrow_mut().clear();
         self.span_groups.borrow_mut().clear();
@@ -1280,6 +1297,8 @@ impl Relentless {
             }
             Err(e) => (Verdict::failed(format!("verifier `{}`: {e}", j.name)), vec![], String::new()),
         };
+        // an observe-only verifier counts as met; the record says what it really said
+        let verdict = crate::core::verifier::counted(j, verdict);
         // §5.6: verifier spend counts against the ceilings — and against the RULER's per-agent tally.
         {
             let mut st = started.st.borrow_mut();

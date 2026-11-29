@@ -56,6 +56,7 @@ impl RelentlessConfig {
             prompt: body.prompt.clone(),
             prompt_file: body.prompt_file.clone(),
             skip_verifiers: body.skip_verifiers,
+            guards: vec![],
             // Copy type → no clone. step overrides defaults; both absent ⇒ Isolation::None.
             isolation: body.isolation.or(self.defaults.isolation).unwrap_or_default(),
             image: body

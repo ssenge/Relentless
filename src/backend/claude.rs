@@ -41,6 +41,7 @@ impl AgentBackend for Claude {
             supports_resume: true,       // --resume <session_id>
             supports_fork: true,         // --fork-session
             supports_project_settings_only: true, // --setting-sources project,local
+            supports_stop_guard: true,
             supports_system_prompt: true, // --append-system-prompt
             supports_effort: true,       // --effort
             detects_rate_limits: true,   // terminal result event carries the limit error

@@ -17,6 +17,7 @@
 //! fourth such step, added six months later, quietly forgets the line. A template makes the
 //! protection the default of the family and the re-grant the exception a reader can see.
 
+use crate::core::model::Verifier;
 use crate::driver::{Agent, AgentSession, Effort};
 use crate::isolation::{denied_paths, normalize_paths, Isolation};
 
@@ -77,6 +78,9 @@ pub struct Step {
     /// the agent's own tools this step's worker gets, by the agent's names; its MCP servers' tools come on
     /// top. `None` = all of them. See [`Step::tools`].
     pub tools: Option<Vec<String>>,
+    /// verifiers that guard this step's stops: run in the session when the agent tries to stop (Claude Code), each at most its
+    /// `max_blocks` times. See [`Step::guard`].
+    pub guards: Vec<Verifier>,
     /// how a session that failed for no fault of the work is tried again. `None` = the default policy (three tries on
     /// transient failures, crashes and timeouts); `Some(false)` = none. See [`Step::retry`].
     pub retry: Option<crate::retry::RetrySetting>,
@@ -229,6 +233,18 @@ impl Step {
     /// context. A backend that can't fork starts fresh, as [`Step::resume`] does.
     pub fn fork(mut self, session: &AgentSession) -> Step {
         self.resume = Some((session.clone(), true));
+        self
+    }
+
+    /// GUARD this step's stops with `verifier`: when the agent tries to stop, it runs in the session, and one that is not met sends
+    /// the agent back to work, in the same session, with its reason (at most [`Guard::DEFAULT_BLOCKS`] times, or what
+    /// [`Verifier::max_blocks`] says). A script or a command verifier, with Claude Code as the agent; any other agent runs
+    /// without the guard, and the step says so.
+    ///
+    /// A guard is a nudge, not the contract: ask the same verifier at the gate (`rlt.verifier(&v)` before `rlt.gate()`), which
+    /// is where work is kept or rolled back.
+    pub fn guard(mut self, verifier: &Verifier) -> Step {
+        self.guards.push(verifier.clone().guard());
         self
     }
 

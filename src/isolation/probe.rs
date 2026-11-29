@@ -241,6 +241,8 @@ mod tests {
             state: crate::core::model::Lifecycle::Pending,
             last_verdict: None,
             ever_met: false,
+            observe: false,
+            guard: None,
         };
         assert_eq!(bins(&needs(&c, &[llm])["j:1"]), ["claude"]);
         assert!(needs(&cfg("project: p\nsteps: { a: { isolation: sandbox } }\n"), &[]).is_empty());
@@ -254,6 +256,8 @@ mod tests {
             state: crate::core::model::Lifecycle::Pending,
             last_verdict: None,
             ever_met: false,
+            observe: false,
+            guard: None,
         };
         assert_eq!(needs(&c, std::slice::from_ref(&metric))["j:1"].bins, [("swe-metrics".to_string(), "verifier.image".to_string())], "a metric verifier ⇒ swe-metrics in the verifiers' image");
         // one image for the worker and the verifiers: each CLI is reported at the key of what runs it

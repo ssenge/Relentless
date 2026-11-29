@@ -74,6 +74,11 @@ pub struct Verdict {
     /// verified work can meet it. Optional in the contract; absent = nothing blocks it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked_by: Option<String>,
+    /// set on the verdict of an OBSERVE-ONLY verifier ([`Verifier::observe`]): what it really said (`Some(true)` met,
+    /// `Some(false)` not met). The verdict itself then reads met and vacuous, so no gate, condition or ratchet waits on
+    /// it. Absent on every other verdict.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed: Option<bool>,
 }
 
 fn one() -> f64 {
@@ -96,6 +101,7 @@ impl Verdict {
             mixed: false,
             vacuous: false,
             blocked_by: None,
+            observed: None,
         }
     }
 
@@ -114,6 +120,7 @@ impl Verdict {
             mixed: false,
             vacuous: false,
             blocked_by: None,
+            observed: None,
         }
     }
 
@@ -150,6 +157,22 @@ impl Verdict {
     pub fn with_evidence(mut self, e: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.evidence = e.into_iter().map(Into::into).collect();
         self
+    }
+
+    /// This verdict as an OBSERVE-ONLY verifier reports it: recorded with what it really said, but met and vacuous, so
+    /// nothing waits on it and it moves nothing at the gate (no improvement, no regression). A verifier that failed to
+    /// run is observed too: it is a broken verifier to look at, never a halt.
+    pub fn observed(self) -> Verdict {
+        let said = if self.error.is_some() { "could not run" } else if self.met { "met" } else { "NOT met" };
+        Verdict {
+            met: true,
+            error: None,
+            vacuous: true,
+            blocked_by: None,
+            observed: Some(self.met && self.error.is_none()),
+            rationale: format!("observed only, {said}: {}", self.rationale),
+            ..self
+        }
     }
 
     // ---- readers ----
@@ -413,6 +436,24 @@ impl VerifierKind {
     }
 }
 
+/// A stop guard's limit: how often it may send one session back to work. A verifier that is still not met after that
+/// lets the agent stop, and the gate decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Guard {
+    pub max_blocks: u32,
+}
+
+impl Guard {
+    /// The blocks a guard gets in one session unless it says otherwise.
+    pub const DEFAULT_BLOCKS: u32 = 3;
+}
+
+impl Default for Guard {
+    fn default() -> Guard {
+        Guard { max_blocks: Guard::DEFAULT_BLOCKS }
+    }
+}
+
 /// An rubric verifier's own ruler ([`Verifier::agent`], [`Verifier::model`], [`Verifier::effort`]); each `None` falls
 /// back to the run's.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -442,6 +483,14 @@ pub struct Verifier {
     /// one run-level number cannot serve both. Meaningless for [`VerifierKind::Native`] (no subprocess
     /// to kill).
     pub timeout: Option<u64>,
+    /// OBSERVE-ONLY: the verifier runs and its verdict is recorded and reported, but it never decides. Its verdict reads
+    /// met (see [`Verdict::observed`]), so a new verifier can be calibrated against real work (how often it would have
+    /// blocked, and whether it was right) before it is enforced. Set with [`Verifier::observe`].
+    pub observe: bool,
+    /// STOP GUARD: the verifier also runs inside the worker's own session, when the agent tries to stop (Claude Code's
+    /// Stop hook): a verifier that is not met blocks the stop once and says why, and the agent goes on in the same session.
+    /// It is a nudge, not the contract: the same verifier still runs at the gate. Set with [`Verifier::guard`].
+    pub guard: Option<Guard>,
     /// PER-VERIFIER ruler for an rubric verifier: its own agent, model and effort. `None` = the run's ruler,
     /// which is what every YAML-resolved verifier uses. Set with [`Verifier::agent`] / [`Verifier::model`] /
     /// [`Verifier::effort`]; meaningless for every other kind.
@@ -501,6 +550,35 @@ impl Verifier {
         Verifier::declared(name, VerifierKind::Command(Box::new(spec)))
     }
 
+    /// This verifier with the marks of its `verifiers:` block, if it has one.
+    pub fn marked_by(self, block: Option<&crate::core::config::VerifierOverride>) -> Verifier {
+        match block {
+            Some(b) => b.marked(self),
+            None => self,
+        }
+    }
+
+    /// Make this verifier OBSERVE-ONLY: it runs and is recorded, but never decides (see [`Verifier::observe`]'s field). Use it
+    /// to calibrate a new verifier against real work, then drop the call to enforce it.
+    pub fn observe(mut self) -> Verifier {
+        self.observe = true;
+        self
+    }
+
+    /// Make this verifier a STOP GUARD too (at most [`Guard::DEFAULT_BLOCKS`] blocks per session): it also runs when the
+    /// worker tries to stop, and a verifier not met sends the agent back to work in the same session. A script or a
+    /// command verifier, with Claude Code as the agent. The gate still runs it: a guard is a nudge, never the contract.
+    pub fn guard(mut self) -> Verifier {
+        self.guard.get_or_insert_with(Guard::default);
+        self
+    }
+
+    /// A STOP GUARD that blocks a session's stop at most `n` times ([`Verifier::guard`]).
+    pub fn max_blocks(mut self, n: u32) -> Verifier {
+        self.guard = Some(Guard { max_blocks: n });
+        self
+    }
+
     /// Override the run-level `verifier.timeout` for this verifier alone — `.timeout(45 * 60)` for a load
     /// test the 300s default would kill.
     pub fn timeout(mut self, secs: u64) -> Verifier {
@@ -541,6 +619,8 @@ impl Verifier {
             invariant: false,
             in_dod: false,
             timeout: None,
+            observe: false,
+            guard: None,
             ruler: None,
             state: Lifecycle::Pending,
             last_verdict: None,

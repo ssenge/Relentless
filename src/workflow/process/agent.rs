@@ -113,6 +113,11 @@ impl Proc {
 
     /// A check as a verifier: a declared verifier of the process file, or a command through the step's names.
     pub fn check_to_verifier(&self, ctx: &Ctx, check: &Check) -> Result<Verifier, Fatal> {
+        self.unmarked_verifier(ctx, check).map(|v| check.marked(v))
+    }
+
+    /// [`Self::check_to_verifier`] before the check's own marks (observe, guard).
+    fn unmarked_verifier(&self, ctx: &Ctx, check: &Check) -> Result<Verifier, Fatal> {
         match (check.verifier(), check.command()) {
             (Some(name), _) => super::declared::verifier(&self.shared, name)
                 .map_err(|e| anyhow!("{}: {e}", ctx.label).into()),
