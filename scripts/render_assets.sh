@@ -14,10 +14,13 @@ big() { # <html> <png> <width> <height>: diagrams, at twice the size
   "$CHROME" --headless --disable-gpu --hide-scrollbars --force-device-scale-factor=2 --default-background-color=ffffffff \
     --screenshot="$2" --window-size="$3,$4" "file://$PWD/assets/src/$1" >/dev/null 2>&1
 }
-python3 assets/src/gen/features.py && python3 assets/src/gen/example.py
+python3 assets/src/gen/features.py && python3 assets/src/gen/example.py && python3 assets/src/gen/kinds.py
 big intro.html assets/intro.png 1500 400
 big features.html assets/features.png 1700 880
 big example.html assets/example.png 1800 440
+big kind-loop.html assets/kind-loop.png 1700 480
+big kind-process.html assets/kind-process.png 1700 600
+big kind-graph.html assets/kind-graph.png 1700 740
 sips -Z 400 assets/src/mark.png --out assets/logo.png >/dev/null
 sips -Z 800 assets/src/mark.png --out assets/logo@2x.png >/dev/null
-echo "rendered: assets/intro.png assets/features.png assets/example.png assets/logo-wordmark.png assets/social.png assets/logo.png assets/logo@2x.png"
+echo "rendered: assets/intro.png assets/features.png assets/example.png assets/kind-*.png assets/logo-wordmark.png assets/social.png assets/logo.png assets/logo@2x.png"

@@ -1,6 +1,7 @@
 #!/bin/sh
-# Runs every fenced block of README.md that follows a `<!-- check -->` line, in a fresh local clone of this repository,
-# with the built `rlt` first on PATH; fails on the first block that exits non-zero. Run it by hand in every release:
+# Checks that the Rust blocks of README.md match their examples, then runs every fenced block that follows a
+# `<!-- check -->` line, in a fresh local clone of this repository, with the built `rlt` first on PATH; fails on the first
+# mismatch or block that exits non-zero. It reads the committed state. Run it by hand in every release:
 #   scripts/readme_check.sh [path/to/rlt]
 set -eu
 cd "$(dirname "$0")/.."
@@ -16,6 +17,14 @@ import re, subprocess, sys
 
 work = sys.argv[1]
 text = open(f"{work}/repo/README.md").read()
+# a Rust block after `<!-- example: <file> -->` must be that example's source, so the README never drifts from code that compiles
+for path, body in re.findall(r"<!-- example: (\S+) -->\n```rust\n(.*?)```", text, re.S):
+    lines = open(f"{work}/repo/{path}").read().split("\n")
+    while lines and (lines[0].startswith("//!") or not lines[0].strip()):
+        lines.pop(0)
+    if "\n".join(lines).rstrip() + "\n" != body:
+        sys.exit(f"README.md's Rust block for {path} differs from the file")
+    print(f"--- {path} matches the README")
 blocks = re.findall(r"<!-- check -->\n```(?:bash|sh)\n(.*?)```", text, re.S)
 if not blocks:
     sys.exit("README.md has no <!-- check --> block")

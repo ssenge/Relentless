@@ -1,8 +1,9 @@
-//! The README's first workflow, in Rust: an agent fixes `add.py`, a verifier Relentless runs itself decides whether it is fixed,
-//! a failed attempt goes back with its reason, and a human approves the result. The same job as `examples/hello/process.yaml`.
+//! The README's loop workflow, in Rust: an agent fixes `add.py`, a verifier Relentless runs itself decides whether it is fixed, a
+//! failed attempt goes back with its reason, and the work is kept only when the verifier is met. The same job as `rlt run` with
+//! the three-line `rlt.yaml` of the README.
 //!
-//! Run it in a git repository that holds `add.py` and `rlt/verifiers/tests.sh` (copy `examples/hello/projects/demo`
-//! and move `examples/hello/verifiers/tests.sh` to `rlt/verifiers/`):   cargo run --example fix_add
+//! Run it in a git repository that holds `add.py` and `rlt/verifiers/tests.sh` (copy `examples/hello/projects/demo` and move
+//! `examples/hello/verifiers/tests.sh` to `rlt/verifiers/`):   cargo run --example fix_add
 
 use relentless::prelude::*;
 
@@ -18,9 +19,7 @@ fn main() -> std::process::ExitCode {
             rlt.step(&fix.clone().news(news))?;      // a fresh agent session, staged on its own branch
             let verdict = rlt.verifier(&tests);      // Relentless runs the verifier, never the agent
             if verdict.met() {
-                rlt.gate()?;                         // keep the work: merge the branch
-                let approved = rlt.hil_bool("add.py is fixed. Approve?")?;   // a human decides
-                println!("approved: {approved}");
+                rlt.gate()?;                         // the gate: the work is kept (the branch is merged)
                 return Ok(());
             }
             news = format!("Attempt {attempt} did not pass: {}", verdict.rationale);   // the reason goes back

@@ -43,8 +43,8 @@ can branch, run in parallel and remotely, and wait for humans:
 
 - **Verifiers decide.** Scripts, rubrics for an agent to grade, metrics such as complexity and coverage, and conditions like
   `done_if: "tests AND docs"`. They are committed in git, and a change a worker makes to one is rolled back.
-- **A loop, a workflow or a Rust program.** A loop (`rlt run`) repeats one job; a workflow file (`rlt process`) has phases,
-  steps, human checkpoints and `each` over a list; Rust allows any control flow.
+- **Three kinds of workflow.** A loop (`rlt run`) repeats one job; a process (`rlt process`) has phases, steps, human
+  checkpoints and `each` over a list; a graph, in Rust, allows any control flow. [More](#three-kinds-of-workflow)
 - **A fresh session for every attempt**, on its own git branch: kept when verified, rolled back when not. No context rot.
 - **Humans where they must.** A checkpoint waits for an answer (`rlt answer`, or the web UI), and what the human decides goes
   back to the step that wrote the document.
@@ -67,31 +67,29 @@ fail. Or it runs out of context halfway, and you type "continue" until you give 
 keeps it going.
 
 **The solution.** Put a workflow around the agent. Relentless starts it in a fresh session on its own git branch, then **runs
-the verifiers itself**: the agent can't run or edit them. A verifier that isn't met sends its reason back for another attempt,
-and the work is kept only when every verifier is met. Where a human should look (a design, a release), a checkpoint waits for
-an answer. Steps chain into a workflow, and the workflow ends only when it is truly done.
+the verifiers itself**: the agent can't run or edit them. A step's verifiers, together with the paths it may not change, are
+its **contract**. The agent isn't asked to keep it: Relentless enforces it at the **gate**. Work that meets the contract is
+merged; work that doesn't is rolled back, and the reason goes back for another attempt. Where a human should look (a design, a
+release), a checkpoint waits for an answer. Steps chain into a workflow, and the workflow ends only when it is truly done.
 
-### Your first workflow
+## Three kinds of workflow
 
-A project has a bug: `add.py` should print the sum of 1 and 2, and it prints 2. The job: have an agent fix it, **prove** that it
-is fixed, and let a human approve.
+Relentless runs three kinds of workflow on one engine, with the same fresh sessions, verifiers, gate, resume, checkpoints and
+observability. They differ in how much control flow you write:
 
-<p align="center">
-  <img src="assets/example.png" width="1000" alt="The example workflow: Claude Code fixes add.py, a verifier checks that it prints 3, Codex reviews the change, a human approves; whenever one of them says no, the reason goes back and a new session starts">
-</p>
+| | **Loop** | **Process** | **Graph** |
+|---|---|---|---|
+| What it is | one job, repeated until verified | phases of steps, in order | any control flow |
+| In YAML | `rlt.yaml`, run with `rlt run` | `process.yaml`, run with `rlt process` | not possible |
+| In Rust | a `for` loop over step, verifier and gate | the `Flow` building blocks | `Relentless`, with `fork()` and `merge()` |
+| Pick it when | one job has one definition of done | a pipeline needs checkpoints, lists of items, ladders | what happens next depends on results: `if`, best of N, cycles |
 
-```
-my-project/
-  add.py                  print(1 + 2 - 1)               # wrong on purpose
-  tools.yaml              worker: claude · critic: codex  # which agent works, which one reviews
-workflow/
-  process.yaml            the workflow, below
-  prompts/fix.md          what the agent is told: "Fix add.py so that python3 add.py prints 3. Change only add.py."
-  verifiers/tests.sh      the verifier, below
-  verifiers/fix-review.md the rubric the reviewing agent grades against
-```
+**YAML is enough for most workflows. Rust gives full flexibility**, and a loop or a process written in Rust is the same
+workflow as its YAML. All three examples below solve one small problem: a project has a bug. `add.py` should print the sum of
+1 and 2, and it prints 2. The job is to have an agent fix it and to **prove** that it is fixed.
 
-The verifier is a script that runs the program and prints a verdict as its last line. This is all a verifier needs to be:
+The proof is a verifier, a script that runs the program and prints a verdict as its last line. This is all a verifier needs to
+be (`verifiers/tests.sh`; a loop or a graph reads it from `rlt/verifiers/`):
 
 ```sh
 #!/bin/sh
@@ -104,8 +102,83 @@ else
 fi
 ```
 
-**In YAML.** One agent step that must meet the verifier and pass a review by a second agent, then a checkpoint where you
-approve (`examples/hello/process.yaml`):
+### 1. A loop
+
+One job, repeated until its verifiers are met: the agent works in a fresh session, the verifiers run, and when they are not all
+met the reason goes back for another lap.
+
+<p align="center">
+  <img src="assets/kind-loop.png" width="1000" alt="A loop workflow: a task goes to an agent in a fresh session, then to the verifiers, the step's contract; at the gate, met means done, and not met sends the reason back to the agent, or gives up when a budget is spent">
+</p>
+
+**In YAML**, three lines in `rlt/rlt.yaml` (the verifier is `rlt/verifiers/tests.sh`):
+
+```yaml
+project: "demo"
+steps: { worker: { prompt: "Fix add.py so that `python3 add.py` prints 3. Change only add.py." } }
+sequence: { steps: [worker], done_if: "tests", abort_if: "over_iterations" }   # done when `tests` is met; give up at the session cap
+```
+
+```bash
+rlt run
+```
+
+**In Rust**, the same loop (`examples/fix_add.rs`):
+
+<!-- example: examples/fix_add.rs -->
+```rust
+use relentless::prelude::*;
+
+fn main() -> std::process::ExitCode {
+    relentless::driver::run(|| {
+        let rlt = Relentless::open(".")?;
+        let tests = Verifier::script("tests", "rlt/verifiers/tests.sh");
+        let fix = Step::new("fix").prompt("Fix add.py so that `python3 add.py` prints 3. Change only add.py.");
+
+        let mut news = "This is the first attempt.".to_string();
+        for attempt in 1..=5 {
+            rlt.check_limits()?;
+            rlt.step(&fix.clone().news(news))?;      // a fresh agent session, staged on its own branch
+            let verdict = rlt.verifier(&tests);      // Relentless runs the verifier, never the agent
+            if verdict.met() {
+                rlt.gate()?;                         // the gate: the work is kept (the branch is merged)
+                return Ok(());
+            }
+            news = format!("Attempt {attempt} did not pass: {}", verdict.rationale);   // the reason goes back
+        }
+        rlt.block("add.py is still wrong after five attempts: a human is needed")?;
+        Ok(())
+    })
+}
+```
+
+### 2. A process
+
+Phases of steps, each held to its contract: an agent step with verifiers and a review by a second agent, a script, a human's
+checkpoint, the same steps for every item of a list, in parallel lanes. A step that fails goes to the task force.
+
+<p align="center">
+  <img src="assets/kind-process.png" width="1000" alt="A process workflow: phase one builds with a script, two agent steps that each run until their verifiers and a critic are met, and a human's approval; phase two runs each item in a parallel lane, then a script, then done; a human's no re-enters the step that wrote the document">
+</p>
+
+For the bug, the process is: an agent fixes it, a second agent reviews the fix, and a human approves.
+
+<p align="center">
+  <img src="assets/example.png" width="1000" alt="The example workflow: Claude Code fixes add.py, a verifier checks that it prints 3, Codex reviews the change, a human approves; whenever one of them says no, the reason goes back and a new session starts">
+</p>
+
+```
+my-project/
+  add.py                  print(1 + 2 - 1)               # wrong on purpose
+  tools.yaml              worker: claude · critic: codex  # which agent works, which one reviews
+workflow/
+  process.yaml            the workflow, below
+  prompts/fix.md          what the agent is told: "Fix add.py so that python3 add.py prints 3. Change only add.py."
+  verifiers/tests.sh      the verifier, above
+  verifiers/fix-review.md the rubric the reviewing agent grades against
+```
+
+**In YAML** (`examples/hello/process.yaml`):
 
 ```yaml
 version: 1
@@ -135,57 +208,87 @@ The agent works in a fresh session on its own branch. Then Relentless runs `veri
 reason goes back to the agent for another attempt, and the work is not kept until it is. A second agent reviews. Then the run
 stops at the checkpoint, shows you `add.py`, and waits for your answer (`rlt answer`, or the web UI).
 
-The simplest form is a loop: `rlt run` starts a fresh agent session per lap until the verifiers named by `done_if` are met.
+**In Rust**, the same process on the building blocks the process runner is made of (`examples/process_flow.rs`):
 
-```yaml
-# rlt/rlt.yaml
-project: "demo"
-steps: { worker: {} }
-sequence: { steps: [worker], done_if: "tests" }     # rlt/verifiers/tests.sh, as above
-```
-
-**In Rust.** YAML is enough for most workflows: steps in order, a list of items, human checkpoints, parallel lanes, ladders.
-What it can't say is control flow that depends on results: run the slow verifier only when three cheap ones pass, try three
-approaches and keep the best, repeat until a metric stops improving. For that, write the same workflow as a Rust program
-against the same engine (`examples/fix_add.rs`):
-
+<!-- example: examples/process_flow.rs -->
 ```rust
 use relentless::prelude::*;
+use relentless::workflow::{self, Flow, Roles, Run, Task};
+use std::path::Path;
 
 fn main() -> std::process::ExitCode {
-    relentless::driver::run(|| {
-        let rlt = Relentless::open(".")?;
-        let tests = Verifier::script("tests", "rlt/verifiers/tests.sh");
-        let fix = Step::new("fix").prompt("Read task.md and fix add.py. Change nothing else.");
+    workflow::run(drive)
+}
 
-        let mut news = "This is the first attempt.".to_string();
-        for attempt in 1..=5 {
-            rlt.check_limits()?;
-            rlt.step(&fix.clone().news(news))?;      // a fresh agent session, staged on its own branch
-            let verdict = rlt.verifier(&tests);      // Relentless runs the verifier, never the agent
-            if verdict.met() {
-                rlt.gate()?;                         // keep the work: merge the branch
-                let approved = rlt.hil_bool("add.py is fixed. Approve?")?;   // a human decides
-                println!("approved: {approved}");
-                return Ok(());
-            }
-            news = format!("Attempt {attempt} did not pass: {}", verdict.rationale);   // the reason goes back
-        }
-        rlt.block("add.py is still wrong after five attempts: a human is needed")?;
-        Ok(())
-    })
+fn drive() -> Result<(), Fatal> {
+    let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/hello");   // the workflow's prompts/ and verifiers/
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let roles = Roles::load("tools.yaml".as_ref(), &["worker", "critic"])?;     // which agent works, which one reviews
+    let flow = Flow::new(Relentless::open(".")?, Run::from_args(&args)?).history("reports/steps.jsonl");
+
+    let fix = Task::new(roles.step("worker", "1 Fix add.py", home.join("prompts/fix.md").display().to_string()))
+        .check(Verifier::script("tests", home.join("verifiers/tests.sh")))       // must be met
+        .critic(roles.verifier("critic", "fix-review", home.join("verifiers/fix-review.md")))   // a second agent reviews
+        .repairs(2);
+    flow.task(&fix)?;
+    flow.approval("2 Approve", "add.py", "Approve the fix to add.py?", "decisions.md", &[])?;   // a human decides
+    Ok(())
 }
 ```
 
-Same verifiers, same fresh sessions, same resume, same checkpoints and same observability: Rust adds `if`, `for`, `&&` and any
-library, and `fork()` and `merge()` for work that runs at once ([the Rust API](docs/RUST_API.md)).
-
-**Try it without tokens.** A scenario plays the YAML workflow with scripted agents:
+**Try it without tokens.** A scenario plays the YAML process with scripted agents:
 
 <!-- check -->
 ```bash
 rlt process examples/hello/process.yaml --scenario examples/hello/scenario.yaml --projects examples/hello/projects
 ```
+
+### 3. A graph
+
+Some workflows can't be written as a list of steps, because what happens next depends on what the results were: run the slow
+verifier only when the quick one passes, try three approaches at once and keep the best, go back when a human says so. That is
+a graph, and it is **Rust only**: any `if`, `for`, `match`, thread pool or library works the same way, and the engine still
+gives every node its fresh sessions, verifiers, resume and human checkpoints.
+
+<p align="center">
+  <img src="assets/kind-graph.png" width="1000" alt="A graph workflow in Rust: an agent analyzes the change, an if decides between three parallel tries and a quick fix, a verified-or-not condition leads to a merge and done or to a human, whose decision goes back to the start">
+</p>
+
+For the bug: three agents try at once, each in a worktree of its own. The first try that meets a quick verifier and then a slow
+one is merged and the others are dropped; when none passes, a human is asked (`examples/graph.rs`):
+
+<!-- example: examples/graph.rs -->
+```rust
+use rayon::prelude::*;
+use relentless::prelude::*;
+
+fn main() -> std::process::ExitCode {
+    relentless::driver::run(|| {
+        let mut rlt = Relentless::open(".")?;
+        let quick = Verifier::script("tests", "rlt/verifiers/tests.sh");
+        let slow = Verifier::script("no-literal", "rlt/verifiers/no_literal.sh");   // in a real project: the full suite
+        let fix = Step::new("fix").prompt("Fix add.py so that `python3 add.py` prints 3 by adding the numbers. Change only add.py.");
+
+        // fan out: three tries at once, each in a worktree of its own
+        let tries = [rlt.fork()?, rlt.fork()?, rlt.fork()?];
+        tries.par_iter().for_each(|t| {
+            let _ = t.step(&fix).and_then(|_| t.gate());
+        });
+
+        // fan in: keep the first try that passes, drop (discard) the others
+        match tries.into_iter().find(|t| t.verifier(&quick).met() && t.verifier(&slow).met()) {
+            Some(best) => {
+                rlt.merge(best)?;
+            }
+            None => rlt.block("none of three tries passed: a human is needed")?,
+        }
+        Ok(())
+    })
+}
+```
+
+Same verifiers, same fresh sessions, same gate, same resume and same checkpoints in all three kinds
+([the Rust API](docs/RUST_API.md)).
 
 ## Install
 
@@ -216,7 +319,8 @@ A verifier decides whether one goal is met. It is the Definition of Done, made e
 - **Conditions.** `done_if: "tests AND docs"` says what *done* means; `abort_if` says when to give up. A ratchet turns
   "never worse than the last kept result" into a gate.
 
-Verifiers are committed with the project. If a worker changes one, the change is rolled back. They run in the run's
+Verifiers are committed with the project. If a worker changes one, the change is rolled back. Together with the paths a
+step may not change, they are its **contract**, enforced at the **gate**, not left to the agent's word. Verifiers run in the run's
 isolation, their verdicts are cached on the content they saw, and the agent never decides that it is done.
 
 → [Writing verifiers](docs/GUIDE.md#building-verifiers) · [full config reference](docs/CONFIG.md)
