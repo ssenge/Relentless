@@ -1814,7 +1814,7 @@ startup** — checked for **every** agent the sequence names. The full matrix is
 An agent CLI of your own goes under `agents:` (`rlt.yaml`, or `rlt: { agents }` in a process file) and is then an `agent:`
 like the shipped ones: `command` (the argv; `{brief_file}`, `{brief}`, `{workdir}`, `{model}`, `{session}` are filled in),
 `output: text | json_lines`, `fields` (where `json_lines` hold text, tokens, cost, session), `capabilities`
-(`resume`, `usage`, `cost`), `rate_limit_pattern`, `preflight`, `env`, `experimental`. It claims only what it is told, it
+(`resume`, `usage`, `cost`), `rate_limit_pattern`, `preflight` (without one the agent is usable when its program runs; with one it must succeed), `env`, `experimental`. It claims only what it is told, it
 is never the ruler, and `worker_args` follow its command. `gemini`, `opencode`, `qwen` and `pi` are shipped as
 **experimental presets** of it (flags from each CLI's `--help`, streams partly synthetic), each run says so, and an
 `agents:` entry of the same name replaces one. See [BACKENDS.md](BACKENDS.md#command-agents-and-the-experimental-presets).

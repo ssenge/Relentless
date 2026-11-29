@@ -169,6 +169,9 @@ fn finish(p: &Proc, step: &Step, (lanes, todo): (&[Lane], &[usize]), results: Ve
                 p.record(&format!("{}:{}", step.id, lane.key), "lane", false, &format!("{state}: {why}"));
                 if !ended.stopped {
                     failure.get_or_insert(format!("lane `{}` failed: {why}", lane.key));
+                } else if services.stop_reason().is_none() {
+                    // stopped, and the run was not told to stop: the lane's work is missing, so the run must not go on as if it were done
+                    failure.get_or_insert(format!("lane `{}` was stopped, and the run was not: {why}", lane.key));
                 }
             }
         }

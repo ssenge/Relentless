@@ -77,7 +77,7 @@ impl Ssh {
         format!("ssh -o BatchMode=yes {} {}", options.join(" "), quote(&dest))
     }
 
-    /// The commands of an ssh target for `lane`: the clone is sent as a tar stream, `rlt lane` runs there detached (`setsid` where
+    /// The commands of an ssh target for `lane`: the clone is sent as a tar stream, `rlt lane` runs there detached (SIGHUP ignored, which the lane inherits, and `setsid` where
     /// there is one, its log and pid kept in `rlt/private/` (ignored by git: a lane's session commits everything else)), `lane-result.json` says it ended, and the clone comes back as a tar stream. The
     /// values of `lane.env` (the passed variables) are sourced by the lane's shell and the file removed; they are in the stream,
     /// never in a command line.
@@ -86,8 +86,8 @@ impl Ssh {
         let remote = format!("{}/{id}", self.dir.trim_end_matches('/'));
         let (login, r) = (self.login(), quote_path(&remote));
         let start = format!(
-            "mkdir -p {r} && tar -C {r} -xf - && cd {r} && ( set -a; [ -f rlt/private/lane.env ] && . ./rlt/private/lane.env; rm -f rlt/private/lane.env; set +a; \
-             S=$(command -v setsid || true); $S nohup {rlt} lane --spec rlt/private/lane-spec.json > rlt/private/lane.log 2>&1 < /dev/null & echo $! > rlt/private/lane.pid )",
+            "mkdir -p {r} && tar -C {r} -xf - && cd {r} && rm -f rlt/private/lane-result.json rlt/private/lane.pid && ( set -a; [ -f rlt/private/lane.env ] && . ./rlt/private/lane.env; rm -f rlt/private/lane.env; set +a; \
+             S=$(command -v setsid || true); trap \"\" HUP; $S {rlt} lane --spec rlt/private/lane-spec.json > rlt/private/lane.log 2>&1 < /dev/null & echo $! > rlt/private/lane.pid )",
             rlt = quote_path(&self.rlt));
         Commands {
             launch: format!("tar -C {{lane_dir}} -cf - . | {login} {}", quote(&start)),
@@ -129,9 +129,9 @@ pub enum Ended {
 /// The marker that the lane was launched (a resumed run reattaches to a lane that runs, it does not start a second).
 pub const LAUNCHED: &str = "rlt/private/lane-launched";
 
-/// Launches the lane unless it was, then polls until it has ended or the run is stopped, and brings its clone back. A poll that
+/// Launches the lane unless it was, then polls until it has ended or the run is stopped (then it is killed and given `grace` to end), and brings its clone back. A poll that
 /// fails five times in a row (a dropped connection that does not come back) is an error; one failure is tried again.
-pub fn supervise(commands: &Commands, lane: &Lane, cwd: &Path, services: &Shared, every: Duration) -> Result<Ended, String> {
+pub fn supervise(commands: &Commands, lane: &Lane, cwd: &Path, services: &Shared, every: Duration, grace: Duration) -> Result<Ended, String> {
     let run = |template: &str| shell(&expand(template, lane), cwd, lane);
     let marker = lane.worktree.join(LAUNCHED);
     if !marker.exists() {
@@ -161,6 +161,12 @@ pub fn supervise(commands: &Commands, lane: &Lane, cwd: &Path, services: &Shared
             }
         }
         if killed {
+            // a kill is a signal: the lane is gone, with its result written, a moment later. Fetching before that would leave a result
+            // that arrives after the clone is back, to be taken for the next launch's
+            let until = std::time::Instant::now() + grace;
+            while std::time::Instant::now() < until && !matches!(run(&commands.poll), Ok((0, _))) {
+                std::thread::sleep(every);
+            }
             break;
         }
         std::thread::sleep(every);
@@ -206,7 +212,7 @@ mod tests {
         assert!(c.launch.starts_with("tar -C {lane_dir} -cf - . | ssh -o BatchMode=yes '-o' 'ServerAliveInterval=30' 'deploy@build-box' "), "{}", c.launch);
         assert!(c.launch.contains("lane --spec rlt/private/lane-spec.json") && c.launch.contains("/srv/rlt/units-U-1") && c.launch.contains("rlt/private/lane.pid"));
         // the script is quoted once more for the local shell: the remote shell reads `~/'.local/bin/rlt'`, `~` expanded
-        assert!(c.launch.contains("nohup ~/'\\''.local/bin/rlt'\\'' lane"), "a home path is left to the remote shell: {}", c.launch);
+        assert!(c.launch.contains("trap \"\" HUP; $S ~/'\\''.local/bin/rlt'\\'' lane"), "a home path is left to the remote shell: {}", c.launch);
         assert!(c.launch.contains("rm -f rlt/private/lane.env") && !c.launch.contains("ANTHROPIC"), "the values are not in a command");
         assert!(c.poll.contains("test -f '"), "{}", c.poll);
         assert!(c.poll.contains("/srv/rlt/units-U-1") && c.poll.contains("rlt/private/lane-result.json"), "{}", c.poll);
@@ -228,9 +234,9 @@ mod tests {
         let poll = format!("n=$(cat {c} 2>/dev/null || echo 0); echo $((n+1)) > {c}; [ $n -ge 2 ]", c = quote(&d.path().join("count").display().to_string()));
         let c = commands(&note("launch"), &poll, None, &note("fetch"));
         let services = Shared::new(Limits::default());
-        assert_eq!(supervise(&c, &l, d.path(), &services, Duration::from_millis(20)).unwrap(), Ended::Finished);
+        assert_eq!(supervise(&c, &l, d.path(), &services, Duration::from_millis(20), Duration::ZERO).unwrap(), Ended::Finished);
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "launch\nfetch\n");
-        assert_eq!(supervise(&c, &l, d.path(), &services, Duration::from_millis(20)).unwrap(), Ended::Finished);
+        assert_eq!(supervise(&c, &l, d.path(), &services, Duration::from_millis(20), Duration::ZERO).unwrap(), Ended::Finished);
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "launch\nfetch\nfetch\n", "launched once");
     }
 
@@ -245,15 +251,15 @@ mod tests {
         let services = Shared::new(Limits::default());
         services.request_stop("operator");
         let c = commands("true", "exit 1", Some(&note("kill")), &note("fetch"));
-        assert_eq!(supervise(&c, &l, d.path(), &services, Duration::from_millis(10)).unwrap(), Ended::Killed);
+        assert_eq!(supervise(&c, &l, d.path(), &services, Duration::from_millis(10), Duration::from_millis(100)).unwrap(), Ended::Killed);
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "kill\nfetch\n");
         let l2 = Lane { worktree: d.path().join("units-b"), dir: d.path().join("units-b"), ..lane(d.path()) };
         std::fs::create_dir_all(l2.worktree.join("rlt/private")).unwrap();
         let live = Shared::new(Limits::default());
         let bad_launch = commands("echo nope >&2; exit 4", "true", None, "true");
-        assert!(supervise(&bad_launch, &l2, d.path(), &live, Duration::from_millis(10)).unwrap_err().contains("launching lane `U 1` failed (4): nope"));
+        assert!(supervise(&bad_launch, &l2, d.path(), &live, Duration::from_millis(10), Duration::ZERO).unwrap_err().contains("launching lane `U 1` failed (4): nope"));
         let bad_poll = commands("true", "echo gone >&2; exit 255", None, "true");
-        let err = supervise(&bad_poll, &l2, d.path(), &live, Duration::from_millis(5)).unwrap_err();
+        let err = supervise(&bad_poll, &l2, d.path(), &live, Duration::from_millis(5), Duration::ZERO).unwrap_err();
         assert!(err.contains("failed 5 times (255): gone"), "{err}");
     }
 }

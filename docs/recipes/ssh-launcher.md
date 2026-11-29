@@ -9,7 +9,7 @@ parallel:
     kind: command
     launch: |
       tar -C {lane_dir} -cf - . | ssh build-box 'mkdir -p /srv/rlt/{lane} && tar -C /srv/rlt/{lane} -xf - &&
-        cd /srv/rlt/{lane} && (setsid nohup rlt lane --spec rlt/private/lane-spec.json > rlt/private/lane.log 2>&1 < /dev/null &
+        cd /srv/rlt/{lane} && (trap '' HUP; setsid rlt lane --spec rlt/private/lane-spec.json > rlt/private/lane.log 2>&1 < /dev/null &
         echo $! > rlt/private/lane.pid)'
     poll: ssh build-box 'test -f /srv/rlt/{lane}/rlt/private/lane-result.json'
     kill: ssh build-box 'kill $(cat /srv/rlt/{lane}/rlt/private/lane.pid)'

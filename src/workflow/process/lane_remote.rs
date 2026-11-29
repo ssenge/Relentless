@@ -92,7 +92,7 @@ pub(super) fn run(env: &Env, lane: &Lane, job: &Job, services: &Arc<Shared>, tar
         Err(e) => return failed(e),
     };
     let every = Duration::from_millis(std::env::var("RLT_LANE_POLL_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(2000));
-    let ended = match target::supervise(&cmds, lane, env.project, services, every) {
+    let ended = match target::supervise(&cmds, lane, env.project, services, every, Duration::from_secs(120)) {
         Ok(e) => e,
         Err(e) => return failed(e),
     };
@@ -101,6 +101,11 @@ pub(super) fn run(env: &Env, lane: &Lane, job: &Job, services: &Arc<Shared>, tar
         LaneResult { error: Some(if ended == target::Ended::Killed { "stopped".into() } else { "the lane left no result".into() }), ..LaneResult::default() }
     });
     let stopped = result.stopped || ended == target::Ended::Killed;
+    if stopped {
+        // a stopped lane is launched again by a resume: neither its launch marker nor its result (the stop) may be taken for a lane that ended
+        let _ = std::fs::remove_file(lane.worktree.join(target::LAUNCHED));
+        let _ = std::fs::remove_file(lane.dir.join(RESULT));
+    }
     if result.ok {
         if let Err(e) = worktree::fetch_back(env.project, lane) {
             return failed(e);

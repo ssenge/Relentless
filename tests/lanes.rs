@@ -295,6 +295,47 @@ fn an_ssh_lane_runs_remotely_and_joins_like_a_local_one() {
     }
 }
 
+/// A remote lane stopped with the run (the stop reaches it as a kill) is launched again by `--resume`: its launch marker and the
+/// result it left (the stop) are not taken for a lane that ended. (Found with a real ssh host: the resume ended 0, having done nothing.)
+#[test]
+fn a_stopped_ssh_lane_is_launched_again_by_a_resume() {
+    use std::os::unix::process::CommandExt;
+    let remote = tempfile::tempdir().unwrap();
+    let f = ssh_fixture(remote.path(), &[("sleep 2", "sleep 20")], "units:\n  - { id: a }\n");
+    let path = fake_ssh(remote.path());
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("process").arg(&f.process).arg(&f.project)
+        .env("HOME", f.project.join(".home")).env("PATH", &path).env("LANE_SECRET", "x").env("RLT_LANE_POLL_MS", "300")
+        .process_group(0).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+        .spawn().unwrap();
+    let up = std::time::Instant::now();
+    while !remote.path().join("units-a/rlt/private/state.json").exists() {
+        assert!(up.elapsed().as_secs() < 240, "the remote lane did not start");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+    let said = Command::new(env!("CARGO_BIN_EXE_rlt")).args(["stop"]).current_dir(&f.project).env("HOME", f.project.join(".home")).output_bounded().unwrap();
+    assert!(said.status.success());
+    let end = std::time::Instant::now();
+    let code = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status.code();
+        }
+        if end.elapsed().as_secs() > 150 {
+            let _ = nix::sys::signal::killpg(nix::unistd::Pid::from_raw(child.id() as i32), nix::sys::signal::Signal::SIGKILL);
+            panic!("the run did not end after the stop");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    };
+    assert_eq!(code, Some(5), "stopped");
+    assert!(!f.project.join("out/a.txt").exists());
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("process").arg(&f.process).arg(&f.project).arg("--resume")
+        .env("HOME", f.project.join(".home")).env("PATH", path).env("LANE_SECRET", "x").env("RLT_LANE_POLL_MS", "300")
+        .output_for(600).unwrap();
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    assert!(f.project.join("out/a.txt").is_file(), "the lane did its work on the resume: {said}");
+    assert_eq!(git(&f.project, &["log", "--reverse", "--format=%s", "--grep=^rlt: join"]), "rlt: join units a");
+}
+
 /// A remote lane that fails comes back with its error, keeps its clone, and fails the each with the lane named.
 #[test]
 fn a_failing_ssh_lane_is_reported_and_keeps_its_clone() {

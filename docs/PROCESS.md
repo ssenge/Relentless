@@ -266,7 +266,7 @@ parallel:
   live.
 
 **The built-in targets** write the four commands for you. `ssh` sends the clone as a tar stream, starts `rlt lane` there with
-`setsid nohup` (so a dropped connection does not end it; its log and pid are in `rlt/private/` of the remote clone), polls the
+`setsid` where there is one and SIGHUP ignored (so a dropped connection does not end it, on macOS hosts too, which have no `setsid` and where `nohup` does not keep it alive; its log and pid are in `rlt/private/` of the remote clone), polls the
 result file, and brings the clone back as a tar stream; `rlt install-remote <host>` installs `rlt` there. `container` runs
 `docker run -d` on the image with the clone mounted; the container's state says when it ended. **Credentials** (`pass_env`) are
 passed by name: for `container` docker reads the value from this process's environment; for `ssh` the values go in a file of mode 0600

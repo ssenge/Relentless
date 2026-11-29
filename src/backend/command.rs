@@ -284,13 +284,16 @@ impl AgentBackend for CommandBackend {
 }
 
 impl CommandBackend {
-    /// Runs the preflight command (default `<program> --version`): its failure says why the agent isn't usable.
+    /// Runs the preflight command (default `<program> --version`, where the program only has to run): its failure says why the agent isn't usable.
     fn probe(&self) -> Result<(), String> {
+        // without a `preflight` of its own the agent is usable when its program runs at all: `--version` is no given (Debian's `sh`
+        // exits 2 on it), so its exit status says nothing; a `preflight` the user wrote must succeed
+        let own = self.spec.preflight.is_some();
         let argv = self.spec.preflight.clone().unwrap_or_else(|| vec![self.bin.to_string(), "--version".into()]);
         let Some((program, args)) = argv.split_first() else { return Err("`preflight` is empty".into()) };
         let status = Command::new(program).args(args).stdout(Stdio::null()).stderr(Stdio::null()).status();
         match status {
-            Ok(s) if s.success() => Ok(()),
+            Ok(s) if s.success() || !own => Ok(()),
             Ok(s) => Err(format!("`{}` exited {}", argv.join(" "), s.code().unwrap_or(-1))),
             Err(e) => Err(format!("`{program}` could not run: {e}")),
         }
@@ -308,6 +311,17 @@ mod tests {
     fn session(cwd: &Path) -> SessionSpec<'_> {
         SessionSpec { prompt: "do it", model: "m1", effort: "", resume_id: Some("s-9"), fork: false, user_settings: true,
                       system_prompt: None, extra_args: &[], cwd, isolation: crate::isolation::Isolation::None }
+    }
+
+    /// Without a `preflight` of its own a program that runs is usable whatever `--version` says (dash exits 2 on it); one that does
+    /// not run is not; a `preflight` the user wrote must succeed.
+    #[test]
+    fn the_default_preflight_only_needs_the_program_to_run() {
+        let mk = |program: &str, extra: &str| CommandBackend::new("x", serde_yaml::from_str(&format!("command: [\"{program}\", \"{{brief_file}}\"]\n{extra}")).unwrap()).unwrap();
+        assert!(mk("false", "").probe().is_ok(), "`false --version` exits 1: it runs");
+        assert!(mk("rlt-no-such-program", "").probe().is_err());
+        assert!(mk("false", "preflight: [\"false\"]\n").probe().is_err(), "a preflight of the user's must succeed");
+        assert!(mk("false", "preflight: [\"true\"]\n").probe().is_ok());
     }
 
     /// The command is the template with the brief in a file, the workdir and the placeholders filled in.

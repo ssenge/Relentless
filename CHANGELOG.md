@@ -23,6 +23,14 @@ Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; t
 
 ### Fixed
 
+- **Remote lanes, found by running them for real (ssh to a real sshd, and docker).**
+  - On macOS hosts the ssh target's `nohup` did not keep the lane alive after the ssh session ended (macOS has no `setsid`, and its
+    `nohup` fails to detach): the lane now starts with SIGHUP ignored, plus `setsid` where there is one. Linux hosts were fine.
+  - A remote lane stopped with the run was not launched again by `--resume`: the launch marker and the stop's result file stayed, so
+    the resume took the lane for one that had ended, did nothing and exited 0. A stopped lane is now launched again, the launch removes an
+    old result, and a lane that ended stopped when the run was not told to stop fails the `each` instead of passing quietly.
+  - A command agent without a `preflight` of its own is usable when its program runs: `--version` exited non-zero on Debian's `sh`, so
+    every YAML command agent that used `sh` failed on Linux hosts and in containers. A `preflight` you write must still succeed.
 - **A `pause` that arrives with its `resume` in one batch of the bus no longer waits for ever.** `rlt send pause` and `resume`
   drained together left the run waiting for a `resume` it had already taken. Found by a real run of forks, where the commands the
   forks had drained were handed to the run again; a pause the forks lived through is no longer handed on.
