@@ -21,6 +21,12 @@ Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; t
   children; a `kind: parallel` step inside an `each` runs once per item. `--check` refuses a checkpoint, `max: 0` and anything
   parallel inside it. See `docs/PROCESS.md`, "Different steps at once", and `examples/parallel-steps/`.
 
+### Fixed
+
+- **A `pause` that arrives with its `resume` in one batch of the bus no longer waits for ever.** `rlt send pause` and `resume`
+  drained together left the run waiting for a `resume` it had already taken. Found by a real run of forks, where the commands the
+  forks had drained were handed to the run again; a pause the forks lived through is no longer handed on.
+
 ### Changed
 
 - **A step's `checks:` is now `verifiers:`** (the vocabulary the rest of the engine uses); the old key is still read, so existing

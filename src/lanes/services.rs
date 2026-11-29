@@ -299,9 +299,23 @@ impl Shared {
         }
     }
 
-    /// The commands the forks drained that the run has yet to see.
+    /// The commands the forks drained that the run has yet to see. A `pause` that a later `resume` ended is not handed on, nor
+    /// is that `resume`: the forks have lived through the pause, and the run has nothing left to wait for.
     pub fn take_root_inbox(&self) -> Vec<crate::bus::Command> {
-        std::mem::take(&mut *self.root_inbox.lock().unwrap_or_else(|e| e.into_inner()))
+        let all = std::mem::take(&mut *self.root_inbox.lock().unwrap_or_else(|e| e.into_inner()));
+        let mut out: Vec<crate::bus::Command> = Vec::new();
+        for cmd in all {
+            match cmd {
+                crate::bus::Command::Resume => match out.iter().rposition(|c| matches!(c, crate::bus::Command::Pause)) {
+                    Some(i) => {
+                        out.remove(i);
+                    }
+                    None => out.push(crate::bus::Command::Resume),
+                },
+                other => out.push(other),
+            }
+        }
+        out
     }
 
     /// Held while an ask is minted and written into the run's list: two forks asking at once get two ids.
@@ -382,6 +396,22 @@ mod tests {
             s.wait_rate("claude");
         });
         assert!(t.elapsed() < Duration::from_secs(5), "a stop ends the wait at a closed gate");
+    }
+
+    /// What the forks drained reaches the run without a pause that a resume ended; a pause still in force is handed on.
+    #[test]
+    fn a_pause_the_forks_lived_through_is_not_handed_to_the_run() {
+        use crate::bus::Command::{InjectInstruction, Pause, Resume};
+        let s = Shared::new(Limits::default());
+        let put = |cmds: Vec<crate::bus::Command>| *s.root_inbox.lock().unwrap() = cmds;
+        put(vec![Pause, InjectInstruction { text: "x".into() }, Resume]);
+        assert!(matches!(s.take_root_inbox().as_slice(), [InjectInstruction { .. }]), "the inject stays, the pause and its resume go");
+        put(vec![Pause, Resume]);
+        assert!(s.take_root_inbox().is_empty());
+        put(vec![Pause]);
+        assert!(matches!(s.take_root_inbox().as_slice(), [Pause]), "a pause still in force is the run's too");
+        put(vec![Resume]);
+        assert!(matches!(s.take_root_inbox().as_slice(), [Resume]));
     }
 
     /// Views are kept by lane key, newest wins.

@@ -1761,3 +1761,19 @@ fn the_variables_of_an_instance_reach_the_thread_that_calls_it() {
     });
     assert_eq!(*seen.lock().unwrap(), "hello world");
 }
+
+/// A `pause` that comes with its `resume` in one batch of the bus is not waited out: the run goes on (it used to wait for a
+/// `resume` that had been drained with it, for ever).
+#[test]
+fn a_pause_with_its_resume_in_one_batch_does_not_wait() {
+    let tmp = project();
+    let dir = tmp.path();
+    let rlt = Relentless::open(dir).unwrap().limits(Limits { sessions: Some(9), ..Limits::default() });
+    rlt.check_limits().unwrap();
+    for cmd in [relentless::bus::Command::Pause, relentless::bus::Command::Resume] {
+        relentless::bus::queue_command(dir, &cmd).unwrap();
+    }
+    let started = std::time::Instant::now();
+    rlt.check_limits().unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(8), "did not wait for a resume: {:?}", started.elapsed());
+}

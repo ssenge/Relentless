@@ -29,7 +29,7 @@ impl Handler for BusDrain {
             // loop. It records, the session ends, and the answer reaches the next session's brief.
             crate::features::notify::driver_ping(ctx, "ask", &format!("[{}] {}", a.id, a.question));
         }
-        for cmd in cmds {
+        for (at, cmd) in cmds.iter().cloned().enumerate() {
             match cmd {
                 Command::InjectInstruction { text } => {
                     eprintln!("  [bus] inject-instruction → prepended to next session");
@@ -42,6 +42,10 @@ impl Handler for BusDrain {
                 Command::SetBudget { total } => {
                     eprintln!("  [bus] set-budget → {:?}", total);
                     ctx.budget_total = total;
+                }
+                // a `resume` or a `stop` later in this batch is already drained: waiting for one on the bus would wait forever
+                Command::Pause if cmds[at + 1..].iter().any(|c| matches!(c, Command::Resume | Command::Stop { .. })) => {
+                    eprintln!("  [bus] pause → a resume or stop came with it: nothing to wait for");
                 }
                 Command::Pause => {
                     eprintln!("  [bus] pause → waiting for resume/stop…");
