@@ -15,18 +15,19 @@
   <img alt="Platforms: macOS, Linux, Windows" src="https://img.shields.io/badge/platforms-macOS_%7C_Linux_%7C_Windows-457b9d?style=flat-square">
 </p>
 
-**Relentless** is a workflow **engine** for agents. It runs agentic **workflows**, a bug fix, a migration, a whole business
+**Relentless** is an **workflow engine** for (coding) agents - but not only for coding. It runs agentic **workflows** (branching, loop, forking, ...), e.g. a bug fix, a migration, a whole business
 process, written in YAML or in Rust. Coding agents (Claude Code, Codex CLI, GitHub Copilot CLI, …) do the work, **verifiers** they can't fool decide when it is
-done, and humans decide only where they must. A long-running agentic job, written as a loop or, more generally, as a
-workflow, therefore ends only when the job is *truly* done.
+done, and humans decide only where they must via human-in-the-loop (HiL). A long-running agentic job, written as a workflow (simple loop or, more generallya graph), therefore ends only when the job is *truly* done.
 
 <p align="center">
   <img src="assets/intro.png" width="860" alt="Relentless keeps a loop going: agents do the work, verifiers decide when it is done and send it back with the reason when it is not, and humans decide only where they must">
 </p>
 
+More sophisticated use cases include autoresearch (e.g. with Lean as verifier), large-scale software transformations (e.g. with software & architecture quality and unit test & user journey verifiers) and any arbitrarily complex workflow (with custom verifiers).
+
 ## Why Relentless
 
-- **Agents grade their own homework.** "Done" is whatever the last message said, and it is often wrong.
+- **Agents usually grade their own homework.** "Done" is whatever the last message said, and it is often wrong.
 - **Long work stalls.** The context fills up, the agent stops one step short, and you end up typing "continue" into a terminal.
 - **Relentless takes "done" out of the agent's hands.** The workflow around the agent is code: verifiers the agent can't run
   or edit decide, a verifier that isn't met sends its reason back for another attempt, and a human approves only where it matters.
