@@ -29,7 +29,7 @@ fn prepare(env: &Env, lane: &Lane, job: &Job, target: &Target) -> Result<Prepare
     let process = process_file_name(env.project).ok_or("the project noted no process file (rlt/private/process.json)")?;
     let spec = LaneSpec { process, home: "rlt/private/lane-home".into(), each: env.step.id.clone(), key: job.key.clone(),
                           vars: job.item.as_ref().map(|i| i.vars.clone()).unwrap_or_default(), last: job.item.as_ref().is_some_and(|i| i.last),
-                          has_item: job.item.is_some(), only: job.only.clone(), resume: env.resume && existed, run: RunFlags::of(env.run), phase: env.phase.clone(),
+                          has_item: job.item.is_some(), only: job.only.clone(), resume: env.resume && existed, run: RunFlags { begun: env.begun, ..RunFlags::of(env.run) }, phase: env.phase.clone(),
                           project: lane.project.clone() };
     std::fs::create_dir_all(&private).map_err(|e| e.to_string())?;
     std::fs::write(lane.dir.join(SPEC), serde_json::to_string_pretty(&spec).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;

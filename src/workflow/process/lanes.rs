@@ -63,6 +63,8 @@ pub(super) struct Env<'a> {
     pub(super) vars: &'a BTreeMap<String, String>,
     pub(super) roles: Option<&'a Roles>,
     pub(super) run: &'a Run,
+    /// the run had come to its `--from` when it started the lanes: a lane begins where its run already is
+    pub(super) begun: bool,
     pub(super) resume: bool,
     pub(super) phase: Option<String>,
     pub(super) base: &'a str,
@@ -119,7 +121,7 @@ fn run_jobs(p: &Proc, step: &Step, jobs: Vec<Job>, par: &Parallel) -> Result<(),
         lanes.iter().filter(|l| l.exists()).for_each(|l| worktree::remove(&project, l));
     }
     let env = Env { step, spec: &p.shared.spec, list: &p.list, home: &p.home, project: &project, settings: &p.settings,
-                    vars: &p.shared.vars, roles: p.roles.as_ref(), run: &p.run, resume, phase: p.phase_now(), base: &base,
+                    vars: &p.shared.vars, roles: p.roles.as_ref(), run: &p.run, begun: p.began(), resume, phase: p.phase_now(), base: &base,
                     seed: &par.seed, target: &par.target };
     let services = Shared::new(Limits::default());
     let plan = Plan { keys: todo.iter().map(|i| keys[*i].clone()).collect(), max: par.max, fail_fast: par.fail_fast };
@@ -290,7 +292,7 @@ pub(super) fn steps(env: &Env, lane: &Lane, job: &Job, spec: &Process, (services
     let force = run::task_force(spec, env.home, &lane.dir, env.vars, env.roles)?;
     let init = Init { spec: spec.clone(), list: env.list.to_vec(), home: env.home.to_path_buf(), settings: env.settings.clone(),
                       vars: env.vars.clone(), roles: env.roles.cloned(), force };
-    let p = Proc::new_lane(rlt, env.run.clone(), init, env.phase.clone());
+    let p = Proc::new_lane(rlt, env.run.clone(), init, (env.phase.clone(), env.begun));
     for child in env.step.steps.iter().filter(|c| job.only.as_deref().is_none_or(|id| id == c.id)) {
         run::exec(&p, child, job.item.clone())?;
     }

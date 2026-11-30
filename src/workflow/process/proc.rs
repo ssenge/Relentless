@@ -75,11 +75,21 @@ impl Proc {
         Proc::build(rlt, run, init, None)
     }
 
+    /// Whether the run has come to its `--from`: the lanes it starts begin there.
+    pub fn began(&self) -> bool {
+        self.flow.began()
+    }
+
     /// One lane of a parallel `each`: the run's engine instance in the lane's worktree. It starts in `phase` (the phase
     /// the run was in at the `each`: its `pre` commands ran once, not once per lane), leaves the verdict cache the lanes
-    /// share alone, and ends only the processes its own steps left running.
-    pub fn new_lane(rlt: Relentless, run: Run, init: Init, phase: Option<String>) -> Proc {
-        Proc::build(rlt, run, init, Some(phase))
+    /// share alone, and ends only the processes its own steps left running; `begun`: the run had come to its `--from`, so the
+    /// lane's steps run whatever `--from` names.
+    pub fn new_lane(rlt: Relentless, run: Run, init: Init, (phase, begun): (Option<String>, bool)) -> Proc {
+        let p = Proc::build(rlt, run, init, Some(phase));
+        if begun {
+            p.flow.begin();
+        }
+        p
     }
 
     fn build(rlt: Relentless, run: Run, init: Init, lane: Option<Option<String>>) -> Proc {
@@ -88,8 +98,7 @@ impl Proc {
         if lane.is_none() {
             let _ = std::fs::remove_dir_all(crate::git::common_dir(&project).join("rlt-verdicts"));
         }
-        let in_lane = lane.is_some();
-        let roots = if in_lane { leftovers::Roots::Spawned } else { leftovers::Roots::Process };
+        let roots = if lane.is_some() { leftovers::Roots::Spawned } else { leftovers::Roots::Process };
         let watch = spec.run.leftovers.then(|| {
             let (watch, ended) = leftovers::watch(&project, roots);
             if ended > 0 {
@@ -102,9 +111,6 @@ impl Proc {
             vars: init.vars, settings: init.settings.clone(), hooks, keys: RefCell::default(), ids: RefCell::default(), phases: RefCell::default(),
             constraints: RefCell::default(), phase: RefCell::new(lane.flatten()), watch });
         let mut flow = Flow::new(rlt, run);
-        if in_lane {
-            flow = flow.begun();
-        }
         if let Some(h) = &spec.run.history {
             flow = flow.history(h);
         }

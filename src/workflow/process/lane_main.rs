@@ -35,11 +35,14 @@ pub struct RunFlags {
     pub until: Option<String>,
     pub reentries: u32,
     pub decided: bool,
+    /// the run had come to its `from` when it started the lane
+    #[serde(default)]
+    pub begun: bool,
 }
 
 impl RunFlags {
     pub fn of(run: &Run) -> RunFlags {
-        RunFlags { from: run.from.clone(), note: run.note.clone(), reset: run.reset, until: run.until.clone(), reentries: run.reentries, decided: run.decided }
+        RunFlags { from: run.from.clone(), note: run.note.clone(), reset: run.reset, until: run.until.clone(), reentries: run.reentries, decided: run.decided, begun: false }
     }
 
     fn run(&self) -> Run {
@@ -126,7 +129,7 @@ fn lane(spec_file: &Path) -> anyhow::Result<LaneResult> {
     let run_flags = spec.run.run();
     let local = super::format::Target::default();
     let env = Env { step, spec: &process, list: &list, home: &home, project: &dir, settings: &settings, vars: &vars, roles: roles.as_ref(),
-                    run: &run_flags, resume: spec.resume, phase: spec.phase.clone(), base: "", seed: &[], target: &local };
+                    run: &run_flags, begun: spec.run.begun, resume: spec.resume, phase: spec.phase.clone(), base: "", seed: &[], target: &local };
     let lane = Lane { key: spec.key.clone(), each: spec.each.clone(), worktree: dir.clone(), dir: dir.clone(), branch: String::new(), project: spec.project.clone() };
     let item = spec.has_item.then(|| Item { key: spec.key.clone(), vars: spec.vars.clone(), last: spec.last });
     let job = lanes::Job { key: spec.key.clone(), item, only: spec.only.clone() };

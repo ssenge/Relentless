@@ -23,7 +23,7 @@ Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; t
 
 - **Lanes of a run that starts before them.** `rlt process … --from <an earlier step>` ran a parallel `each` or a `kind: parallel` step's lanes without running
   anything in them: a lane's own run never came to the step `--from` names, so it never began, and the lane ended done with nothing to join.
-  A lane now begins where its run already is. A step's `observe` and `guard` marks also survive `run.verifier_cache`.
+  A lane now begins where its run already is (a block that comes before `--from` is still not run). A step's `observe` and `guard` marks also survive `run.verifier_cache`.
 - **A lane's append-only files** (`run.notes`, `run.open_points`) are copies in the lane's own `rlt/private/`, which git ignores: committing a step's files
   no longer fails on a path git ignores (it left a lane that had added an open point unable to end).
 

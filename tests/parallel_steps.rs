@@ -228,3 +228,12 @@ fn the_lanes_of_a_run_that_starts_before_them_run() {
     assert_eq!(code, 0, "{said}");
     assert!(f.project.join("guide.md").exists() && f.project.join("slides.md").exists(), "both lanes ran:\n{said}");
 }
+
+/// A block that comes before `--from` is not run: the run starts at a step after it (the lanes begin only where their run had begun).
+#[test]
+fn the_lanes_of_a_block_before_from_do_not_run() {
+    let f = fixture(&[]);
+    let _ = rlt(&f, &["--from", "collect"]);
+    assert!(!f.project.join("guide.md").exists() && !f.project.join("slides.md").exists(), "the block came before --from: no lane ran");
+    assert!(git(&f.project, &["branch", "--list", "rlt/*/lane-*"]).is_empty());
+}

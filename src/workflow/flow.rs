@@ -120,12 +120,16 @@ impl Deref for Flow {
 }
 
 impl Flow {
-    /// The run has begun: a step runs whatever `--from` says. For a lane, which exists only because its run reached the lane's
-    /// step: without it a run started before the lanes (`--from <an earlier step>`) never reached a step a lane holds, and the
-    /// lane ended done having run nothing.
-    pub fn begun(self) -> Flow {
+    /// Whether the run has come to its `--from` (a run without one has begun at once).
+    pub fn began(&self) -> bool {
+        self.started.get()
+    }
+
+    /// The run has begun: a step runs whatever `--from` says. For a lane whose run had begun when it started the lanes: without it
+    /// a run started before the lanes (`--from <an earlier step>`) never reached a step a lane holds, and the lane ended done
+    /// having run nothing.
+    pub fn begin(&self) {
         self.started.set(true);
-        self
     }
 
     /// A run of `rlt` in its project, starting and ending as `run` says.
