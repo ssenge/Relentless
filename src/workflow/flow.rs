@@ -120,6 +120,15 @@ impl Deref for Flow {
 }
 
 impl Flow {
+    /// The lanes of a block ran its children `keys`: the run has passed them (an `--until` naming one is reached), and has begun when
+    /// `--from` named one (the lanes' own flows saw it, this one did not).
+    pub fn passed(&self, keys: &[String]) {
+        self.seen.borrow_mut().extend(keys.iter().cloned());
+        if self.run.from.as_deref().is_some_and(|f| keys.iter().any(|k| k == f)) {
+            self.started.set(true);
+        }
+    }
+
     /// Whether the run has come to its `--from` (a run without one has begun at once).
     pub fn began(&self) -> bool {
         self.started.get()

@@ -24,6 +24,9 @@ Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; t
 - **Lanes of a run that starts before them.** `rlt process … --from <an earlier step>` ran a parallel `each` or a `kind: parallel` step's lanes without running
   anything in them: a lane's own run never came to the step `--from` names, so it never began, and the lane ended done with nothing to join.
   A lane now begins where its run already is (a block that comes before `--from` is still not run). A step's `observe` and `guard` marks also survive `run.verifier_cache`.
+- **`--from` and `--until` on a child of a `kind: parallel` step.** `--from <child>` runs that child's lane alone (its siblings are neither before nor
+  after it); the run's own flow notes the children its lanes ran, so `--until <child>` ends it done, as asked, instead of halting with "the run came to no
+  step" after the lane had finished.
 - **A failed lane says why in the run's record.** The record line of a lane that ends unmet or failed (`<step>:<lane> lane`) carries the reason its own
   run ended on (`stop_reason` of its report, cut to a few lines), not only `run ended: Halt (exit 3)`.
 - **A lane's append-only files** (`run.notes`, `run.open_points`) are copies in the lane's own `rlt/private/`, which git ignores: committing a step's files

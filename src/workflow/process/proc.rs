@@ -75,6 +75,11 @@ impl Proc {
         Proc::build(rlt, run, init, None)
     }
 
+    /// The lanes of a block ran its children: see [`Flow::passed`].
+    pub fn passed(&self, children: &[String]) {
+        self.flow.passed(children);
+    }
+
     /// Whether the run has come to its `--from`: the lanes it starts begin there.
     pub fn began(&self) -> bool {
         self.flow.began()

@@ -251,3 +251,13 @@ fn a_failed_lane_says_why_in_the_runs_record() {
     let why = lane["rationale"].as_str().unwrap();
     assert!(why.starts_with("failed: ") && why.len() > "failed: run ended: Halt (exit 3)".len(), "the record says why: {why}");
 }
+
+/// `--from` and `--until` naming one child of a block run that child alone and end the run done, as asked: the run's own flow never saw
+/// the child (a lane ran it), and used to halt with "the run came to no step" after the lane had finished.
+#[test]
+fn from_and_until_naming_a_child_run_that_child_and_end_done() {
+    let f = fixture(&[]);
+    let (code, said) = rlt(&f, &["--from", "guide", "--until", "guide"]);
+    assert_eq!(code, 0, "{said}");
+    assert!(f.project.join("guide.md").exists() && !f.project.join("slides.md").exists(), "only the named child ran");
+}

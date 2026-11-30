@@ -81,9 +81,16 @@ pub fn each(p: &Proc, step: &Step, items: Vec<Item>, par: &Parallel) -> Result<(
 /// Runs the children of `step` (a `kind: parallel` step) at once as lanes, then joins them in the order they are listed. At
 /// most `parallel.max` at a time; without `parallel`, all of them.
 pub fn block(p: &Proc, step: &Step, item: Option<Item>) -> Result<(), Fatal> {
-    let jobs: Vec<Job> = step.steps.iter().map(|c| Job { key: c.id.clone(), item: item.clone(), only: Some(c.id.clone()) }).collect();
+    let mut jobs: Vec<Job> = step.steps.iter().map(|c| Job { key: c.id.clone(), item: item.clone(), only: Some(c.id.clone()) }).collect();
+    // `--from` naming a child runs that child alone: its siblings are neither before nor after it
+    if let Some(from) = p.run.from.as_deref().filter(|f| !p.began() && jobs.iter().any(|j| j.key == *f)) {
+        jobs.retain(|j| j.key == from);
+    }
     let par = step.parallel.clone().unwrap_or(Parallel { max: jobs.len().max(1), fail_fast: false, seed: vec![], target: Default::default() });
-    run_jobs(p, step, jobs, &par)
+    let children: Vec<String> = jobs.iter().map(|j| j.key.clone()).collect();
+    run_jobs(p, step, jobs, &par)?;
+    p.passed(&children);
+    Ok(())
 }
 
 /// The lanes of `jobs`: started `par.max` at a time, joined in the order of `jobs` up to the first that did not end done.
