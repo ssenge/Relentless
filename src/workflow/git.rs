@@ -19,9 +19,14 @@ pub(crate) fn git_out(dir: &Path, args: &[&str]) -> anyhow::Result<String> {
     else { Err(anyhow!("git {} failed in {}", args.join(" "), dir.display())) }
 }
 
-/// Commits what changed under `paths`; false when nothing did.
+/// Commits what changed under `paths`; false when nothing did. A path git ignores is left out: a lane keeps the run's append-only
+/// files (notes, open points) in its own `rlt/private/`, which git never holds, and `git add` refuses an ignored path.
 pub fn commit(dir: &Path, paths: &[&str], message: &str) -> anyhow::Result<bool> {
-    git(dir, &[&["add", "-A", "--"], paths].concat())?;
+    let held: Vec<&str> = paths.iter().copied().filter(|p| git(dir, &["check-ignore", "-q", p]).is_err()).collect();
+    if held.is_empty() {
+        return Ok(false);
+    }
+    git(dir, &[&["add", "-A", "--"], &held[..]].concat())?;
     let staged = git(dir, &["diff", "--cached", "--quiet"]).is_err();
     if staged {
         git(dir, &["commit", "-q", "-m", message])?;
@@ -101,6 +106,23 @@ pub(crate) mod tests {
         assert!(stat.contains("app/a.java") && !stat.contains("notes.md"), "{stat}");
         assert!(changes_since(dir.path(), &at, &[], &[], 1000).0.contains("notes.md"));
         assert!(changes_since(dir.path(), &at, &[], &[], 5).1.ends_with("(cut; see `git diff` in the project folder)"));
+    }
+
+    /// A path git ignores is not committed and is no failure (a lane's private copy of an append-only file); the others still are.
+    #[test]
+    fn commit_leaves_out_an_ignored_path() {
+        let dir = repo();
+        let write = |f: &str, s: &str| {
+            std::fs::create_dir_all(dir.path().join(f).parent().unwrap()).unwrap();
+            std::fs::write(dir.path().join(f), s).unwrap();
+        };
+        write(".gitignore", "rlt/private/\n");
+        write("rlt/private/lane/open-points", "p");
+        write("docs/points.md", "q");
+        assert!(!commit(dir.path(), &["rlt/private/lane/open-points"], "only the ignored").unwrap());
+        assert!(commit(dir.path(), &["rlt/private/lane/open-points", "docs/points.md", ".gitignore"], "both").unwrap());
+        let held = git_out(dir.path(), &["ls-files"]).unwrap();
+        assert!(held.contains("docs/points.md") && !held.contains("open-points"), "{held}");
     }
 
     /// Going back to before a step drops what it and later steps wrote, and keeps the humans' files.
