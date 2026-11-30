@@ -218,3 +218,13 @@ fn the_parallel_steps_example_plays_through_its_scenario() {
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success() && said.contains("PASS scenario"), "{said}");
 }
+
+/// A run that starts before the block (`--from <an earlier step>`) still runs the block's lanes. They used to end done having run
+/// nothing: a lane's own run never came to the step `--from` names, so it never began.
+#[test]
+fn the_lanes_of_a_run_that_starts_before_them_run() {
+    let f = fixture(&[("process.yaml", "  steps:\n  - id: docs", "  steps:\n  - id: prep\n    name: Prep\n    kind: script\n    run: \"echo '{\\\"met\\\": true, \\\"rationale\\\": \\\"prep\\\"}'\"\n  - id: docs")]);
+    let (code, said) = rlt(&f, &["--from", "prep"]);
+    assert_eq!(code, 0, "{said}");
+    assert!(f.project.join("guide.md").exists() && f.project.join("slides.md").exists(), "both lanes ran:\n{said}");
+}

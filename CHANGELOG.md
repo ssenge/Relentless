@@ -19,6 +19,12 @@ Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; t
   verifier that is no script or command and `observe` with `guard`, and warns about a guard no condition names (advisory) and about steps
   whose agent has no stop hook. A rubric guard's ruler spend is counted against the run's ceilings; in a container step the hook is the image's own `rlt`; the hook marks new files `--intent-to-add` so a diff sees them. New backend capability `supports_stop_guard` (Claude only).
 
+### Fixed
+
+- **Lanes of a run that starts before them.** `rlt process … --from <an earlier step>` ran a parallel `each` or a `kind: parallel` step's lanes without running
+  anything in them: a lane's own run never came to the step `--from` names, so it never began, and the lane ended done with nothing to join.
+  A lane now begins where its run already is. A step's `observe` and `guard` marks also survive `run.verifier_cache`.
+
 ## 0.6.0 (2026-11-28)
 
 ### Added

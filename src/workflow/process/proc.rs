@@ -88,7 +88,8 @@ impl Proc {
         if lane.is_none() {
             let _ = std::fs::remove_dir_all(crate::git::common_dir(&project).join("rlt-verdicts"));
         }
-        let roots = if lane.is_some() { leftovers::Roots::Spawned } else { leftovers::Roots::Process };
+        let in_lane = lane.is_some();
+        let roots = if in_lane { leftovers::Roots::Spawned } else { leftovers::Roots::Process };
         let watch = spec.run.leftovers.then(|| {
             let (watch, ended) = leftovers::watch(&project, roots);
             if ended > 0 {
@@ -101,6 +102,9 @@ impl Proc {
             vars: init.vars, settings: init.settings.clone(), hooks, keys: RefCell::default(), ids: RefCell::default(), phases: RefCell::default(),
             constraints: RefCell::default(), phase: RefCell::new(lane.flatten()), watch });
         let mut flow = Flow::new(rlt, run);
+        if in_lane {
+            flow = flow.begun();
+        }
         if let Some(h) = &spec.run.history {
             flow = flow.history(h);
         }
