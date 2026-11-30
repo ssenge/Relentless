@@ -84,6 +84,13 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// What the observe-only verifiers (`observe: true`) said, run after run: how often each would have blocked, and why. Reads
+    /// `rlt/private/verdicts.jsonl`; runs nothing.
+    Observed {
+        /// the tally as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Run the loop until the stop condition is met (or halt fires).
     Run {
         /// stop after this many sessions regardless (0 = unlimited)
@@ -475,6 +482,15 @@ fn run_cli() -> Result<ExitCode> {
                 println!("{}", status::render_json(&p.dir)?);
             } else {
                 print!("{}", status::render(&p.dir));
+            }
+            Ok(())
+        }
+        Cmd::Observed { json } => {
+            let tallies = relentless::observed::tally(&p.dir);
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&tallies)?);
+            } else {
+                print!("{}", relentless::observed::render(&tallies));
             }
             Ok(())
         }

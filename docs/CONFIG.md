@@ -196,7 +196,8 @@ An observed verifier's verdict reads **met** (and vacuous: it moves nothing at t
 verdict says `observed only, NOT met: <its reason>`, the ledger rows (`verdicts.jsonl`, `calls.jsonl`) carry
 `"observed": true|false`, and a verifier that would have blocked says so in the log (`observed only: `complexity` would have
 blocked`). Read the ledger after a few runs: how often it would have blocked, and whether the work it flagged was in fact bad.
-Then remove `observe` and it is enforced. A verifier that failed to run is observed too: it shows as `could not run`, and halts
+Then remove `observe` and it is enforced. **`rlt observed`** does the counting: per observe-only verifier, how often it was asked and
+how often it would have blocked (`--json` for a program), with its latest reason. A verifier that failed to run is observed too: it shows as `could not run`, and halts
 nothing. In a Rust driver: `Verifier::script(..).observe()`; in a process file, on a check: `{ run: x.sh, observe: true }` or
 `{ verifier: tests, observe: true }`.
 
@@ -220,11 +221,16 @@ sequence: { steps: [worker], done_if: "tests AND docs" }
 - **The guard is not the contract.** A guard verifier runs at the gate too (name it in `done_if` or `invariants`); after
   `max_blocks` blocks the agent may stop, and the gate decides. A verifier that is only a guard (no condition names it) is
   advisory: the gate never runs it and nothing holds the work to it. `rlt check` warns.
-- **Which verifiers.** A script or a command verifier: the hook is a process of its own inside the session and runs it
-  as the gate would. A rubric, metric, score or native verifier needs the run's own machinery; `rlt check` refuses it.
-  There is no "cheap" limit: you decide what is worth running at every stop, and `timeout:` bounds it.
-- **Which agents.** Claude Code only (its Stop hook). Another agent runs without the guard, and `rlt check` and the log say so;
-  so does a step in a container (the hook runs the host's `rlt`).
+- **Which verifiers.** A script, a command, a rubric (an agent grades it: its own `agent`/`model`, else the run's ruler), a metric
+  or a score. The hook runs it as the gate would, so what it needs (swe-metrics for a metric, the ruler's login for a rubric) must
+  be there. A native verifier, a closure of the driver's own binary, cannot travel to the hook; `rlt check` refuses it. There is no
+  "cheap" limit: you decide what is worth running at every stop, and `timeout:` bounds it. A rubric guard's ruler calls are
+  recorded by the hook and counted against the run's ceilings after the session, like a rubric verifier at the gate.
+- **What it sees.** The work as the agent left it at the stop: not yet committed (rlt commits after the session). The hook marks new
+  files with `git add --intent-to-add`, so a rubric's `diff` input and a metric's `changed` scope see them; nothing is committed.
+- **Which agents.** Claude Code only (its Stop hook). Another agent runs without the guard, and `rlt check` and the log say so.
+  In a **container** step the hook is the image's own `rlt` on `PATH` (the reference images have it, `rlt images build`), and what
+  it runs (scripts, swe-metrics) runs in that image.
 - **How.** rlt writes a spec and a settings file under `rlt/private/guard/s<N>/` (the worker can read, not change them, under
   `sandbox`) and passes `--settings` to the session; the hook is `rlt guard --spec <file>`. A verifier that could not run blocks
   nothing. The blocks a session made are counted in `rlt/state/guard/s<N>.json`, and the log says

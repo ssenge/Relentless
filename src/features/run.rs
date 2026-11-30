@@ -21,7 +21,7 @@ fn failed(outcome: &SessionOutcome) -> bool {
 /// The flags that guard this session's stop, when the step has guard verifiers and its agent can run them: those of the step
 /// (a driver's `Step::guard`) and, on the YAML path, those of the run-set. A guard that cannot be set says why and the session
 /// runs without it: the gate is the contract, the guard only a nudge.
-fn guard_args(ctx: &LoopState, agent: &crate::backend::BackendRef, step: &crate::core::config::ResolvedStep) -> Vec<String> {
+fn guard_args(ctx: &mut LoopState, agent: &crate::backend::BackendRef, step: &crate::core::config::ResolvedStep) -> Vec<String> {
     let mut verifiers = step.guards.clone();
     if !step.skip_verifiers {
         verifiers.extend(ctx.eng.verifiers.iter().filter(|v| v.guard.is_some()).cloned());
@@ -29,22 +29,21 @@ fn guard_args(ctx: &LoopState, agent: &crate::backend::BackendRef, step: &crate:
     if verifiers.is_empty() {
         return vec![];
     }
+    if !agent.capabilities().supports_stop_guard {
+        eprintln!("  ⚠ step `{}` runs without its stop guard: agent `{}` has no stop hook", step.name, step.agent);
+        return vec![];
+    }
     // absolute: the hook runs from the agent's folder and reads the spec by this path
     let dir = std::fs::canonicalize(&ctx.dir).unwrap_or_else(|_| ctx.dir.clone());
-    let planned = if !agent.capabilities().supports_stop_guard {
-        Err(format!("agent `{}` has no stop hook", step.agent))
-    } else if step.isolation == crate::isolation::Isolation::Container {
-        Err("a step in a container cannot run `rlt guard`".to_string())
-    } else {
-        crate::guard::plan(&verifiers, &dir, ctx.verifier_timeout)
-    };
-    match planned.and_then(|guards| crate::guard::launch(&guards, &dir, ctx.session)) {
-        Ok(args) => args,
-        Err(why) => {
-            eprintln!("  ⚠ step `{}` runs without its stop guard: {why}", step.name);
-            vec![]
-        }
-    }
+    let ruler = crate::guard::Ruler { agent: ctx.cfg.verifier.agent.clone(), model: ctx.verifier_model.clone(), effort: String::new() };
+    let defaults = crate::guard::Defaults { timeout: ctx.verifier_timeout, ruler };
+    let base = Some(ctx.ext.get::<RLTState>().git.iso_base.clone()).filter(|b| !b.is_empty());
+    let site = crate::guard::Site { base, container: step.isolation == crate::isolation::Isolation::Container };
+    let launched = crate::guard::plan(&verifiers, &dir, &defaults).and_then(|guards| crate::guard::launch(&guards, &dir, ctx.session, &site));
+    launched.unwrap_or_else(|why| {
+        eprintln!("  ⚠ step `{}` runs without its stop guard: {why}", step.name);
+        vec![]
+    })
 }
 
 /// One try of the step's worker.
@@ -180,6 +179,10 @@ impl Handler for LaunchWorker {
         );
         if let Some(said) = crate::guard::summary(&ctx.dir, ctx.session) {
             eprintln!("  🛡 {said}");
+        }
+        // what a rubric guard's ruler spent in the hook counts against the ceilings, as a rubric verifier at the gate does
+        for (agent, usage) in crate::guard::spent(&ctx.dir, ctx.session) {
+            ctx.charge_ruler_as(&agent, &[usage]);
         }
         // warn (loudly) if the agent never touched its forward state file (§5.6 / OQ3).
         if let (Some(step), false) = (ctx.cur_step.as_ref().filter(|s| s.memory), outcome.rate_limited) {

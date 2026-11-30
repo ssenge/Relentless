@@ -1,0 +1,23 @@
+#!/bin/sh
+# A fake Claude Code for the stop guard test: it does a part of the work, then does what Claude Code does when the agent tries to
+# stop: runs the Stop hook of the settings it was given, and, when the hook blocks with a reason, goes on and finishes the work.
+for a in "$@"; do
+  case "$a" in --version) echo "fake-claude 0.0.0"; exit 0 ;; esac
+done
+settings=
+prev=
+for a in "$@"; do
+  [ "$prev" = "--settings" ] && settings=$a
+  prev=$a
+done
+echo hi > hello.txt
+out=
+if [ -n "$settings" ]; then
+  # rlt writes the settings pretty-printed: the hook's command is on a line of its own
+  command=$(sed -n 's/^ *"command": *"\(.*\)",\{0,1\}$/\1/p' "$settings" | head -1)
+  out=$(sh -c "$command" </dev/null)
+fi
+case "$out" in
+  *'"decision":"block"'*) echo pelican > notes.txt ;;
+esac
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"fake","usage":{"output_tokens":1},"total_cost_usd":0.01}'

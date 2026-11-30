@@ -47,6 +47,7 @@ pub mod init;
 pub mod isolation;
 pub mod loop_;
 pub mod metrics;
+pub mod observed;
 pub mod paths;
 pub mod plugin;
 pub mod retry;

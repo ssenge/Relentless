@@ -343,7 +343,7 @@ ref made before rlt noted the step is not found.
   but never decides: for calibrating a new check) and `guard: true` or `guard: { max_blocks: n }` (it also runs when the worker, Claude
   Code, tries to stop, and one that is not met sends it back to work in the same session; the step's own run of the check is still the
   contract), e.g. `verifiers: [{ run: scripts/check.sh, guard: true }, { verifier: parse, observe: true }]`. `--check` refuses both on one
-  check, and a guard on a declared verifier that has no `command:`. See `docs/CONFIG.md`, "Observe-only verifiers" and "Stop guards".
+  check, and a guard on a `template:` verifier. See `docs/CONFIG.md`, "Observe-only verifiers" and "Stop guards".
 - **Declared inputs and outputs** (`run.declared: true`): before a step, every input it declares (`settings.inputs`) that an
   earlier step of this run (a met `done`, `tool` or `unchanged` entry of the record) declares as an output exists; after it,
   every output it declares exists. Globs and paths with names only a step knows (`{{ item }}`) are left out, an instance of

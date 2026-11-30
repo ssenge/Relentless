@@ -185,6 +185,26 @@ fn a_met_guard_blocks_nothing_and_an_unguarded_step_has_no_hook() {
     assert!(!args.contains("--settings"), "no guard, no hook:\n{args}");
 }
 
+/// A rubric guard travels in the spec with the ruler that grades it, a metric guard with its declaration: the hook can run them.
+#[test]
+fn a_rubric_and_a_metric_guard_travel_in_the_spec() {
+    let d = project();
+    script(d.path(), "spec.md", "Is the work done? Answer in the verdict JSON.\n");
+    let rlt = Relentless::open(d.path()).unwrap();
+    let rubric = Verifier::rubric("spec", "spec.md").guard();
+    let metric = Verifier::metric("cc", relentless::metrics::MetricVerifier::new("complexity.cyclomatic").max(10.0)).max_blocks(1);
+    rlt.step(&work().guard(&rubric).guard(&metric)).unwrap();
+    let args = std::fs::read_to_string(args_log(d.path())).unwrap();
+    let settings = args.lines().skip_while(|l| *l != "--settings").nth(1).unwrap_or_else(|| panic!("no --settings:\n{args}"));
+    let command = hook_command(d.path());
+    let spec_file = command.rsplit('\'').nth(1).unwrap().to_string();
+    let spec: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&spec_file).unwrap()).unwrap();
+    let guards = spec["guards"].as_array().unwrap();
+    assert_eq!((guards[0]["run"]["kind"].as_str(), guards[0]["ruler"]["agent"].as_str()), (Some("rubric"), Some("claude")), "{spec}");
+    assert_eq!((guards[1]["run"]["kind"].as_str(), guards[1]["max_blocks"].as_u64()), (Some("metric"), Some(1)), "{spec}");
+    assert!(settings.ends_with("settings.json"));
+}
+
 /// A native verifier lives in the driver's own process: it cannot guard, and the step runs without a guard, saying so.
 #[test]
 fn a_verifier_that_cannot_guard_leaves_the_step_unguarded() {
@@ -227,6 +247,22 @@ fn an_observed_verifier_does_not_hold_the_loop_back() {
     let (code, log) = rlt_run(observed.path());
     assert_eq!(code, 0, "{log}");
     assert!(log.contains("observed only: `lint` would have blocked"), "{log}");
+    // …and `rlt observed` tallies it from the ledger
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).current_dir(observed.path()).arg("observed").output_bounded().unwrap();
+    let tally = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(tally.contains("lint") && tally.contains("would have blocked") && tally.contains("add.py printed 2"), "{tally}");
+    let json = Command::new(env!("CARGO_BIN_EXE_rlt")).current_dir(observed.path()).args(["observed", "--json"]).output_bounded().unwrap();
+    let rows: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(rows[0]["verifier"], "lint");
+    assert!(rows[0]["would_have_blocked"].as_u64().unwrap() >= 1, "{rows}");
+}
+
+/// A project that never observed anything says so.
+#[test]
+fn rlt_observed_says_when_nothing_was_observed() {
+    let d = loop_project("did", "");
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).current_dir(d.path()).arg("observed").output_bounded().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("no observe-only verifier"), "{}", String::from_utf8_lossy(&out.stdout));
 }
 
 /// In `rlt run`, a verifier with `guard: true` is run by the hook of every session of the step, and the gate still holds it.
@@ -284,17 +320,17 @@ fn a_process_check_can_be_observed_or_guard() {
     assert_eq!(marks, [(true, None), (false, Some(Guard { max_blocks: 2 })), (false, Some(Guard::default())), (false, None)]);
 }
 
-/// `rlt process --check` refuses a check that is both, and a guard on a declared verifier that is not a command.
+/// `rlt process --check` refuses a check that is both, and a guard on a template verifier (a closure of rlt's own process).
 #[test]
 fn rlt_process_check_refuses_what_a_check_cannot_be() {
     let d = tempfile::tempdir().unwrap();
     let file = d.path().join("process.yaml");
     std::fs::write(
         &file,
-        "version: 1\nverifiers:\n  size: { metric: { id: size.lines }, max: 100 }\nphases:\n- id: p\n  name: P\n  steps:\n  - id: a\n    name: A\n    kind: agent\n    verifiers: [{ run: x.sh, observe: true, guard: true }, { verifier: size, guard: true }]\n",
+        "version: 1\nverifiers:\n  size: { template: { doc: a.md, from: t.md } }\nphases:\n- id: p\n  name: P\n  steps:\n  - id: a\n    name: A\n    kind: agent\n    verifiers: [{ run: x.sh, observe: true, guard: true }, { verifier: size, guard: true }]\n",
     )
     .unwrap();
     let found = relentless::workflow::process::check::check(&file);
     assert!(found.iter().any(|f| f.contains("observe-only or a stop guard, not both")), "{found:#?}");
-    assert!(found.iter().any(|f| f.contains("a stop guard runs a script or a command")), "{found:#?}");
+    assert!(found.iter().any(|f| f.contains("`template:` verifier cannot be a stop guard")), "{found:#?}");
 }

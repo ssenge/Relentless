@@ -109,7 +109,7 @@ pub struct ScoreSel {
 }
 
 /// What one measurement covers.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Scope {
     /// the whole project.
     Target,
@@ -169,7 +169,7 @@ fn safe(p: &str) -> String {
 }
 
 /// A scoring definition, resolved.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Definition {
     /// swe-metrics' shipped default (its `score` takes no `--definition` for it).
     Default,
@@ -206,7 +206,7 @@ impl Definition {
 }
 
 /// A METRIC verifier, ready to run: what to read, the threshold, and what the measurement covers.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MetricVerifier {
     pub sel: MetricSel,
     pub scope: Scope,
@@ -267,7 +267,7 @@ pub fn family(id: &str) -> &str {
 }
 
 /// A SCORE verifier, ready to run.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScoreVerifier {
     pub definition: Definition,
     /// the definition as configured — part of the score's comparability basis.

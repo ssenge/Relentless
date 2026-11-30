@@ -324,8 +324,8 @@ impl Ctx<'_> {
                 self.out.push(format!("{at}: a check is observe-only or a stop guard, not both: an observe-only check never blocks"));
             }
             let declared = c.verifier().and_then(|j| self.process.verifiers.get(j));
-            if guard.is_some() && declared.is_some_and(|o| o.command.is_none()) {
-                self.out.push(format!("{at}: a stop guard runs a script or a command: a declared verifier needs `command:`"));
+            if guard.is_some() && declared.is_some_and(|o| o.template.is_some()) {
+                self.out.push(format!("{at}: a `template:` verifier cannot be a stop guard: it is a closure of rlt's own process"));
             }
             if c.last_only() && !in_each {
                 self.out.push(format!("{at}: `when: last` only means something inside an `each`"));

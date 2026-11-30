@@ -198,9 +198,9 @@ verdict reads met (and vacuous, so it cannot regress the gate), `verdict.observe
 both. Use it to calibrate a new verifier before it is enforced. `Step::new("fix").guard(&tests)` makes the verifier a **stop guard**
 of that step: when the agent (Claude Code) tries to stop, the verifier runs in the session, and one that is not met sends it back to
 work, in the same session, with its reason; `Verifier::max_blocks(n)` limits the blocks (default 3). A guard is a nudge, not the
-contract: ask the same verifier at the gate (`rlt.verifier(&tests)`, then `rlt.gate()`). A script or a command verifier can guard; a
-native, rubric, metric or score verifier cannot (the step then runs without the guard and says so). The hook runs `rlt guard`, so
-`rlt` must be on `PATH` for a driver. See [CONFIG.md](CONFIG.md#stop-guards--guard).
+contract: ask the same verifier at the gate (`rlt.verifier(&tests)`, then `rlt.gate()`; the gate warns when a guard was never asked). A script, a command, a
+rubric, a metric or a score verifier can guard; a native one cannot (the step then runs without the guard and says so). The hook runs `rlt guard`, so
+`rlt` must be on `PATH` for a driver. `rlt observed` tallies what the observe-only verifiers of a project would have blocked. See [CONFIG.md](CONFIG.md#stop-guards--guard).
 
 A driver that declares no tier anywhere runs its verifiers unconfined, exactly as it runs its workers
 unconfined. That is the default and it is the honest one — but if you sandbox the worker and not the
