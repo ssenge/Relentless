@@ -133,7 +133,10 @@ impl Proc {
         let ignore: String = cache.ignore.iter().map(|i| format!(" --ignore {}", super::exec::quote(i))).collect();
         let wrapper = self.wrapper(&format!("{}-cached.sh", check.name),
             &format!("{} cached{ignore} -- {}", super::exec::quote(&rlt.display().to_string()), path.display()))?;
-        Ok(Verifier::script(check.name.clone(), wrapper.as_str()))
+        // the wrapper stands in for the check, so the check's own marks (observe, guard, its time limit) go with it
+        let mut cached = Verifier::script(check.name.clone(), wrapper.as_str());
+        (cached.observe, cached.guard, cached.timeout) = (check.observe, check.guard, check.timeout);
+        Ok(cached)
     }
 
     /// A lane's end: what its last step left running ends and its history is written. The phase's after-hooks are the

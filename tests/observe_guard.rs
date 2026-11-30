@@ -334,3 +334,30 @@ fn rlt_process_check_refuses_what_a_check_cannot_be() {
     assert!(found.iter().any(|f| f.contains("observe-only or a stop guard, not both")), "{found:#?}");
     assert!(found.iter().any(|f| f.contains("`template:` verifier cannot be a stop guard")), "{found:#?}");
 }
+
+/// A process file with `run.verifier_cache` wraps every script check in a cache wrapper: the check's `observe` and `guard` marks must
+/// survive that, or the guard silently never runs (it did not, once).
+#[test]
+fn the_marks_of_a_check_survive_the_verifier_cache() {
+    let d = project();
+    let home = d.path().join("wf");
+    script(&home, "verifiers/ok.sh", "#!/bin/sh\necho '{\"met\": true, \"rationale\": \"ok\"}'\n");
+    script(&home, "verifiers/bad.sh", NOT_YET);
+    std::fs::create_dir_all(home.join("prompts")).unwrap();
+    std::fs::write(home.join("prompts/work.md"), "do a chunk\n").unwrap();
+    std::fs::write(d.path().join("tools.yaml"), "worker: { agent: claude, model: fake }\ncritic: { agent: codex }\n").unwrap();
+    std::fs::write(d.path().join(".gitignore"), "rlt/state/\nrlt/private/\n").unwrap();
+    std::fs::write(
+        home.join("process.yaml"),
+        "version: 1\nroles: { file: tools.yaml }\nrun: { verifier_cache: { ignore: [] } }\nphases:\n- id: p\n  name: P\n  steps:\n  - id: work\n    name: Work\n    kind: agent\n    \
+         verifiers: [{ run: verifiers/ok.sh, guard: true }, { run: verifiers/bad.sh, observe: true }]\n",
+    )
+    .unwrap();
+    git(d.path(), &["add", "-A"]);
+    git(d.path(), &["commit", "-qm", "process"]);
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).args(["process"]).arg(home.join("process.yaml")).arg(d.path()).current_dir(d.path()).output_bounded().unwrap();
+    let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert_eq!(out.status.code(), Some(0), "the observed check never holds the step back:\n{log}");
+    let args = std::fs::read_to_string(args_log(d.path())).unwrap_or_default();
+    assert!(args.contains("--settings"), "the guard check reached the worker's session:\n{args}\n{log}");
+}

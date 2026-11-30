@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2a9d8f?style=flat-square"></a>
-  <img alt="Version 0.6.0" src="https://img.shields.io/badge/version-0.6.0-e76f51?style=flat-square">
+  <img alt="Version 0.7.0" src="https://img.shields.io/badge/version-0.7.0-e76f51?style=flat-square">
   <img alt="Built with Rust" src="https://img.shields.io/badge/built_with-Rust-264653?style=flat-square&logo=rust&logoColor=white">
   <img alt="Workflows in YAML or Rust" src="https://img.shields.io/badge/workflows-YAML_or_Rust-e9c46a?style=flat-square&labelColor=555">
   <img alt="Agents: Claude Code, Codex, Copilot" src="https://img.shields.io/badge/agents-Claude_Code_%2B_Codex_%2B_Copilot-f4a261?style=flat-square&labelColor=555">

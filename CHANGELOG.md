@@ -2,7 +2,7 @@
 
 Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; the entries below 0.1.0 keep the old names). Newest first; each entry names the config keys and interfaces it touches.
 
-## Unreleased
+## 0.7.0 (unreleased)
 
 ### Added
 
