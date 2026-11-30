@@ -141,6 +141,14 @@ fn run_jobs(p: &Proc, step: &Step, jobs: Vec<Job>, par: &Parallel) -> Result<(),
 }
 
 /// Joins the lanes in item order until the first that isn't done, records them, and ends the `each` as the lanes did.
+/// Why the lane's own run ended, from the report it left in its worktree (`stop_reason`), cut to a line or two; none when it left none.
+fn lane_reason(lane: &Lane) -> Option<String> {
+    let text = std::fs::read_to_string(crate::paths::private_dir(&lane.dir).join("report.json")).ok()?;
+    let report: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let reason = report["stop_reason"].as_str()?.trim();
+    (!reason.is_empty()).then(|| crate::util::truncate(reason, 700))
+}
+
 fn finish(p: &Proc, step: &Step, (lanes, todo): (&[Lane], &[usize]), results: Vec<Option<Ended>>, services: &Arc<Shared>, forward: &Forwarder)
           -> Result<(), Fatal> {
     let (mut clean, mut failure, mut reentry, mut spent) = (true, None::<String>, None::<crate::workflow::task_force::Reentry>, false);
@@ -168,6 +176,11 @@ fn finish(p: &Proc, step: &Step, (lanes, todo): (&[Lane], &[usize]), results: Ve
             (Err(why), _) => {
                 clean = false;
                 let state = if ended.stopped { "stopped" } else { "failed" };
+                // the lane's own end says why (the step's reason is in its report, in its kept worktree): the run's record keeps it
+                let why = match lane_reason(lane) {
+                    Some(reason) => format!("{why}: {reason}"),
+                    None => why.clone(),
+                };
                 p.record(&format!("{}:{}", step.id, lane.key), "lane", false, &format!("{state}: {why}"));
                 if !ended.stopped {
                     failure.get_or_insert(format!("lane `{}` failed: {why}", lane.key));

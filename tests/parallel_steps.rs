@@ -237,3 +237,17 @@ fn the_lanes_of_a_block_before_from_do_not_run() {
     assert!(!f.project.join("guide.md").exists() && !f.project.join("slides.md").exists(), "the block came before --from: no lane ran");
     assert!(git(&f.project, &["branch", "--list", "rlt/*/lane-*"]).is_empty());
 }
+
+/// A lane that fails says why in the run's record: its own report holds the step's reason, and the record keeps a line of it, so a
+/// failed lane is no bare "Halt (exit 3)" that only its kept worktree explains.
+#[test]
+fn a_failed_lane_says_why_in_the_runs_record() {
+    let f = fixture(&[FAILS_GUIDE]);
+    let (code, said) = rlt(&f, &[]);
+    assert_ne!(code, 0, "{said}");
+    let history = fs::read_to_string(f.project.join("reports/steps.jsonl")).unwrap();
+    let lane: serde_json::Value = history.lines().filter_map(|l| serde_json::from_str(l).ok())
+        .find(|e: &serde_json::Value| e["id"] == "docs:guide" && e["kind"] == "lane").unwrap_or_else(|| panic!("no lane record:\n{history}"));
+    let why = lane["rationale"].as_str().unwrap();
+    assert!(why.starts_with("failed: ") && why.len() > "failed: run ended: Halt (exit 3)".len(), "the record says why: {why}");
+}
