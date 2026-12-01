@@ -51,7 +51,7 @@
 //! # This installer is not the only route
 //! Codex and Copilot BOTH have plugin marketplaces, and both accept this repo's existing
 //! `.claude-plugin/marketplace.json` verbatim (`codex plugin marketplace add` / `copilot plugin
-//! marketplace add ssenge/relentless`). That path needs no code here at all. This command exists
+//! marketplace add ssenge/Relentless`). That path needs no code here at all. This command exists
 //! for the project-local install, which a marketplace cannot do.
 
 use anyhow::{Context, Result};

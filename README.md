@@ -293,10 +293,10 @@ Same verifiers, same fresh sessions, same gate, same resume and same checkpoints
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ssenge/relentless/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ssenge/Relentless/main/scripts/install.sh | sh
 ```
 
-Or from source: `cargo install --git https://github.com/ssenge/relentless relentless`. You need `git` and one coding agent
+Or from source: `cargo install --git https://github.com/ssenge/Relentless relentless`. You need `git` and one coding agent
 CLI that can run headless: [Claude Code](https://claude.com/claude-code),
 [OpenAI Codex](https://developers.openai.com/codex/cli) or [GitHub Copilot](https://github.com/github/copilot-cli).
 

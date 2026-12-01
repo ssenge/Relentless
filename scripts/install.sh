@@ -2,7 +2,7 @@
 # Relentless (`rlt`) installer — collapses the "download the right binary + chmod +
 # put it on PATH" dance into one line:
 #
-#   curl -fsSL https://raw.githubusercontent.com/ssenge/relentless/main/scripts/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/ssenge/Relentless/main/scripts/install.sh | sh
 #
 # What it does: detect your OS/arch, download the matching release binary from the
 # latest GitHub Release, make it executable, and install it onto your PATH: over the `rlt`
@@ -25,7 +25,7 @@
 
 set -eu
 
-REPO="ssenge/relentless"
+REPO="ssenge/Relentless"
 BIN="rlt"
 
 # ---- pretty output (no color if not a tty) ----

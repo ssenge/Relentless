@@ -34,10 +34,10 @@ you whether your chosen agent can do what your config asks. See
 
 ```bash
 # A) one-liner — detects OS/arch; installs to /usr/local/bin, or ~/.local/bin if that's read-only
-curl -fsSL https://raw.githubusercontent.com/ssenge/relentless/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ssenge/Relentless/main/scripts/install.sh | sh
 
 # B) prebuilt binary — grab it from Releases (on Windows, take the .exe)
-#    https://github.com/ssenge/relentless/releases
+#    https://github.com/ssenge/Relentless/releases
 
 # C) from source — needs the Rust toolchain
 cargo build --release && sudo cp target/release/rlt /usr/local/bin/
@@ -73,22 +73,22 @@ All three agents accept the **same** marketplace, so there is one plugin, not th
 
 ```
 # Claude Code — inside a session
-/plugin marketplace add ssenge/relentless
+/plugin marketplace add ssenge/Relentless
 /plugin install rlt@relentless
 ```
 ```bash
 # Claude Code — non-interactively
-claude plugin marketplace add ssenge/relentless
+claude plugin marketplace add ssenge/Relentless
 claude plugin install rlt@relentless --scope user
 ```
 ```bash
 # OpenAI Codex   (needs the full URL)
-codex plugin marketplace add https://github.com/ssenge/relentless
+codex plugin marketplace add https://github.com/ssenge/Relentless
 codex plugin add rlt@relentless
 ```
 ```bash
 # GitHub Copilot
-copilot plugin marketplace add ssenge/relentless
+copilot plugin marketplace add ssenge/Relentless
 copilot plugin install rlt@relentless
 ```
 

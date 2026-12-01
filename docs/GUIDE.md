@@ -27,7 +27,7 @@ have to babysit.)*
 **0 — Install.** The binary:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ssenge/relentless/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ssenge/Relentless/main/scripts/install.sh | sh
 ```
 
 Then the `/rlt:*` skills. **All three agents have a plugin marketplace, and all three take the same
@@ -35,17 +35,17 @@ one** — add the marketplace, install the plugin:
 
 ```
 # Claude Code — inside a session
-/plugin marketplace add ssenge/relentless
+/plugin marketplace add ssenge/Relentless
 /plugin install rlt@relentless
 ```
 ```bash
 # OpenAI Codex
-codex plugin marketplace add https://github.com/ssenge/relentless
+codex plugin marketplace add https://github.com/ssenge/Relentless
 codex plugin add rlt@relentless
 ```
 ```bash
 # GitHub Copilot
-copilot plugin marketplace add ssenge/relentless
+copilot plugin marketplace add ssenge/Relentless
 copilot plugin install rlt@relentless
 ```
 
