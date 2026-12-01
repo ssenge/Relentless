@@ -2,7 +2,11 @@
 
 Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; the entries below 0.1.0 keep the old names). Newest first; each entry names the config keys and interfaces it touches.
 
-## 0.7.0 (unreleased)
+## 0.7.0 (2026-12-01)
+
+**The first release since v0.0.51 (`agg`).** The entries 0.1.0 to 0.6.0 below were never tagged: this release contains
+all of them, including the hard rename to `rlt` (see 0.1.0: a project created with `agg` does not load with `rlt`).
+Install with the installer in the README; release binaries are named `rlt-<target>`.
 
 ### Added
 
