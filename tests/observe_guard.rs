@@ -361,3 +361,30 @@ fn the_marks_of_a_check_survive_the_verifier_cache() {
     let args = std::fs::read_to_string(args_log(d.path())).unwrap_or_default();
     assert!(args.contains("--settings"), "the guard check reached the worker's session:\n{args}\n{log}");
 }
+
+/// A step whose check yields: the check decides the step for its first `yield_after` unmet verdicts, the worker is sent back to
+/// repair, and then the step is done with the check's shortfall written to the run's open points, for the next checkpoint's humans.
+#[test]
+fn a_check_that_yields_ends_the_step_and_leaves_an_open_point() {
+    let d = project();
+    let home = d.path().join("wf");
+    script(&home, "verifiers/bad.sh", NOT_YET);
+    std::fs::create_dir_all(home.join("prompts")).unwrap();
+    std::fs::write(home.join("prompts/work.md"), "do a chunk\n").unwrap();
+    std::fs::write(d.path().join("tools.yaml"), "worker: { agent: claude, model: fake }\ncritic: { agent: codex }\n").unwrap();
+    std::fs::write(d.path().join(".gitignore"), "rlt/state/\nrlt/private/\n").unwrap();
+    std::fs::write(
+        home.join("process.yaml"),
+        "version: 1\nroles: { file: tools.yaml }\nrun: { open_points: open-points.md }\nphases:\n- id: p\n  name: P\n  steps:\n  - id: work\n    name: Work\n    kind: agent\n    repairs: 5\n    \
+         verifiers: [{ run: verifiers/bad.sh, yield_after: 2 }]\n",
+    )
+    .unwrap();
+    git(d.path(), &["add", "-A"]);
+    git(d.path(), &["commit", "-qm", "process"]);
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).args(["process"]).arg(home.join("process.yaml")).arg(d.path()).current_dir(d.path()).output_bounded().unwrap();
+    let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert_eq!(out.status.code(), Some(0), "the yielded check no longer holds the step back:\n{log}");
+    let points = std::fs::read_to_string(d.path().join("open-points.md")).unwrap_or_default();
+    assert!(points.contains("yielded at the same failure, NOT met: add.py printed 2"), "the shortfall is an open point:\n{points}\n{log}");
+    assert!(points.contains("(work-bad)"), "under the check's own label:\n{points}");
+}

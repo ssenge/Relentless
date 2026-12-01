@@ -105,6 +105,7 @@ pub fn build(cfg: &RelentlessConfig, config_base: &Path) -> std::result::Result<
                 last_verdict: None,
                 ever_met: false,
                 observe: false,
+                yield_after: None,
                 guard: None,
             }
             .marked_by(cfg.verifiers.get(&n.name))),

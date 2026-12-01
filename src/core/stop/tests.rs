@@ -19,6 +19,7 @@ fn unverified(id: &str, invariant: bool) -> Verifier {
         last_verdict: None,
         ever_met: false,
         observe: false,
+        yield_after: None,
         guard: None,
     }
 }

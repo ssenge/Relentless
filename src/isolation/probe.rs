@@ -242,6 +242,7 @@ mod tests {
             last_verdict: None,
             ever_met: false,
             observe: false,
+            yield_after: None,
             guard: None,
         };
         assert_eq!(bins(&needs(&c, &[llm])["j:1"]), ["claude"]);
@@ -257,6 +258,7 @@ mod tests {
             last_verdict: None,
             ever_met: false,
             observe: false,
+            yield_after: None,
             guard: None,
         };
         assert_eq!(needs(&c, std::slice::from_ref(&metric))["j:1"].bins, [("swe-metrics".to_string(), "verifier.image".to_string())], "a metric verifier ⇒ swe-metrics in the verifiers' image");

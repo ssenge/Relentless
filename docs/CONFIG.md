@@ -204,6 +204,32 @@ nothing. In a Rust driver: `Verifier::script(..).observe()`; in a process file, 
 `rlt check` refuses `observe` together with `guard` (an observe-only verifier never blocks, a guard does) and on an invariant or a
 ratchet (they need a verifier that decides).
 
+## Verifiers that yield — `yield_after:`
+
+Some gates cannot be met by any work: a threshold the code can never reach, a scanner that flags what only the client can change.
+Enforced for ever, such a verifier would halt the run or send the worker round and round. `yield_after: n` bounds it: the
+verifier **decides its step for its first `n` unmet verdicts** (the worker repairs after each), and **gives way as soon as one repeats
+the one before** (a repair that changed nothing) or the `n`th has passed. From then on its verdict reads like an observe-only one:
+met and vacuous, with what it really said (`yielded after 3, NOT met: …` or `yielded at the same failure, NOT met: …`), and the
+ledger rows carry `"observed": false`. It stays out of the way for the rest of that step run. A verifier that could not run counts as unmet.
+
+```yaml
+verifiers:
+  complexity: { yield_after: 3 }
+```
+
+In a process file the shortfall is not lost: when a step run ends, the reason of a yield goes to the run's open points (`run.open_points`,
+the next checkpoint's humans read them) under the step and the verifier, and a later met verdict of that verifier removes it:
+
+```yaml
+verifiers: [{ run: verifiers/client_gates.py, yield_after: 3 }]    # an agent step's check
+```
+
+In a Rust driver: `Verifier::script(..).yield_after(3)`; `Verifier::yield_after` on the struct holds `pending()`, the reason of the latest yield.
+`rlt observed` counts yielded verdicts beside the observed ones. `rlt check` refuses `yield_after: 0`, `yield_after` together with `observe`
+(an observe-only verifier never decides) and `yield_after` on an exam step's checks (an exam has no open points of its own). It combines
+with `guard`: the guard nudges inside the session, the yield ends the insisting at the gate.
+
 ## Stop guards — `guard:`
 
 The gate is the contract: after a session, rlt runs the verifiers itself and keeps the work only when they are met. A **stop

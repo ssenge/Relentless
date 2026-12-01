@@ -436,6 +436,69 @@ impl VerifierKind {
     }
 }
 
+/// A verifier's yield: how many unmet verdicts it decides its step with before it gives way, and it gives way at once when
+/// an unmet verdict repeats the one before (a repair changed nothing: the step would only be stopped there). The count is
+/// shared by every clone of the verifier (a step's repair rounds and tiers), so it is one count per step run; a met verdict
+/// clears the shortfall it left. [`YieldAfter::pending`] is that shortfall, for the one who hands it to the humans.
+#[derive(Debug, Clone)]
+pub struct YieldAfter {
+    pub limit: u32,
+    state: Arc<YieldState>,
+}
+
+#[derive(Debug, Default)]
+struct YieldState {
+    unmet: std::sync::atomic::AtomicU32,
+    /// the rationale of the last unmet verdict that decided
+    last: std::sync::Mutex<Option<String>>,
+    /// it has yielded: it stays out of the way for the rest of the step run
+    yielded: std::sync::atomic::AtomicBool,
+    shortfall: std::sync::Mutex<Option<String>>,
+}
+
+impl YieldAfter {
+    /// A yield after `limit` unmet verdicts.
+    pub fn new(limit: u32) -> YieldAfter {
+        YieldAfter { limit, state: Arc::default() }
+    }
+
+    /// The verdict this verifier's step counts: `verdict` while it is met or within the limit, else the observed-only reading
+    /// of it, marked as a yield (and kept as the shortfall until a verdict is met). A verifier that could not run counts as unmet.
+    pub fn count(&self, name: &str, verdict: Verdict) -> Verdict {
+        use std::sync::atomic::Ordering;
+        if verdict.met && verdict.error.is_none() {
+            *self.shortfall() = None;
+            return verdict;
+        }
+        let unmet = self.state.unmet.fetch_add(1, Ordering::SeqCst) + 1;
+        let repeated = self.last().as_deref() == Some(verdict.rationale.as_str());
+        if unmet <= self.limit && !repeated && !self.state.yielded.load(Ordering::SeqCst) {
+            *self.last() = Some(verdict.rationale.clone());
+            return verdict;
+        }
+        self.state.yielded.store(true, Ordering::SeqCst);
+        let why = if repeated { "at the same failure".to_string() } else { format!("after {}", self.limit) };
+        let mut seen = verdict.observed();
+        seen.rationale = seen.rationale.replacen("observed only", &format!("yielded {why}"), 1);
+        eprintln!("  yielded: `{name}` no longer decides ({why}). {}", seen.rationale);
+        *self.shortfall() = Some(seen.rationale.clone());
+        seen
+    }
+
+    /// The reason of the latest yield, until a later verdict is met.
+    pub fn pending(&self) -> Option<String> {
+        self.shortfall().clone()
+    }
+
+    fn last(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+        self.state.last.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn shortfall(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+        self.state.shortfall.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 /// A stop guard's limit: how often it may send one session back to work. A verifier that is still not met after that
 /// lets the agent stop, and the gate decides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -487,6 +550,10 @@ pub struct Verifier {
     /// met (see [`Verdict::observed`]), so a new verifier can be calibrated against real work (how often it would have
     /// blocked, and whether it was right) before it is enforced. Set with [`Verifier::observe`].
     pub observe: bool,
+    /// YIELD: the verifier decides its step for its first `limit` unmet verdicts; after that an unmet verdict reads like an
+    /// observe-only one (met, with what it really said), so a gate that cannot be reached never blocks a run for ever.
+    /// See [`YieldAfter`]. Set with [`Verifier::yield_after`].
+    pub yield_after: Option<YieldAfter>,
     /// STOP GUARD: the verifier also runs inside the worker's own session, when the agent tries to stop (Claude Code's
     /// Stop hook): a verifier that is not met blocks the stop once and says why, and the agent goes on in the same session.
     /// It is a nudge, not the contract: the same verifier still runs at the gate. Set with [`Verifier::guard`].
@@ -565,6 +632,14 @@ impl Verifier {
         self
     }
 
+    /// Make this verifier YIELD after `n` unmet verdicts (see [`Verifier::yield_after`]'s field): it decides its step for
+    /// the first `n` (or until a verdict repeats), then its unmet verdict counts like an observe-only one, and the
+    /// shortfall is left to the humans.
+    pub fn yield_after(mut self, n: u32) -> Verifier {
+        self.yield_after = Some(YieldAfter::new(n));
+        self
+    }
+
     /// Make this verifier a STOP GUARD too (at most [`Guard::DEFAULT_BLOCKS`] blocks per session): it also runs when the
     /// worker tries to stop, and a verifier not met sends the agent back to work in the same session. A script or a
     /// command verifier, with Claude Code as the agent. The gate still runs it: a guard is a nudge, never the contract.
@@ -620,6 +695,7 @@ impl Verifier {
             in_dod: false,
             timeout: None,
             observe: false,
+            yield_after: None,
             guard: None,
             ruler: None,
             state: Lifecycle::Pending,

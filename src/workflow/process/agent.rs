@@ -56,11 +56,23 @@ impl Proc {
         }
         let repairs = s.repairs.or(ctx.step.repairs).unwrap_or(REPAIRS);
         let reviewed = critic.is_some();
-        match self.climb(&Ladder { ctx, base, critic, settings: &s, repairs })? {
+        let outcome = self.climb(&Ladder { ctx, base, critic, settings: &s, repairs })?;
+        self.yielded_points(ctx, &checks)?;
+        match outcome {
             Outcome::Accepted(point) if reviewed => self.open_point(&ctx.label, Some(&point)),
             Outcome::Done if reviewed => self.open_point(&ctx.label, None),
             _ => Ok(()),   // a refresh with nothing to change wasn't reviewed again: its points stand
         }
+    }
+
+    /// What a check that yielded left unmet goes to the next checkpoint's humans, under its own label; a check that is met again
+    /// (or never yielded) leaves none.
+    fn yielded_points(&self, ctx: &Ctx, checks: &[Verifier]) -> Result<(), Fatal> {
+        for check in checks {
+            let Some(y) = &check.yield_after else { continue };
+            self.open_point(&format!("{} ({})", ctx.label, check.name), y.pending().as_deref())?;
+        }
+        Ok(())
     }
 
     /// The step's settings with the names in its paths and commands filled in.

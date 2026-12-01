@@ -316,6 +316,8 @@ A verifier decides whether one goal is met. It is the Definition of Done, made e
   Use one where only judgement can decide, and keep the rubric narrow.
 - **Declared verifiers.** A command met by its exit code, a metric of the code (complexity, coverage, duplication) with
   a bound, or a template a document must follow.
+- **Yield.** `yield_after: n` bounds a gate that may never be met: it decides for its first `n` unmet verdicts, then gives way (and the
+  shortfall goes to the next checkpoint's open points), so no run loops or halts on it.
 - **Observe-only.** `observe: true` runs a new verifier and records what it says, but never lets it decide: calibrate it
   against real work (`rlt observed` counts how often it would have blocked; you decide whether it was right) before it is enforced.
 - **Stop guards.** `guard: true` also runs a verifier when a Claude Code worker tries to stop: one that is not met sends it back to

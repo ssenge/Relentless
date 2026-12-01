@@ -148,9 +148,10 @@ impl Proc {
         let ignore: String = cache.ignore.iter().map(|i| format!(" --ignore {}", super::exec::quote(i))).collect();
         let wrapper = self.wrapper(&format!("{}-cached.sh", check.name),
             &format!("{} cached{ignore} -- {}", super::exec::quote(&rlt.display().to_string()), path.display()))?;
-        // the wrapper stands in for the check, so the check's own marks (observe, guard, its time limit) go with it
+        // the wrapper stands in for the check, so the check's own marks (observe, yield, guard, its time limit) go with it
         let mut cached = Verifier::script(check.name.clone(), wrapper.as_str());
         (cached.observe, cached.guard, cached.timeout) = (check.observe, check.guard, check.timeout);
+        cached.yield_after = check.yield_after.clone();
         Ok(cached)
     }
 

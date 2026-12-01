@@ -99,10 +99,15 @@ pub fn run(
 }
 
 /// A verifier's verdict as it counts: an observe-only verifier's is [`Verdict::observed`] (recorded with what it really said, but met),
-/// and one that would have blocked is said so, once, on stderr. Every other verdict counts as it is.
+/// and one that would have blocked is said so, once, on stderr; a verifier that yields ([`crate::core::model::YieldAfter`]) counts as
+/// it is until it is past its limit. Every other verdict counts as it is.
 pub fn counted(verifier: &crate::core::model::Verifier, verdict: Verdict) -> Verdict {
     if !verifier.observe {
-        return verdict;
+        // a verifier that yields decides its first unmet verdicts, then counts like an observe-only one
+        return match &verifier.yield_after {
+            Some(y) => y.count(&verifier.name, verdict),
+            None => verdict,
+        };
     }
     let seen = verdict.observed();
     if seen.observed != Some(true) {

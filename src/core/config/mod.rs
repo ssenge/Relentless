@@ -314,6 +314,10 @@ pub struct VerifierOverride {
     /// before it is enforced. See [`Verifier::observe`](crate::core::model::Verifier::observe).
     #[serde(default)]
     pub observe: bool,
+    /// YIELD: decides its step for its first `yield_after` unmet verdicts, then counts like an observe-only verifier (at least 1).
+    /// See [`Verifier::yield_after`](crate::core::model::Verifier::yield_after).
+    #[serde(default)]
+    pub yield_after: Option<u32>,
     /// STOP GUARD: also run when the worker tries to stop (Claude Code only), at most `max_blocks` times a session. `true`
     /// takes the default. See [`Verifier::guard`](crate::core::model::Verifier::guard).
     #[serde(default)]
@@ -351,6 +355,7 @@ impl VerifierOverride {
     /// `verifier` with this block's marks: observe-only, and a stop guard.
     pub fn marked(&self, mut verifier: crate::core::model::Verifier) -> crate::core::model::Verifier {
         verifier.observe |= self.observe;
+        verifier.yield_after = self.yield_after.map(crate::core::model::YieldAfter::new).or(verifier.yield_after);
         verifier.guard = self.guard.as_ref().and_then(GuardSel::guard).or(verifier.guard);
         verifier
     }

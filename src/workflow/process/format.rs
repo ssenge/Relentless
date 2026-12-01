@@ -555,6 +555,10 @@ pub struct DeclaredCheck {
     /// observe only: it runs and is recorded, but never decides
     #[serde(default)]
     pub observe: bool,
+    /// yield: it decides its step for its first `yield_after` unmet verdicts, then counts like an observe-only check and
+    /// its shortfall goes to the next checkpoint's open points
+    #[serde(default)]
+    pub yield_after: Option<u32>,
     /// a stop guard too: `true`, or `{ max_blocks: n }`
     #[serde(default)]
     pub guard: Option<crate::core::config::GuardSel>,
@@ -571,6 +575,10 @@ pub struct CheckSpec {
     /// observe only: it runs and is recorded, but never decides
     #[serde(default)]
     pub observe: bool,
+    /// yield: it decides its step for its first `yield_after` unmet verdicts, then counts like an observe-only check and
+    /// its shortfall goes to the next checkpoint's open points
+    #[serde(default)]
+    pub yield_after: Option<u32>,
     /// a stop guard too: `true`, or `{ max_blocks: n }`
     #[serde(default)]
     pub guard: Option<crate::core::config::GuardSel>,
@@ -607,11 +615,20 @@ impl Check {
         };
         (observe, guard.and_then(crate::core::config::GuardSel::guard))
     }
+    /// The number of unmet verdicts this check decides its step with before it yields, if it yields.
+    pub fn yield_after(&self) -> Option<u32> {
+        match self {
+            Check::Command(_) => None,
+            Check::Declared(d) => d.yield_after,
+            Check::Full(f) => f.yield_after,
+        }
+    }
     /// `verifier` with the marks this check puts on it.
     pub fn marked(&self, mut verifier: crate::core::model::Verifier) -> crate::core::model::Verifier {
         let (observe, guard) = self.marks();
         verifier.observe |= observe;
         verifier.guard = guard.or(verifier.guard);
+        verifier.yield_after = self.yield_after().map(crate::core::model::YieldAfter::new).or(verifier.yield_after);
         verifier
     }
     pub fn last_only(&self) -> bool {

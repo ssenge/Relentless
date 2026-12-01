@@ -339,6 +339,8 @@ ref made before rlt noted the step is not found.
   command run in the project and met when it exits 0 (the last four non-blank lines of its output, at most 400
   characters, are the rationale; `path:` entries go in front of `PATH`, relative to the project). `--check` refuses a
   `verifier:` naming no declaration and a declaration of no kind.
+- **Yielding checks** (`yield_after: n`, an agent step's check): it decides the step for its first `n` unmet verdicts (or until one repeats), then reads
+  like an observe-only check and its reason goes to `run.open_points` for the next checkpoint. See [CONFIG.md](CONFIG.md#verifiers-that-yield--yield_after).
 - **Observe-only checks and stop guards** (`observe`, `guard`): a check that is a map takes `observe: true` (it runs and is recorded,
   but never decides: for calibrating a new check) and `guard: true` or `guard: { max_blocks: n }` (it also runs when the worker, Claude
   Code, tries to stop, and one that is not met sends it back to work in the same session; the step's own run of the check is still the

@@ -348,6 +348,7 @@ mod tests {
             last_verdict: None,
             ever_met: false,
             observe: false,
+            yield_after: None,
             guard: None,
         }
     }
@@ -365,6 +366,7 @@ mod tests {
             last_verdict: None,
             ever_met: false,
             observe: false,
+            yield_after: None,
             guard: None,
         }
     }

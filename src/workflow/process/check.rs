@@ -287,6 +287,9 @@ impl Ctx<'_> {
             self.out.push(format!("{at}: an exam step needs the process's `roles`"));
         }
         self.checks(at, &s.checks, in_each);
+        if s.checks.iter().any(|c| c.yield_after().is_some()) {
+            self.out.push(format!("{at}: `yield_after` is for an agent step's checks: an exam step has no open points of its own"));
+        }
         self.opt_command(at, s.answers.as_deref(), in_each);
         if let Some(g) = &s.grader {
             self.file(at, "grader", g, &[]);
@@ -322,6 +325,11 @@ impl Ctx<'_> {
             let (observe, guard) = c.marks();
             if observe && guard.is_some() {
                 self.out.push(format!("{at}: a check is observe-only or a stop guard, not both: an observe-only check never blocks"));
+            }
+            match c.yield_after() {
+                Some(0) => self.out.push(format!("{at}: `yield_after: 0` would never decide: give it at least 1")),
+                Some(_) if observe => self.out.push(format!("{at}: a check is observe-only or yields, not both: an observe-only check never decides")),
+                _ => {}
             }
             let declared = c.verifier().and_then(|j| self.process.verifiers.get(j));
             if guard.is_some() && declared.is_some_and(|o| o.template.is_some()) {

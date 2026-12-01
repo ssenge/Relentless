@@ -2,6 +2,18 @@
 
 Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; the entries below 0.1.0 keep the old names). Newest first; each entry names the config keys and interfaces it touches.
 
+## 0.8.0 (unreleased)
+
+### Added
+
+- **Verifiers that yield.** `verifiers.<name>.yield_after: n` (a process check's `{ run: x.sh, yield_after: n }`, `Verifier::yield_after(n)` in Rust): the verifier
+  decides its step for its first `n` unmet verdicts, and gives way at once when an unmet verdict repeats the one before (a repair that changed
+  nothing); from then on its verdict reads like an observe-only one (met, vacuous, `"observed": false` in the ledger, `yielded after n` / `yielded at the
+  same failure` in the rationale) for the rest of that step run. In a process file the reason of a yield goes to `run.open_points` for the next checkpoint,
+  under the step and the verifier, and is removed when the verifier is met again. For gates that may never be reachable: a threshold the work cannot meet
+  must not halt a run or loop the worker. `rlt observed` counts the yields; `rlt check` refuses `yield_after: 0`, `yield_after` with `observe`, and on
+  an exam step. See `docs/CONFIG.md`, "Verifiers that yield".
+
 ## 0.7.0 (2026-12-01)
 
 **The first release since v0.0.51 (`agg`).** The entries 0.1.0 to 0.6.0 below were never tagged: this release contains
