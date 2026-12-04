@@ -77,8 +77,10 @@ pub struct Capabilities {
 /// see that method for the empirical reason.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SessionReport {
-    /// dollars this session spent, if the agent prices itself. Cumulative — SET, don't add.
+    /// dollars this session spent, if the agent prices itself. Cumulative — SET, don't add — unless `cost_adds`.
     pub cost_usd: Option<f64>,
+    /// `cost_usd` is THIS line's own cost (an agent that prices each step, as OpenCode does): ADD it to the session's.
+    pub cost_adds: bool,
     /// the terminal event reported a rate/usage limit.
     pub rate_limited: bool,
     /// when the limit resets, as an ABSOLUTE epoch (secs), if the message said so (Claude

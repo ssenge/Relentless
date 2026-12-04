@@ -410,9 +410,11 @@ fn spawn_reader(
                 if let Some(r) = report.rate_limit_reset {
                     sh.rate_limit_reset.store(r, Ordering::Relaxed);
                 }
-                // cost is CUMULATIVE on the terminal event, so SET it, don't add.
+                // cost is CUMULATIVE on the terminal event, so SET it, don't add; an agent that prices each step
+                // (`cost_adds`) reports this line's own cost: ADD it.
                 if let Some(c) = report.cost_usd {
-                    sh.usage.lock().unwrap_or_else(|e| e.into_inner()).cost_usd = Some(c);
+                    let mut usage = sh.usage.lock().unwrap_or_else(|e| e.into_inner());
+                    usage.cost_usd = Some(if report.cost_adds { usage.cost_usd.unwrap_or(0.0) + c } else { c });
                 }
             }
         }

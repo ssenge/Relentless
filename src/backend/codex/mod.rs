@@ -331,6 +331,7 @@ impl AgentBackend for Codex {
             error: matches!(ty, "turn.failed" | "error").then(|| {
                 v.pointer("/error/message").or_else(|| v.get("message")).and_then(|m| m.as_str()).map(str::to_string).unwrap_or_else(|| v.to_string().chars().take(400).collect())
             }),
+            ..Default::default()
         })
     }
 

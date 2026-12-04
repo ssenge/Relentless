@@ -310,18 +310,44 @@ Four CLIs ship as **presets** of that harness (`src/backend/presets.rs`), all `e
 | agent | CLI | how it is called |
 |---|---|---|
 | `gemini` | Gemini CLI | `gemini --approval-mode yolo --output-format stream-json --prompt <read the brief file>` |
-| `opencode` | OpenCode | `opencode run --format json --dir <project> --auto <read the brief file>` |
+| `opencode` | OpenCode | `opencode run --format json --auto <read the brief file>` (rlt starts it in the project; OpenCode 2 refuses `--dir`) |
 | `qwen` | Qwen Code | `qwen --approval-mode yolo --output-format stream-json --prompt <read the brief file>` |
 | `pi` | Pi | `pi --print --mode json <read the brief file>` |
 
-The flags were read off each CLI's own `--help` (Gemini 0.71.1, OpenCode 1.19.6, Qwen Code 0.28.7, Pi 0.73.1). OpenCode's
-stream was **recorded** (its free model needs no login: `opencode-1.19.6.jsonl`); Qwen and Pi were recorded up to their
+The flags were read off each CLI's own `--help` (Gemini 0.71.1, OpenCode 1.19.6, Qwen Code 0.28.7, Pi 0.73.1); OpenCode 2.1.4
+ran a loop from a field test. OpenCode's stream was **recorded** (its free model needs no login: `opencode-1.19.6.jsonl`; a
+recording of version 2 is still wanted: drop `opencode-<version>.jsonl` beside it and `every_recorded_opencode_session_is_read`
+holds it); Qwen and Pi were recorded up to their
 "no login" error (`*-noauth.jsonl`); the rest of each stream is **synthetic**, written from the CLI's documentation
 (`*-synthetic.jsonl`). So each run prints `agent <name> is experimental` and `rlt doctor --json` reports
-`experimental: true`. None of the four resumes a session, reports a dollar cost or detects a rate limit beyond a text
-pattern. An `agents:` entry of the same name replaces a preset, so a CLI whose output changed is a one-line fix in the
+`experimental: true`. None of the four resumes a session or detects a rate limit beyond a text
+pattern; only OpenCode reports a dollar cost (see below). An `agents:` entry of the same name replaces a preset, so a CLI whose output changed is a one-line fix in the
 config. **Real recordings** (a logged-in session of each) are the way an agent leaves "experimental": record it as above,
 replace the synthetic file, and clear the flag.
+
+### What a command agent reports, and what it does not
+
+- **Tokens, model and cost, each only if the stream says it.** `fields` has `tokens` (output), `input` (uncached),
+  `cache_write`, `cache_read`, `model` and `cost`; a kind with no field, or a line that lacks it, stays **unknown** in the
+  report, never zero. `cost_adds: true` says each line's cost is that step's own and they add up (OpenCode prices each step;
+  the default is a session total whose last value wins). The token ceiling (`limits.tokens`) counts **output** tokens only:
+  OpenCode reports `reasoning` tokens separately and they are not counted. OpenCode's recorded stream names no model, so its
+  model is unknown; and it reports `cost: 0` for a model it has no price for, which reads as a free session: until a
+  version-2 recording shows how an unpriced model reads, treat its dollar guard as indicative.
+- **`check_flags: true`** makes the preflight (and `rlt doctor`) run the CLI's own `--help` (of the subcommand the command
+  names, `opencode run --help`) and refuse, before the loop starts, a command that passes a `--flag` the help does not list,
+  naming the flag and the CLI's version. The OpenCode preset has it.
+- **`unconfinable: "<why>"`** refuses `isolation: sandbox` and `isolation: container` for a step of that agent. The
+  wrapper confines the process rlt starts; a CLI that hands the session to a **shared background server** (OpenCode may)
+  does its work outside it. The OpenCode preset sets it until its confinement is verified; `isolation: none`, or an `agents:`
+  entry of the same name without the key (after you verified a private server stays inside the tier), runs it.
+- **A command agent is only the worker.** It is no ruler (`supports_one_shot` is false), so the summarizer and the rubric
+  verifiers (`.md` files) still run on `claude`, `codex` or `copilot`: choosing OpenCode as the worker does not make the
+  workflow OpenCode-only. For a run with no other agent, use script verifiers and `summary: { enabled: false }`.
+- **A small task through a big agent.** The brief is exactly the step's prompt (plus the news and the reason of the last
+  unmet verdict), written to `rlt/private/harness-brief.md`; rlt adds no instructions of its own. What an agent does beyond it
+  (a wiki, long exploration) comes from the CLI's own agent configuration and the project's instruction files: pass its flags
+  for a lighter agent in `worker_args`, or keep the step prompt narrow ("change only add.py").
 
 ## Investigated, not implemented
 

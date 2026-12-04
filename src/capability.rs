@@ -242,6 +242,18 @@ fn step_demands(cfg: &RelentlessConfig, step_name: &str, a: &mut Assessment) {
     if let Some(c) = b.config_conflict(&model, &effort) {
         problems.push(Problem::new(effort_at, format!("step `{step_name}` (agent `{agent}`): model + effort — {c}")));
     }
+    // An agent whose CLI hands the session to a process the wrapper does not wrap cannot be confined by a tier above
+    // `none`: refuse, rather than a worker that thinks it is confined and is not.
+    if step.isolation != crate::isolation::Isolation::None {
+        if let Some(why) = b.cannot_confine() {
+            problems.push(Problem::new(iso_at.clone(), format!(
+                "step `{step_name}` (agent `{agent}`): `isolation: {}` is set, but {why}.\n      \
+                 fix: `isolation: none` for this step, run the CLI's own server privately inside the tier, or define \
+                 the agent under `agents:` once its confinement is verified",
+                format!("{:?}", step.isolation).to_lowercase()
+            )));
+        }
+    }
     // Blast-radius isolation: `sandbox` needs an OS wrapper (bwrap / sandbox-exec) for EVERY
     // agent — §2.4, rlt never delegates its jail — so this is no longer gated on
     // `self_sandboxes()`. If no wrapper is available on this host, refuse at startup rather
@@ -406,6 +418,19 @@ mod tests {
         );
         check(&cfg, &[script_verifier("g")], Path::new("."))
             .expect("copilot self-caps (--max-ai-credits), so an inert dollar guard only warns");
+    }
+
+    /// A worker whose CLI hands the session to a shared background server (OpenCode, not validated) cannot be confined by a
+    /// tier above `none`: the run is refused at startup, and starts under `none`, where nothing claims to be confined.
+    #[test]
+    fn an_agent_that_cannot_be_confined_is_refused_a_confinement_tier() {
+        let yaml = |iso: &str| cfg_yaml(&format!(
+            "project: p\ndefaults: {{ agent: opencode, isolation: {iso} }}\nverifier: {{ agent: claude }}\n\
+             summary: {{ enabled: false }}\nsteps: {{ work: {{}} }}\nsequence: {{ steps: [work] }}\n"));
+        let err = check(&yaml("sandbox"), &[script_verifier("g")], Path::new(".")).unwrap_err().to_string();
+        assert!(err.contains("opencode") && err.contains("shared background server"), "{err}");
+        assert!(err.contains("isolation: sandbox"), "must name the tier:\n{err}");
+        check(&yaml("none"), &[script_verifier("g")], Path::new(".")).expect("under none nothing is claimed to be confined");
     }
 
     /// REGRESSION: a pair of keys each individually legal but MUTUALLY exclusive must be refused.

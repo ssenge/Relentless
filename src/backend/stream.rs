@@ -248,6 +248,7 @@ pub fn parse_result(line: &str) -> Option<crate::backend::SessionReport> {
         rate_limited,
         rate_limit_reset,
         error,
+        ..Default::default()
     })
     // The session id comes via `AgentBackend::parse_session_id` (per-line), not from here —
     // Codex puts its resume handle on the FIRST event, not the terminal one.

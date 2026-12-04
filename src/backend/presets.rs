@@ -26,14 +26,21 @@ experimental: true
 "#;
 
 const OPENCODE: &str = r#"
-command: [opencode, run, --format, json, --dir, "{workdir}", --auto,
+command: [opencode, run, --format, json, --auto,
   "Your task is in the file {brief_file}. Read it first and carry it out completely."]
 output: json_lines
 fields:
   text: ["text=/part/text"]
   tokens: ["step_finish=/part/tokens/output"]
+  input: ["step_finish=/part/tokens/input"]
+  cache_write: ["step_finish=/part/tokens/cache/write"]
+  cache_read: ["step_finish=/part/tokens/cache/read"]
+  cost: ["step_finish=/part/cost"]
+  cost_adds: true
 rate_limit_pattern: "(?i)rate.?limit|quota exceeded|\\b429\\b"
-capabilities: { usage: true }
+capabilities: { usage: true, cost: true }
+check_flags: true
+unconfinable: "OpenCode may hand the session to a shared background server that runs outside the sandbox or container, which rlt's wrapper cannot confine (not validated)"
 experimental: true
 "#;
 
@@ -112,6 +119,45 @@ mod tests {
         let (tokens, shown) = read("opencode", "opencode-1.19.6.jsonl");
         assert_eq!(shown, ["Hi! What can I help you with?"]);
         assert_eq!(tokens, 11);
+    }
+
+    /// OpenCode's recorded step reports every token kind and a cost for the step; its stream names no model, so the
+    /// model stays unknown (never guessed, never zero).
+    #[test]
+    fn opencode_reports_every_token_kind_it_has_and_no_model() {
+        let b = backend("opencode");
+        let all = lines("opencode-1.19.6.jsonl");
+        let tokens: Vec<_> = all.iter().filter_map(|l| b.parse_usage(l)).collect();
+        let step = crate::usage::Tokens { input: Some(7622), output: Some(11), cache_write: Some(0), cache_read: Some(0) };
+        assert_eq!(tokens, [step]);
+        assert!(all.iter().all(|l| b.parse_model(l).is_none()), "no line names the model");
+        let report = all.iter().find_map(|l| b.parse_result(l)).unwrap();
+        assert_eq!((report.cost_usd, report.cost_adds), (Some(0.0), true), "a step's own cost, to add up");
+    }
+
+    /// OpenCode 2 refuses `--dir`, and rlt starts the worker in the project already: the command has none, and the
+    /// doctor is told to check the flags it does pass against the CLI's own `--help`.
+    #[test]
+    fn the_opencode_command_has_no_dir_flag_and_its_flags_are_checked() {
+        let s = spec("opencode").unwrap();
+        assert!(!s.command.iter().any(|a| a == "--dir" || a.contains("{workdir}")), "{:?}", s.command);
+        assert!(s.check_flags);
+        assert!(s.unconfinable.is_some_and(|why| why.contains("shared background server")));
+    }
+
+    /// Every recorded OpenCode session in the fixtures is read: its text shown, its output tokens counted. A new CLI
+    /// version's recording is added by dropping `opencode-<version>.jsonl` beside the others.
+    #[test]
+    fn every_recorded_opencode_session_is_read() {
+        let dir = format!("{}/tests/fixtures/agent-streams", env!("CARGO_MANIFEST_DIR"));
+        let files: Vec<String> = std::fs::read_dir(dir).unwrap().filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with("opencode-") && n.ends_with(".jsonl")).collect();
+        assert!(!files.is_empty());
+        for file in files {
+            let (tokens, shown) = read("opencode", &file);
+            assert!(tokens > 0 && !shown.is_empty(), "{file}: {tokens} output tokens, shown {shown:?}");
+        }
     }
 
     /// Gemini, Qwen and Pi: synthetic streams written from each CLI's documentation, until a session is recorded.

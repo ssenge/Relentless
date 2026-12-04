@@ -9,6 +9,8 @@
 //!     capabilities: { resume: false, usage: false, cost: false }
 //!     rate_limit_pattern: "(?i)rate limit|429"      # optional
 //!     preflight: ["my-cli", "--version"]            # optional
+//!     check_flags: true             # optional: `rlt doctor` checks the flags above against the CLI's own `--help`
+//!     unconfinable: "why"           # optional: refuse `isolation: sandbox | container` for this agent
 //!     env: { MY_CLI_NO_TELEMETRY: "1" }
 //! ```
 //!
@@ -64,9 +66,25 @@ pub struct Fields {
     /// the output tokens a line reports (default: `/usage/output_tokens`, `/output_tokens`)
     #[serde(default)]
     pub tokens: Vec<String>,
+    /// the UNCACHED input tokens a line reports (default: none: unknown, never zero)
+    #[serde(default)]
+    pub input: Vec<String>,
+    /// the prompt tokens a line says were written to the cache (default: none)
+    #[serde(default)]
+    pub cache_write: Vec<String>,
+    /// the prompt tokens a line says were served from the cache (default: none)
+    #[serde(default)]
+    pub cache_read: Vec<String>,
+    /// the model that actually ran, as a line names it; the first one sticks (default: none: unknown)
+    #[serde(default)]
+    pub model: Vec<String>,
     /// the dollar cost the session reports (default: `/total_cost_usd`)
     #[serde(default)]
     pub cost: Vec<String>,
+    /// each line's cost is that step's own: they ADD UP over the session (default: the cost is the session's
+    /// cumulative total, and the last one wins)
+    #[serde(default)]
+    pub cost_adds: bool,
     /// the session's id (default: `/session_id`, `/sessionId`)
     #[serde(default)]
     pub session: Vec<String>,
@@ -119,6 +137,14 @@ pub struct CommandSpec {
     /// built from the CLI's documented output, not yet from a recorded session
     #[serde(default)]
     pub experimental: bool,
+    /// `rlt doctor` and the preflight also check that the CLI's own `--help` (of the subcommand the command names)
+    /// lists every `--flag` the command passes, so a CLI that dropped or renamed one is found before the loop starts
+    #[serde(default)]
+    pub check_flags: bool,
+    /// why `isolation: sandbox` or `container` cannot confine this CLI (it hands the session to a process rlt's wrapper
+    /// does not wrap, such as a shared background server): a run that sets either on a step of this agent is refused
+    #[serde(default)]
+    pub unconfinable: Option<String>,
 }
 
 /// A configured agent CLI, ready to run as a worker.
@@ -233,8 +259,24 @@ impl AgentBackend for CommandBackend {
             return None;
         }
         let v: Value = serde_json::from_str(line).ok()?;
-        let n = picks(&v, &self.spec.fields.tokens, &["/usage/output_tokens", "/output_tokens"]).into_iter().find_map(Value::as_u64)?;
-        Some(crate::usage::Tokens { output: Some(n), ..Default::default() })
+        let f = &self.spec.fields;
+        let number = |paths: &[String], default: &[&str]| picks(&v, paths, default).into_iter().find_map(Value::as_u64);
+        // each kind stays unknown (`None`) unless the line reports it: a missing value is never a zero
+        let tokens = crate::usage::Tokens {
+            output: number(&f.tokens, &["/usage/output_tokens", "/output_tokens"]),
+            input: number(&f.input, &[]),
+            cache_write: number(&f.cache_write, &[]),
+            cache_read: number(&f.cache_read, &[]),
+        };
+        (tokens != crate::usage::Tokens::default()).then_some(tokens)
+    }
+
+    fn parse_model(&self, line: &str) -> Option<String> {
+        if self.spec.output != Output::JsonLines || self.spec.fields.model.is_empty() {
+            return None;
+        }
+        let v: Value = serde_json::from_str(line).ok()?;
+        picks(&v, &self.spec.fields.model, &[]).into_iter().find_map(Value::as_str).map(str::to_string)
     }
 
     fn parse_session_id(&self, line: &str) -> Option<String> {
@@ -255,6 +297,7 @@ impl AgentBackend for CommandBackend {
         let limited = self.limit.as_ref().is_some_and(|re| re.is_match(line));
         (limited || cost.is_some()).then(|| SessionReport {
             cost_usd: cost,
+            cost_adds: self.spec.fields.cost_adds,
             rate_limited: limited,
             rate_limit_reset: None,
             error: limited.then(|| line.to_string()),
@@ -281,6 +324,10 @@ impl AgentBackend for CommandBackend {
     fn preflight(&self) -> Result<()> {
         self.probe().map_err(|e| anyhow::anyhow!("agent `{}`: {e}", self.name))
     }
+
+    fn cannot_confine(&self) -> Option<String> {
+        self.spec.unconfinable.clone()
+    }
 }
 
 impl CommandBackend {
@@ -293,10 +340,39 @@ impl CommandBackend {
         let Some((program, args)) = argv.split_first() else { return Err("`preflight` is empty".into()) };
         let status = Command::new(program).args(args).stdout(Stdio::null()).stderr(Stdio::null()).status();
         match status {
-            Ok(s) if s.success() || !own => Ok(()),
-            Ok(s) => Err(format!("`{}` exited {}", argv.join(" "), s.code().unwrap_or(-1))),
-            Err(e) => Err(format!("`{program}` could not run: {e}")),
+            Ok(s) if s.success() || !own => {}
+            Ok(s) => return Err(format!("`{}` exited {}", argv.join(" "), s.code().unwrap_or(-1))),
+            Err(e) => return Err(format!("`{program}` could not run: {e}")),
         }
+        if self.spec.check_flags {
+            self.check_flags()?;
+        }
+        Ok(())
+    }
+
+    /// The `--flags` the command passes that the CLI's own `--help` does not list: a CLI that dropped or renamed one
+    /// (OpenCode 2 refuses `--dir`) is found here, before the loop starts, and not as a session that dies at spawn.
+    fn check_flags(&self) -> Result<(), String> {
+        let command = &self.spec.command;
+        let words: Vec<&String> = command.iter().take_while(|a| !a.starts_with('-')).collect();
+        let flags: Vec<&String> = command.iter().filter(|a| a.starts_with("--") && !a.contains(['{', ' '])).collect();
+        let Some((program, subcommand)) = words.split_first() else { return Ok(()) };
+        let shown = words.iter().map(|w| w.as_str()).collect::<Vec<_>>().join(" ");
+        let out = Command::new(program).args(subcommand).arg("--help").stdin(Stdio::null()).output()
+            .map_err(|e| format!("`{shown} --help` could not run: {e}"))?;
+        let help = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let missing: Vec<&str> = flags.iter().filter(|f| !help.contains(f.as_str())).map(|f| f.as_str()).collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let version = Command::new(program).arg("--version").stdin(Stdio::null()).output().ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|v| !v.is_empty());
+        Err(format!(
+            "`{shown} --help` does not list {}: this agent's command is for another version of the CLI{}. \
+             Define the agent under `agents:` in rlt.yaml with the flags this version has.",
+            missing.join(", "),
+            version.map(|v| format!(" (this one says `{v}`)")).unwrap_or_default()
+        ))
     }
 }
 
@@ -379,5 +455,62 @@ mod tests {
         assert!(!bad.is_installed() && bad.preflight().unwrap_err().to_string().contains("exited 1"));
         let missing = CommandBackend::new("r", spec("preflight: [\"/no/such/program\"]\n")).unwrap();
         assert!(missing.preflight().unwrap_err().to_string().contains("could not run"));
+    }
+
+    /// Each token kind a line reports is read, the others stay unknown; a line with none is no usage.
+    #[test]
+    fn every_token_kind_a_line_reports_is_read_and_the_rest_stays_unknown() {
+        let fields = "fields: { tokens: [\"/o\"], input: [\"/i\"], cache_read: [\"/cr\"] }\n";
+        let b = CommandBackend::new("j", spec(&format!("output: json_lines\ncapabilities: {{ usage: true }}\n{fields}"))).unwrap();
+        let t = b.parse_usage("{\"o\":3,\"i\":10}").unwrap();
+        assert_eq!((t.output, t.input, t.cache_read, t.cache_write), (Some(3), Some(10), None, None));
+        assert!(b.parse_usage("{\"x\":1}").is_none());
+    }
+
+    /// The model a line names is read from `fields.model`; without it the model is unknown.
+    #[test]
+    fn the_model_is_read_from_the_fields_it_names_and_unknown_otherwise() {
+        let named = CommandBackend::new("j", spec("output: json_lines\nfields: { model: [\"init=/m\"] }\n")).unwrap();
+        assert_eq!(named.parse_model("{\"type\":\"init\",\"m\":\"big-1\"}").as_deref(), Some("big-1"));
+        assert!(named.parse_model("{\"type\":\"other\",\"m\":\"big-1\"}").is_none());
+        let plain = CommandBackend::new("j", spec("output: json_lines\n")).unwrap();
+        assert!(plain.parse_model("{\"m\":\"big-1\"}").is_none());
+    }
+
+    /// A per-step cost says so (`cost_adds`), a cumulative one does not.
+    #[test]
+    fn a_per_step_cost_is_marked_to_add_up() {
+        let caps = "capabilities: { cost: true }\noutput: json_lines\n";
+        let steps = CommandBackend::new("j", spec(&format!("{caps}fields: {{ cost: [\"/c\"], cost_adds: true }}\n"))).unwrap();
+        let r = steps.parse_result("{\"c\":0.25}").unwrap();
+        assert_eq!((r.cost_usd, r.cost_adds), (Some(0.25), true));
+        let total = CommandBackend::new("j", spec(&format!("{caps}fields: {{ cost: [\"/c\"] }}\n"))).unwrap();
+        assert!(!total.parse_result("{\"c\":0.25}").unwrap().cost_adds);
+    }
+
+    /// `unconfinable` is the agent's reason not to be confined by a tier above none; without it there is none.
+    #[test]
+    fn an_unconfinable_agent_says_why() {
+        let b = CommandBackend::new("j", spec("unconfinable: \"a shared server does the work\"\n")).unwrap();
+        assert_eq!(b.cannot_confine().as_deref(), Some("a shared server does the work"));
+        assert!(CommandBackend::new("j", spec("")).unwrap().cannot_confine().is_none());
+    }
+
+    /// The flags a command passes are checked against the CLI's own `--help`: a flag it does not list is named, with the
+    /// CLI's version, before the loop starts.
+    #[cfg(unix)]
+    #[test]
+    fn a_flag_the_cli_does_not_list_is_found_before_the_loop_starts() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let cli = dir.path().join("cli");
+        std::fs::write(&cli, "#!/bin/sh\nif [ \"$2\" = \"--help\" ]; then echo 'usage: cli run [--format] [--auto]'; elif [ \"$1\" = \"--version\" ]; then echo 'cli 9.9'; fi\n").unwrap();
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let yaml = |flags: &str| format!("command: [\"{}\", run, {flags}, \"{{brief_file}}\"]\ncheck_flags: true\n", cli.display());
+        let ok = CommandBackend::new("j", serde_yaml::from_str(&yaml("--format, --auto")).unwrap()).unwrap();
+        assert!(ok.probe().is_ok());
+        let old = CommandBackend::new("j", serde_yaml::from_str(&yaml("--format, --dir, \"{workdir}\"")).unwrap()).unwrap();
+        let why = old.probe().unwrap_err();
+        assert!(why.contains("does not list --dir") && !why.contains("--format,") && why.contains("cli 9.9"), "{why}");
     }
 }

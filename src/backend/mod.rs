@@ -357,6 +357,13 @@ pub trait AgentBackend: Send + Sync {
         None
     }
 
+    /// Why `isolation: sandbox` or `container` cannot confine this agent, if it cannot: its work may run in a process
+    /// rlt's wrapper does not wrap (a shared background server the CLI hands the session to). `None` (the default):
+    /// the wrapped process does the work. A run that sets such a tier on a step of this agent is refused.
+    fn cannot_confine(&self) -> Option<String> {
+        None
+    }
+
     /// Can this agent ADDITIONALLY confine itself, on top of rlt's jail?
     ///
     /// ⛔ **This does NOT gate the OS wrapper.** Under `isolation: sandbox` rlt wraps EVERY agent

@@ -269,6 +269,7 @@ impl AgentBackend for Copilot {
             rate_limited: false,      // not detectable today — see capabilities()
             rate_limit_reset: None,   // N/A while rate_limited is always false
             error: None,
+            ..Default::default()
         })
     }
 

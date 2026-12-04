@@ -2,6 +2,31 @@
 
 Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; the entries below 0.1.0 keep the old names). Newest first; each entry names the config keys and interfaces it touches.
 
+## Unreleased
+
+From the first field test of OpenCode as a worker (OpenCode 2.1.4: the loop completed, with the preset overridden).
+
+### Fixed
+
+- **The OpenCode preset passes no `--dir`.** OpenCode 2 refuses it, and rlt starts the worker in the project already, so the
+  command is `opencode run --format json --auto <read the brief file>`; the 1.x CLI takes it too.
+
+### Added
+
+- **A command agent reports every usage kind its stream has.** `agents.<name>.fields` takes `input`, `cache_write`,
+  `cache_read`, `model` and `cost`, beside `tokens`; a kind it names no field for, or a line that lacks it, stays unknown
+  (never zero), and the first model named sticks. `cost_adds: true` marks a per-step cost, which the session adds up
+  (a cumulative total still wins by being the last). The OpenCode preset reads input, cache and cost from `step_finish`;
+  its recorded stream names no model. The token ceiling still counts output tokens only (OpenCode's `reasoning` tokens are
+  separate), which `docs/BACKENDS.md` now says.
+- **`check_flags: true`** on a command agent: `rlt doctor` and the preflight run the CLI's own `--help` and refuse a command that
+  passes a flag it does not list, naming the flag and the CLI's version. The OpenCode preset has it.
+- **`unconfinable: "<why>"`** on a command agent: `isolation: sandbox` and `container` are refused for its steps. The OpenCode preset
+  sets it: it may hand the session to a shared background server outside the wrapper (not validated yet).
+- Docs: a command agent is only the worker (the summarizer and rubric verifiers stay on claude, codex or copilot), and what the
+  brief holds. A test reads every `opencode-<version>.jsonl` in `tests/fixtures/agent-streams/`, so a recording of version 2 is
+  held the moment it is added.
+
 ## 0.8.0 (2026-12-01)
 
 ### Added

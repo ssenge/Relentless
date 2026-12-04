@@ -131,6 +131,65 @@ fn a_preset_agent_runs_by_name_and_says_it_is_experimental() {
     assert!(said.contains("stand-in said OK") && d.join("did_work").exists(), "{said}");
 }
 
+/// A stand-in `opencode` on PATH: `--version` answers, `run --help` lists `flags`, and `run … <brief>` refuses `--dir` (OpenCode 2
+/// does) and otherwise commits `did_work` and prints two `step_finish` lines with their own tokens and cost.
+fn stand_in_opencode(d: &Path, flags: &str) {
+    let bin = d.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let step = |n: u32, input: u32, output: u32, cost: &str| {
+        format!(
+            "echo '{{\"type\":\"step_finish\",\"sessionID\":\"s\",\"part\":{{\"type\":\"step-finish\",\"tokens\":{{\"total\":{},\"input\":{input},\"output\":{output},\"reasoning\":0,\"cache\":{{\"write\":0,\"read\":{n}}}}},\"cost\":{cost}}}}}'\n",
+            input + output
+        )
+    };
+    let script = format!(
+        "#!/bin/sh\n[ \"$1\" = --version ] && echo 'opencode 2.1.4' && exit 0\n[ \"$2\" = --help ] && echo 'usage: opencode run {flags}' && exit 0\n\
+         for a in \"$@\"; do [ \"$a\" = --dir ] && echo 'error: unknown option --dir' >&2 && exit 2; done\n\
+         : > did_work\ngit add did_work\ngit commit -qm work\n\
+         echo '{{\"type\":\"text\",\"part\":{{\"type\":\"text\",\"text\":\"stand-in said OK\"}}}}'\n{}{}",
+        step(1, 100, 10, "0.25"),
+        step(2, 40, 5, "0.5")
+    );
+    fs::write(bin.join("opencode"), script).unwrap();
+    let mut p = fs::metadata(bin.join("opencode")).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut p, 0o755);
+    fs::set_permissions(bin.join("opencode"), p).unwrap();
+    let cfg = d.join("rlt/rlt.yaml");
+    let text = fs::read_to_string(&cfg).unwrap().replace("agent: my-cli", "agent: opencode");
+    fs::write(&cfg, text.replace("agents:\n  my-cli:\n    command: [\"sh\", \"{workdir}/agent.sh\", \"{brief_file}\"]\n    output: text\n", "")).unwrap();
+    sh(d, &["add", "-A"]);
+    sh(d, &["commit", "-q", "-m", "config"]);
+}
+
+fn run_with_stand_in(d: &Path, args: &[&str]) -> (Option<i32>, String) {
+    let path = format!("{}:{}", d.join("bin").display(), std::env::var("PATH").unwrap_or_default());
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).args(args).current_dir(d).env("HOME", d.join(".home")).env("PATH", path).output_bounded().unwrap();
+    (out.status.code(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+}
+
+/// OpenCode 2 as the worker: the preset passes no `--dir` (the stand-in refuses it, as OpenCode 2.1.4 does), the flags it
+/// does pass are in the CLI's `--help`, and the loop reaches done.
+#[test]
+fn the_opencode_preset_runs_against_a_cli_that_refuses_dir() {
+    let tmp = project();
+    stand_in_opencode(tmp.path(), "[--format] [--auto]");
+    let (code, said) = run_with_stand_in(tmp.path(), &["run", "--max-sessions", "2"]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("stand-in said OK") && tmp.path().join("did_work").exists(), "{said}");
+}
+
+/// A CLI whose `--help` does not list a flag the preset passes is found before the loop starts, with the flag and the
+/// CLI's version, and no session runs.
+#[test]
+fn a_cli_that_lacks_a_flag_the_preset_passes_is_refused_before_the_loop() {
+    let tmp = project();
+    stand_in_opencode(tmp.path(), "[--format]");
+    let (code, said) = run_with_stand_in(tmp.path(), &["check"]);
+    assert_ne!(code, Some(0), "{said}");
+    assert!(said.contains("does not list --auto") && said.contains("opencode 2.1.4"), "{said}");
+    assert!(!tmp.path().join("did_work").exists(), "no session ran");
+}
+
 /// `examples/mixed-agents`: a command agent works, Claude (scripted) reviews, and the scenario passes without tokens.
 #[test]
 fn the_mixed_agents_example_plays_through() {
