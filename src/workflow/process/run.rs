@@ -39,7 +39,9 @@ fn drive(file: &Path, project: &Path, args: &[String]) -> Result<(), Fatal> {
     if !problems.is_empty() {
         return Err(anyhow!("{} has {} problem(s):\n{}", file.display(), problems.len(), problems.join("\n")).into());
     }
-    let home = file.parent().map(Path::to_path_buf).unwrap_or_default();
+    // the process file's folder, absolute: a script step runs in the project, where `../scripts/x.sh` relative to a
+    // relative `workflow/process.yaml` would name nothing
+    let home = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf()).parent().map(Path::to_path_buf).unwrap_or_default();
     let spec = Process::parse(&std::fs::read_to_string(file).map_err(|e| anyhow!("{}: {e}", file.display()))?)?;
     let list = number(&spec);
     for (name, command) in &spec.rlt.agents {

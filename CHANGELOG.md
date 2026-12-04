@@ -8,6 +8,9 @@ From the first field test of OpenCode as a worker (OpenCode 2.1.4: the loop comp
 
 ### Fixed
 
+- **A process file named by a relative path.** `rlt process workflow/process.yaml <project>` ran a script step with the path
+  resolved from `workflow/` as given, while the step runs in the project folder: `env: workflow/../scripts/x.sh: No such file or
+  directory`. The process file's folder is absolute now (0.8.0 needs absolute paths for the file and the project).
 - **The OpenCode preset passes no `--dir`.** OpenCode 2 refuses it, and rlt starts the worker in the project already, so the
   command is `opencode run --format json --auto <read the brief file>`; the 1.x CLI takes it too.
 
