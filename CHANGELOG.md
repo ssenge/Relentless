@@ -7,7 +7,7 @@ Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; t
 ### Removed
 
 - **Windows and Intel Mac.** rlt runs on macOS (Apple Silicon) and Linux (x86_64); a release builds those two binaries
-  only.
+  only, and the Windows-only code paths are gone.
 
 ## 0.8.1 (2026-12-09)
 

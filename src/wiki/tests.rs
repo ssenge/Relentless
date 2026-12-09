@@ -163,12 +163,10 @@ fn an_empty_log_warns_and_frontmatter_is_skipped() {
 #[test]
 fn hidden_entries_are_skipped_and_symlinks_not_followed() {
     let w = wiki(&[("a.md", GOOD), (".obsidian/x.md", "no frontmatter"), ("sub/b.md", GOOD)]);
-    #[cfg(unix)]
     std::os::unix::fs::symlink(w.path().join("sub"), w.path().join("loop")).unwrap();
     let r = lint(w.path(), true).unwrap();
     assert!(r.ok, "{:#?}", r.problems);
     assert_eq!(r.files, 2);
-    #[cfg(unix)]
     assert_eq!(rules(&r.warnings), ["file.symlink"]);
 }
 

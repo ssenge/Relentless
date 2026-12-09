@@ -19,9 +19,6 @@ use crate::loop_::{RLTScratch, RLTState, Flow, Handler, LoopState};
 /// This replaces STUCK_NOTIFY §5's "substitute after shell-splitting": `hooks::run` execs
 /// `sh -c "<string>"`, so there is no argv to substitute into and the string IS re-parsed after
 /// substitution. Quoting gets the same guarantee without writing a shell splitter.
-///
-/// ponytail: POSIX only. The `cmd /C` path in `hooks.rs` would need its own quoting rules; rlt's
-/// isolation and e2e suite are already unix-only. Upgrade when Windows is actually supported.
 fn shq(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
@@ -469,7 +466,6 @@ mod tests {
     /// unconfined. Every branch agrees on "absent", so this needs no working Seatbelt to mean
     /// something; only a dropped tier makes the file appear.
     #[test]
-    #[cfg(unix)]
     fn delivery_runs_in_the_current_steps_jail() {
         let home = std::env::var("HOME").expect("a unix test host has $HOME");
         let escapes = |tier: Isolation| {

@@ -1,8 +1,6 @@
 //! One workflow format, one command: `rlt run <file>` runs a loop or a process, told apart by the file's keys, and every
 //! command that takes a file says which type it wants when it gets the other.
 
-#![cfg(unix)]
-
 mod common;
 
 use common::Bounded;

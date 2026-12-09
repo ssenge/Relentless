@@ -14,8 +14,6 @@
 //! Skipped LOUDLY without a running engine. Projects live under `target/`, which every engine rlt
 //! supports can see (a VM-backed one often cannot see `$TMPDIR`).
 
-#![cfg(unix)]
-
 mod common;
 
 use common::Bounded;

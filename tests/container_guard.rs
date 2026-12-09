@@ -6,8 +6,6 @@
 //! Skipped LOUDLY without a container engine, or without `RLT_LINUX_RLT`: the path of a Linux build of `rlt` for the engine's
 //! architecture (e.g. `cargo build --bin rlt` in a `rust:1-slim` container, glibc like the image's `debian:trixie-slim`).
 
-#![cfg(unix)]
-
 mod common;
 
 use assert_cmd::cargo::CommandCargoExt;

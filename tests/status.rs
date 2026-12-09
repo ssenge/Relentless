@@ -3,8 +3,6 @@
 //! brief. Every document is validated against its PUBLISHED schema by an independent validator
 //! (the `jsonschema` crate) — the claim under test is that the schema says what rlt prints.
 
-#![cfg(unix)]
-
 mod common;
 
 use common::Bounded;

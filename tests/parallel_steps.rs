@@ -142,7 +142,6 @@ fn a_child_that_is_skipped_by_its_when_merges_nothing() {
                       ("demo/agents/worker.sh", "sleep 2", "sleep 1")]);
     let never = f.process.parent().unwrap().join("scripts/never.sh");
     fs::write(&never, "#!/bin/sh\nprintf '{\"met\": false, \"rationale\": \"not today\"}\\n'\n").unwrap();
-    #[cfg(unix)]
     fs::set_permissions(&never, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let (code, said) = rlt(&f, &[]);
     assert_eq!(code, 0, "{said}");

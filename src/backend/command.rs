@@ -498,7 +498,6 @@ mod tests {
 
     /// The flags a command passes are checked against the CLI's own `--help`: a flag it does not list is named, with the
     /// CLI's version, before the loop starts.
-    #[cfg(unix)]
     #[test]
     fn a_flag_the_cli_does_not_list_is_found_before_the_loop_starts() {
         use std::os::unix::fs::PermissionsExt;

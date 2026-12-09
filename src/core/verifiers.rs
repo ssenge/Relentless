@@ -157,7 +157,6 @@ fn parse_inputs(md: &str) -> Vec<String> {
     serde_yaml::from_str::<Frontmatter>(&rest[..end]).map(|f| f.inputs).unwrap_or_default()
 }
 
-#[cfg(unix)]
 fn make_executable(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
     if let Ok(meta) = std::fs::metadata(path) {
@@ -166,8 +165,6 @@ fn make_executable(path: &Path) {
         let _ = std::fs::set_permissions(path, perms);
     }
 }
-#[cfg(not(unix))]
-fn make_executable(_path: &Path) {}
 
 #[cfg(test)]
 mod tests {

@@ -3,16 +3,15 @@
 //! Before this module these were copy-pasted across verifier/summary/worker/reap/spawns/detach
 //! (the `kill(2)` FFI block alone lived in six files, and two of the copies had already begun
 //! to diverge). Process killing, liveness, and the timeout-runner are correctness-sensitive;
-//! they belong in exactly one place. Everything cross-platform lives here behind a `#[cfg]`.
+//! they belong in exactly one place.
 //!
-//! The unix syscalls come from `nix`'s safe wrappers rather than a hand-declared `extern "C"`
+//! The syscalls come from `nix`'s safe wrappers rather than a hand-declared `extern "C"`
 //! block — same syscalls, no `unsafe`, and it typechecks the pid/signal arguments that a raw
 //! `kill(-pgid, 9)` leaves as bare integers.
 
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-#[cfg(unix)]
 use nix::{
     sys::signal::{kill, killpg, Signal},
     unistd::Pid,
@@ -20,121 +19,60 @@ use nix::{
 
 // ---------------- liveness + single-pid / group kills ----------------
 
-/// Is `pid` alive? (`kill(pid, 0)` on unix; `tasklist` on Windows.) A pid of 0 is never alive.
+/// Is `pid` alive? (`kill(pid, 0)`.) A pid of 0 is never alive.
 pub fn pid_alive(pid: u32) -> bool {
     if pid == 0 {
         return false;
     }
-    #[cfg(unix)]
-    {
-        // signal `None` is the POSIX `sig == 0` existence probe: permission-checked, sends nothing.
-        kill(Pid::from_raw(pid as i32), None).is_ok()
-    }
-    #[cfg(not(unix))]
-    {
-        Command::new("tasklist")
-            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).contains(&pid.to_string()))
-            .unwrap_or(false)
-    }
+    // signal `None` is the POSIX `sig == 0` existence probe: permission-checked, sends nothing.
+    kill(Pid::from_raw(pid as i32), None).is_ok()
 }
 
-/// SIGKILL a single pid. Returns whether the signal was delivered. On Windows this is a
-/// tree-kill (`taskkill /T`) — there is no single-process-without-children primitive there.
+/// SIGKILL a single pid. Returns whether the signal was delivered.
 pub fn kill_pid(pid: u32) -> bool {
-    #[cfg(unix)]
-    {
-        kill(Pid::from_raw(pid as i32), Signal::SIGKILL).is_ok()
-    }
-    #[cfg(not(unix))]
-    {
-        Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-    }
+    kill(Pid::from_raw(pid as i32), Signal::SIGKILL).is_ok()
 }
 
 /// SIGTERM a single pid: ask it to end (rlt's own runs interrupt their session and unwind). Returns whether the signal
-/// was delivered. On Windows a `taskkill` without `/F`.
+/// was delivered.
 pub fn term_pid(pid: u32) -> bool {
-    #[cfg(unix)]
-    {
-        kill(Pid::from_raw(pid as i32), Signal::SIGTERM).is_ok()
-    }
-    #[cfg(not(unix))]
-    {
-        Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T"])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-    }
+    kill(Pid::from_raw(pid as i32), Signal::SIGTERM).is_ok()
 }
 
-/// SIGKILL an entire process group at once (`killpg(2)` on unix). On Windows (no POSIX groups)
-/// `pgid` carries the leader pid and `taskkill /T` tree-kills it.
+/// SIGKILL an entire process group at once (`killpg(2)`).
 ///
-/// Async-signal-safe on unix (a bare `killpg(2)`), which is what lets `signals.rs` call this
+/// Async-signal-safe (a bare `killpg(2)`), which is what lets `signals.rs` call this
 /// from its SIGINT/SIGTERM path to stop the worker group without orphaning it.
 pub fn kill_group(pgid: u32) {
-    #[cfg(unix)]
-    {
-        let _ = killpg(Pid::from_raw(pgid as i32), Signal::SIGKILL);
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = Command::new("taskkill")
-            .args(["/PID", &pgid.to_string(), "/T", "/F"])
-            .output();
-    }
+    let _ = killpg(Pid::from_raw(pgid as i32), Signal::SIGKILL);
 }
 
 /// The pgid of a single process, or None if it's gone / not determinable. Used by the reaper
-/// to honour the protected-spawn set per-pid. Windows has no POSIX groups → always None.
+/// to honour the protected-spawn set per-pid.
 pub fn group_of(pid: u32) -> Option<u32> {
-    #[cfg(unix)]
-    {
-        // `getpgid(2)` — was a `ps -o pgid= -p <pid>` fork+exec per call, and the reaper calls it
-        // once per pid in the group.
-        nix::unistd::getpgid(Some(Pid::from_raw(pid as i32)))
-            .ok()
-            .map(|pg| pg.as_raw() as u32)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = pid;
-        None
-    }
+    // `getpgid(2)` — was a `ps -o pgid= -p <pid>` fork+exec per call, and the reaper calls it
+    // once per pid in the group.
+    nix::unistd::getpgid(Some(Pid::from_raw(pid as i32)))
+        .ok()
+        .map(|pg| pg.as_raw() as u32)
 }
 
-/// Every pid currently in process group `pgid`. Unix lists via `ps`; Windows has no POSIX
-/// groups (tree-kill on the leader pid does the real reaping) → returns empty.
+/// Every pid currently in process group `pgid`, listed via `ps`.
 pub fn pids_in_group(pgid: u32) -> Vec<u32> {
-    #[cfg(unix)]
-    {
-        let mut out = Vec::new();
-        let Ok(o) = Command::new("ps").args(["-A", "-o", "pid=,pgid="]).output() else {
-            return out;
-        };
-        for line in String::from_utf8_lossy(&o.stdout).lines() {
-            let mut it = line.split_whitespace();
-            let (Some(pid), Some(pg)) = (it.next(), it.next()) else { continue };
-            if let (Ok(pid), Ok(pg)) = (pid.parse::<u32>(), pg.parse::<u32>()) {
-                if pg == pgid {
-                    out.push(pid);
-                }
+    let mut out = Vec::new();
+    let Ok(o) = Command::new("ps").args(["-A", "-o", "pid=,pgid="]).output() else {
+        return out;
+    };
+    for line in String::from_utf8_lossy(&o.stdout).lines() {
+        let mut it = line.split_whitespace();
+        let (Some(pid), Some(pg)) = (it.next(), it.next()) else { continue };
+        if let (Ok(pid), Ok(pg)) = (pid.parse::<u32>(), pg.parse::<u32>()) {
+            if pg == pgid {
+                out.push(pid);
             }
         }
-        out
     }
-    #[cfg(not(unix))]
-    {
-        let _ = pgid;
-        Vec::new()
-    }
+    out
 }
 
 /// `setsid(2)` — start a new session + process group with the caller as leader, dropping the
@@ -142,7 +80,6 @@ pub fn pids_in_group(pgid: u32) -> Vec<u32> {
 /// async-signal-safe work is permitted in the post-fork/pre-exec window, and `setsid` qualifies).
 /// Returns Err if the syscall failed, so the caller can abort the spawn rather than launch a
 /// child still tied to the parent's group.
-#[cfg(unix)]
 pub fn setsid() -> std::io::Result<()> {
     nix::unistd::setsid().map(|_| ()).map_err(std::io::Error::from)
 }
@@ -163,7 +100,7 @@ pub struct Captured {
 ///
 /// Both pipes are drained on background threads WHILE we wait, so a command that emits more
 /// than the OS pipe buffer (~64 KB) can't block on write and get false-killed at the deadline.
-/// On unix the child runs in its own process group so the timeout kill reaps grandchildren too.
+/// The child runs in its own process group so the timeout kill reaps grandchildren too.
 ///
 /// The caller sets `current_dir`/env on `command` before calling (this keeps the runner
 /// policy-free: the verifier runs in the project dir, the summarizer wherever it likes).
@@ -183,11 +120,7 @@ fn run(mut command: Command, input: Option<&[u8]>, timeout_secs: u64) -> Result<
     if input.is_some() {
         command.stdin(Stdio::piped());
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0); // own group so we can kill the whole tree on timeout
-    }
+    std::os::unix::process::CommandExt::process_group(&mut command, 0); // own group so we can kill the whole tree on timeout
     let mut child = command.spawn().map_err(|e| format!("spawn: {e}"))?;
     let pid = child.id();
 

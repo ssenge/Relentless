@@ -1,10 +1,6 @@
 //! `scripts/install.sh` against fake release assets (`RLT_DOWNLOAD_URL`, a `file://` URL) and a PATH of fake older copies: it
 //! upgrades the copy first on PATH in place, lists the others with their versions, warns about an older one with the command
 //! that fixes it, and says which copy `rlt` resolves to — without ever changing another copy.
-//!
-//! Unix-only (the script is POSIX sh and the fake copies are shell scripts).
-
-#![cfg(unix)]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

@@ -1,4 +1,4 @@
-//! SIGINT / SIGTERM handling for `rlt run` (unix).
+//! SIGINT / SIGTERM handling for `rlt run`.
 //!
 //! Without this, a terminal Ctrl-C on `rlt run` (a) orphans the live `claude` worker — it runs
 //! in its OWN process group (`process_group(0)` in worker.rs), so the terminal's SIGINT never
@@ -22,9 +22,6 @@
 //! moves the work off the handler entirely: its handler only writes a byte to a self-pipe, and we
 //! do the flag-set + group-kill on an ordinary background thread, in ordinary Rust, with no
 //! `unsafe` and no async-signal-safety obligation. The added latency is one pipe wakeup.
-//!
-//! Windows has no POSIX process groups and Ctrl-C already terminates the whole console group, so
-//! this is a no-op there.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -37,35 +34,30 @@ static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
 /// Install the SIGINT/SIGTERM handling. Call once at the start of `rlt run`; safe to call again
 /// (the `Once` makes repeat calls no-ops rather than stacking a second listener thread).
-/// No-op on non-unix.
 pub fn install() {
-    #[cfg(unix)]
-    {
-        use signal_hook::consts::{SIGINT, SIGTERM};
-        use signal_hook::iterator::Signals;
-        static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| {
-            let Ok(mut signals) = Signals::new([SIGINT, SIGTERM]) else {
-                // registration failed — leave the default disposition. A Ctrl-C then kills us
-                // without cleanup, which is the pre-signals behaviour, not a new failure mode.
-                return;
-            };
-            std::thread::spawn(move || {
-                for _ in signals.forever() {
-                    INTERRUPTED.store(true, Ordering::SeqCst);
-                    // SIGKILL each worker's whole group so no tool subprocess is orphaned, and so the loop's
-                    // blocking child.wait() returns for graceful cleanup.
-                    for pgid in workers() {
-                        crate::os::proc::kill_group(pgid);
-                    }
+    use signal_hook::consts::{SIGINT, SIGTERM};
+    use signal_hook::iterator::Signals;
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let Ok(mut signals) = Signals::new([SIGINT, SIGTERM]) else {
+            // registration failed — leave the default disposition. A Ctrl-C then kills us
+            // without cleanup, which is the pre-signals behaviour, not a new failure mode.
+            return;
+        };
+        std::thread::spawn(move || {
+            for _ in signals.forever() {
+                INTERRUPTED.store(true, Ordering::SeqCst);
+                // SIGKILL each worker's whole group so no tool subprocess is orphaned, and so the loop's
+                // blocking child.wait() returns for graceful cleanup.
+                for pgid in workers() {
+                    crate::os::proc::kill_group(pgid);
                 }
-            });
+            }
         });
-    }
+    });
 }
 
-/// The registered worker groups now (what a signal kills; Windows has no groups to kill, only the tests read it there).
-#[cfg_attr(not(unix), allow(dead_code))]
+/// The registered worker groups now (what a signal kills).
 fn workers() -> Vec<u32> {
     WORKERS.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
@@ -112,7 +104,6 @@ mod tests {
     }
 
     /// A signal kills every registered group: real child processes in their own groups, both gone after one kill pass.
-    #[cfg(unix)]
     #[test]
     fn a_kill_pass_ends_every_registered_worker() {
         use std::os::unix::process::CommandExt;

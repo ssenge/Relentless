@@ -48,17 +48,10 @@ fn writable(path: &Path) {
         return;
     }
     let mut perms = meta.permissions();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        // a folder also needs to be listable to be emptied
-        let add = if meta.is_dir() { 0o700 } else { 0o200 };
-        perms.set_mode(perms.mode() | add);
-    }
-    // on windows the flag is only the owner's write bit; there is no group or world to open it to
-    #[cfg(not(unix))]
-    #[allow(clippy::permissions_set_readonly_false)]
-    perms.set_readonly(false);
+    use std::os::unix::fs::PermissionsExt;
+    // a folder also needs to be listable to be emptied
+    let add = if meta.is_dir() { 0o700 } else { 0o200 };
+    perms.set_mode(perms.mode() | add);
     let _ = std::fs::set_permissions(path, perms);
     if meta.is_dir() {
         for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {

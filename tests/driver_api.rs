@@ -12,10 +12,6 @@
 //! another thread is spawning is a race. So the environment is mutated EXACTLY ONCE, inside a
 //! `LazyLock` that every test touches before it does anything else — every thread therefore
 //! synchronises on that initialisation before any of them can spawn a worker.
-//!
-//! Unix-only (the fake agent is a shell script), like the rest of the suite.
-
-#![cfg(unix)]
 
 mod common;
 

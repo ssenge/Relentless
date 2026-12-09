@@ -6,8 +6,6 @@
 //! `index.md`, the worker and its verifier read it, and every way of changing it — a write, a new file,
 //! renaming its parent away to put a forged one in its place — is refused by the kernel.
 
-#![cfg(unix)]
-
 mod common;
 
 use common::Bounded;

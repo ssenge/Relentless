@@ -76,12 +76,9 @@ pub fn spawn_logged(dir: &Path, args: &[String]) -> Result<u32> {
     let mut cmd = Command::new(&exe);
     cmd.args(args).current_dir(dir).stdin(Stdio::null()).stdout(Stdio::from(log)).stderr(Stdio::from(log_err));
     // a new session (setsid): no controlling terminal, so the child isn't killed when the caller's shell exits
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        unsafe {
-            cmd.pre_exec(crate::os::proc::setsid);
-        }
+    use std::os::unix::process::CommandExt;
+    unsafe {
+        cmd.pre_exec(crate::os::proc::setsid);
     }
     Ok(cmd.spawn().with_context(|| "spawning rlt")?.id())
 }

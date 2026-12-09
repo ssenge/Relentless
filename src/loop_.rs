@@ -323,8 +323,6 @@ fn run_reported(
     // what the verifiers grade against: a `scope: changed` metric verifier measures the changes since it.
     eng.base = Some(iso_base.clone());
 
-    #[cfg(not(unix))]
-    eprintln!("  ⚠ Windows: unix-first build — the CPU-flat watchdog and process-group spawn protection are NOT active here.");
     for h in &lifecycle.on_start {
         h.fire(); // fires at run-start, BEFORE the `Setup` feature gathers prompt_includes — order preserved.
     }

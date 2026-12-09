@@ -14,8 +14,6 @@
 //! every attack must be BLOCKED (Seatbelt denies them all, measured). Elsewhere, either is fine.
 //! On EVERY tier the protected files are byte-identical afterwards, tracked or gitignored.
 
-#![cfg(unix)]
-
 mod common;
 
 use common::Bounded;

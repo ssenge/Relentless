@@ -5,8 +5,6 @@
 //! (`docs/schemas/report.v4.json`), with a small validator below that covers exactly the keywords
 //! the schema uses — and refuses a schema that uses any other, so the check cannot quietly go blind.
 
-#![cfg(unix)]
-
 mod common;
 
 use common::Bounded;

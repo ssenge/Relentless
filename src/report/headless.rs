@@ -12,16 +12,13 @@ use std::path::Path;
 
 /// The caller's original stdout/stderr, held while fd 1/2 point at the run log.
 pub struct Headless {
-    #[cfg(unix)]
     stdout: std::os::fd::OwnedFd,
-    #[cfg(unix)]
     stderr: std::os::fd::OwnedFd,
 }
 
 impl Headless {
     /// Send this process's stdout and stderr to `rlt/private/run.log` (appending), keeping the
     /// originals for [`Headless::emit_report`] / [`Headless::emit_error`].
-    #[cfg(unix)]
     pub fn redirect(dir: &Path) -> std::io::Result<Headless> {
         use nix::unistd::{dup, dup2_stderr, dup2_stdout};
         std::fs::create_dir_all(crate::paths::private_dir(dir))?;
@@ -37,20 +34,8 @@ impl Headless {
 
     /// The printer without the redirect — for a run with no project directory to log into, which
     /// still owes its caller a report on stdout.
-    #[cfg(unix)]
     pub fn redirect_none() -> std::io::Result<Headless> {
         Ok(Headless { stdout: nix::unistd::dup(std::io::stdout())?, stderr: nix::unistd::dup(std::io::stderr())? })
-    }
-
-    /// No fd juggling off unix: the report is printed, the logs stay where they are.
-    #[cfg(not(unix))]
-    pub fn redirect(_dir: &Path) -> std::io::Result<Headless> {
-        Ok(Headless {})
-    }
-
-    #[cfg(not(unix))]
-    pub fn redirect_none() -> std::io::Result<Headless> {
-        Ok(Headless {})
     }
 
     /// Write the report to the caller's stdout — the ONLY thing that ever goes there.
@@ -70,15 +55,9 @@ impl Headless {
         }
     }
 
-    #[cfg(unix)]
     fn original(&self, stdout: bool) -> std::io::Result<std::fs::File> {
         let fd = if stdout { &self.stdout } else { &self.stderr };
         Ok(std::fs::File::from(fd.try_clone()?))
-    }
-
-    #[cfg(not(unix))]
-    fn original(&self, stdout: bool) -> std::io::Result<Box<dyn std::io::Write>> {
-        Ok(if stdout { Box::new(std::io::stdout()) } else { Box::new(std::io::stderr()) })
     }
 }
 

@@ -1,10 +1,6 @@
 //! Observe-only verifiers and stop guards, end to end against a fake `claude`: an observed verifier is recorded as what it said
 //! and never decides (in the Rust driver and in `rlt run`), and a guarded step hands Claude Code a settings file whose Stop hook
 //! blocks the stop with the verifier's reason, a limited number of times.
-//!
-//! Unix-only (the fake agent is a shell script).
-
-#![cfg(unix)]
 
 mod common;
 

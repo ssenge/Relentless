@@ -5,8 +5,6 @@
 //! A separate test binary because it puts a fake `swe-metrics` on the PROCESS PATH (the facade runs
 //! in-process), which must not leak into `tests/metrics.rs`' real-tool test.
 
-#![cfg(unix)]
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;

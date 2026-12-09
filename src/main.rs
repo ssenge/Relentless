@@ -534,10 +534,7 @@ fn run_cli() -> Result<ExitCode> {
             print!("{}", relentless::guard::hook(spec));
             return Ok(ExitCode::SUCCESS);
         }
-        #[cfg(unix)]
         Cmd::ScriptedAgent { args } => return Ok(relentless::workflow::process::scripted::command(args)),
-        #[cfg(not(unix))]
-        Cmd::ScriptedAgent { .. } => anyhow::bail!("rlt scripted-agent needs Unix"),
         Cmd::Schema { which } => {
             let schema = match which.as_str() {
                 "process" => relentless::workflow::process::schema(),
@@ -1016,13 +1013,10 @@ fn spawn_task(dir: &std::path::Path, name: &str, reason: &str, cmd: &[String]) -
     // launching shell/worker exiting. `setsid()` alone does both — do NOT also call
     // `process_group(0)`, which would make the child a group leader first and then make
     // `setsid()` fail with EPERM (a group leader can't start a new session).
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        // new session → new process group (child is leader) → no controlling tty.
-        unsafe {
-            c.pre_exec(relentless::os::proc::setsid);
-        }
+    use std::os::unix::process::CommandExt;
+    // new session → new process group (child is leader) → no controlling tty.
+    unsafe {
+        c.pre_exec(relentless::os::proc::setsid);
     }
     let child = c.spawn().with_context(|| format!("spawning `{}`", cmd.join(" ")))?;
     let pid = child.id();

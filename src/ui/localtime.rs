@@ -7,14 +7,11 @@
 //! This module used to hand-roll it: a `struct tm` layout, a `localtime_r` FFI block, and
 //! Howard Hinnant's `civil_from_days` for the calendar math — with the offset captured ONCE and
 //! cached for the process lifetime. That cache was a latent bug: a long run straddling a DST
-//! switch kept the offset it started with and showed wrong times for the rest of the run. It
-//! also had no Windows path at all (`localtime_r` is POSIX-only), so Windows silently rendered
-//! UTC labelled as local.
+//! switch kept the offset it started with and showed wrong times for the rest of the run.
 //!
-//! Both are fixed here. The offset is resolved **per call** against the current instant, so DST
-//! transitions are picked up live, and jiff handles Windows properly. There is no cache and no
-//! FFI: a timestamp→zone conversion is a lookup, not a syscall, and these are display paths
-//! called a handful of times per render.
+//! That is fixed here. The offset is resolved **per call** against the current instant, so DST
+//! transitions are picked up live. There is no cache and no FFI: a timestamp→zone conversion is
+//! a lookup, not a syscall, and these are display paths called a handful of times per render.
 
 use jiff::{tz::TimeZone, Timestamp};
 

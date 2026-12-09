@@ -8,8 +8,6 @@
 //! sleeps; any other word does that session's work. The plan, the counter and the stub live OUTSIDE
 //! the project, so rlt's auto-commit never picks them up.
 
-#![cfg(unix)]
-
 mod common;
 
 use common::Bounded;

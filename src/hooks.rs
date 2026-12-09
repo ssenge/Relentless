@@ -85,17 +85,9 @@ pub fn gather_prompt_includes(includes: &[String], dir: &Path) -> String {
     out
 }
 
-#[cfg(unix)]
 fn shell(cmd: &str, dir: &Path) -> Command {
     let mut c = Command::new("sh");
     c.arg("-c").arg(cmd).current_dir(dir);
-    c
-}
-
-#[cfg(not(unix))]
-fn shell(cmd: &str, dir: &Path) -> Command {
-    let mut c = Command::new("cmd");
-    c.arg("/C").arg(cmd).current_dir(dir);
     c
 }
 

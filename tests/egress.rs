@@ -15,8 +15,6 @@
 //! where the mechanism is missing (no usable kernel sandbox; no engine). The startup refusals run
 //! everywhere.
 
-#![cfg(unix)]
-
 mod common;
 
 use common::Bounded;

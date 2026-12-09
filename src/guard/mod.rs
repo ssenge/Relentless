@@ -171,7 +171,7 @@ fn with_operators_hooks(settings: serde_json::Value) -> serde_json::Value {
 /// The `rlt` the hook command runs: this very binary when it is `rlt`, else one next to it or on `PATH` (a Rust driver is
 /// its own binary and has no `guard` command).
 fn rlt_binary() -> Result<String, String> {
-    let name = if cfg!(windows) { "rlt.exe" } else { "rlt" };
+    let name = "rlt";
     let this = std::env::current_exe().ok();
     if let Some(exe) = this.as_ref().filter(|e| e.file_name().is_some_and(|n| n == name)) {
         return Ok(exe.display().to_string());

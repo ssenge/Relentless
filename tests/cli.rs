@@ -12,10 +12,6 @@
 //! Session isolation is MANDATORY (§4.1), so every `rlt run` needs a git repo, a clean tree and a
 //! non-detached HEAD. HOME is redirected into each test's temp dir so the `~/.rlt/verifiers` standard
 //! library install (`ensure_library`) never touches the developer's real home.
-//!
-//! Unix-only (the stub + PATH shimming use sh). The harness's own platform is unix-first.
-
-#![cfg(unix)]
 
 mod common;
 
@@ -1121,7 +1117,7 @@ echo '{"met":false,"value":0,"max":1,"target":1,"rationale":"not yet"}'
         assert!(std::time::Instant::now() < deadline, "worker never reached RUN");
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    // no libc dep: this file is already unix-only and shells out freely.
+    // no libc dep: this file shells out freely.
     Command::new("kill").args(["-INT", &child.id().to_string()]).status().unwrap();
     let signalled_at = std::time::Instant::now();
     let status = child.wait().unwrap();

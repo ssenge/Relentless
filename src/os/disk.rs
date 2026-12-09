@@ -107,7 +107,7 @@ pub fn run_shortfall(floor: Floor, project: &Path) -> Option<String> {
     shortfall(floor, &[project, &std::env::temp_dir()])
 }
 
-/// `(free, total)` bytes of the file system holding `path`, or `None` where it can't be asked (and on Windows).
+/// `(free, total)` bytes of the file system holding `path`, or `None` where it can't be asked.
 /// `RLT_TEST_FREE_DISK=<free>:<total>` stands in for the measurement, for tests that spawn the binary.
 pub fn free(path: &Path) -> Option<(u64, u64)> {
     if let Ok(fake) = std::env::var("RLT_TEST_FREE_DISK") {
@@ -117,16 +117,10 @@ pub fn free(path: &Path) -> Option<(u64, u64)> {
     measured(path)
 }
 
-#[cfg(unix)]
 fn measured(path: &Path) -> Option<(u64, u64)> {
     let s = nix::sys::statvfs::statvfs(path).ok()?;
     let unit = s.fragment_size() as u64;
     Some((s.blocks_available() as u64 * unit, s.blocks() as u64 * unit))
-}
-
-#[cfg(not(unix))]
-fn measured(_: &Path) -> Option<(u64, u64)> {
-    None
 }
 
 /// Why the run must stop: the first of `paths` whose file system has less free space than the floor; `None` when all

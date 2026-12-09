@@ -371,12 +371,9 @@ impl Flow {
         let path = self.scratch(file)?;
         std::fs::write(&path, format!("#!/bin/sh\nexec {command} \"$@\"\n"))
             .map_err(|e| anyhow!("writing {}: {e}", path.display()))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-                .map_err(|e| anyhow!("making {} executable: {e}", path.display()))?;
-        }
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| anyhow!("making {} executable: {e}", path.display()))?;
         Ok(path.display().to_string())
     }
 

@@ -1,9 +1,5 @@
 //! `Relentless::fork` and `merge` through the library: forks do plain work (write and commit a file) or run steps against a
 //! fake agent, on std threads and under rayon, and their work comes back through git, in the order the driver merges it.
-//!
-//! Unix-only (the fake agent is a shell script).
-
-#![cfg(unix)]
 
 mod common;
 

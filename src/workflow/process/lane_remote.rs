@@ -54,7 +54,6 @@ fn process_file_name(project: &Path) -> Option<String> {
 fn write_env_file(file: &Path, names: &[String]) -> Result<(), String> {
     let text: String = names.iter().filter_map(|n| Some(format!("export {n}={}\n", target::quote(&std::env::var(n).ok()?)))).collect();
     std::fs::write(file, text).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
     std::fs::set_permissions(file, std::os::unix::fs::PermissionsExt::from_mode(0o600)).map_err(|e| e.to_string())?;
     Ok(())
 }

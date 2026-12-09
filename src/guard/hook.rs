@@ -200,11 +200,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("tests.sh");
         std::fs::write(&script, "#!/bin/sh\necho '{\"met\": false, \"rationale\": \"still wrong\"}'\n").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let guards = vec![Guarded { name: "tests".into(), run: Run::Script { path: script }, timeout: 30, max_blocks: 1, ruler: None }];
         let spec = Spec { guards, state: dir.path().join("state.json"), base: None };
         let spec_file = dir.path().join("spec.json");

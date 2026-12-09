@@ -210,16 +210,9 @@ fn on_path(bin: &str) -> Option<PathBuf> {
     std::env::split_paths(&path).map(|d| d.join(bin)).find(|p| executable(p))
 }
 
-#[cfg(unix)]
 fn executable(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-}
-
-/// Windows has no exec bit; `Command::new(bin)` also finds `<bin>.exe`.
-#[cfg(not(unix))]
-fn executable(p: &Path) -> bool {
-    p.is_file() || p.with_extension("exe").is_file()
 }
 
 #[cfg(test)]
@@ -234,7 +227,7 @@ mod tests {
 
     #[test]
     fn a_present_binary_is_found_on_path() {
-        assert!(on_path("sh").is_some(), "`sh` is on every unix PATH");
+        assert!(on_path("sh").is_some(), "`sh` is on every PATH");
     }
 
     /// The JSON field names are the interface: pin the shape, not the host-dependent values.

@@ -1,10 +1,6 @@
 //! The workflow building blocks (A-26 to A-31) against a real project: a git repo, real session branches, a
 //! fake `claude` worker and a fake `codex` critic on PATH. Every assertion reads what the run produced (the
 //! step history, the work on `main`, the critic's calls), never a flag the blocks set.
-//!
-//! Unix-only (the fake agents are shell scripts), like the rest of the suite.
-
-#![cfg(unix)]
 
 mod common;
 

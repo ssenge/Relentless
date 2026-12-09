@@ -442,11 +442,8 @@ fn run_command(
     let written = dir.and_then(|d| {
         let file = d.join(format!("command-{slug}.sh"));
         std::fs::write(&file, command_wrapper(c))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755))?;
-        }
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755))?;
         Ok(file)
     });
     match written {
@@ -681,11 +678,8 @@ mod tests {
         let proj = std::env::temp_dir().join(format!("rlt-command-verifier-{}-{}", std::process::id(), c.command.len()));
         std::fs::create_dir_all(proj.join("tools")).unwrap();
         std::fs::write(proj.join("tools/shout"), "#!/bin/sh\necho shouted\n").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(proj.join("tools/shout"), std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(proj.join("tools/shout"), std::fs::Permissions::from_mode(0o755)).unwrap();
         let v = run_command(&c, &proj, "check", Some(1), "step", 30, Isolation::None);
         let _ = std::fs::remove_dir_all(&proj);
         v
@@ -754,11 +748,8 @@ mod tests {
             ),
         )
         .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&verifier, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&verifier, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         let verdict = run_script(&verifier, &proj, "answered", Some(1), "worker", 30, Isolation::Sandbox);
         let escaped = outside.exists();
@@ -802,11 +793,8 @@ mod tests {
              echo '{\"met\":true,\"value\":1,\"max\":1,\"target\":1,\"rationale\":\"compiled\"}'\n",
         )
         .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&verifier, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&verifier, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         let verdict = run_script(&verifier, &proj, "compiles", Some(7), "fix", 60, Isolation::Sandbox);
         // bytecode is a TOOLCHAIN CACHE, so `PYTHONPYCACHEPREFIX` points at the per-project cache,

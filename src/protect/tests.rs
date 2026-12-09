@@ -111,7 +111,6 @@ fn renaming_over_the_file_is_caught() {
 }
 
 #[test]
-#[cfg(unix)]
 fn a_write_through_a_symlink_from_outside_is_caught() {
     assert_eq!(
         caught(|r| {
@@ -123,7 +122,6 @@ fn a_write_through_a_symlink_from_outside_is_caught() {
 }
 
 #[test]
-#[cfg(unix)]
 fn swapping_the_file_for_a_symlink_is_caught_and_undone() {
     assert_eq!(
         caught(|r| {
@@ -153,7 +151,6 @@ fn a_write_through_a_hard_link_is_caught_and_the_link_is_severed() {
 }
 
 #[test]
-#[cfg(unix)]
 fn chmod_is_caught_and_the_mode_restored() {
     use std::os::unix::fs::PermissionsExt;
     let t = project();
@@ -213,7 +210,6 @@ fn a_case_variant_write_on_a_case_insensitive_volume_is_caught() {
 /// A protected tree that is itself a symlink (to a shared checkout, say) is followed, so a write to
 /// the real files behind it is caught; a symlink loop does not hang the walk.
 #[test]
-#[cfg(unix)]
 fn a_protected_tree_behind_a_symlink_is_followed_and_loops_terminate() {
     let shared = tempfile::tempdir().unwrap();
     fs::write(shared.path().join("g.json"), "golden").unwrap();

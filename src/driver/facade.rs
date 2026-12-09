@@ -631,8 +631,6 @@ impl Relentless {
         crate::registry::run_pre_start(&lifecycle.pre_start, &mut boot)?;
         let iso_base = boot.iso_base.expect("ResolveIsoBase set iso_base");
 
-        #[cfg(not(unix))]
-        eprintln!("  ⚠ Windows: unix-first build — the CPU-flat watchdog and process-group spawn protection are NOT active here.");
         for h in &lifecycle.on_start {
             h.fire();
         }

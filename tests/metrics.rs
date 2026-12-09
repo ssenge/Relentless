@@ -5,10 +5,6 @@
 //! "scores" by copying `fake-score.json` — so a fake worker changes the measurement by rewriting a
 //! tracked file, and the log proves how often rlt measured. One test runs the REAL swe-metrics on a
 //! fixture with known complexity and duplication, and skips (saying so) when it is not installed.
-//!
-//! Unix-only (the fakes are shell scripts), like the rest of the suite.
-
-#![cfg(unix)]
 
 mod common;
 

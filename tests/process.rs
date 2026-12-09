@@ -1,10 +1,6 @@
 //! `rlt run` of a process file (A-37) against a real project: the example process (`examples/process/`), a git repo, a fake `claude`
 //! worker and a fake `codex` critic on PATH. Each test runs the `rlt` binary and reads what the run produced: the step
 //! history, the work on `main`, the files the scripts and hooks wrote.
-//!
-//! Unix-only (the fake agents are shell scripts), like the rest of the suite.
-
-#![cfg(unix)]
 
 mod common;
 

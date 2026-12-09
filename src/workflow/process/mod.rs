@@ -38,9 +38,7 @@ pub mod profile;
 pub mod report;
 pub mod rerun;
 pub mod run;
-#[cfg(unix)]
 pub mod scenario;
-#[cfg(unix)]
 pub mod scripted;
 pub mod settings;
 pub mod standing;
@@ -88,15 +86,9 @@ pub fn show(args: &[String]) -> Result<ExitCode> {
     bail!("{SHOW_USAGE}")
 }
 
-/// `rlt run <process file> --scenario <scenario.yaml>… [--projects <dir>] [--keep]`: plays the scenarios (Unix only).
-#[cfg(unix)]
+/// `rlt run <process file> --scenario <scenario.yaml>… [--projects <dir>] [--keep]`: plays the scenarios.
 pub fn scenarios(file: &Path, files: &[PathBuf], projects: Option<&Path>, keep: bool) -> Result<ExitCode> {
     scenario::play(file, files, projects, keep)
-}
-
-#[cfg(not(unix))]
-pub fn scenarios(_file: &Path, _files: &[PathBuf], _projects: Option<&Path>, _keep: bool) -> Result<ExitCode> {
-    bail!("rlt run --scenario: scenario mode needs Unix (its scripted agents are shell scripts)")
 }
 
 /// The JSON Schema (draft 2020-12) of a process file, derived from the types the file parses into, so it cannot drift

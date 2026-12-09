@@ -2,8 +2,6 @@
 //! JSON validated against its PUBLISHED schema (`docs/schemas/wiki_lint.v1.json`) by an independent
 //! validator. Also: the lint writes nothing — the wiki is the worker's.
 
-#![cfg(unix)]
-
 mod common;
 
 use common::Bounded;

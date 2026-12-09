@@ -5,8 +5,6 @@
 //! `rlt init` scaffolds for each agent) validates; and a misspelled key fails the schema AND the
 //! parser, so the schema is exactly as strict as `deny_unknown_fields`.
 
-#![cfg(unix)]
-
 mod common;
 
 use common::Bounded;

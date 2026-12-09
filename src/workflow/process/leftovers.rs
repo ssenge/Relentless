@@ -171,7 +171,7 @@ fn end_orphans(processes: &[Process]) -> usize {
     orphans.len()
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -223,7 +223,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod lane_tests {
     use super::tests::orphaned;
     use super::*;

@@ -233,18 +233,10 @@ pub fn containerize_spec(cmd: Command, cwd: &Path, spec: &Spec) -> Result<Comman
     Ok(out)
 }
 
-/// `uid:gid` of the project dir's owner — who the container runs as. `None` off unix.
+/// `uid:gid` of the project dir's owner — who the container runs as. `None` if it can't be read.
 pub(crate) fn owner(dir: &Path) -> Option<String> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        std::fs::metadata(dir).ok().map(|m| format!("{}:{}", m.uid(), m.gid()))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = dir;
-        None
-    }
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(dir).ok().map(|m| format!("{}:{}", m.uid(), m.gid()))
 }
 
 /// The env var names to pass by name: the spec's and the run's, deduplicated, and only those SET in

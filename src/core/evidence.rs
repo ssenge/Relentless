@@ -189,7 +189,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
     fn a_symlink_out_of_the_roots_is_refused_and_one_inside_is_followed() {
         let (t, roots, dest) = fixture();
         std::fs::write(t.path().join("secret"), "s").unwrap();

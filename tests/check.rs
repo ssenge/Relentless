@@ -6,8 +6,6 @@
 //! "check runs nothing" is proved rather than assumed. HOME is redirected into the temp dir so the
 //! verifier library install never touches the developer's real home.
 
-#![cfg(unix)]
-
 mod common;
 
 use common::Bounded;

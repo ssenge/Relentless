@@ -184,7 +184,6 @@ pub fn copy_dir(src: &Path, dst: &Path) {
         match e.file_type() {
             Ok(t) if t.is_dir() => copy_dir(&from, &to),
             Ok(t) if t.is_symlink() => {
-                #[cfg(unix)]
                 if let Ok(target) = std::fs::read_link(&from) {
                     let _ = std::os::unix::fs::symlink(target, &to);
                 }

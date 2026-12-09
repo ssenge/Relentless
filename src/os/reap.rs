@@ -10,9 +10,8 @@
 //! that are still alive at that instant. But a child can outlive that single signal (slow to
 //! die, or spawned right at the boundary). [`reap_pgid_except`] does a second, explicit sweep: it
 //! LISTS every process currently in the group and SIGKILLs each — catching stragglers the
-//! one-shot group-kill missed. pgid is freely queryable on every OS (`ps -o pgid=` on
-//! unix; CIM on Windows), unlike a process's environment, which modern macOS blocks reading
-//! for other users' / hardened processes.
+//! one-shot group-kill missed. pgid is freely queryable (`ps -o pgid=`), unlike a process's
+//! environment, which modern macOS blocks reading for other users' / hardened processes.
 //!
 //! INTENTIONAL long tasks must NOT be reaped. A worker can deliberately leave a process
 //! running past its turn (a multi-hour sim it will poll in a later session) via `rlt spawn`,
@@ -81,7 +80,6 @@ mod tests {
         assert_eq!(reap_pgid_except(2_000_000_000, &HashSet::new()), 0);
     }
 
-    #[cfg(unix)]
     #[test]
     fn reaps_stragglers_in_the_worker_group() {
         use std::process::{Command, Stdio};
@@ -106,7 +104,6 @@ mod tests {
         assert!(!pid_alive(child_pid), "straggler {child_pid} must be dead after reap");
     }
 
-    #[cfg(unix)]
     #[test]
     fn reap_except_spares_a_protected_group() {
         use std::process::{Command, Stdio};

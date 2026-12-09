@@ -29,7 +29,6 @@
 //!
 //! # Platform
 //! Linux → `bwrap` (bubblewrap, rootless via user namespaces). macOS → `sandbox-exec` (Seatbelt).
-//! Any other OS → a LOUD error, never a silent downgrade to `none`.
 
 use anyhow::Result;
 use std::path::{Path, PathBuf};
@@ -53,24 +52,7 @@ pub mod run;
 pub mod runtime;
 pub use container::{container_available, container_engine, containerize, containerize_spec, Spec, DEFAULT_IMAGE};
 
-// Any OS that is neither Linux nor macOS has no wrapper. Both entry points fail LOUD — the whole
-// point of this feature is that an unavailable mechanism is refused, never silently ignored.
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-mod imp {
-    use super::*;
-    pub fn available() -> bool {
-        false
-    }
-    pub fn build(_jail: &Jail, _prog: &std::ffi::OsStr, _args: &[std::ffi::OsString]) -> Result<Command> {
-        anyhow::bail!(
-            "`isolation: sandbox` is not supported on this operating system — only Linux (bubblewrap) \
-             and macOS (sandbox-exec) have an OS wrapper. Use `isolation: none`, or run on a supported OS."
-        )
-    }
-}
-
 /// Everything one OS-sandbox wrapper is told, resolved to canonical absolute paths.
-#[cfg_attr(not(unix), allow(dead_code))] // only the unix wrappers read it
 pub(crate) struct Jail<'a> {
     /// the project dir — writable.
     pub cwd: &'a Path,
@@ -138,7 +120,7 @@ impl Isolation {
 
 /// Is the OS sandbox mechanism available on this host (the wrapper binary is present)?
 ///
-/// Linux probes `bwrap`; macOS probes `sandbox-exec`; every other OS is `false`. Used by
+/// Linux probes `bwrap`; macOS probes `sandbox-exec`. Used by
 /// [`crate::capability::check`] (refuse `sandbox` up front when unavailable) and `rlt doctor`.
 pub fn available() -> bool {
     imp::available()
@@ -156,8 +138,6 @@ pub fn available() -> bool {
 /// <orig args…>]`, sets the working directory to `cwd`, carries the inner command's ENV, and
 /// RE-APPLIES the uniform stdio (stdin `/dev/null`, stdout/stderr piped) — the caller's
 /// `process_group(0)` then lands on the wrapper, which is correct.
-///
-/// Returns a LOUD `Err` on an unsupported OS rather than silently downgrading to a direct spawn.
 ///
 /// # Two deny channels, and the second never replaces the first
 /// `denies` is THIS STEP's `readonly` minus `writable` ([`crate::core::config::ResolvedStep::denied`]),
@@ -553,10 +533,9 @@ mod tests {
         assert!(unenforced_denies("x", Isolation::None, &[], &w).is_some());
     }
 
-    /// On a supported OS, `wrap` preserves the original program + args (after the wrapper prefix)
-    /// and sets the wrapper as argv[0]. On an unsupported OS it must return a loud Err.
+    /// `wrap` preserves the original program + args (after the wrapper prefix) and sets the
+    /// wrapper as argv[0].
     #[test]
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn wrap_preserves_the_inner_program_and_args() {
         let mut inner = Command::new("claude");
         inner.arg("-p").arg("do the thing");
@@ -578,7 +557,6 @@ mod tests {
     /// contract (the exact regression this guards). A rebuilt Command otherwise keeps only the
     /// inherited parent env with none of the per-command overrides.
     #[test]
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn wrap_carries_the_inner_command_env() {
         let mut inner = Command::new("/bin/sh");
         inner.arg("-c").arg("true").env("RLT_VERIFIER", "answered").env("RLT_SESSION", "3");
@@ -606,7 +584,6 @@ mod tests {
     /// ```
     #[test]
     #[ignore = "spawns the real OS sandbox; run by hand on a real host (see the doc comment)"]
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn real_sandbox_confines_writes() {
         assert!(available(), "no OS sandbox mechanism on this host — cannot prove confinement");
         let jail = std::env::temp_dir().join(format!("rlt-iso-real-{}", std::process::id()));
@@ -651,7 +628,6 @@ mod tests {
     /// `cargo test -- --ignored private_dir_is_carved_out --nocapture`
     #[test]
     #[ignore = "spawns the real OS sandbox; run by hand on a real host"]
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn private_dir_is_carved_out_of_the_writable_cwd() {
         assert!(available(), "no OS sandbox on this host — cannot prove confinement");
         let proj = std::env::temp_dir().join(format!("rlt-carve-{}", std::process::id()));
@@ -706,7 +682,6 @@ mod tests {
     /// `cargo test --lib -- --ignored a_steps_readonly_list_reaches_the_kernel --nocapture`
     #[test]
     #[ignore = "spawns the real OS sandbox; run by hand on a real host"]
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn a_steps_readonly_list_reaches_the_kernel() {
         use crate::driver::Step;
         assert!(available(), "no OS sandbox on this host — cannot prove confinement");
@@ -774,7 +749,6 @@ mod tests {
     /// spike below must attribute a denial to rlt's OUTER jail, so the inner layer has to be one
     /// that would allow the write on its own. A real `codex` binary is not used — it would need an
     /// auth'd account and a live model call to prove a property of the kernel, not of the agent.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn self_sandboxing_agent_shaped(script: &str) -> Command {
         #[cfg(target_os = "macos")]
         {
@@ -832,7 +806,6 @@ mod tests {
     /// layer. Run it: `cargo test --lib -- --ignored an_agents_own_kernel_sandbox_nests --nocapture`
     #[test]
     #[ignore = "KNOWN RED on macOS (nesting is refused by Seatbelt); spawns real OS sandboxes — run by hand"]
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn an_agents_own_kernel_sandbox_nests_inside_rlts() {
         assert!(available(), "no OS sandbox on this host — cannot prove confinement");
         let proj = std::env::temp_dir().join(format!("rlt-nest-{}", std::process::id()));
@@ -894,13 +867,5 @@ mod tests {
         assert!(nested.contains("SRC_OK"), "real work must survive BOTH layers:\n{nested}");
         assert!(nested.contains("FORGE_DENIED"), "rlt's carve-out must survive the nesting:\n{nested}");
         assert_eq!(nested_ledger, pristine, "the ledger was MODIFIED through the nested sandbox");
-    }
-
-    #[test]
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    fn wrap_is_loud_on_an_unsupported_os() {
-        let inner = Command::new("claude");
-        let err = wrap(inner, Path::new("/tmp"), &[], &[]).unwrap_err().to_string();
-        assert!(err.contains("not supported"), "must refuse loudly: {err}");
     }
 }

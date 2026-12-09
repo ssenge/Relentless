@@ -5,8 +5,6 @@
 //! inline form; an edited file applies from the next session and shows a new hash in the ledger;
 //! naming both forms, or a file that does not exist, is refused at startup at its config path.
 
-#![cfg(unix)]
-
 mod common;
 
 use common::Bounded;

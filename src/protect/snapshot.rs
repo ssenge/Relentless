@@ -141,14 +141,9 @@ fn private_rel() -> String {
     crate::paths::private_dir(Path::new("")).to_string_lossy().into_owned()
 }
 
-#[cfg(unix)]
 fn mode_of(md: &std::fs::Metadata) -> u32 {
     use std::os::unix::fs::PermissionsExt;
     md.permissions().mode() & 0o7777
-}
-#[cfg(not(unix))]
-fn mode_of(md: &std::fs::Metadata) -> u32 {
-    u32::from(md.permissions().readonly())
 }
 
 /// Copy `src` into the content-addressed `store` as `<sha>`, unless that blob is already there.
@@ -241,43 +236,28 @@ fn put_file(p: &Path, store: &Path, sha: &str, mode: u32) -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 fn set_mode(p: &Path, mode: u32) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode))
         .with_context(|| format!("restoring the mode of {}", p.display()))
 }
-#[cfg(not(unix))]
-fn set_mode(_p: &Path, _mode: u32) -> Result<()> {
-    Ok(())
-}
 
-#[cfg(unix)]
 fn symlink(target: &Path, p: &Path) -> Result<()> {
     if let Some(parent) = p.parent() {
         std::fs::create_dir_all(parent)?;
     }
     std::os::unix::fs::symlink(target, p).with_context(|| format!("restoring the link {}", p.display()))
 }
-#[cfg(not(unix))]
-fn symlink(_target: &Path, p: &Path) -> Result<()> {
-    bail!("cannot restore the symlink {} on this platform", p.display())
-}
 
 /// A worker may have `chmod -w`'d a directory it created so it cannot be removed; undo that first.
 fn make_writable_tree(p: &Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755));
-        if let Ok(rd) = std::fs::read_dir(p) {
-            for e in rd.flatten() {
-                if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                    make_writable_tree(&e.path());
-                }
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755));
+    if let Ok(rd) = std::fs::read_dir(p) {
+        for e in rd.flatten() {
+            if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                make_writable_tree(&e.path());
             }
         }
     }
-    #[cfg(not(unix))]
-    let _ = p; // no permission bits to undo
 }

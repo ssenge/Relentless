@@ -105,7 +105,6 @@ pub fn run(dir: &Path, force: bool, agent: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 fn make_executable(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
     if let Ok(meta) = std::fs::metadata(path) {
@@ -114,8 +113,6 @@ fn make_executable(path: &Path) {
         let _ = std::fs::set_permissions(path, perms);
     }
 }
-#[cfg(not(unix))]
-fn make_executable(_path: &Path) {}
 
 // ---- starter file contents ----
 //

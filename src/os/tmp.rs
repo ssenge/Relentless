@@ -18,9 +18,9 @@ const PREFIX: &str = "rlt-";
 /// A dead run's root is removed when it is older than this.
 const STALE: Duration = Duration::from_secs(3600);
 
-/// The folder every root lives in: `/tmp` on unix (short), the temp dir elsewhere.
+/// The folder every root lives in: `/tmp` (short), the temp dir on a host without one.
 fn base() -> PathBuf {
-    if cfg!(unix) && Path::new("/tmp").is_dir() {
+    if Path::new("/tmp").is_dir() {
         PathBuf::from("/tmp")
     } else {
         std::env::temp_dir()
@@ -63,13 +63,10 @@ impl Drop for SessionTmp {
     }
 }
 
-/// The user's cache folder: `$XDG_CACHE_HOME` or `~/.cache` (Linux), `~/Library/Caches` (macOS), `%LOCALAPPDATA%`
-/// (Windows). Unlike `$TMPDIR` it is not purged while a run sleeps.
+/// The user's cache folder: `$XDG_CACHE_HOME` or `~/.cache` (Linux), `~/Library/Caches` (macOS). Unlike `$TMPDIR` it
+/// is not purged while a run sleeps.
 pub fn user_cache_dir() -> PathBuf {
     let home = || std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    if cfg!(windows) {
-        return std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    }
     if cfg!(target_os = "macos") {
         return home().join("Library/Caches");
     }
@@ -113,11 +110,8 @@ fn run_key(project: &Path) -> String {
 /// A folder only its owner can enter (a session's files are no one else's business).
 fn make(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
-    }
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
     Ok(())
 }
 
@@ -149,19 +143,15 @@ mod tests {
         assert!(a.path().parent().unwrap().join("pid").is_file());
         let rel = a.path().strip_prefix(base.path()).unwrap().to_string_lossy().len();
         assert!(rel < 20, "short: {rel}");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(a.path()).unwrap().permissions().mode() & 0o777, 0o700);
-        }
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(a.path()).unwrap().permissions().mode() & 0o777, 0o700);
         std::fs::write(a.path().join("left-over"), "x").unwrap();
         let gone = a.path().to_path_buf();
         drop(a);
         assert!(!gone.exists() && b.path().exists());
     }
 
-    /// The real base is `/tmp` on unix, so a socket path under it stays within 104 bytes.
-    #[cfg(unix)]
+    /// The real base is `/tmp`, so a socket path under it stays within 104 bytes.
     #[test]
     fn the_real_folder_is_under_tmp_and_leaves_room_for_a_socket() {
         let project = tempfile::tempdir().unwrap();

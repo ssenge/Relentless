@@ -6,10 +6,6 @@
 //! shell line per session, run in the project, then committed. The plan sits OUTSIDE the project so
 //! a rollback cannot restore it. The driver half drives the real facade, with verifiers whose verdict
 //! is a function of how many sessions' work is in the tree.
-//!
-//! Unix-only (the fake agent is a shell script), like the rest of the suite.
-
-#![cfg(unix)]
 
 mod common;
 

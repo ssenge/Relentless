@@ -177,11 +177,8 @@ pub fn run_session(
     // the worker AND every tool subprocess it spawned. A bare kill(pid) leaves
     // orphan grandchildren (a runaway build/sleep) running, which is exactly the
     // hang the watchdog exists to stop.
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
+    use std::os::unix::process::CommandExt;
+    command.process_group(0);
     let mut child = match command.spawn() {
         Ok(c) => c,
         Err(e) => {

@@ -166,13 +166,10 @@ fn problem(project: &Path, path: &str) -> Option<String> {
     let bytes = std::fs::read(&file).ok()?;
     let head = String::from_utf8_lossy(&bytes[..bytes.len().min(200)]).lines().next().unwrap_or_default().to_string();
     let shebang = head.starts_with("#!");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let executable = std::fs::metadata(&file).map(|m| m.permissions().mode() & 0o111 != 0).unwrap_or(false);
-        if shebang && !executable {
-            return Some(format!("{path}: starts with #! but isn't executable (chmod +x)"));
-        }
+    use std::os::unix::fs::PermissionsExt;
+    let executable = std::fs::metadata(&file).map(|m| m.permissions().mode() & 0o111 != 0).unwrap_or(false);
+    if shebang && !executable {
+        return Some(format!("{path}: starts with #! but isn't executable (chmod +x)"));
     }
     let shell = if head.contains("bash") { "bash" } else { "sh" };
     let sh_line = shebang && (head.trim_end().ends_with("/sh") || head.trim_end().ends_with(" sh") || head.trim_end().ends_with("bash"));
@@ -206,11 +203,8 @@ mod tests {
             let p = tmp.path().join(name);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(&p, text).unwrap();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(*mode)).unwrap();
-            }
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(*mode)).unwrap();
         }
         tmp
     }
@@ -238,7 +232,6 @@ mod tests {
     }
 
     /// A `#!` file must be executable and a shell script must parse; other files are left alone.
-    #[cfg(unix)]
     #[test]
     fn a_script_that_cannot_run_is_named() {
         let tmp = dir(&[

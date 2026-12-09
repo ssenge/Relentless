@@ -4,10 +4,6 @@
 //!
 //! A verifier IS a goal now (§7.1): there is no `goals.yaml`; the verifier is a file at
 //! `rlt/verifiers/<name>.sh` resolved by the NAME in `done_if` / `invariants`.
-//!
-//! Unix-only (the stub + PATH shimming use sh), like `tests/cli.rs`.
-
-#![cfg(unix)]
 
 mod common;
 

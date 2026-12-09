@@ -7,10 +7,6 @@
 //!
 //! The driver half drives the real facade, with a verifier whose `value` is the number of sessions
 //! whose work is in the tree — so "worse" and "better" are a direction, not a fixture file.
-//!
-//! Unix-only (the fake agent is a shell script), like the rest of the suite.
-
-#![cfg(unix)]
 
 mod common;
 
