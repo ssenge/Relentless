@@ -2436,10 +2436,6 @@ These override the loop file at load time:
 | `RLT_TOKEN_BUDGET` | `sequence.limits.tokens` |
 | `RLT_HEARTBEAT_SECS`, `RLT_WATCHDOG_IDLE_SECS`, `RLT_WATCHDOG_CPU_GRACE`, `RLT_RATELIMIT_BACKOFF`, `RLT_MEMORY_MAX_KB`, `RLT_MEMORY_INJECT_KB` | the matching top-level keys |
 
-> **Platform note.** `rlt` is **unix-first** (macOS + Linux). The Windows binary builds and the core
-> outer loop runs, but two safety features are **not** implemented there: the **CPU-flat half of the
-> watchdog** and **process-group reaping**. `rlt run` prints a one-line notice on Windows.
-
 ## A process
 
 A process is phases of steps. Each step is one of a closed set of kinds: a script, an agent's work verified by verifiers

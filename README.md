@@ -12,7 +12,7 @@
   <img alt="Built with Rust" src="https://img.shields.io/badge/built_with-Rust-264653?style=flat-square&logo=rust&logoColor=white">
   <img alt="Workflows in Rust or YAML" src="https://img.shields.io/badge/workflows-Rust_or_YAML-e9c46a?style=flat-square&labelColor=555">
   <img alt="Agents: Claude Code, Codex, Copilot" src="https://img.shields.io/badge/agents-Claude_Code_%2B_Codex_%2B_Copilot-f4a261?style=flat-square&labelColor=555">
-  <img alt="Platforms: macOS, Linux, Windows" src="https://img.shields.io/badge/platforms-macOS_%7C_Linux_%7C_Windows-457b9d?style=flat-square">
+  <img alt="Platforms: macOS, Linux" src="https://img.shields.io/badge/platforms-macOS_%7C_Linux-457b9d?style=flat-square">
 </p>
 
 **Relentless** is a **workflow engine** for (coding) agents - but not only for coding. It runs agentic **workflows** (branching, loop, forking, ...), e.g. a bug fix, a migration, a whole business

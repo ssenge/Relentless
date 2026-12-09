@@ -64,8 +64,6 @@ case "$os" in
       arm64) target="aarch64-apple-darwin" ;;
       *) die "unsupported macOS arch '$arch'." ;;
     esac ;;
-  MINGW*|MSYS*|CYGWIN*)
-    die "Windows: download rlt-x86_64-pc-windows-msvc.exe from https://github.com/$REPO/releases/latest" ;;
   *)
     die "unsupported OS '$os'. See https://github.com/$REPO#install" ;;
 esac

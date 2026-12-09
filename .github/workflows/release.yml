@@ -24,8 +24,6 @@ jobs:
             os: ubuntu-latest
           - target: aarch64-apple-darwin
             os: macos-latest        # Apple Silicon
-          - target: x86_64-pc-windows-msvc
-            os: windows-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -57,21 +55,13 @@ jobs:
         run: cargo build --release --target ${{ matrix.target }} --bin rlt
 
       # Name the artifact after the target so each platform asset is distinct.
-      - name: Stage artifact (unix)
-        if: runner.os != 'Windows'
+      - name: Stage artifact
         run: |
           cp "target/${{ matrix.target }}/release/rlt" "rlt-${{ matrix.target }}"
           chmod +x "rlt-${{ matrix.target }}"
-
-      - name: Stage artifact (windows)
-        if: runner.os == 'Windows'
-        run: cp "target/${{ matrix.target }}/release/rlt.exe" "rlt-${{ matrix.target }}.exe"
 
       - name: Upload to the Release
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')
         with:
-          files: |
-            rlt-${{ matrix.target }}
-            rlt-${{ matrix.target }}.exe
-          fail_on_unmatched_files: false
+          files: rlt-${{ matrix.target }}

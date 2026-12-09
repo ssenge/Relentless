@@ -36,7 +36,7 @@ you whether your chosen agent can do what your workflow file asks. See
 # A) one-liner — detects OS/arch; installs to /usr/local/bin, or ~/.local/bin if that's read-only
 curl -fsSL https://raw.githubusercontent.com/ssenge/Relentless/main/scripts/install.sh | sh
 
-# B) prebuilt binary — grab it from Releases (on Windows, take the .exe)
+# B) prebuilt binary — grab it from Releases (macOS Apple Silicon, Linux x86_64)
 #    https://github.com/ssenge/Relentless/releases
 
 # C) from source — needs the Rust toolchain
@@ -116,8 +116,6 @@ The prefix is **not** the same on each agent:
 On any of them you can also just **ask** ("set up Relentless for this project"): every agent selects
 a skill by matching your request against its description.
 
-## Platform notes
+## Platforms
 
-`rlt` is **unix-first** (macOS + Linux). The Windows binary builds and the core outer loop runs, but
-two safety features are not implemented there — see the platform note in
-[`docs/WORKFLOW_FILES.md`](WORKFLOW_FILES.md#environment-overrides-ci-friendly).
+`rlt` runs on macOS (Apple Silicon) and Linux (x86_64).
