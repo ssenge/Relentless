@@ -2,11 +2,13 @@
 //!
 //! ```text
 //! all_tests_pass
-//!   1. rlt/verifiers/all_tests_pass.sh   → script verifier      (THIS project's — shadows everything)
-//!   2. rlt/verifiers/all_tests_pass.md   → rubric verifier; the FILE IS THE RUBRIC
-//!   3. ~/.rlt/verifiers/all_tests_pass.* → the STANDARD LIBRARY (below)
+//!   1. <the loop file's folder>/verifiers/all_tests_pass.{sh,md}  (next to the file — shadows everything)
+//!   2. <project>/rlt/verifiers/all_tests_pass.{sh,md}              (THIS project's)
+//!   3. ~/.rlt/verifiers/all_tests_pass.*                           → the STANDARD LIBRARY (below)
 //!   4. else → HARD ERROR AT STARTUP, listing what IS available
 //! ```
+//! `.sh` = script verifier, `.md` = rubric verifier (the FILE IS THE RUBRIC). A loop file in
+//! `<project>/rlt/` makes 1 and 2 the same folder.
 //! The **extension decides the kind**: `.sh` = script, `.md` = rubric ⇒ LLM. An `.md` verifier
 //! declares its `inputs:` in its OWN yaml frontmatter — one self-contained file, no registry.
 //!
@@ -46,9 +48,18 @@ pub fn home_verifiers_dir() -> Option<PathBuf> {
     std::env::home_dir().map(|h| h.join(".rlt").join("verifiers"))
 }
 
-/// A project's own verifiers dir: `<config_base>/verifiers/` (i.e. `rlt/verifiers/`, COMMITTED).
+/// The verifiers dir next to a workflow file: `<config_base>/verifiers/` (`rlt/verifiers/` for a file in
+/// `rlt/`, COMMITTED).
 pub fn project_verifiers_dir(config_base: &Path) -> PathBuf {
     config_base.join("verifiers")
+}
+
+/// Where a verifier NAME is looked for, in order: next to the workflow file (`config_base`), then the
+/// project's `rlt/verifiers/`, then the library `~/.rlt/verifiers/`.
+pub fn search_dirs(config_base: &Path, project: &Path) -> Vec<PathBuf> {
+    let mut dirs = vec![project_verifiers_dir(config_base), project_verifiers_dir(&crate::paths::config_base(project))];
+    dirs.extend(home_verifiers_dir());
+    dirs
 }
 
 /// Write the embedded library to `~/.rlt/verifiers/`, (re)writing any file that is missing or has
@@ -73,29 +84,18 @@ pub fn ensure_library() -> Result<()> {
     Ok(())
 }
 
-/// Resolve a verifier NAME to its runnable [`VerifierKind`], searching (in order) the project's
-/// `rlt/verifiers/`, then `~/.rlt/verifiers/`. `.sh` before `.md` at each level. HARD ERROR listing what
-/// exists if nothing resolves (§5.1 step 4).
-pub fn resolve(name: &str, config_base: &Path) -> Result<VerifierKind> {
-    let proj = project_verifiers_dir(config_base);
-    let home = home_verifiers_dir();
-    // search order: project .sh, project .md, home .sh, home .md.
-    let mut candidates: Vec<PathBuf> =
-        vec![proj.join(format!("{name}.sh")), proj.join(format!("{name}.md"))];
-    if let Some(h) = &home {
-        candidates.push(h.join(format!("{name}.sh")));
-        candidates.push(h.join(format!("{name}.md")));
-    }
-    for path in candidates {
-        if !path.is_file() {
-            continue;
-        }
+/// Resolve a verifier NAME to its runnable [`VerifierKind`], searching [`search_dirs`] in order, `.sh`
+/// before `.md` in each. HARD ERROR listing what exists if nothing resolves (§5.1 step 4).
+pub fn resolve(name: &str, config_base: &Path, project: &Path) -> Result<VerifierKind> {
+    let dirs = search_dirs(config_base, project);
+    let found = dirs.iter().flat_map(|d| ["sh", "md"].map(|e| d.join(format!("{name}.{e}")))).find(|p| p.is_file());
+    if let Some(path) = found {
         return Ok(kind_for(&path));
     }
     bail!(
-        "no verifier named `{name}` — resolved neither rlt/verifiers/{name}.{{sh,md}} nor \
-         ~/.rlt/verifiers/{name}.{{sh,md}}.\n  available verifiers: {}",
-        available(config_base).join(", ")
+        "no verifier named `{name}` — resolved none of {}.\n  available verifiers: {}",
+        dirs.iter().map(|d| format!("{}/{name}.{{sh,md}}", d.display())).collect::<Vec<_>>().join(", "),
+        available(config_base, project).join(", ")
     );
 }
 
@@ -113,9 +113,9 @@ pub(crate) fn kind_for(path: &Path) -> VerifierKind {
     }
 }
 
-/// Every verifier name that resolves for `config_base` — project verifiers plus the library — for the
-/// "here is what exists" hint on a resolution failure.
-pub fn available(config_base: &Path) -> Vec<String> {
+/// Every verifier name that resolves — in [`search_dirs`] — for the "here is what exists" hint on a
+/// resolution failure.
+pub fn available(config_base: &Path, project: &Path) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     let mut push_dir = |dir: &Path| {
         if let Ok(rd) = std::fs::read_dir(dir) {
@@ -134,9 +134,8 @@ pub fn available(config_base: &Path) -> Vec<String> {
             }
         }
     };
-    push_dir(&project_verifiers_dir(config_base));
-    if let Some(h) = home_verifiers_dir() {
-        push_dir(&h);
+    for d in search_dirs(config_base, project) {
+        push_dir(&d);
     }
     names.sort();
     names
@@ -169,3 +168,31 @@ fn make_executable(path: &Path) {
 }
 #[cfg(not(unix))]
 fn make_executable(_path: &Path) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A verifier is found next to the loop file first, then in the project's `rlt/verifiers/`; a name in
+    /// neither is refused, naming both folders.
+    #[test]
+    fn a_verifier_resolves_next_to_the_loop_file_then_in_the_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (files, project) = (tmp.path().join("workflows"), tmp.path().join("project"));
+        for (dir, name) in [(&files, "both"), (&files, "beside"), (&project.join("rlt"), "both"), (&project.join("rlt"), "own")] {
+            std::fs::create_dir_all(dir.join("verifiers")).unwrap();
+            std::fs::write(dir.join(format!("verifiers/{name}.sh")), "#!/bin/sh\n").unwrap();
+        }
+        let path = |name: &str| match resolve(name, &files, &project).unwrap() {
+            VerifierKind::Script { path } => path,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(path("both"), files.join("verifiers/both.sh"), "the file's folder shadows the project's");
+        assert_eq!(path("beside"), files.join("verifiers/beside.sh"));
+        assert_eq!(path("own"), project.join("rlt/verifiers/own.sh"));
+        let err = resolve("ghost", &files, &project).unwrap_err().to_string();
+        assert!(err.contains("workflows/verifiers/ghost") && err.contains("project/rlt/verifiers/ghost"), "{err}");
+        let names = available(&files, &project);
+        assert!(["both", "beside", "own"].iter().all(|n| names.contains(&n.to_string())), "{names:?}");
+    }
+}

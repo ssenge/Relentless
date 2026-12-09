@@ -28,8 +28,8 @@ def port():
 
 # a project whose goal never closes, so a session always runs
 (P/"rlt/verifiers/never.sh").write_text('#!/bin/sh\nprintf %s \'{"met":false}\'\n'); os.chmod(P/"rlt/verifiers/never.sh", 0o755)
-(P/"rlt/rlt.yaml").write_text(
-    "project: webask\ndefaults: { model: fake }\nsteps: { worker: {} }\n"
+(P/"rlt/loop.yaml").write_text(
+    "roles: { worker: { agent: claude, model: fake } }\nsteps: { worker: {} }\n"
     "sequence: { steps: [worker], done_if: \"never\" }\nsummary: { enabled: false }\n")
 (P/"bin/claude").write_text('#!/bin/sh\nfor a in "$@"; do [ "$a" = "--version" ] && { echo "fake 0.0.0"; exit 0; }; done\n'
                             'printf %s \'{"type":"result","is_error":false,"result":"x","usage":{"output_tokens":1}}\'\n')
@@ -43,7 +43,7 @@ run = lambda *a: subprocess.run([str(RLT), *a], cwd=P, env=env, capture_output=T
 
 # the worker asks; the loop promotes it
 run("hil", "choose", "Which store for billing?", "--option", "postgres", "--option", "sqlite")
-run("run", "--max-sessions", "1")
+run("run", "rlt/loop.yaml", "--max-sessions", "1")
 ledger = (P/"rlt/private/asks.jsonl").read_text()
 ask_id = re.search(r'"id":"([a-f0-9]+)"', ledger).group(1)
 print(f"open ask: {ask_id}")

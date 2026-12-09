@@ -2,7 +2,7 @@
 //! resume and stop a run, make a new project from the process file's form, the checkpoints waiting for a human with
 //! their documents, the decisions written with an answer, and the process's own facts merged into the run report.
 //!
-//! Each action is what a human does in the terminal (`rlt process <file> <project> [--resume]`, SIGTERM to the run,
+//! Each action is what a human does in the terminal (`rlt run <file> <project> [--resume]`, SIGTERM to the run,
 //! the decisions file, `rlt answer`), so the page and the terminal can be used side by side.
 
 use std::path::{Path, PathBuf};
@@ -140,7 +140,7 @@ pub fn act(project: &Path, process: Option<&Path>, action: &str) -> Result<Value
         ("start" | "resume", Some(pid)) => Err((409, format!("a run is alive here (pid {pid})"))),
         ("start" | "resume", None) => {
             let file = process.ok_or((409, "no process file: the project ran none, and the server has no --process".to_string()))?;
-            let mut args = vec!["process".to_string(), file.display().to_string(), project.display().to_string()];
+            let mut args = vec!["run".to_string(), file.display().to_string(), project.display().to_string()];
             if action == "resume" {
                 args.push("--resume".into());
             }

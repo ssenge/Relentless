@@ -116,7 +116,7 @@ pub struct Spec<'a> {
 /// uid:gid`): files it writes into the bind mount belong to the operator rather than to root (the
 /// Linux ownership problem), and an agent CLI that refuses to run with auto-approval as root
 /// (Claude Code) runs. The image must therefore work for an arbitrary non-root uid — the image
-/// contract (`docs/CONFIG.md`).
+/// contract (`docs/WORKFLOW_FILES.md`).
 ///
 /// Credentials cross by NAME: `-e NAME` makes the engine client read the value from ITS
 /// environment, which is rlt's — so the secret is never on a command line (`ps`), and rlt never

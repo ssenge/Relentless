@@ -114,7 +114,7 @@ impl Walk {
             _ => bail!(
                 "resume DIVERGED: the ledger recorded step `{step}` at sequence entry {idx}, but \
                  `sequence.steps` has {} there — the sequence changed since the run was interrupted.\n  \
-                 Re-run WITHOUT --resume to start fresh, or restore the rlt.yaml that wrote it.",
+                 Re-run WITHOUT --resume to start fresh, or restore the loop file that wrote it.",
                 self.entries.get(idx).map(|e| format!("`{}`", e.step)).unwrap_or_else(|| "nothing".into())
             ),
         }

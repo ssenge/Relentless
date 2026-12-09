@@ -63,8 +63,8 @@ In Relentless that is the [Rust driver](RUST_API.md), and the cost lever is not 
 if rlt.verifier(&tests).met() && rlt.verifier(&load).met() { rlt.gate()?; }
 ```
 
-`&&` short-circuits, so the 40-minute load test never runs on a red build. In a YAML run-set it would execute after
-*every* verified step.
+`&&` short-circuits, so the 40-minute load test never runs on a red build. In a loop file's run-set it would execute
+after *every* verified step.
 
 > The word carries a **second sense** at a different level: `rlt/state/wiki/` is a knowledge graph (one concept per
 > file, typed frontmatter, cross-linked, not an append-only log), so a fresh session enters at the right node instead of
@@ -78,9 +78,9 @@ config format means inventing a small language for control flow, which acquires 
 syntax, then variables, and arrives at a bad programming language with no type checker and no debugger. Languages built
 for control flow already exist.
 
-So the whole orchestration (steps, topology, checks, Definition of Done) is **committed source**: `rlt/rlt.yaml` plus
-`rlt/verifiers/*` for a sequence that laps, a process file for phases and checkpoints, or a **compiled Rust program you
-can unit-test** when the flow has to branch. A prompt in someone's terminal history is not reproducible; this is. It is
+So the whole orchestration (steps, topology, checks, Definition of Done) is **committed source**: a **compiled Rust
+program you can unit-test**, with any control flow, or a workflow file for the two simple cases YAML supports, a loop
+(`rlt/loop.yaml` plus `rlt/verifiers/*`) and a process (phases of steps and checkpoints). A prompt in someone's terminal history is not reproducible; this is. It is
 also why the verifiers are incorruptible: they are committed, so a run that tampers with one is rolled back to the
 version in git.
 

@@ -62,7 +62,7 @@ printf '\033[33mthis spends real subscription usage (not dollars).\033[0m\n'
 
 # ── fixture: a passthrough-instrumented `claude` + a named external verifier + a git repo ────────
 # mkproj <name> <verifier_name> <done_if_expr> <state/STATE.md seed> [<step prompt — the persistent ask>]
-# Writes rlt/rlt.yaml (verifier/step model), rlt/state/STATE.md, rlt/verifiers/<verifier_name>.sh stub, and
+# Writes rlt/loop.yaml (verifier/step model), rlt/state/STATE.md, rlt/verifiers/<verifier_name>.sh stub, and
 # inits a git repo (session isolation is mandatory). The section fills in the verifier body after.
 #
 # The 4th arg seeds STATE.md (worker-curated forward advice; the worker REWRITES it each session).
@@ -84,9 +84,9 @@ EOF
 printf '%s=%s\n' "$1" "$(sed -n 's/.*"phase":"\([a-z]*\)".*/\1/p' rlt/private/state.json)" >> trace.txt
 EOF
   chmod +x "$d/bin/claude" "$d/rec"
-  { printf 'project: %s\n' "$1"
-    printf 'defaults: { agent: claude, model: %s, state: state/STATE.md }\n' "$MODEL"
-    printf 'verifier: { agent: claude, model: %s, timeout: 120 }\n' "$MODEL"
+  { printf 'roles:\n  worker: { agent: claude, model: %s }\n  ruler: { agent: claude, model: %s }\n' "$MODEL" "$MODEL"
+    printf 'defaults: { state: state/STATE.md }\n'
+    printf 'verifier: { timeout: 120 }\n'
     if [ -n "${5:-}" ]; then
       # a persistent ask → the step `prompt:` (a YAML block scalar), inlined into every brief.
       printf 'steps:\n  worker:\n    prompt: |\n'
@@ -101,7 +101,7 @@ EOF
     printf '  limits: { cost: 1.0 }\n'
     printf '  done_if: "%s"\n' "$3"
     printf '  abort_if: "over_cost OR over_iterations"\n'
-  } > "$d/rlt/rlt.yaml"
+  } > "$d/rlt/loop.yaml"
   printf '%s' "$4" > "$d/rlt/state/STATE.md"
   # GIT_REDESIGN: rlt now `git add -A`s the worker's WORK, so anything untracked in the tree gets
   # swept onto the session branch. Gitignore the scaffolding + instrumentation + the `*.log` capture
@@ -113,7 +113,7 @@ rlt/state/
 rlt/private/
 bin/
 rec
-rlt/rlt.yaml
+rlt/loop.yaml
 rlt/verifiers/
 claude_args.txt
 trace.txt
@@ -141,7 +141,7 @@ EOF
 chmod +x "$A/rlt/verifiers/answered.sh"
 
 T0=$(date +%s)
-run_rlt "$A" run --max-sessions 3 > "$A/out.log" 2>&1
+run_rlt "$A" run rlt/loop.yaml --max-sessions 3 > "$A/out.log" 2>&1
 RC=$?
 E1=$(( $(date +%s) - T0 ))
 printf '  (%ss)\n' "$E1"
@@ -226,7 +226,7 @@ EOF
 chmod +x "$B/rlt/verifiers/counted.sh"
 
 T0=$(date +%s)
-run_rlt "$B" run --max-sessions 4 > "$B/out.log" 2>&1
+run_rlt "$B" run rlt/loop.yaml --max-sessions 4 > "$B/out.log" 2>&1
 RCB=$?
 E2=$(( $(date +%s) - T0 ))
 printf '  (%ss)  count.txt=%s\n' "$E2" "$(cat "$B/count.txt" 2>/dev/null | tr -d '\n')"
@@ -266,9 +266,9 @@ n=0; for f in add subtract; do grep -qE "def[[:space:]]+$f" calc.py 2>/dev/null 
 EOF
 chmod +x "$W/rlt/verifiers/wikidone.sh"
 # worker → a capable model (wiki curation needs it); verifier stays on $MODEL. Give sonnet cost headroom.
-sed -i.bak "s#model: $MODEL, state#model: $WIKI_MODEL, state#; s#cost: 1.0#cost: 5.0#" "$W/rlt/rlt.yaml"
+sed -i.bak "s#worker: { agent: claude, model: $MODEL }#worker: { agent: claude, model: $WIKI_MODEL }#; s#cost: 1.0#cost: 5.0#" "$W/rlt/loop.yaml"
 
-T0=$(date +%s); run_rlt "$W" run --max-sessions 4 > "$W/out.log" 2>&1; E3=$(( $(date +%s) - T0 ))
+T0=$(date +%s); run_rlt "$W" run rlt/loop.yaml --max-sessions 4 > "$W/out.log" 2>&1; E3=$(( $(date +%s) - T0 ))
 WK="$W/rlt/state/wiki"
 printf '  worker model: %s   wiki pages: %s\n' "$WIKI_MODEL" "$(ls "$WK"/*.md 2>/dev/null | wc -l | tr -d ' ')"
 [ -n "$(ls "$WK"/*.md 2>/dev/null)" ] && ok "the worker created pages under rlt/state/wiki/ (from the footer alone)" \

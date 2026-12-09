@@ -64,7 +64,7 @@ fn real_main() -> Result<(), Fatal> {
     let cycles = arg(2, "RLT_SAMPLE_CYCLES").and_then(|s| s.parse().ok()).unwrap_or(12);
 
     // A Rust driver configures EVERYTHING in Rust — ceilings and regression policy included. This
-    // path never reads `rlt.yaml`; a stray one is ignored rather than half-merged.
+    // path never reads a loop file; a stray one is ignored rather than half-merged.
     // RESUME — and it matters more here than anywhere. A generation that dies after `implement` has
     // burned an hour of a heavy model; replaying it from `select` would spend that hour again to
     // reach the same place. Recorded calls are answered from `rlt/private/calls.jsonl`, back as far

@@ -49,13 +49,16 @@ pub struct RunRecord {
     /// A driver decides it is done by returning, and saying "goals met" next to `0/0` reads as a
     /// claim about goals rather than the absence of any.
     pub end_reason: String,
+    /// the workflow file noted at the run's start (`rlt/private/workflow.json`), if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<String>,
 }
 
 /// The whole `rlt/private/project.json` document: stable identity + the run ledger.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Project {
-    /// stable project name (from rlt.yaml; informational).
+    /// stable project name (its folder's; informational).
     pub name: String,
     /// epoch secs the project's history began (first run we ever recorded).
     pub created_at_epoch: u64,
@@ -180,6 +183,7 @@ impl RunLedger {
             goals_total: 0,
             usage: crate::usage::Summary::default(),
             end_reason: "crashed".into(), // pessimistic until finish() overrides
+            workflow: crate::workflow_file::recorded(dir).map(|f| f.display().to_string()),
         });
         let idx = proj.runs.len() - 1;
         proj.save(dir);

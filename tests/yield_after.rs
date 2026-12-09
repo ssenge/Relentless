@@ -86,14 +86,14 @@ fn a_process_check_can_yield() {
     assert_eq!(made.yield_after.map(|y| y.limit), Some(3));
 }
 
-/// `rlt process --check` refuses a yield that would never decide, and one that is also observe-only.
+/// `rlt check` refuses a yield that would never decide, and one that is also observe-only.
 #[test]
 fn rlt_process_check_refuses_what_a_yield_cannot_be() {
     let d = tempfile::tempdir().unwrap();
     let file = d.path().join("process.yaml");
     std::fs::write(
         &file,
-        "version: 1\nphases:\n- id: p\n  name: P\n  steps:\n  - id: a\n    name: A\n    kind: agent\n    verifiers: [{ run: x.sh, yield_after: 0 }, { run: y.sh, observe: true, yield_after: 2 }, { run: z.sh, yield_after: 2 }]\n",
+        "phases:\n- id: p\n  name: P\n  steps:\n  - id: a\n    name: A\n    kind: agent\n    verifiers: [{ run: x.sh, yield_after: 0 }, { run: y.sh, observe: true, yield_after: 2 }, { run: z.sh, yield_after: 2 }]\n",
     )
     .unwrap();
     let found = relentless::workflow::process::check::check(&file);
@@ -102,14 +102,14 @@ fn rlt_process_check_refuses_what_a_yield_cannot_be() {
     assert_eq!(found.iter().filter(|f| f.contains("yield")).count(), 2, "the third check is fine: {found:#?}");
 }
 
-/// An exam step has no open points of its own: `rlt process --check` refuses a yield among its checks.
+/// An exam step has no open points of its own: `rlt check` refuses a yield among its checks.
 #[test]
 fn rlt_process_check_refuses_a_yield_on_an_exam_step() {
     let d = tempfile::tempdir().unwrap();
     let file = d.path().join("process.yaml");
     std::fs::write(
         &file,
-        "version: 1\nphases:\n- id: p\n  name: P\n  steps:\n  - id: e\n    name: E\n    kind: exam\n    examinee: { prompt: p.md }\n    answers: a.sh\n    grader: g.md\n    repairer: { prompt: r.md }\n    verifiers: [{ run: y.sh, yield_after: 2 }]\n",
+        "phases:\n- id: p\n  name: P\n  steps:\n  - id: e\n    name: E\n    kind: exam\n    examinee: { prompt: p.md }\n    answers: a.sh\n    grader: g.md\n    repairer: { prompt: r.md }\n    verifiers: [{ run: y.sh, yield_after: 2 }]\n",
     )
     .unwrap();
     let found = relentless::workflow::process::check::check(&file);

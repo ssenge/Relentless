@@ -8,7 +8,7 @@
 //! # Why there is no `active()` singleton
 //! There was one: a `OnceLock` that latched on FIRST READ and **silently defaulted to Claude**.
 //! The config's `model` / `effort` / `summary.model` / rubric verifier `model` defaults resolved
-//! THROUGH it — so `rlt.yaml` could not be PARSED without already knowing the agent, and any
+//! THROUGH it — so a loop file could not be PARSED without already knowing the agent, and any
 //! parse in the wrong order pinned the wrong agent, silently, first-wins. It shipped that bug
 //! three times: `rlt init --agent codex` (fixed by using `for_name` locally), `rlt doctor` on a
 //! `copilot` project (reported `claude`), and `rlt verifier <id>`, which never selected a backend at
@@ -135,12 +135,12 @@ impl std::ops::Deref for BackendRef {
 ///    hangs waiting on stdin EOF when spawned as a non-TTY child, and Copilot ignores piped stdin
 ///    when `-p` is given. [`worker`] already nulls stdin; keep it that way.
 pub trait AgentBackend: Send + Sync {
-    /// the `agent:` value in rlt.yaml that selects this backend.
+    /// the `agent:` value of a role that selects this backend.
     fn name(&self) -> &'static str;
     /// the CLI binary, resolved via PATH (so a fake can be shimmed in tests).
     fn bin(&self) -> &'static str;
     fn capabilities(&self) -> Capabilities;
-    /// default worker model (rlt.yaml `model:`).
+    /// default worker model (a role's `model:`).
     fn default_model(&self) -> &'static str;
     /// default cheap model for the summarizer / rubric verifier.
     fn default_summary_model(&self) -> &'static str;
@@ -205,7 +205,7 @@ pub trait AgentBackend: Send + Sync {
     /// also declare `supports_resume: false`.
     fn parse_session_id(&self, line: &str) -> Option<String>;
 
-    /// The `effort:` rlt.yaml defaults to for THIS agent. Empty = don't pass an effort at all.
+    /// The `effort:` a role defaults to for THIS agent. Empty = don't pass an effort at all.
     ///
     /// Backend-specific because the vocabulary is: Claude and Copilot both take
     /// `low|medium|high|xhigh|max`, and Codex takes no effort flag whatsoever. Without this, rlt's
@@ -351,7 +351,7 @@ pub trait AgentBackend: Send + Sync {
     /// [`crate::capability::check`] will put it in the error.
     ///
     /// Copilot, for example, takes `--max-ai-credits <n>` (it bills in GitHub AI Credits, not
-    /// dollars) — passable through rlt.yaml's `worker_args`. Claude returns `None`: rlt's own cost
+    /// dollars) — passable through the loop file's `worker_args`. Claude returns `None`: rlt's own cost
     /// guard works, so there is nothing to fall back to.
     fn spend_ceiling_hint(&self) -> Option<&'static str> {
         None
@@ -543,7 +543,7 @@ pub fn for_name(name: &str) -> Result<&'static dyn AgentBackend> {
             None => {
                 let configured: Vec<String> = COMMANDS.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(n, _)| n.clone()).collect();
                 anyhow::bail!(
-                    "unknown agent `{other}` in rlt.yaml.\n  known agents: {}, {} (experimental){}\n  \
+                    "unknown agent `{other}` in the workflow file.\n  known agents: {}, {} (experimental){}\n  \
                      (a CLI of your own goes under `agents:`; a new built-in one means implementing `trait AgentBackend` — see docs/BACKENDS.md)",
                     KNOWN.join(", "),
                     presets::NAMES.join(", "),

@@ -87,13 +87,13 @@ fn commit_base(dir: &Path) {
     git(dir, &["commit", "-qm", "base"]);
 }
 
-/// `rlt.yaml` with one verified `worker` step and `seq` as the whole body under `sequence:`.
+/// A loop file with one verified `worker` step and `seq` as the whole body under `sequence:`.
 fn write_cfg(dir: &Path, seq: &str) {
     write(
         dir,
-        "rlt/rlt.yaml",
+        "rlt/loop.yaml",
         &format!(
-            "project: groups\ndefaults: {{ model: fake }}\nsteps:\n  worker: {{}}\n\
+            "roles: {{ worker: {{ agent: claude, model: fake }} }}\nsteps:\n  worker: {{}}\n\
              sequence:\n  steps: [worker]\n{seq}summary: {{ enabled: false }}\nmemory: {{ enabled: false }}\n"
         ),
     );
@@ -112,7 +112,7 @@ fn run(dir: &Path, path: &str, sessions: &str) -> (Option<i32>, String) {
         .current_dir(dir)
         .env("PATH", path)
         .env("HOME", dir.join(".home"))
-        .args(["run", "--max-sessions", sessions])
+        .args(["run", "rlt/loop.yaml", "--max-sessions", sessions])
         .output_bounded()
         .unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));

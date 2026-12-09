@@ -8,8 +8,8 @@
 
 ## Requirements
 
-`rlt` drives **one coding agent**, chosen by `agent:` in `rlt.yaml`. Whichever you pick must be on
-your `PATH`:
+`rlt` drives **one coding agent** per role, chosen by the role's `agent:` in the workflow file (`claude` by default).
+Whichever you pick must be on your `PATH`:
 
 | `agent:` | CLI | install + authenticate | check it works headlessly |
 |---|---|---|---|
@@ -26,9 +26,9 @@ Your existing plugins, MCP servers and settings for that agent keep working insi
 `codex exec`, `copilot -p`), inheriting whatever auth that CLI already uses. So a subscription or an
 API key both work; the only requirement is that the agent runs in your environment.
 
-Agents are **not interchangeable** — notably, only Claude reports a dollar cost. `rlt doctor` tells
-you whether your chosen agent can do what your config asks. See
-[Choosing an agent](../README.md#choosing-an-agent).
+Agents are **not interchangeable** — notably, only Claude reports a dollar cost. `rlt doctor <file>` tells
+you whether your chosen agent can do what your workflow file asks. See
+[Choosing an agent](GUIDE.md#choosing-an-agent).
 
 ## 1 — The binary
 
@@ -57,8 +57,8 @@ Verify:
 
 ```bash
 rlt --version
-rlt doctor      # checks your agent is on PATH, that it can do what your config asks,
-                # that the config parses, the conditions are valid, and the skills are installed
+rlt doctor                  # checks your agents are on PATH and the skills are installed
+rlt doctor rlt/loop.yaml    # … and that the file parses, its conditions are valid, and the agents can do what it asks
 ```
 
 ## 2 — The `/rlt:*` skills
@@ -95,7 +95,7 @@ copilot plugin install rlt@relentless
 ### Route B — install into a project, with the binary you just installed
 
 ```bash
-rlt skills install                  # for the agent named in rlt.yaml (default: claude)
+rlt skills install                  # for the agent whose shell you are in
 rlt skills install --agent codex    # or name one explicitly
 rlt skills install --user           # account-wide, under $HOME
 ```
@@ -120,4 +120,4 @@ a skill by matching your request against its description.
 
 `rlt` is **unix-first** (macOS + Linux). The Windows binary builds and the core outer loop runs, but
 two safety features are not implemented there — see the platform note in
-[`docs/CONFIG.md`](CONFIG.md).
+[`docs/WORKFLOW_FILES.md`](WORKFLOW_FILES.md#environment-overrides-ci-friendly).

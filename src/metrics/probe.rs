@@ -197,7 +197,7 @@ pub fn problems(metric: &[&str], score: &[(&str, &ScoreVerifier)], site: &Site, 
         eprintln!(
             "  ⚠ no trivy vulnerability database at {} — in the verifiers' image swe-metrics reads the host's, read-only, \
              and every `dependencies.*` value (a score's vulnerability gate too) fails until it is there: \
-             `trivy image --download-db-only` (docs/CONFIG.md → metric verifiers)",
+             `trivy image --download-db-only` (docs/WORKFLOW_FILES.md → metric verifiers)",
             super::contained::trivy_expected()
         );
     }
@@ -221,7 +221,9 @@ mod tests {
     use super::*;
 
     fn cfg(yaml: &str) -> RelentlessConfig {
-        serde_yaml::from_str(yaml).unwrap()
+        let mut cfg: RelentlessConfig = serde_yaml::from_str(yaml).unwrap();
+        assert!(cfg.apply_roles(std::path::Path::new(".")).is_empty(), "the test config's roles must apply");
+        cfg
     }
 
     /// Off the container tier swe-metrics is the host's; on it, the verifiers' image's, reported at the
@@ -229,8 +231,8 @@ mod tests {
     #[test]
     fn the_probe_goes_where_swe_metrics_will_run() {
         let tmp = tempfile::tempdir().unwrap();
-        assert_eq!(Site::of(&cfg("project: p\nsteps: { a: { isolation: sandbox } }\n"), tmp.path()), Some(Site::Host));
-        let c = cfg("project: p\nsteps: { a: { isolation: container, image: \"w:1\" } }\nverifier: { image: \"j:1\" }\n");
+        assert_eq!(Site::of(&cfg("steps: { a: { isolation: sandbox } }\n"), tmp.path()), Some(Site::Host));
+        let c = cfg("steps: { a: { isolation: container, image: \"w:1\" } }\nverifier: { image: \"j:1\" }\n");
         match Site::of(&c, tmp.path()) {
             None => assert!(!crate::isolation::container_available(), "only without an engine"),
             Some(Site::Image { image, at, .. }) => assert_eq!((image.as_str(), at.as_str()), ("j:1", "verifier.image")),

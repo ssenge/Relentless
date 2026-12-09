@@ -5,7 +5,7 @@ use crate::core::model::Verifier;
 use crate::problem::Problem;
 
 /// The problems (nothing would work as written) and the warnings (it works, but not as the mark suggests) of the `observe` and
-/// `guard` marks of `rlt.yaml`.
+/// `guard` marks of a loop file.
 pub fn findings(cfg: &RelentlessConfig, run_set: &[Verifier]) -> (Vec<Problem>, Vec<Problem>) {
     let (mut problems, mut warnings) = (vec![], vec![]);
     for (name, block) in &cfg.verifiers {

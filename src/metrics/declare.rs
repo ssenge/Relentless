@@ -24,12 +24,13 @@ pub struct Declared {
 }
 
 /// Resolve the declared verifiers of `cfg`. `run_set` = the verifier names the run executes: only those
-/// shape the shared measurements and are probed for. `probe` = whether to call swe-metrics.
-pub fn declare(cfg: &RelentlessConfig, run_set: &[String], config_base: &Path, probe: bool) -> Declared {
+/// shape the shared measurements and are probed for. `config_base` = the workflow file's folder (definitions and
+/// reports resolve there), `project` = the project folder. `probe` = whether to call swe-metrics.
+pub fn declare(cfg: &RelentlessConfig, run_set: &[String], config_base: &Path, project: &Path, probe: bool) -> Declared {
     let mut d = Declared::default();
     for (name, o) in &cfg.verifiers {
         if o.template.is_some() {
-            d.problems.push(Problem::new(format!("verifiers.{name}"), "a `template:` verifier is declared in a process file (`verifiers:` of `rlt process`), not in rlt.yaml"));
+            d.problems.push(Problem::new(format!("verifiers.{name}"), "a `template:` verifier is declared in a process file, not in a loop file"));
             continue;
         }
         let shape = Shape {
@@ -44,7 +45,7 @@ pub fn declare(cfg: &RelentlessConfig, run_set: &[String], config_base: &Path, p
         let found = spec::problems(&shape, config_base);
         let declared = o.metric.is_some() || o.score.is_some() || o.command.is_some();
         if declared && found.is_empty() {
-            if let Some(file) = verifier_file(name, config_base) {
+            if let Some(file) = verifier_file(name, config_base, project) {
                 d.problems.push(Problem::new(
                     format!("verifiers.{name}"),
                     format!("`{name}` is declared here AND as {} — one verifier, one definition", file.display()),
@@ -71,7 +72,6 @@ pub fn declare(cfg: &RelentlessConfig, run_set: &[String], config_base: &Path, p
     }
     if probe {
         // where the run's swe-metrics will run: the host, or the verifiers' image of a container run.
-        let project = config_base.parent().unwrap_or(config_base);
         if let Some(site) = super::probe::Site::of(cfg, project) {
             d.problems.extend(probe_run_set(run_set, &d.kinds, &site));
         }
@@ -79,10 +79,10 @@ pub fn declare(cfg: &RelentlessConfig, run_set: &[String], config_base: &Path, p
     d
 }
 
-/// The project's own verifier file for `name`, if there is one.
-fn verifier_file(name: &str, config_base: &Path) -> Option<std::path::PathBuf> {
-    let dir = crate::core::verifiers::project_verifiers_dir(config_base);
-    ["sh", "md"].iter().map(|e| dir.join(format!("{name}.{e}"))).find(|p| p.is_file())
+/// The verifier file for `name` next to the workflow file or in the project, if there is one.
+fn verifier_file(name: &str, config_base: &Path, project: &Path) -> Option<std::path::PathBuf> {
+    let dirs = [crate::core::verifiers::project_verifiers_dir(config_base), crate::paths::config_base(project).join("verifiers")];
+    dirs.iter().flat_map(|d| ["sh", "md"].map(|e| d.join(format!("{name}.{e}")))).find(|p| p.is_file())
 }
 
 /// The direction a verifier states for itself: a score is higher-better; a metric verifier's threshold
@@ -186,7 +186,7 @@ mod tests {
 
     fn cfg(verifiers: &str, ratchet: &str) -> RelentlessConfig {
         let ratchet = if ratchet.is_empty() { " {}\n".to_string() } else { format!("\n{ratchet}") };
-        let body = format!("project: p\nverifiers:\n{verifiers}sequence:\n  ratchet:{ratchet}");
+        let body = format!("verifiers:\n{verifiers}sequence:\n  ratchet:{ratchet}");
         serde_yaml::from_str(&body).unwrap_or_else(|e| panic!("{e}\n{body}"))
     }
 
@@ -205,7 +205,7 @@ mod tests {
     #[test]
     fn a_command_entry_declares_a_command_verifier() {
         let j = "  tests: { command: \"pytest -q\", path: [.venv/bin] }\n  both: { command: x, metric: { id: a.b }, max: 1 }\n";
-        let d = declare(&cfg(j, ""), &names(&["tests"]), Path::new("/x"), false);
+        let d = declare(&cfg(j, ""), &names(&["tests"]), Path::new("/x"), Path::new("/x"), false);
         match &d.kinds["tests"] {
             VerifierKind::Command(c) => assert_eq!((c.command.as_str(), c.path.as_slice()), ("pytest -q", &[".venv/bin".to_string()][..])),
             k => panic!("{k:?}"),
@@ -222,7 +222,7 @@ mod tests {
             "  cc: { metric: { id: complexity.cyclomatic, stat: p95 }, max: 10 }\n  cov: { metric: { id: coverage.line_percent }, min: 80 }\n  q: { score: { definition: swe-default, version: \"2\" }, min: 80 }\n",
             "    cc: { tolerance: 0.5 }\n    cov: {}\n    q: {}\n",
         );
-        let d = declare(&c, &names(&["cc", "cov", "q"]), Path::new("/x"), false);
+        let d = declare(&c, &names(&["cc", "cov", "q"]), Path::new("/x"), Path::new("/x"), false);
         assert!(d.problems.is_empty(), "{:?}", d.problems);
         let dirs: Vec<_> = d.ratchets.iter().map(|(n, r)| (n.as_str(), r.direction)).collect();
         assert_eq!(dirs, [("cc", Direction::Down), ("cov", Direction::Up), ("q", Direction::Up)]);
@@ -238,7 +238,7 @@ mod tests {
             "  both: { metric: { id: a.b }, max: 10, min: 1 }\n  q: { score: { definition: swe-default, version: \"2\" }, min: 80 }\n  new: { metric: { id: a.b, scope: changed }, max: 1 }\n",
             "    plain: {}\n    both: {}\n    q: { direction: down }\n    new: { direction: down }\n",
         );
-        let d = declare(&c, &names(&["plain", "both", "q", "new"]), Path::new("/x"), false);
+        let d = declare(&c, &names(&["plain", "both", "q", "new"]), Path::new("/x"), Path::new("/x"), false);
         let at: Vec<&str> = d.problems.iter().map(|p| p.path.as_str()).collect();
         assert_eq!(at, ["sequence.ratchet.both.direction", "sequence.ratchet.new", "sequence.ratchet.plain.direction", "sequence.ratchet.q.direction"]);
         assert!(d.ratchets.is_empty());
@@ -249,18 +249,18 @@ mod tests {
     #[test]
     fn verifiers_of_one_scope_share_one_measurement() {
         let j = "  a: { metric: { id: complexity.cyclomatic, stat: p95 }, max: 10 }\n  b: { metric: { id: duplication.percent }, max: 3 }\n  c: { metric: { id: secrets.findings, scope: changed }, max: 0 }\n  off: { metric: { id: docs.broken_links }, max: 0 }\n";
-        let d = declare(&cfg(j, ""), &names(&["a", "b", "c"]), Path::new("/x"), false);
+        let d = declare(&cfg(j, ""), &names(&["a", "b", "c"]), Path::new("/x"), Path::new("/x"), false);
         let fams = ["complexity".to_string(), "duplication".to_string()];
         assert_eq!(metric(&d, "a").only.as_deref(), Some(&fams[..]));
         assert_eq!(metric(&d, "b").only, metric(&d, "a").only, "the same set ⇒ the same measurement");
         assert_eq!(metric(&d, "c").only.as_deref(), Some(&["secrets".to_string()][..]));
         let scored = format!("{j}  q: {{ score: {{ definition: swe-default, version: \"2\" }}, min: 80 }}\n");
-        let d = declare(&cfg(&scored, ""), &names(&["a", "b", "c", "q"]), Path::new("/x"), false);
+        let d = declare(&cfg(&scored, ""), &names(&["a", "b", "c", "q"]), Path::new("/x"), Path::new("/x"), false);
         assert_eq!(metric(&d, "a").only, None, "the score needs every family of the project scope");
         assert!(metric(&d, "c").only.is_some(), "…not of another scope");
         let sub = format!("{j}  w: {{ metric: {{ id: duplication.percent, scope: work }}, max: 3 }}\n  \
                            q: {{ score: {{ definition: swe-default, version: \"2\", scope: work }}, min: 80 }}\n");
-        let d = declare(&cfg(&sub, ""), &names(&["a", "w", "q"]), Path::new("/x"), false);
+        let d = declare(&cfg(&sub, ""), &names(&["a", "w", "q"]), Path::new("/x"), Path::new("/x"), false);
         assert_eq!(metric(&d, "w").only, None, "a score of a sub-path needs every family of that sub-path");
         assert_eq!(metric(&d, "a").only.as_deref(), Some(&["complexity".to_string()][..]), "…not of the project");
     }
@@ -271,7 +271,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(tmp.path().join("verifiers")).unwrap();
         std::fs::write(tmp.path().join("verifiers/cc.sh"), "#!/bin/sh\n").unwrap();
-        let d = declare(&cfg("  cc: { metric: { id: a.b }, max: 1 }\n", ""), &names(&["cc"]), tmp.path(), false);
+        let d = declare(&cfg("  cc: { metric: { id: a.b }, max: 1 }\n", ""), &names(&["cc"]), tmp.path(), tmp.path(), false);
         assert_eq!(d.problems.len(), 1);
         assert!(d.problems[0].message.contains("one verifier, one definition"), "{:?}", d.problems);
     }

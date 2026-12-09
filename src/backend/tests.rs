@@ -117,7 +117,7 @@ fn no_backend_defaults_to_an_effort_its_default_model_cannot_accept() {
 /// REGRESSION — the successor to `the_agent_key_is_readable_without_latching_the_backend`, and
 /// the test for the whole class of bug that killed `active()`.
 ///
-/// The old shape: rlt.yaml's `model` / `summary.model` defaults were BACKEND-SPECIFIC, so
+/// The old shape: the config's `model` / `summary.model` defaults were BACKEND-SPECIFIC, so
 /// resolving one read the `active()` OnceLock — which LATCHED, silently, on Claude. A config
 /// parse before the agent was selected therefore pinned the WRONG agent for the whole process
 /// (first-wins), and the loop drove an agent the user never asked for. The old test worked
@@ -130,13 +130,13 @@ fn config_parses_without_a_backend_and_defaults_resolve_at_use_time() {
     let dir = std::env::temp_dir().join(format!("rlt-agentkey-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
 
-    // The exact shape that triggered the bug: names copilot under `defaults:`, and OMITS
+    // The exact shape that triggered the bug: names copilot as the worker, and OMITS
     // `model:` — the missing key is what used to force a backend-specific default to resolve
     // mid-parse. (`resume_prompt` is gone; `deny_unknown_fields` would now reject it outright.)
-    let p = dir.join("rlt.yaml");
-    let copilot_cfg = "project: x\ndefaults: { agent: copilot }\nsteps: { work: {} }\nsequence: { steps: [work] }\n";
+    let p = dir.join("loop.yaml");
+    let copilot_cfg = "roles: { worker: { agent: copilot } }\nsteps: { work: {} }\nsequence: { steps: [work] }\n";
     std::fs::write(&p, copilot_cfg).unwrap();
-    let cfg = RelentlessConfig::load(&p).expect("a full parse must not need a backend");
+    let cfg = RelentlessConfig::load(&p, &dir).expect("a full parse must not need a backend");
     assert_eq!(cfg.defaults.agent, "copilot");
     assert!(cfg.defaults.model.is_none(), "an absent `model:` must stay None, not bake in a default");
     // BOTH readers must see the SAME key. `agent_name` parses its own private partial, and it —
@@ -154,15 +154,15 @@ fn config_parses_without_a_backend_and_defaults_resolve_at_use_time() {
     assert_eq!(step.model(copilot), copilot.default_model());
     assert_ne!(step.model(copilot), claude().default_model(), "…and it is NOT claude's");
     // an EXPLICIT model wins over any backend default, on every backend.
-    std::fs::write(&p, "project: x\ndefaults: { agent: copilot, model: pinned }\nsteps: { work: {} }\nsequence: { steps: [work] }\n").unwrap();
-    let cfg = RelentlessConfig::load(&p).unwrap();
+    std::fs::write(&p, "roles: { worker: { agent: copilot, model: pinned } }\nsteps: { work: {} }\nsequence: { steps: [work] }\n").unwrap();
+    let cfg = RelentlessConfig::load(&p, &dir).unwrap();
     let step = cfg.resolve_step("work").unwrap();
     assert_eq!(step.model(copilot), "pinned");
     assert_eq!(step.model(claude()), "pinned");
 
-    // `agent_name` survives for the paths where rlt.yaml may not exist or may not parse
+    // `agent_name` survives for the paths where the loop file may not exist or may not parse
     // (doctor / plan / verifier / skills install): absent or agent-less → the default.
-    std::fs::write(&p, "project: x\nsequence: { steps: [work] }\n").unwrap();
+    std::fs::write(&p, "sequence: { steps: [work] }\n").unwrap();
     assert_eq!(RelentlessConfig::agent_name(&p), "claude");
     assert_eq!(RelentlessConfig::agent_name(&dir.join("nope.yaml")), "claude");
     let _ = std::fs::remove_dir_all(&dir);

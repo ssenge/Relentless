@@ -40,7 +40,7 @@ cp rlt/private/INSTRUCTIONS.md "$BRIEFS/brief-$((n + 1))"
 printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"ok","usage":{"output_tokens":1},"total_cost_usd":0.01}'
 "#;
 
-/// A git project whose `rlt.yaml` has `steps_yaml` as its `steps:` body, a verifier that is never met
+/// A git project whose loop file has `steps_yaml` as its `steps:` body, a verifier that is never met
 /// and a two-session cap; plus an outside dir (`briefs/`, prompt files) the fake may write.
 fn project(steps_yaml: &str, files: &[(&str, &str)]) -> (tempfile::TempDir, tempfile::TempDir) {
     let tmp = tempfile::tempdir().unwrap();
@@ -55,9 +55,9 @@ fn project(steps_yaml: &str, files: &[(&str, &str)]) -> (tempfile::TempDir, temp
         write(&dir.join("rlt").join(rel), text);
     }
     write(
-        &dir.join("rlt/rlt.yaml"),
+        &dir.join("rlt/loop.yaml"),
         &format!(
-            "project: \"pf\"\ndefaults: {{ model: \"fake\" }}\nsteps:\n{steps_yaml}\nsequence:\n  steps: [\"w\"]\n  \
+            "roles: {{ worker: {{ agent: claude, model: \"fake\" }} }}\nsteps:\n{steps_yaml}\nsequence:\n  steps: [\"w\"]\n  \
              done_if: \"never\"\n  limits: {{ sessions: 2 }}\nsummary: {{ enabled: false }}\nmemory: {{ enabled: false }}\n"
         ),
     );
@@ -99,7 +99,7 @@ fn a_step_using_prompt_files_gets_the_same_brief_as_the_inline_form() {
     let filed = "  w: { role_prompt_file: \"roles/tester.md\", prompt_file: \"steps/w.md\" }";
     let (b, b_out) = project(filed, &[("roles/tester.md", role), ("steps/w.md", task)]);
     for (d, o) in [(&a, &a_out), (&b, &b_out)] {
-        let r = rlt(d.path(), o.path(), None, &["run"]);
+        let r = rlt(d.path(), o.path(), None, &["run", "rlt/loop.yaml"]);
         assert_eq!(r.status.code(), Some(4), "{}", text(&r));
     }
     let (ia, ib) = (brief(a_out.path(), 1), brief(b_out.path(), 1));
@@ -116,7 +116,7 @@ fn an_edited_prompt_file_applies_next_session_with_a_new_hash() {
     let file = shared.path().join("task.md");
     fs::write(&file, "the first version of the task\n").unwrap();
     let (p, out) = project(&format!("  w: {{ prompt_file: {:?} }}", file.display().to_string()), &[]);
-    let r = rlt(p.path(), out.path(), Some(&file), &["run"]);
+    let r = rlt(p.path(), out.path(), Some(&file), &["run", "rlt/loop.yaml"]);
     assert_eq!(r.status.code(), Some(4), "{}", text(&r));
     assert!(brief(out.path(), 1).contains("the first version"));
     assert!(brief(out.path(), 2).contains("the second version"), "the edit applies from the next session");
@@ -133,13 +133,13 @@ fn an_edited_prompt_file_applies_next_session_with_a_new_hash() {
 fn both_forms_or_a_missing_file_are_refused_at_startup_with_their_path() {
     let steps = "  w: { prompt: \"x\", prompt_file: \"steps/w.md\" }\n  v: { role_prompt_file: \"roles/gone.md\" }";
     let (p, out) = project(steps, &[("steps/w.md", "x\n")]);
-    let c = rlt(p.path(), out.path(), None, &["check", "--json"]);
+    let c = rlt(p.path(), out.path(), None, &["check", "rlt/loop.yaml", "--json"]);
     assert_eq!(c.status.code(), Some(1), "{}", text(&c));
     let v: serde_json::Value = serde_json::from_slice(&c.stdout).unwrap();
     let paths: Vec<&str> = v["problems"].as_array().unwrap().iter().filter_map(|p| p["path"].as_str()).collect();
     assert!(paths.contains(&"steps.w.prompt_file"), "{paths:?}");
     assert!(paths.contains(&"steps.v.role_prompt_file"), "{paths:?}");
-    let r = rlt(p.path(), out.path(), None, &["run"]);
+    let r = rlt(p.path(), out.path(), None, &["run", "rlt/loop.yaml"]);
     assert_eq!(r.status.code(), Some(1), "{}", text(&r));
     assert!(fs::read_dir(out.path().join("briefs")).unwrap().next().is_none(), "no worker ran");
 }

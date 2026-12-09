@@ -573,10 +573,10 @@ if [ "$RUN" = yaml ]; then
   # (cheaper models, shorter timeouts) that differed from the shipped file in ~68 lines, which is
   # not evidence about the shipped file. Do NOT add sed overrides here; if a knob makes the sample
   # unrunnable, fix the SAMPLE.
-  cp "$ROOT/examples/workflow.yaml" "$DIR/rlt/rlt.yaml"
-  ok "rlt/rlt.yaml ← examples/workflow.yaml (verbatim, $(wc -l < "$ROOT/examples/workflow.yaml" | tr -d ' ') lines)"
+  cp "$ROOT/examples/workflow.yaml" "$DIR/rlt/loop.yaml"
+  ok "rlt/loop.yaml ← examples/workflow.yaml (verbatim, $(wc -l < "$ROOT/examples/workflow.yaml" | tr -d ' ') lines)"
   BIN="$ROOT/target/debug/rlt"
-  printf '  driver: %s run --max-sessions %s  (the WALK, not a Rust driver)\n  log:    %s\n' "$BIN" "$MAX_SESSIONS" "$LOG"
+  printf '  driver: %s run rlt/loop.yaml --max-sessions %s  (the WALK, not a Rust driver)\n  log:    %s\n' "$BIN" "$MAX_SESSIONS" "$LOG"
 else
   BIN="$ROOT/target/debug/examples/$RUN"
   printf '  driver: %s\n  log:    %s\n' "$BIN" "$LOG"
@@ -595,7 +595,7 @@ fi
 
 T0=$(date +%s)
 if [ "$RUN" = yaml ]; then
-  ( cd "$DIR" && PATH="$DIR/bin:$PATH" "$BIN" run --max-sessions "$MAX_SESSIONS" ) > "$LOG" 2>&1
+  ( cd "$DIR" && PATH="$DIR/bin:$PATH" "$BIN" run rlt/loop.yaml --max-sessions "$MAX_SESSIONS" ) > "$LOG" 2>&1
 else
   ( cd "$DIR" && PATH="$DIR/bin:$PATH" \
       RLT_SAMPLE_HEAVY_MODEL="$HEAVY" RLT_SAMPLE_GRIND_MODEL="$GRIND" \

@@ -95,9 +95,9 @@ EOF
 chmod +x "$D/rlt/verifiers/worked.sh"
 echo work > "$D/rlt/state/STATE.md"
 printf 'rlt/state/\nrlt/private/\n' > "$D/.gitignore"
-cat > "$D/rlt/rlt.yaml" <<EOF
-project: metrics-real
-defaults: { model: fake, isolation: container, image: "rlt-test-fake-agent:1" }
+cat > "$D/rlt/loop.yaml" <<EOF
+roles: { worker: { agent: claude, model: fake } }
+defaults: { isolation: container, image: "rlt-test-fake-agent:1" }
 verifier: { image: "$IMAGE" }
 verifiers:
   cc_max:  { metric: { id: "complexity.cyclomatic", stat: "max", tool: "lizard" }, max: 10 }
@@ -112,12 +112,12 @@ EOF
 ( cd "$D" && git init -q -b main && git config user.email t@t && git config user.name t && git add -A && git commit -qm init )
 HPATH="$WS/hostbin:$PATH"
 
-( cd "$D" && PATH="$HPATH" "$RLT" doctor --json > "$WS/doctor.json" 2>/dev/null )
+( cd "$D" && PATH="$HPATH" "$RLT" doctor rlt/loop.yaml --json > "$WS/doctor.json" 2>/dev/null )
 is "doctor --json: the verifiers' image has swe-metrics" \
    "$(python3 -c "import json;d=json.load(open('$WS/doctor.json'));print('yes' if any('swe-metrics' in i['clis'] and i['clis']['swe-metrics'] is not None for i in d['container_images']) else 'no')")" "yes"
 
 sec "rlt run — every measurement in $IMAGE"
-( cd "$D" && PATH="$HPATH" "$RLT" run --max-sessions 1 > "$WS/run.log" 2>&1 )
+( cd "$D" && PATH="$HPATH" "$RLT" run rlt/loop.yaml --max-sessions 1 > "$WS/run.log" 2>&1 )
 is "rlt run reaches done_if (exit 0)" "$?" "0"
 [ -e "$WS/HOST_SWE_METRICS_CALLED" ] && bad "swe-metrics never ran on the host" || ok "swe-metrics never ran on the host"
 value() { python3 -c "

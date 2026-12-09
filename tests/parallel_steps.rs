@@ -57,7 +57,7 @@ fn copy(from: &Path, to: &Path) {
 
 fn command(f: &Fixture, args: &[&str], env: &[(&str, &str)]) -> (i32, String) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_rlt"));
-    c.arg("process").arg(&f.process).arg(&f.project).args(args).env("HOME", f.project.join(".home"))
+    c.arg("run").arg(&f.process).arg(&f.project).args(args).env("HOME", f.project.join(".home"))
         .env("GIT_AUTHOR_NAME", "t").env("GIT_AUTHOR_EMAIL", "t@t").env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@t");
     for (k, v) in env {
         c.env(k, v);
@@ -72,7 +72,7 @@ fn rlt(f: &Fixture, args: &[&str]) -> (i32, String) {
 
 /// `--check` of the fixture's process file: whether it passed, and what it said.
 fn check(f: &Fixture) -> (bool, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).args(["process"]).arg(&f.process).arg("--check").output_bounded().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("check").arg(&f.process).output_bounded().unwrap();
     (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr))
 }
 
@@ -175,7 +175,7 @@ fn a_parallel_step_refuses_what_a_lane_cannot_do() {
 #[test]
 fn the_children_of_a_parallel_step_are_numbered_and_listed() {
     let f = fixture(&[]);
-    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).args(["process"]).arg(&f.process).arg("--list").output_bounded().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("show").arg(&f.process).arg("--list").output_bounded().unwrap();
     let list: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let rows: Vec<(String, Option<String>)> = list.as_array().unwrap().iter()
         .map(|r| (r["id"].as_str().unwrap().to_string(), r["number"].as_str().map(String::from))).collect();
@@ -211,7 +211,7 @@ fn a_parallel_step_inside_an_each_gives_every_lane_the_item() {
 fn the_parallel_steps_example_plays_through_its_scenario() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/parallel-steps");
     let out = Command::new(env!("CARGO_BIN_EXE_rlt"))
-        .arg("process").arg(root.join("process.yaml"))
+        .arg("run").arg(root.join("process.yaml"))
         .arg("--scenario").arg(root.join("scenario.yaml"))
         .arg("--projects").arg(root.join("projects"))
         .output_for(600).unwrap();

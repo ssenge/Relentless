@@ -42,7 +42,7 @@ RLT_API=http://127.0.0.1:9000 npm run dev
 - **Process runs** (`/process`): with `rlt serve --projects <folder> --process <file>`, the projects of the folder and the
   process's new-project form; per project Start fresh · Resume · Stop, the checkpoints waiting for you (their document,
   open points, decisions so far, a box for your decisions, Yes/No), the map (click a step for its facts) and where the
-  time went. See `docs/PROCESS.md` ("The web UI of a process").
+  time went. See `docs/WORKFLOW_FILES.md` ("The web UI of a process").
 
 ## Remote deploy (later)
 

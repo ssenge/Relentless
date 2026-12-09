@@ -1,5 +1,5 @@
-//! `rlt doctor --json` — the same preflight as the text doctor, as a stable, versioned document
-//! an orchestrator can act on before it spends anything: is the config valid, are the agents it
+//! `rlt doctor [<file>] --json` — the same preflight as the text doctor, as a stable, versioned document
+//! an orchestrator can act on before it spends anything: is the workflow file valid, are the agents it
 //! names installed (path, version, what each can do), which isolation tiers this host offers.
 //!
 //! The config half IS `rlt check` ([`crate::check::validate`]), so doctor and startup cannot
@@ -22,7 +22,8 @@ pub struct DoctorReport {
     /// no problems: the config is valid, every agent it names is installed, every tier it asks
     /// for is available, and the state file exists. Warnings do not count.
     pub ok: bool,
-    pub config: ConfigFacts,
+    /// the workflow file checked; null when doctor checked the host alone.
+    pub config: Option<ConfigFacts>,
     /// EVERY backend rlt knows, whether or not the config names it (`used`).
     pub backends: Vec<BackendFacts>,
     pub isolation: Tiers,
@@ -95,12 +96,19 @@ pub struct Tier {
     pub requested: bool,
 }
 
-/// Build the report for the project at `config_base` / `config`.
-pub fn report(config_base: &Path, config: &Path) -> DoctorReport {
-    let v = check::validate(config_base, config);
+/// Build the report for the project at `dir`, with the workflow file `file` when one is named.
+pub fn report(dir: &Path, file: Option<&Path>) -> DoctorReport {
+    let v = match file {
+        None => Validation::default(),
+        Some(f) if crate::workflow_file::type_of(f).ok() == Some(crate::workflow_file::Type::Process) => Validation {
+            problems: crate::workflow::process::check::check(f).into_iter().map(|p| Problem::new("", p)).collect(),
+            ..Validation::default()
+        },
+        Some(f) => check::validate(&crate::paths::inputs_base(f), f, dir),
+    };
     let mut problems = v.problems.clone();
     if let Some(c) = &v.cfg {
-        if !config_base.join(&c.defaults.state).exists() {
+        if !crate::paths::config_base(dir).join(&c.defaults.state).exists() {
             problems.push(Problem::new(
                 "defaults.state",
                 format!("state file `{}` does not exist — create it (or run `rlt init`)", c.defaults.state),
@@ -111,7 +119,7 @@ pub fn report(config_base: &Path, config: &Path) -> DoctorReport {
     let mut warnings = v.warnings.clone();
     if used.iter().any(|u| u == "codex") {
         if let Some(missed) = crate::backend::overrides::codex_provider_missed() {
-            warnings.push(Problem::new("verifier.agent", missed));
+            warnings.push(Problem::new("roles.ruler.agent", missed));
         }
     }
     let backends = KNOWN.iter().chain(crate::backend::presets::NAMES).filter_map(|n| for_name(n).ok()).map(|b| backend_facts(b, used.iter().any(|u| u == b.name()))).collect();
@@ -120,12 +128,12 @@ pub fn report(config_base: &Path, config: &Path) -> DoctorReport {
         schema_version: check::SCHEMA_VERSION,
         rlt_version: env!("CARGO_PKG_VERSION"),
         ok: problems.is_empty(),
-        config: ConfigFacts {
-            path: config.display().to_string(),
-            found: config.exists(),
+        config: file.map(|f| ConfigFacts {
+            path: f.display().to_string(),
+            found: f.exists(),
             valid: v.problems.is_empty(),
             verifiers: v.assembly.as_ref().map(|a| a.engine.verifiers.len()),
-        },
+        }),
         backends,
         isolation: tiers(&v, container_engine),
         container_engine,
@@ -233,7 +241,7 @@ mod tests {
     #[test]
     fn the_report_shape_is_stable() {
         let tmp = tempfile::tempdir().unwrap();
-        let r = serde_json::to_value(report(tmp.path(), &tmp.path().join("rlt.yaml"))).unwrap();
+        let r = serde_json::to_value(report(tmp.path(), Some(&tmp.path().join("loop.yaml")))).unwrap();
         for key in ["schema_version", "rlt_version", "ok", "config", "backends", "isolation", "container_engine", "container_images", "network", "problems", "warnings"] {
             assert!(r.get(key).is_some(), "missing `{key}`");
         }
@@ -244,5 +252,10 @@ mod tests {
         assert!(r["backends"][0]["capabilities"]["supports_one_shot"].is_boolean());
         assert_eq!(r["isolation"]["none"]["available"], true);
         assert_eq!(r["network"]["mode"], "open");
+        let host = serde_json::to_value(report(tmp.path(), None)).unwrap();
+        assert_eq!((host["config"].is_null(), host["problems"].as_array().map(Vec::len)), (true, Some(0)), "the host alone: no file");
+        std::fs::write(tmp.path().join("p.yaml"), "phases: []\n").unwrap();
+        let process = serde_json::to_value(report(tmp.path(), Some(&tmp.path().join("p.yaml")))).unwrap();
+        assert_eq!(process["problems"][0]["message"], "phases: none", "a process file is checked as `rlt check` does");
     }
 }

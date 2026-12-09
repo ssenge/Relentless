@@ -62,9 +62,9 @@ fn project(root: &Path, img: &str) -> PathBuf {
     }
     write(
         &d,
-        "rlt/rlt.yaml",
+        "rlt/loop.yaml",
         &format!(
-            "project: ctrguard\ndefaults: {{ model: fake, isolation: container, image: \"{img}\" }}\nverifier: {{ agent: claude, model: fake }}\nsteps: {{ worker: {{}} }}\n\
+            "roles: {{ worker: {{ agent: claude, model: fake }}, ruler: {{ agent: claude, model: fake }} }}\ndefaults: {{ isolation: container, image: \"{img}\" }}\nsteps: {{ worker: {{}} }}\n\
              sequence: {{ steps: [worker], done_if: \"hello AND notes\", abort_if: \"over_iterations\" }}\nsummary: {{ enabled: false }}\nverifiers:\n  notes: {{ guard: true }}\n"
         ),
     );
@@ -90,7 +90,7 @@ fn a_container_step_runs_the_stop_hook_with_the_images_rlt() {
     let root = fs::canonicalize(&root).unwrap();
     let d = project(&root, &image(&linux_rlt));
     let mut c = Command::cargo_bin("rlt").unwrap();
-    c.args(["run", "--max-sessions", "3"]).current_dir(&d).env("ANTHROPIC_API_KEY", "fake");
+    c.args(["run", "rlt/loop.yaml", "--max-sessions", "3"]).current_dir(&d).env("ANTHROPIC_API_KEY", "fake");
     let out = c.output_bounded().unwrap();
     let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     let _ = fs::remove_dir_all(&root);

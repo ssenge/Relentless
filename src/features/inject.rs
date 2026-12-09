@@ -202,7 +202,7 @@ impl Handler for WriteInstructions {
             eprintln!("  [spawn] {change}");
         }
         let step = ctx.cur_step.clone().expect("PickStep set cur_step");
-        let state_path = ctx.config_base.join(&step.state);
+        let state_path = crate::paths::config_base(&ctx.dir).join(&step.state);
         ctx.ext.get::<RLTState>().inject.state_before = std::fs::read_to_string(&state_path).ok();
         // prompt files are read NOW, every session — an edit applies from the next one — and each
         // read is hashed into the prompt ledger. A file gone mid-run fails the run: a brief without
@@ -315,7 +315,7 @@ pub fn compose_prompt(ctx: &mut LoopState, step: &ResolvedStep) -> String {
     }
 
     // ── STATE → a POINTER, not an excerpt (it is crisp by design; read the whole small file) ──
-    let state = if step.memory { std::fs::read_to_string(ctx.config_base.join(&step.state)).ok() } else { None };
+    let state = if step.memory { std::fs::read_to_string(crate::paths::config_base(&ctx.dir).join(&step.state)).ok() } else { None };
     if let Some(st) = state {
         if !st.trim().is_empty() {
             s.push_str(&format!(

@@ -1,6 +1,6 @@
 [package]
 name = "relentless"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2021"
 description = "Relentless: the agentic workflow engine that doesn't stop until the job is truly done"
 authors = ["Sebastian Senge"]
@@ -21,7 +21,7 @@ path = "src/main.rs"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }  # verdict JSON (verifier contract) + dashboard state; key order kept so `rlt schema` lists fields as declared
-serde_yaml = "0.9"        # rlt.yaml (harness + steps + sequence) — the one config file
+serde_yaml = "0.9"        # the workflow files (a loop, a process)
 clap = { version = "4", features = ["derive"] }   # CLI subcommands
 anyhow = "1"              # ergonomic error handling at the boundary
 ratatui = "0.29"          # the live TUI dashboard
@@ -32,7 +32,7 @@ sha2 = "0.11"             # content hashes of write_deny paths (a security check
 nix = { version = "0.31.3", features = ["signal", "process", "fs"] }  # fs: dup/dup2 for `--report-json`
 signal-hook = "0.4.4"
 serde_path_to_error = "0.1"  # `rlt check`: the dotted config path of a parse error
-schemars = "1"            # `rlt schema`: the rlt.yaml JSON Schema, DERIVED from the config types so it cannot drift
+schemars = "1"            # `rlt schema`: the workflow files' JSON Schemas, DERIVED from the types so they cannot drift
 regex = "1"               # scenario mode: fixed patterns over prompts
 fancy-regex = "0.14"      # scenario mode: the scenarios' own patterns (look-around is used) over prompts, questions and record lines
 

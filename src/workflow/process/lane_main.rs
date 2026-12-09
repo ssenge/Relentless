@@ -119,7 +119,7 @@ fn lane(spec_file: &Path) -> anyhow::Result<LaneResult> {
     let home = dir.join(&spec.home);
     let process = Process::parse(&std::fs::read_to_string(home.join(&spec.process)).map_err(|e| anyhow!("{}: {e}", spec.process))?)?;
     let list = number(&process);
-    for (name, command) in &process.rlt.agents {
+    for (name, command) in &process.agents {
         crate::backend::register_command(name, command.clone())?;
     }
     let vars = template::variables(&process, &list, &home, &dir.display().to_string()).map_err(|e| anyhow!("{e}"))?;

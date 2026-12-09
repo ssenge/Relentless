@@ -44,7 +44,7 @@ fn drive(file: &Path, project: &Path, args: &[String]) -> Result<(), Fatal> {
     let home = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf()).parent().map(Path::to_path_buf).unwrap_or_default();
     let spec = Process::parse(&std::fs::read_to_string(file).map_err(|e| anyhow!("{}: {e}", file.display()))?)?;
     let list = number(&spec);
-    for (name, command) in &spec.rlt.agents {
+    for (name, command) in &spec.agents {
         crate::backend::register_command(name, command.clone())?;
     }
     let project = std::fs::canonicalize(project).map_err(|e| anyhow!("{}: {e}", project.display()))?;
@@ -66,11 +66,11 @@ fn drive(file: &Path, project: &Path, args: &[String]) -> Result<(), Fatal> {
     forget_stale_bases(&spec, &project);
     let settings = settings_of(&spec, &list, &home, &project, &vars)?;
     let roles = roles_of(&spec, &project)?;
-    let mut rlt = Relentless::open_with(&project, Opts { resume })?.memory(spec.rlt.memory)
-        .vars(vars.clone()).user_settings(spec.rlt.user_settings).user_env(spec.rlt.user_env.clone())
-        .on_regression(if spec.rlt.on_regression == "rollback" { OnRegression::Rollback } else { OnRegression::Annotate })
-        .verifier_timeout(spec.rlt.verifier_timeout)
-        .min_free_disk(spec.rlt.min_free_disk.unwrap_or_default());
+    let mut rlt = Relentless::open_with(&project, Opts { resume })?.memory(spec.memory.enabled)
+        .vars(vars.clone()).user_settings(spec.user_settings).user_env(spec.user_env.clone())
+        .on_regression(if spec.on_regression == "rollback" { OnRegression::Rollback } else { OnRegression::Annotate })
+        .verifier_timeout(spec.verifier.timeout)
+        .min_free_disk(spec.min_free_disk.unwrap_or_default());
     rlt = rlt.system_prompt(standing::text(spec.run.system_prompt.as_ref(), standing::SYSTEM, &home)?);
     let reached = if resume { None } else { reachable(&rlt, &spec, roles.as_ref())? };
     let force = task_force(&spec, &home, &project, &vars, roles.as_ref())?;
@@ -209,27 +209,25 @@ pub(super) fn settings_of(spec: &Process, list: &[Numbered], home: &Path, projec
     Ok(settings)
 }
 
-/// The roles file of the project: the worker's and the critic's agent, model and effort; a critic on the worker's
-/// agent is refused (a review must be a second opinion).
+/// The process's roles (inline, or from a file in the project): the worker's and the critic's agent, model and effort;
+/// a critic on the worker's agent is refused (a review must be a second opinion).
 pub(super) fn roles_of(spec: &Process, project: &Path) -> Result<Option<Roles>, Fatal> {
     let Some(r) = &spec.roles else { return Ok(None) };
-    let names: Vec<&str> = r.names.iter().map(String::as_str).collect();
-    let roles = Roles::load(&project.join(&r.file), &names)?;
-    if names.contains(&"worker") && names.contains(&"critic") {
-        let agent = |n: &str| roles.get(n).agent.name().to_string();
-        if agent("worker") == agent("critic") {
-            return Err(anyhow!("{}: the critic must use another agent than the worker ({})", r.file, agent("worker")).into());
+    let roles = Roles::of(r, project)?;
+    if let (Some(worker), Some(critic)) = (roles.find("worker"), roles.find("critic")) {
+        if worker.agent.name() == critic.agent.name() {
+            return Err(anyhow!("roles: the critic must use another agent than the worker ({})", worker.agent.name()).into());
         }
     }
     Ok(Some(roles))
 }
 
-/// The reachability preflight (`rlt: { preflight }`, default on): one tiny call with the worker's agent and model before
+/// The reachability preflight (`preflight:`, default on): one tiny call with the worker's agent and model before
 /// any step, so a worker that can't be reached stops the run with its cause. What answered; none when it is off, in
 /// scenario mode (scripted agents), or the process has no worker.
 fn reachable(rlt: &Relentless, spec: &Process, roles: Option<&Roles>) -> Result<Option<String>, Fatal> {
-    let worker = spec.roles.as_ref().is_some_and(|r| r.names.iter().any(|n| n == "worker"));
-    let (true, true, Some(roles)) = (spec.rlt.preflight && std::env::var_os("RLT_SCENARIO").is_none(), worker, roles) else { return Ok(None) };
+    let worker = spec.roles.as_ref().is_some_and(|r| r.names().iter().any(|n| n == "worker"));
+    let (true, true, Some(roles)) = (spec.preflight && std::env::var_os("RLT_SCENARIO").is_none(), worker, roles) else { return Ok(None) };
     rlt.reachable(&roles.step("worker", "preflight", "")).map(Some)
 }
 
@@ -441,7 +439,7 @@ mod tests {
     }
 
     fn spec(extra: &str) -> Process {
-        Process::parse(&format!("version: 1\nrun:\n  commit_inputs: {extra}\nphases: []\n")).unwrap()
+        Process::parse(&format!("run:\n  commit_inputs: {extra}\nphases: []\n")).unwrap()
     }
 
     /// The inputs a human filled in are committed on the branch the file names, rlt's runtime ignored; a second call with nothing new
@@ -469,7 +467,7 @@ mod tests {
         assert_eq!(git(d, &["log", "-1", "--format=%s"]), "Inputs at run start", "the defaults: main and this message");
         let err = commit_inputs(&spec("{ branch: nowhere }"), d).unwrap_err();
         assert!(format!("{err:?}").contains("to nowhere failed"), "{err:?}");
-        assert!(commit_inputs(&Process::parse("version: 1\nphases: []\n").unwrap(), d).is_ok(), "without the key: nothing");
+        assert!(commit_inputs(&Process::parse("phases: []\n").unwrap(), d).is_ok(), "without the key: nothing");
     }
 
     /// The process commit a run uses, with a note when its checkout has uncommitted changes; none in git says so.

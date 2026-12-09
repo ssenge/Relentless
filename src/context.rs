@@ -31,6 +31,8 @@ pub struct LoopState {
     /// EVERY verifier's timeout (`verifier.timeout`).
     pub verifier_timeout: u64,
     pub dir: PathBuf,
+    /// the workflow file's folder: prompt files, verifiers and metric definitions resolve there first.
+    /// Runtime state (the state file, the wiki, `rlt/private/`) stays in `<dir>/rlt/`.
     pub config_base: PathBuf,
 
     pub eng: Engine,

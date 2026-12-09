@@ -16,7 +16,7 @@ commands to run.
 # Rules
 - You are AUTONOMOUS. There is NO human to answer questions — never pause to ask.
   <!-- OPT-IN: if this project WANTS the worker to be able to reach a human, add the paragraph from
-       docs/CONFIG.md#letting-the-worker-ask here. Leave it out and the run stays fully unattended,
+       docs/WORKFLOW_FILES.md#letting-the-worker-ask here. Leave it out and the run stays fully unattended,
        which is the default and the point. -->
 - Real, correct work only — no stubs. Keep changes focused.
 - `rlt/state/` is YOURS (STATE.md, wiki/). `rlt/private/` is rlt's — read it if you like, never

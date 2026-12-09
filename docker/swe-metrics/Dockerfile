@@ -7,7 +7,7 @@
 # (`git archive` of a commit — swe-metrics is installed from source) plus this Dockerfile, so the
 # image is exactly one swe-metrics commit, recorded in its `org.opencontainers.image.revision` label.
 #
-# It follows rlt's IMAGE CONTRACT (docs/CONFIG.md → "The container tier runs the agent"):
+# It follows rlt's IMAGE CONTRACT (docs/WORKFLOW_FILES.md → "The container tier runs the agent"):
 #   - `swe-metrics` and every tool it runs on PATH for ANY uid — rlt runs the container as the
 #     project's owner, never root — installed system-wide under /opt, not under /root;
 #   - /bin/sh, git (`scope: changed`, the git history analyzer);
@@ -17,7 +17,7 @@
 # their toolchain below (or start your own verifier image `FROM rlt-swe-metrics`).
 #
 # trivy's vulnerability database is NOT baked in (it is ~1.5 GB and goes stale within a day): rlt
-# mounts the host's trivy cache read-only into the container (docs/CONFIG.md → metric verifiers).
+# mounts the host's trivy cache read-only into the container (docs/WORKFLOW_FILES.md → "The swe-metrics verifiers' image").
 FROM python:3.12-slim-bookworm
 
 # what scripts/install-tools.sh needs (curl, tar, unzip, xz, python3 with venv) and git.

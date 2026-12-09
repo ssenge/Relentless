@@ -35,8 +35,8 @@ fn project() -> tempfile::TempDir {
         fs::set_permissions(d.join(f), p).unwrap();
     }
     fs::write(
-        d.join("rlt/rlt.yaml"),
-        "project: cmd\nagents:\n  my-cli:\n    command: [\"sh\", \"{workdir}/agent.sh\", \"{brief_file}\"]\n    output: text\ndefaults: { agent: my-cli }\nsteps:\n  worker: {}\nsequence:\n  steps: [worker]\n  done_if: \"worked\"\nsummary: { enabled: false }\n",
+        d.join("rlt/loop.yaml"),
+        "roles: { worker: { agent: my-cli } }\nagents:\n  my-cli:\n    command: [\"sh\", \"{workdir}/agent.sh\", \"{brief_file}\"]\n    output: text\nsteps:\n  worker: {}\nsequence:\n  steps: [worker]\n  done_if: \"worked\"\nsummary: { enabled: false }\n",
     )
     .unwrap();
     fs::write(d.join("rlt/state/STATE.md"), "").ok();
@@ -52,7 +52,7 @@ fn project() -> tempfile::TempDir {
 fn a_configured_command_agent_runs_as_the_worker_in_the_yaml_loop() {
     let tmp = project();
     let out = Command::new(env!("CARGO_BIN_EXE_rlt"))
-        .args(["run", "--max-sessions", "2"])
+        .args(["run", "rlt/loop.yaml", "--max-sessions", "2"])
         .current_dir(tmp.path())
         .env("HOME", tmp.path().join(".home"))
         .output_bounded()
@@ -66,14 +66,14 @@ fn a_configured_command_agent_runs_as_the_worker_in_the_yaml_loop() {
 #[test]
 fn an_unknown_agent_is_refused_and_a_shipped_name_cannot_be_a_command_agent() {
     let tmp = project();
-    let cfg = tmp.path().join("rlt/rlt.yaml");
+    let cfg = tmp.path().join("rlt/loop.yaml");
     let text = fs::read_to_string(&cfg).unwrap();
-    fs::write(&cfg, text.replace("defaults: { agent: my-cli }", "defaults: { agent: nope }")).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).args(["check"]).current_dir(tmp.path()).output_bounded().unwrap();
+    fs::write(&cfg, text.replace("roles: { worker: { agent: my-cli } }\n", "roles: { worker: { agent: nope } }\n")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).args(["check", "rlt/loop.yaml"]).current_dir(tmp.path()).output_bounded().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && said.contains("unknown agent `nope`") && said.contains("my-cli (configured)"), "{said}");
     fs::write(&cfg, text.replace("  my-cli:", "  claude:")).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).args(["check"]).current_dir(tmp.path()).output_bounded().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).args(["check", "rlt/loop.yaml"]).current_dir(tmp.path()).output_bounded().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(said.contains("is a shipped agent"), "{said}");
 }
@@ -111,7 +111,7 @@ fn a_preset_agent_runs_by_name_and_says_it_is_experimental() {
     let mut p = fs::metadata(bin.join("qwen")).unwrap().permissions();
     std::os::unix::fs::PermissionsExt::set_mode(&mut p, 0o755);
     fs::set_permissions(bin.join("qwen"), p).unwrap();
-    let cfg = d.join("rlt/rlt.yaml");
+    let cfg = d.join("rlt/loop.yaml");
     let text = fs::read_to_string(&cfg).unwrap();
     let text = text.replace("agents:\n  my-cli:", "agents_unused:\n  my-cli:").replace("agent: my-cli", "agent: qwen");
     fs::write(&cfg, text.replace("agents_unused:\n  my-cli:\n    command: [\"sh\", \"{workdir}/agent.sh\", \"{brief_file}\"]\n    output: text\n", "")).unwrap();
@@ -119,7 +119,7 @@ fn a_preset_agent_runs_by_name_and_says_it_is_experimental() {
     sh(d, &["commit", "-q", "-m", "config"]);
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
     let out = Command::new(env!("CARGO_BIN_EXE_rlt"))
-        .args(["run", "--max-sessions", "2"])
+        .args(["run", "rlt/loop.yaml", "--max-sessions", "2"])
         .current_dir(d)
         .env("HOME", d.join(".home"))
         .env("PATH", path)
@@ -154,7 +154,7 @@ fn stand_in_opencode(d: &Path, flags: &str) {
     let mut p = fs::metadata(bin.join("opencode")).unwrap().permissions();
     std::os::unix::fs::PermissionsExt::set_mode(&mut p, 0o755);
     fs::set_permissions(bin.join("opencode"), p).unwrap();
-    let cfg = d.join("rlt/rlt.yaml");
+    let cfg = d.join("rlt/loop.yaml");
     let text = fs::read_to_string(&cfg).unwrap().replace("agent: my-cli", "agent: opencode");
     fs::write(&cfg, text.replace("agents:\n  my-cli:\n    command: [\"sh\", \"{workdir}/agent.sh\", \"{brief_file}\"]\n    output: text\n", "")).unwrap();
     sh(d, &["add", "-A"]);
@@ -173,7 +173,7 @@ fn run_with_stand_in(d: &Path, args: &[&str]) -> (Option<i32>, String) {
 fn the_opencode_preset_runs_against_a_cli_that_refuses_dir() {
     let tmp = project();
     stand_in_opencode(tmp.path(), "[--format] [--auto]");
-    let (code, said) = run_with_stand_in(tmp.path(), &["run", "--max-sessions", "2"]);
+    let (code, said) = run_with_stand_in(tmp.path(), &["run", "rlt/loop.yaml", "--max-sessions", "2"]);
     assert_eq!(code, Some(0), "{said}");
     assert!(said.contains("stand-in said OK") && tmp.path().join("did_work").exists(), "{said}");
 }
@@ -184,7 +184,7 @@ fn the_opencode_preset_runs_against_a_cli_that_refuses_dir() {
 fn a_cli_that_lacks_a_flag_the_preset_passes_is_refused_before_the_loop() {
     let tmp = project();
     stand_in_opencode(tmp.path(), "[--format]");
-    let (code, said) = run_with_stand_in(tmp.path(), &["check"]);
+    let (code, said) = run_with_stand_in(tmp.path(), &["check", "rlt/loop.yaml"]);
     assert_ne!(code, Some(0), "{said}");
     assert!(said.contains("does not list --auto") && said.contains("opencode 2.1.4"), "{said}");
     assert!(!tmp.path().join("did_work").exists(), "no session ran");
@@ -195,7 +195,7 @@ fn a_cli_that_lacks_a_flag_the_preset_passes_is_refused_before_the_loop() {
 fn the_mixed_agents_example_plays_through() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/mixed-agents");
     let out = Command::new(env!("CARGO_BIN_EXE_rlt"))
-        .arg("process")
+        .arg("run")
         .arg(root.join("process.yaml"))
         .arg("--scenario")
         .arg(root.join("scenario.yaml"))

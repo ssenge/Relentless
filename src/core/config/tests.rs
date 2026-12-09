@@ -1,12 +1,15 @@
 use super::*;
 
-/// Parse a config body the way `RelentlessConfig::load` does (minus the env overrides).
+/// Parse a config body the way `RelentlessConfig::load` does (minus the env overrides): serde, then the roles.
 fn parse(body: &str) -> Result<RelentlessConfig, serde_yaml::Error> {
-    serde_yaml::from_str::<RelentlessConfig>(body)
+    let mut cfg = serde_yaml::from_str::<RelentlessConfig>(body)?;
+    let problems = cfg.apply_roles(std::path::Path::new("."));
+    assert!(problems.is_empty(), "the test config's roles must apply: {problems:?}");
+    Ok(cfg)
 }
 
-/// The smallest config that parses — `project` + `sequence` are the only required keys.
-const MINIMAL: &str = "project: p\nsteps: { worker: {} }\nsequence: { steps: [worker] }\n";
+/// A small config that parses — no key is required.
+const MINIMAL: &str = "steps: { worker: {} }\nsequence: { steps: [worker] }\n";
 
 /// THE NEW `sequence.steps` SHAPE (RUST_API §11.1): serde fields, not a grammar. Both spellings
 /// land on the same struct, `deny_unknown_fields` still names a typo'd entry key, and the retired
@@ -15,7 +18,7 @@ const MINIMAL: &str = "project: p\nsteps: { worker: {} }\nsequence: { steps: [wo
 #[test]
 fn a_sequence_entry_parses_in_both_spellings() {
     let cfg = parse(
-        "project: p\nsteps: { survey: {}, fix: {} }\nsequence:\n  steps:\n    \
+        "steps: { survey: {}, fix: {} }\nsequence:\n  steps:\n    \
          - survey\n    - { step: fix, until: tests_pass AND lint_clean, max: 8 }\n",
     )
     .expect("both entry spellings must parse");
@@ -28,24 +31,24 @@ fn a_sequence_entry_parses_in_both_spellings() {
 
     // a typo'd key inside an entry must still be REJECTED BY NAME (an untagged enum would report
     // the useless "data did not match any variant" here — this is why the impl is hand-written).
-    let err = parse("project: p\nsteps: { fix: {} }\nsequence: { steps: [{ step: fix, untl: x, max: 2 }] }\n")
+    let err = parse("steps: { fix: {} }\nsequence: { steps: [{ step: fix, untl: x, max: 2 }] }\n")
         .expect_err("a typo'd entry key must be a hard parse error")
         .to_string();
     assert!(err.contains("untl"), "the parse error must name the unknown key, got: {err}");
 
     // ⛔ there is NO `if:` on an entry (owner cut, 2026-08-04) — naming one is a parse error, not a
     // silently ignored key.
-    let err = parse("project: p\nsteps: { fix: {} }\nsequence: { steps: [{ step: fix, if: stalled }] }\n")
+    let err = parse("steps: { fix: {} }\nsequence: { steps: [{ step: fix, if: stalled }] }\n")
         .expect_err("`if:` was CUT from the schema and must not parse")
         .to_string();
     assert!(err.contains("if"), "got: {err}");
 }
 
-/// An `rlt.yaml` with no `sequence:` at all is a DRIVER project (BUILD.md §3.6) and must LOAD —
+/// A loop file with no `sequence:` at all is a DRIVER project (BUILD.md §3.6) and must LOAD —
 /// the key is `#[serde(default)]`, as is `sequence.steps`.
 #[test]
 fn a_config_with_no_sequence_at_all_parses_as_a_driver_project() {
-    let cfg = parse("project: p\n").expect("a driver project's config need not declare a sequence");
+    let cfg = parse("").expect("a driver project's config need not declare a sequence");
     assert!(cfg.sequence.steps.is_empty(), "an absent `sequence:` is the empty (driver) one");
     assert_eq!(cfg.sequence.done_if, "all_goals", "…and every other sequence key keeps its default");
 }
@@ -53,7 +56,7 @@ fn a_config_with_no_sequence_at_all_parses_as_a_driver_project() {
 #[test]
 fn the_minimal_config_parses_with_all_defaults() {
     let cfg = parse(MINIMAL).expect("minimal config parses");
-    assert_eq!(cfg.project, "p");
+    assert_eq!(cfg.project, "", "the project's name is its folder's, set by `load`");
     assert_eq!(cfg.defaults.agent, "claude");
     assert_eq!(cfg.verifier.timeout, 300);
     assert_eq!(cfg.sequence.done_if, "all_goals");
@@ -71,18 +74,18 @@ fn the_retired_ceiling_keys_are_a_hard_error_not_silently_ignored() {
     let top = parse(&format!("{MINIMAL}budget: {{ total: 5 }}\n")).unwrap_err().to_string();
     assert!(top.contains("unknown field `budget`"), "must reject the retired key, got: {top}");
     // and the PRE-UNIFICATION `sequence.budget:` is gone too — an OLD config hard-errors.
-    let old = parse("project: p\nsteps: { worker: {} }\nsequence: { steps: [worker], budget: { total: 5 } }\n")
+    let old = parse("steps: { worker: {} }\nsequence: { steps: [worker], budget: { total: 5 } }\n")
         .unwrap_err()
         .to_string();
     assert!(old.contains("unknown field `budget`"), "the pre-unification `sequence.budget:` is retired, got: {old}");
     // …and the unified block IS the new home and must parse (all three keys, null-able).
-    parse("project: p\nsteps: { worker: {} }\nsequence: { steps: [worker], limits: { tokens: 5, cost: 1.5, sessions: 3 } }\n")
+    parse("steps: { worker: {} }\nsequence: { steps: [worker], limits: { tokens: 5, cost: 1.5, sessions: 3 } }\n")
         .expect("`limits` under `sequence:` is the unified home and must parse");
 }
 
 /// BUILD.md §2.2: `wall_hours` is ADDITIVE to the one shared `Limits` struct. Two things must hold
 /// at once — a config written before the key existed still parses (no YAML behaviour change), and a
-/// config that DOES set it round-trips, so the driver path and `rlt.yaml` cannot disagree about the
+/// config that DOES set it round-trips, so the driver path and the loop file cannot disagree about the
 /// value. Serde round-trip rather than a bare parse: `deny_unknown_fields` makes a serializer/
 /// deserializer mismatch a hard error, which is exactly the regression worth catching.
 #[test]
@@ -101,13 +104,13 @@ fn limits_round_trips_with_and_without_wall_hours() {
     assert_eq!(new.wall_time, Some(12.0));
     assert_eq!(round(&new).wall_time, Some(12.0));
 
-    // …and it is a real `rlt.yaml` key, not just a Rust field.
-    let cfg = parse("project: p\nsteps: { worker: {} }\nsequence: { steps: [worker], limits: { wall_time: 12 } }\n")
-        .expect("`limits.wall_time` is a valid rlt.yaml key");
+    // …and it is a real loop file key, not just a Rust field.
+    let cfg = parse("steps: { worker: {} }\nsequence: { steps: [worker], limits: { wall_time: 12 } }\n")
+        .expect("`limits.wall_time` is a valid loop file key");
     assert_eq!(cfg.sequence.limits.wall_time, Some(12.0));
 
     // the guard the whole config module rests on still bites.
-    let typo = parse("project: p\nsteps: { worker: {} }\nsequence: { steps: [worker], limits: { wall_hour: 12 } }\n")
+    let typo = parse("steps: { worker: {} }\nsequence: { steps: [worker], limits: { wall_hour: 12 } }\n")
         .unwrap_err()
         .to_string();
     assert!(typo.contains("unknown field `wall_hour`"), "a typo'd limit must be a hard error, got: {typo}");
@@ -138,7 +141,7 @@ fn fenced_yaml_blocks(md: &str) -> Vec<String> {
 /// `max_sessions:` configs that now HARD-ERROR under `deny_unknown_fields`.
 ///
 /// This reads the SAME embedded body the binary installs (NOT a fresh file read), extracts the
-/// `rlt.yaml` scaffold block, fills its human placeholders with concrete VALID values, and
+/// loop file scaffold block, fills its human placeholders with concrete VALID values, and
 /// asserts it parses through the REAL config parser. If the scaffold ever reintroduces a retired
 /// key (budget / cost / max_sessions / stop_when / halt_when / goals), `deny_unknown_fields`
 /// rejects it and this test FAILS — which is the whole point. (We use the real parse, as
@@ -199,12 +202,12 @@ fn the_embedded_new_scaffold_parses_as_a_current_config() {
 /// step body is a HARD ERROR — a grader that moves makes verdicts incomparable across cycles.
 #[test]
 fn a_verifier_key_in_a_step_body_is_a_hard_error() {
-    let err = parse("project: p\nsteps: { worker: { verifier: mine } }\nsequence: { steps: [worker] }\n")
+    let err = parse("steps: { worker: { verifier: mine } }\nsequence: { steps: [worker] }\n")
         .unwrap_err()
         .to_string();
     assert!(err.contains("unknown field `verifier`"), "a step may not name a verifier, got: {err}");
     // a stray recheck-era key in a step body is likewise refused (deny_unknown catches all of them).
-    let err2 = parse("project: p\nsteps: { worker: { recheck: once_met } }\nsequence: { steps: [worker] }\n")
+    let err2 = parse("steps: { worker: { recheck: once_met } }\nsequence: { steps: [worker] }\n")
         .unwrap_err()
         .to_string();
     assert!(err2.contains("unknown field `recheck`"), "got: {err2}");
@@ -216,7 +219,7 @@ fn a_verifier_key_in_a_step_body_is_a_hard_error() {
 #[test]
 fn a_step_takes_normalised_readonly_and_writable_lists() {
     let cfg = parse(
-        "project: p\n\
+        "\
          steps:\n  \
            implement:\n    \
              isolation: sandbox\n    \
@@ -238,11 +241,11 @@ fn a_step_takes_normalised_readonly_and_writable_lists() {
 /// The new keys must not widen the schema: a near-miss is still a HARD ERROR.
 #[test]
 fn a_typod_isolation_list_key_is_still_refused() {
-    let err = parse("project: p\nsteps: { worker: { read_only: [src/] } }\nsequence: { steps: [worker] }\n")
+    let err = parse("steps: { worker: { read_only: [src/] } }\nsequence: { steps: [worker] }\n")
         .unwrap_err()
         .to_string();
     assert!(err.contains("unknown field `read_only`"), "got: {err}");
-    let plural = parse("project: p\nsteps: { worker: { writables: [src/] } }\nsequence: { steps: [worker] }\n")
+    let plural = parse("steps: { worker: { writables: [src/] } }\nsequence: { steps: [worker] }\n")
         .unwrap_err()
         .to_string();
     assert!(plural.contains("unknown field `writables`"), "got: {plural}");
@@ -257,20 +260,20 @@ fn resume_sessions_is_refused_unconditionally() {
     assert!(top.contains("unknown field `resume_sessions`"), "got: {top}");
     // and inside a step body
     let step =
-        parse("project: p\nsteps: { worker: { resume_sessions: [1] } }\nsequence: { steps: [worker] }\n")
+        parse("steps: { worker: { resume_sessions: [1] } }\nsequence: { steps: [worker] }\n")
             .unwrap_err()
             .to_string();
     assert!(step.contains("unknown field `resume_sessions`"), "got: {step}");
 }
 
-/// A step body overrides the keys it names and INHERITS the rest from `defaults:` (§4). Proves
-/// the per-step agent override resolves, and that an un-named key falls through.
+/// A step body overrides the keys it names and INHERITS the rest from `defaults:` (§4); its agent, model and effort
+/// are its role's, all three. Proves the per-step role resolves, and that an un-named key falls through.
 #[test]
 fn a_step_overrides_what_it_names_and_inherits_the_rest() {
     let cfg = parse(
-        "project: p\n\
-         defaults: { agent: claude, model: opus, effort: high, worker_args: [\"--sandbox\"], state: S.md }\n\
-         steps:\n  plan: {}\n  build: { agent: codex, model: gpt, skip_verifiers: true }\n\
+        "roles: { worker: { agent: claude, model: opus, effort: high }, coder: { agent: codex, model: gpt } }\n\
+         defaults: { worker_args: [\"--sandbox\"], state: S.md }\n\
+         steps:\n  plan: {}\n  build: { role: coder, skip_verifiers: true }\n\
          sequence: { steps: [plan, build] }\n",
     )
     .expect("config parses");
@@ -284,11 +287,11 @@ fn a_step_overrides_what_it_names_and_inherits_the_rest() {
     assert_eq!(plan.state, "S.md");
     assert!(!plan.skip_verifiers);
 
-    // `build` overrides agent + model + skip_verifiers; effort/worker_args/state inherit.
+    // `build`'s role sets agent + model, and it overrides skip_verifiers; worker_args/state inherit.
     let build = cfg.resolve_step("build").unwrap();
-    assert_eq!(build.agent, "codex", "the per-step agent override resolves");
+    assert_eq!(build.agent, "codex", "the per-step role resolves");
     assert_eq!(build.model.as_deref(), Some("gpt"));
-    assert_eq!(build.effort.as_deref(), Some("high"), "effort inherits from defaults");
+    assert_eq!(build.effort, None, "a role's effort is its own: none named is the agent's own, not the worker's");
     assert_eq!(build.worker_args, vec!["--sandbox".to_string()], "worker_args inherits");
     assert!(build.skip_verifiers);
 
@@ -310,7 +313,7 @@ fn resolve_step_merges_isolation_step_over_defaults_default_none() {
 
     // defaults names sandbox; a step overrides back to none; a bare step inherits the default.
     let cfg = parse(
-        "project: p\n\
+        "\
          defaults: { isolation: sandbox }\n\
          steps:\n  plan: { isolation: none }\n  build: {}\n\
          sequence: { steps: [plan, build] }\n",
@@ -332,7 +335,7 @@ fn resolve_step_merges_the_container_tier_and_its_image() {
     assert_eq!(bare.resolve_step("worker").unwrap().image, crate::isolation::DEFAULT_IMAGE);
 
     let cfg = parse(
-        "project: p\n\
+        "\
          defaults: { isolation: container, image: \"debian:12\" }\n\
          steps:\n  plan: { isolation: sandbox }\n  build: { image: \"alpine:3.20\" }\n\
          sequence: { steps: [plan, build] }\n",
@@ -349,8 +352,8 @@ fn resolve_step_merges_the_container_tier_and_its_image() {
 #[test]
 fn agent_names_collects_every_distinct_agent() {
     let cfg = parse(
-        "project: p\ndefaults: { agent: claude }\nverifier: { agent: claude }\n\
-         steps:\n  plan: {}\n  build: { agent: codex }\n  review: { agent: copilot }\n\
+        "\
+         roles: { worker: { agent: claude }, ruler: { agent: claude }, build: { agent: codex }, review: { agent: copilot } }\nsteps:\n  plan: {}\n  build: { role: build }\n  review: { role: review }\n\
          sequence: { steps: [plan, build, review] }\n",
     )
     .unwrap();
@@ -371,7 +374,6 @@ fn notify_if_and_its_delivery_block_parse_off_sequence() {
 
     let cfg = parse(
         r#"
-project: p
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -403,14 +405,14 @@ sequence:
 #[test]
 fn cooldown_sessions_defaults_to_three_and_an_explicit_zero_survives() {
     let defaulted = parse(
-        "project: p\nsteps: { worker: {} }\n\
+        "steps: { worker: {} }\n\
          sequence: { steps: [worker], notify_if: stalled, notify: { cmd: [\"true\"] } }\n",
     )
     .expect("a notify block may name only `cmd:`");
     assert_eq!(defaulted.sequence.notify.unwrap().cooldown_sessions, 3, "the debounce default is 3");
 
     let eager = parse(
-        "project: p\nsteps: { worker: {} }\n\
+        "steps: { worker: {} }\n\
          sequence: { steps: [worker], notify_if: stalled, notify: { cmd: [\"true\"], cooldown_sessions: 0 } }\n",
     )
     .expect("cooldown_sessions: 0 is legal");
@@ -423,7 +425,7 @@ fn cooldown_sessions_defaults_to_three_and_an_explicit_zero_survives() {
 #[test]
 fn an_unknown_key_inside_notify_is_a_hard_error() {
     let typo = parse(
-        "project: p\nsteps: { worker: {} }\n\
+        "steps: { worker: {} }\n\
          sequence: { steps: [worker], notify_if: stalled, notify: { cmd: [\"true\"], cooldown: 5 } }\n",
     )
     .unwrap_err()
@@ -431,7 +433,7 @@ fn an_unknown_key_inside_notify_is_a_hard_error() {
     assert!(typo.contains("unknown field `cooldown`"), "must reject the near-miss key, got: {typo}");
 
     let plural = parse(
-        "project: p\nsteps: { worker: {} }\n\
+        "steps: { worker: {} }\n\
          sequence: { steps: [worker], notify_if: stalled, notify: { cmds: [\"true\"] } }\n",
     )
     .unwrap_err()
@@ -445,7 +447,7 @@ fn an_unknown_key_inside_notify_is_a_hard_error() {
 #[test]
 fn a_notify_block_without_notify_if_is_valid_the_stop_plus_notify_policy() {
     let cfg = parse(
-        "project: p\nsteps: { worker: {} }\n\
+        "steps: { worker: {} }\n\
          sequence: { steps: [worker], abort_if: \"blocked OR over_iterations\", notify: { cmd: [\"say {{reason}}\"] } }\n",
     )
     .expect("notify: alone must load — it is the stop+notify policy, not a broken ladder");
@@ -488,4 +490,37 @@ fn a_per_verifier_timeout_overrides_the_run_level_one() {
 
     let e = parse(&format!("{MINIMAL}verifiers:\n  load_ok: {{ gate: tests_pass }}\n")).unwrap_err().to_string();
     assert!(e.contains("gate"), "the cut verifier-level `gate:` must be NAMED, not ignored: {e}");
+}
+
+/// `roles:` of a loop, inline or from a file in the project: the worker fills `defaults`, the ruler `verifier`, and a
+/// step on another role gets that role's agent, model and effort; a role absent keeps rlt's default.
+#[test]
+fn a_loops_roles_come_inline_or_from_a_file_in_the_project() {
+    let project = tempfile::tempdir().unwrap();
+    std::fs::write(project.path().join("tools.yaml"), "worker: { agent: codex }\nruler: { agent: claude, model: cheap }\nother: 1\n").unwrap();
+    let mut cfg: RelentlessConfig =
+        serde_yaml::from_str("roles: { file: tools.yaml, names: [worker, ruler] }\nsteps: { w: {} }\n").unwrap();
+    assert!(cfg.finish_load(project.path()).is_empty());
+    assert_eq!((cfg.defaults.agent.as_str(), cfg.verifier.agent.as_str(), cfg.verifier.model.as_deref()), ("codex", "claude", Some("cheap")));
+    assert_eq!(cfg.project, RelentlessConfig::project_name(project.path()), "the project is named by its folder");
+
+    let cfg = parse("roles: { other: { agent: codex, effort: low } }\nsteps: { w: {}, o: { role: other } }\n").unwrap();
+    assert_eq!((cfg.defaults.agent.as_str(), cfg.verifier.agent.as_str()), ("claude", "claude"), "absent roles keep the defaults");
+    let o = cfg.resolve_step("o").unwrap();
+    assert_eq!((o.agent.as_str(), o.model.as_deref(), o.effort.as_deref()), ("codex", None, Some("low")));
+    assert_eq!(cfg.resolve_step("w").unwrap().agent, "claude");
+}
+
+/// A step naming a role that isn't there, a ruler with an effort, and a roles file that can't be read are each a
+/// problem at the key to edit.
+#[test]
+fn a_roles_problem_is_located() {
+    let at = |yaml: &str| {
+        let mut cfg: RelentlessConfig = serde_yaml::from_str(yaml).unwrap();
+        cfg.apply_roles(std::path::Path::new("/nowhere")).into_iter().map(|p| p.path).collect::<Vec<_>>()
+    };
+    assert_eq!(at("steps: { w: { role: ghost } }\n"), ["steps.w.role"]);
+    assert_eq!(at("roles: { ruler: { agent: claude, effort: high } }\n"), ["roles.ruler.effort"]);
+    assert_eq!(at("roles: { file: tools.yaml }\n"), ["roles"]);
+    assert_eq!(at("roles: { worker: { agent: robot } }\n"), ["roles"]);
 }

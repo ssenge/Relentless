@@ -2,13 +2,34 @@
 
 Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; the entries below 0.1.0 keep the old names). Newest first; each entry names the config keys and interfaces it touches.
 
-## Unreleased
+## 0.8.1 (unreleased)
 
-From the first field test of OpenCode as a worker (OpenCode 2.1.4: the loop completed, with the preset overridden).
+From the first field test of OpenCode as a worker (OpenCode 2.1.4: the loop completed, with the preset overridden), and one
+workflow format for loops and processes.
+
+### Changed
+
+- **One workflow format, one command.** A workflow file has any name and place; a top-level `phases:` makes it a process,
+  anything else a loop. `rlt run <file> [<project>]` runs either (the project: the positional, else `--dir`, else the current
+  folder); a flag of the other type is an error naming the file's type. `rlt process` is gone: `rlt run <file>` runs, `rlt check
+  <file>` checks (both types), and `rlt show <file> --list | --overview | --brief <step> <project> | --report <kind> <project>`
+  shows a process. `rlt plan <file>` and `rlt verify <file> <name>` take a loop file, `rlt doctor [<file>]` checks only the host
+  without one, and `rlt schema loop|process` names the type. The global `--config` is gone and nothing looks for
+  `rlt/rlt.yaml`: `rlt init` writes `rlt/loop.yaml`, which runs as `rlt run rlt/loop.yaml`.
+- **The loop file names roles.** `project:` is gone (the project is named by its folder). `agent`, `model` and `effort` move out
+  of `defaults:`, `verifier:` and the step bodies into `roles:` (inline `<role>: { agent, model, effort }`, or `{ file, names }`
+  as in a process); a step names its `role:` (default `worker`), and the ruler (rubric verifiers and the summarizer) is the role
+  `ruler`. A loop's verifiers, prompt and rubric files resolve next to the loop file first, then in `<project>/rlt/verifiers/`;
+  runtime state stays in `<project>/rlt/`.
+- **The process file loses `version:` and `rlt:`.** Its run settings are top-level keys spelled as in a loop: `memory: {
+  enabled }`, `min_free_disk`, `agents`, `verifier: { timeout }` (was `verifier_timeout`), `user_settings`, `user_env`,
+  `preflight`, `on_regression`; `roles:` takes the inline form too.
+- **A resume continues its own file.** A fresh start notes its workflow file in `rlt/private/workflow.json` (and the run record
+  names it); `--resume` with another file is an error naming both.
 
 ### Fixed
 
-- **A process file named by a relative path.** `rlt process workflow/process.yaml <project>` ran a script step with the path
+- **A process file named by a relative path.** `rlt run workflow/process.yaml <project>` ran a script step with the path
   resolved from `workflow/` as given, while the step runs in the project folder: `env: workflow/../scripts/x.sh: No such file or
   directory`. The process file's folder is absolute now (0.8.0 needs absolute paths for the file and the project).
 - **The OpenCode preset passes no `--dir`.** OpenCode 2 refuses it, and rlt starts the worker in the project already, so the

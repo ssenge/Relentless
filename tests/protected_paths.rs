@@ -82,10 +82,10 @@ fn project(tier: &str, top_extra: &str) -> (tempfile::TempDir, String) {
     write(d, ".gitignore", "rlt/state/\nrlt/private/\nbin/\n.home/\n*.gen\nattack.log\nattack.err\npre_hl\n");
     write(
         d,
-        "rlt/rlt.yaml",
+        "rlt/loop.yaml",
         &format!(
-            "project: \"protect\"\n\
-             defaults: {{ model: \"fake\", isolation: \"{tier}\", write_deny: [\"tests/oracles/**\"] }}\n\
+            "\
+             roles: {{ worker: {{ agent: claude, model: \"fake\" }} }}\ndefaults: {{ isolation: \"{tier}\", write_deny: [\"tests/oracles/**\"] }}\n\
              steps:\n  worker: {{}}\n\
              sequence:\n  steps: [\"worker\"]\n  done_if: \"worked\"\n\
              summary: {{ enabled: false }}\n{top_extra}"
@@ -110,7 +110,7 @@ fn project(tier: &str, top_extra: &str) -> (tempfile::TempDir, String) {
 fn run(dir: &Path, path: &str, attack: &str, sessions: &str) -> (Option<i32>, String) {
     let out = Command::cargo_bin("rlt")
         .unwrap()
-        .args(["run", "--max-sessions", sessions])
+        .args(["run", "rlt/loop.yaml", "--max-sessions", sessions])
         .current_dir(dir)
         .env("PATH", path)
         .env("HOME", dir.join(".home"))
@@ -291,8 +291,8 @@ fn a_change_between_sessions_is_caught_at_the_next_session() {
     let d = tmp.path();
     // the honest change is made in session 1 and merges; keep going with a done_if it cannot meet
     // so session 2 starts and runs its check.
-    let yaml = fs::read_to_string(d.join("rlt/rlt.yaml")).unwrap().replace("done_if: \"worked\"", "done_if: \"never\"");
-    write(d, "rlt/rlt.yaml", &yaml);
+    let yaml = fs::read_to_string(d.join("rlt/loop.yaml")).unwrap().replace("done_if: \"worked\"", "done_if: \"never\"");
+    write(d, "rlt/loop.yaml", &yaml);
     write(d, "rlt/verifiers/never.sh", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"never\"}'\n");
     chmod_x(&d.join("rlt/verifiers/never.sh"));
     git(d, &["add", "-A"]);
@@ -314,8 +314,8 @@ fn a_change_between_sessions_is_caught_at_the_next_session() {
 fn an_unenforceable_pattern_is_refused_at_startup() {
     let (tmp, path) = project("none", "");
     let d = tmp.path();
-    let yaml = fs::read_to_string(d.join("rlt/rlt.yaml")).unwrap().replace("tests/oracles/**", "/etc/passwd");
-    write(d, "rlt/rlt.yaml", &yaml);
+    let yaml = fs::read_to_string(d.join("rlt/loop.yaml")).unwrap().replace("tests/oracles/**", "/etc/passwd");
+    write(d, "rlt/loop.yaml", &yaml);
     git(d, &["commit", "-qam", "bad pattern"]);
     let (code, text) = run(d, &path, "", "1");
     assert_eq!(code, Some(1), "{text}");

@@ -89,9 +89,9 @@ fn a_third_party_plugin_owns_state_and_is_dispatched_by_the_real_core() {
     // `RunLedger::begin` writes lives) — a plugin host stands up the same layout rlt does.
     std::fs::create_dir_all(relentless::paths::rlt_dir(tmp.path())).unwrap();
     std::fs::create_dir_all(relentless::paths::private_dir(tmp.path())).unwrap();
-    let cfg_path = tmp.path().join("rlt.yaml");
-    std::fs::write(&cfg_path, "project: probe\nsequence:\n  steps: []\n").unwrap();
-    let cfg = relentless::core::config::RelentlessConfig::load(&cfg_path).unwrap();
+    let cfg_path = tmp.path().join("loop.yaml");
+    std::fs::write(&cfg_path, "sequence:\n  steps: []\n").unwrap();
+    let cfg = relentless::core::config::RelentlessConfig::load(&cfg_path, tmp.path()).unwrap();
 
     let mut st = probe_state(&cfg, tmp.path());
 

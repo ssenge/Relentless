@@ -26,7 +26,7 @@ pub use brief::{task, with_lead, with_section};
 pub use flow::{Flow, Run, When};
 pub use git::{before, changes_since, commit, take_back, unchanged_since};
 pub use history::{History, DEFAULT as HISTORY};
-pub use roles::{Role, Roles};
+pub use roles::{Role, RoleSpec, Roles, RolesSpec};
 pub use task::{Outcome, Task};
 pub use task_force::{run, SPENT};
 

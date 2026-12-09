@@ -92,14 +92,14 @@ fn commit_base(dir: &Path) {
     git(dir, &["commit", "-qm", "base"]);
 }
 
-/// `rlt.yaml` with one verified `worker` step, a never-met `feature` DoD, and `seq_extra` under
+/// A loop file with one verified `worker` step, a never-met `feature` DoD, and `seq_extra` under
 /// `sequence:`.
 fn write_cfg(dir: &Path, seq_extra: &str) {
     write(
         dir,
-        "rlt/rlt.yaml",
+        "rlt/loop.yaml",
         &format!(
-            "project: ratchet\ndefaults: {{ model: fake }}\nsteps:\n  worker: {{}}\n\
+            "roles: {{ worker: {{ agent: claude, model: fake }} }}\nsteps:\n  worker: {{}}\n\
              sequence:\n  steps: [worker]\n  done_if: \"feature\"\n{seq_extra}\
              summary: {{ enabled: false }}\nmemory: {{ enabled: false }}\n"
         ),
@@ -118,7 +118,7 @@ fn run(dir: &Path, path: &str, sessions: &str) -> (std::process::Output, String)
         .current_dir(dir)
         .env("PATH", path)
         .env("HOME", dir.join(".home"))
-        .args(["run", "--max-sessions", sessions])
+        .args(["run", "rlt/loop.yaml", "--max-sessions", sessions])
         .output_bounded()
         .unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -263,8 +263,8 @@ fn a_monotonically_improving_run_trips_neither_detector() {
     }
     write(
         &dir,
-        "rlt/rlt.yaml",
-        "project: mono\ndefaults: { model: fake }\nsteps:\n  worker: {}\n\
+        "rlt/loop.yaml",
+        "roles: { worker: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n\
          sequence:\n  steps: [worker]\n  done_if: \"a AND b AND c\"\n  abort_if: \"oscillating OR rollbacks >= 1\"\n\
          summary: { enabled: false }\nmemory: { enabled: false }\n",
     );

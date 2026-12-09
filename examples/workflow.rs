@@ -55,7 +55,7 @@ fn real_main() -> Result<(), Fatal> {
     let dir = arg(1, "RLT_SAMPLE_DIR").unwrap_or_else(|| ".".to_string());
     let cycles = arg(2, "RLT_SAMPLE_CYCLES").and_then(|s| s.parse().ok()).unwrap_or(20);
 
-    // NO CONFIG FILE. A Rust driver configures EVERYTHING in Rust; a stray `rlt.yaml` is ignored.
+    // NO CONFIG FILE. A Rust driver configures EVERYTHING in Rust; a stray loop file is ignored.
     // The two paths are independent — half of the policy in YAML and half in code is the split-brain
     // this design spent months avoiding. What the paths share is FILES, not config: `rlt/verifiers/*`,
     // `rlt/RLT.md`, `rlt/state/`.
@@ -74,7 +74,7 @@ fn real_main() -> Result<(), Fatal> {
         // (`wall_time`/`work_time` are `Limits` fields on the Rust path; in YAML they are condition
         // terms. Both are SECONDS: `wall_hours` was removed and its unit changed by 3600×.)
         // SECONDS, not hours, and `work_time` excludes time blocked on a human — see
-        // `docs/CONFIG.md` and `hil_*` in the API card at the bottom of this file.
+        // `docs/WORKFLOW_FILES.md` and `hil_*` in the API card at the bottom of this file.
         .limits(Limits { tokens: Some(40_000_000), cost: None, sessions: Some(400),
                          wall_time: Some(12.0 * 3600.0), work_time: None })
         // What a regression MEANS, applied by `gate()`. `Annotate` (the default) always merges and

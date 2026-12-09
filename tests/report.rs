@@ -44,7 +44,7 @@ const WORKS: &str = ": > started\n: > did_work\ngit add did_work >/dev/null 2>&1
 const HANGS: &str = ": > started\nsleep 30\n";
 
 /// A project: a git repo on `main`, a fake `claude` running `worker_body`, a `worked` verifier (met
-/// once `did_work` exists) and an `rlt.yaml` with the given `sequence:` lines.
+/// once `did_work` exists) and a loop file with the given `sequence:` lines.
 fn project(worker_body: &str, sequence: &str) -> (tempfile::TempDir, String) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
@@ -66,9 +66,9 @@ fn project(worker_body: &str, sequence: &str) -> (tempfile::TempDir, String) {
     );
     chmod_x(&verifier);
     write(
-        &dir.join("rlt/rlt.yaml"),
+        &dir.join("rlt/loop.yaml"),
         &format!(
-            "project: \"rep\"\ndefaults: {{ model: \"fake\" }}\nsteps:\n  worker: {{}}\nsequence:\n  steps: [\"worker\"]\n{sequence}summary: {{ enabled: false }}\n"
+            "roles: {{ worker: {{ agent: claude, model: \"fake\" }} }}\nsteps:\n  worker: {{}}\nsequence:\n  steps: [\"worker\"]\n{sequence}summary: {{ enabled: false }}\n"
         ),
     );
     write(&relentless::paths::rlt_dir(dir).join("STATE.md"), "work\n");
@@ -252,7 +252,7 @@ fn the_published_schema_is_versioned_complete_and_strict() {
 fn done_prints_only_the_report_on_stdout_and_logs_to_run_log() {
     let (tmp, path) = project(WORKS, "  done_if: \"worked\"\n");
     let dir = tmp.path();
-    let out = rlt(dir, &path).args(["run", "--report-json"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--report-json"]).output_bounded().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
 
     // the WHOLE of stdout parses as one JSON document: no banner, no worker stream around it.
@@ -272,7 +272,8 @@ fn done_prints_only_the_report_on_stdout_and_logs_to_run_log() {
     assert_eq!(r["result"]["final_commit"], git(dir, &["rev-parse", "main"]));
 
     let log = fs::read_to_string(relentless::paths::run_log(dir)).unwrap();
-    assert!(log.contains("Relentless — project rep"), "the banner belongs in run.log:\n{log}");
+    let banner = format!("Relentless — project {}", dir.file_name().unwrap().to_string_lossy());
+    assert!(log.contains(&banner), "the banner belongs in run.log:\n{log}");
     assert!(log.contains(r["run_id"].as_str().unwrap()), "run.log must carry the run id:\n{log}");
 }
 
@@ -284,14 +285,14 @@ fn abort_if_reports_aborted_and_loses_to_done_in_the_same_session() {
     let dir = tmp.path();
     write(&dir.join("rlt/verifiers/never_met.sh"), "#!/bin/sh\necho '{\"met\":false}'\n");
     chmod_x(&dir.join("rlt/verifiers/never_met.sh"));
-    let out = rlt(dir, &path).arg("run").output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml"]).output_bounded().unwrap();
     assert_eq!(out.status.code(), Some(3), "{}", text(&out));
     let r = report(dir);
     assert_eq!((r["outcome"].as_str(), r["exit_code"].as_u64()), (Some("aborted"), Some(3)));
     assert!(r["stop_reason"].as_str().unwrap().contains("worked"), "name the term that fired: {r}");
 
     let (tmp, path) = project(WORKS, "  done_if: \"worked\"\n  abort_if: \"worked\"\n");
-    let out = rlt(tmp.path(), &path).arg("run").output_bounded().unwrap();
+    let out = rlt(tmp.path(), &path).args(["run", "rlt/loop.yaml"]).output_bounded().unwrap();
     assert_eq!(out.status.code(), Some(0), "done must beat aborted:\n{}", text(&out));
     assert_eq!(report(tmp.path())["outcome"], "done");
 }
@@ -300,7 +301,7 @@ fn abort_if_reports_aborted_and_loses_to_done_in_the_same_session() {
 #[test]
 fn the_session_cap_reports_aborted_with_exit_4() {
     let (tmp, path) = project(": > started\n", "  done_if: \"worked\"\n");
-    let out = rlt(tmp.path(), &path).args(["run", "--max-sessions", "2"]).output_bounded().unwrap();
+    let out = rlt(tmp.path(), &path).args(["run", "rlt/loop.yaml", "--max-sessions", "2"]).output_bounded().unwrap();
     assert_eq!(out.status.code(), Some(4), "{}", text(&out));
     let r = report(tmp.path());
     assert_eq!((r["outcome"].as_str(), r["exit_code"].as_u64()), (Some("aborted"), Some(4)));
@@ -316,7 +317,7 @@ fn sigterm_without_a_tty_reports_stopped_and_exits_5() {
     let (tmp, path) = project(HANGS, "  done_if: \"worked\"\n");
     let dir = tmp.path();
     let child = rlt(dir, &path)
-        .args(["run", "--report-json"])
+        .args(["run", "rlt/loop.yaml", "--report-json"])
         .process_group(0)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -341,7 +342,7 @@ fn rlt_stop_from_another_process_beats_done_in_the_same_session() {
     let worker = ": > started\nwhile [ ! -f go ]; do sleep 0.1; done\n: > did_work\ngit add did_work >/dev/null 2>&1\ngit commit -qm w >/dev/null 2>&1\n";
     let (tmp, path) = project(worker, "  done_if: \"worked\"\n");
     let dir = tmp.path();
-    let child = rlt(dir, &path).arg("run").stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let child = rlt(dir, &path).args(["run", "rlt/loop.yaml"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     wait_for(&dir.join("started"));
     let elsewhere = tempfile::tempdir().unwrap();
     let stop = rlt(elsewhere.path(), &path).args(["stop", "--project"]).arg(dir).output_bounded().unwrap();
@@ -360,7 +361,7 @@ fn rlt_stop_from_another_process_beats_done_in_the_same_session() {
 fn an_internal_fault_during_verify_reports_error() {
     for (fault, needle) in [("verify-error", "injected fault at verify"), ("verify-panic", "injected panic at verify")] {
         let (tmp, path) = project(WORKS, "  done_if: \"worked\"\n");
-        let out = rlt(tmp.path(), &path).env("RLT_TEST_FAULT", fault).args(["run", "--report-json"]).output_bounded().unwrap();
+        let out = rlt(tmp.path(), &path).env("RLT_TEST_FAULT", fault).args(["run", "rlt/loop.yaml", "--report-json"]).output_bounded().unwrap();
         assert_eq!(out.status.code(), Some(1), "{fault}: {}", text(&out));
         let r = report(tmp.path());
         assert_eq!((r["outcome"].as_str(), r["exit_code"].as_u64()), (Some("error"), Some(1)), "{fault}");
@@ -377,10 +378,10 @@ fn an_internal_fault_during_verify_reports_error() {
 fn a_refused_start_replaces_the_previous_report_with_an_error() {
     let (tmp, path) = project(WORKS, "  done_if: \"worked\"\n");
     let dir = tmp.path();
-    assert_eq!(rlt(dir, &path).arg("run").status().unwrap().code(), Some(0));
+    assert_eq!(rlt(dir, &path).args(["run", "rlt/loop.yaml"]).status().unwrap().code(), Some(0));
     let first = report(dir);
 
-    let out = rlt(dir, &path).args(["run", "--report-json", "--base-branch", "no-such-branch"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--report-json", "--base-branch", "no-such-branch"]).output_bounded().unwrap();
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
     let r = report(dir);
     assert_eq!(r["outcome"], "error");
@@ -394,21 +395,21 @@ fn a_refused_start_replaces_the_previous_report_with_an_error() {
 fn a_sigkilled_run_leaves_no_report_at_all() {
     let (tmp, path) = project(WORKS, "  done_if: \"worked\"\n");
     let dir = tmp.path();
-    assert_eq!(rlt(dir, &path).arg("run").status().unwrap().code(), Some(0));
+    assert_eq!(rlt(dir, &path).args(["run", "rlt/loop.yaml"]).status().unwrap().code(), Some(0));
     assert!(relentless::paths::report_json(dir).exists());
 
     // a second run whose worker hangs, against a DoD the merged work does not meet.
     let claude = fs::read_to_string(dir.join("bin/claude")).unwrap().replace(WORKS, HANGS);
     write(&dir.join("bin/claude"), &claude);
-    let cfg = fs::read_to_string(dir.join("rlt/rlt.yaml")).unwrap().replace("done_if: \"worked\"", "done_if: \"never_met\"");
-    write(&dir.join("rlt/rlt.yaml"), &cfg);
+    let cfg = fs::read_to_string(dir.join("rlt/loop.yaml")).unwrap().replace("done_if: \"worked\"", "done_if: \"never_met\"");
+    write(&dir.join("rlt/loop.yaml"), &cfg);
     write(&dir.join("rlt/verifiers/never_met.sh"), "#!/bin/sh\necho '{\"met\":false}'\n");
     chmod_x(&dir.join("rlt/verifiers/never_met.sh"));
     let _ = fs::remove_file(dir.join("started"));
     // the edits above touch files the first run's merge committed: commit them, the tree must be clean.
     git(dir, &["add", "-A"]);
     git(dir, &["commit", "-qm", "second run"]);
-    let mut child = rlt(dir, &path).arg("run").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let mut child = rlt(dir, &path).args(["run", "rlt/loop.yaml"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     wait_for(&dir.join("started"));
     child.kill().unwrap();
     child.wait().unwrap();
@@ -423,7 +424,7 @@ fn base_branch_flag_overrides_the_config() {
     let dir = tmp.path();
     git(dir, &["branch", "release"]);
     let main_before = git(dir, &["rev-parse", "main"]);
-    let out = rlt(dir, &path).args(["run", "--base-branch", "release"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--base-branch", "release"]).output_bounded().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     let r = report(dir);
     assert_eq!(r["result"]["base_branch"], "release");
@@ -437,7 +438,7 @@ fn a_run_without_limits_runs_until_done() {
     // the third session's work is the first that meets the verifier.
     let worker = ": > started\necho x >> tally\nif [ \"$(wc -l < tally)\" -ge 3 ]; then : > did_work; git add did_work >/dev/null 2>&1; git commit -qm w >/dev/null 2>&1; fi\n";
     let (tmp, path) = project(worker, "  done_if: \"worked\"\n");
-    let out = rlt(tmp.path(), &path).arg("run").output_bounded().unwrap();
+    let out = rlt(tmp.path(), &path).args(["run", "rlt/loop.yaml"]).output_bounded().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     let r = report(tmp.path());
     assert_eq!((r["outcome"].as_str(), r["sessions"]["total"].as_u64()), (Some("done"), Some(3)));
@@ -450,8 +451,8 @@ fn two_parallel_runs_in_different_directories_do_not_interfere() {
     let slow = ": > started\nsleep 1\n: > did_work\ngit add did_work >/dev/null 2>&1\ngit commit -qm w >/dev/null 2>&1\n";
     let (a, pa) = project(slow, "  done_if: \"worked\"\n");
     let (b, pb) = project(slow, "  done_if: \"worked\"\n");
-    let ca = rlt(a.path(), &pa).args(["run", "--report-json"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-    let cb = rlt(b.path(), &pb).args(["run", "--report-json"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let ca = rlt(a.path(), &pa).args(["run", "rlt/loop.yaml", "--report-json"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let cb = rlt(b.path(), &pb).args(["run", "rlt/loop.yaml", "--report-json"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     let (oa, ob) = (ca.wait_with_output().unwrap(), cb.wait_with_output().unwrap());
     assert_eq!(oa.status.code(), Some(0), "{}", text(&oa));
     assert_eq!(ob.status.code(), Some(0), "{}", text(&ob));
@@ -467,7 +468,7 @@ fn two_parallel_runs_in_different_directories_do_not_interfere() {
 #[test]
 fn report_json_outside_a_project_prints_an_error_report() {
     let tmp = tempfile::tempdir().unwrap();
-    let out = rlt(tmp.path(), "/usr/bin:/bin").args(["run", "--report-json"]).output_bounded().unwrap();
+    let out = rlt(tmp.path(), "/usr/bin:/bin").args(["run", "rlt/loop.yaml", "--report-json"]).output_bounded().unwrap();
     assert_eq!(out.status.code(), Some(1));
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_valid(&v);
@@ -491,7 +492,7 @@ fn a_verifier_evidence_file_is_kept_and_referenced() {
          echo \"{\\\"met\\\":$m,\\\"value\\\":1,\\\"max\\\":1,\\\"rationale\\\":\\\"r\\\",\\\"evidence\\\":[\\\"cc.sarif\\\",\\\"/etc/hosts\\\",\\\"link\\\"]}\"\n",
     );
     chmod_x(&verifier);
-    let out = rlt(dir, &path).arg("run").output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml"]).output_bounded().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
 
     let r = report(dir);
@@ -548,12 +549,13 @@ fn usage_per_session_matches_what_the_agents_reported() {
     write(&dir.join("bin/claude"), USAGE_FAKE);
     chmod_x(&dir.join("bin/claude"));
     write(&dir.join("rlt/verifiers/rubric.md"), "Grade the work.\n");
-    let cfg = fs::read_to_string(dir.join("rlt/rlt.yaml")).unwrap();
-    write(&dir.join("rlt/rlt.yaml"), &format!("{cfg}verifier: {{ agent: \"claude\", model: \"configured-ruler\" }}\n"));
+    let cfg = fs::read_to_string(dir.join("rlt/loop.yaml")).unwrap();
+    let ruler = "roles: { worker: { agent: claude, model: \"fake\" }, ruler: { agent: claude, model: \"configured-ruler\" } }";
+    write(&dir.join("rlt/loop.yaml"), &cfg.replace("roles: { worker: { agent: claude, model: \"fake\" } }", ruler));
     git(dir, &["add", "-A"]);
     git(dir, &["commit", "-qm", "verifiers"]);
 
-    let out = rlt(dir, &path).arg("run").output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml"]).output_bounded().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     let r = report(dir);
     assert_eq!(r["schema_version"], relentless::report::SCHEMA_VERSION);

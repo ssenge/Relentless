@@ -1,4 +1,4 @@
-//! `rlt process workflow/process.yaml <project>` with the process file named by a RELATIVE path: a script step runs in the
+//! `rlt run workflow/process.yaml <project>` with the process file named by a RELATIVE path: a script step runs in the
 //! project folder, so the path it resolves from the process file's folder must not stay relative to where rlt was started
 //! (field report 2026-12-04: `env: workflow/../scripts/check_tools.py: No such file or directory`).
 
@@ -17,7 +17,7 @@ fn a_script_step_of_a_process_file_named_by_a_relative_path_is_found() {
     fs::create_dir_all(d.join("project")).unwrap();
     fs::write(
         d.join("workflow/process.yaml"),
-        "version: 1\nrun: { history: reports/steps.jsonl }\nphases:\n- id: p\n  name: P\n  steps:\n  - id: s\n    name: S\n    kind: script\n    run: ../scripts/s.sh\n",
+        "run: { history: reports/steps.jsonl }\nphases:\n- id: p\n  name: P\n  steps:\n  - id: s\n    name: S\n    kind: script\n    run: ../scripts/s.sh\n",
     )
     .unwrap();
     fs::write(d.join("scripts/s.sh"), "#!/bin/sh\necho '{\"met\": true, \"rationale\": \"ran\"}'\n").unwrap();
@@ -29,7 +29,7 @@ fn a_script_step_of_a_process_file_named_by_a_relative_path_is_found() {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
     let out = Command::new(env!("CARGO_BIN_EXE_rlt"))
-        .args(["process", "workflow/process.yaml", "project"])
+        .args(["run", "workflow/process.yaml", "project"])
         .current_dir(d)
         .env("HOME", d.join(".home"))
         .output_bounded()

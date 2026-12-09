@@ -1,17 +1,17 @@
-# rlt.yaml — harness + steps + sequence, all in one file. A verifier IS a goal, resolved by NAME
-# from rlt/verifiers/<name>.{sh,md} (then ~/.rlt/verifiers/).
-project: "hello"
+# A loop file — harness + steps + sequence, all in one file. Run it: `rlt run rlt/loop.yaml`. A verifier IS a goal,
+# resolved by NAME from the file's folder's verifiers/<name>.{sh,md} (then ~/.rlt/verifiers/).
+
+# Who does the work. The worker runs every step that names no other role; THE RULER runs the rubric
+# verifiers + the summarizer, and stays the same across the run.
+roles:
+  worker: { agent: "claude", model: "claude-haiku-4-5-20251001" }   # swap to `codex` or `copilot` — see "Run it on another agent"; haiku costs next to nothing
+  ruler: { agent: "claude", model: "claude-haiku-4-5-20251001" }
 
 # Inherited by EVERY step; a step body may override any of these.
 defaults:
-  agent: "claude"                    # swap to `codex` or `copilot` — see "Run it on another agent"
-  model: "claude-haiku-4-5-20251001" # haiku — costs next to nothing to try
   state: "state/STATE.md"            # worker-curated forward advice; under gitignored rlt/state/ (created at runtime)
 
-# THE RULER — runs the rubric verifiers + the summarizer. Immutable across the run.
 verifier:
-  agent: "claude"
-  model: "claude-haiku-4-5-20251001"
   timeout: 300                     # seconds, EVERY verifier (script + LLM)
 
 # The step palette. The NAME is your own label; the body is overrides only.
@@ -28,7 +28,7 @@ sequence:
   # true rlt runs `notify.cmd` and the loop KEEPS RUNNING. `stalled` is a verifier that ships inside
   # the binary (it reads rlt/private/verdicts.jsonl), so this runs as-is — nothing to author.
   # `stalled` is safe HERE because the sequence above has no `until: "NOT stalled"` repeat: name one
-  # detector in both and you get paged a cycle BEFORE the recovery step runs (docs/CONFIG.md, "the
+  # detector in both and you get paged a cycle BEFORE the recovery step runs (docs/WORKFLOW_FILES.md, "the
   # escalation ladder"). A real setup would `curl` a push service — and would bound it
   # (`curl --max-time 10`), since delivery is foreground; a local append keeps the example offline.
   notify_if: "stalled"

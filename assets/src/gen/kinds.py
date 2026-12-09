@@ -1,4 +1,4 @@
-# Writes assets/src/kind-loop.html, kind-process.html and kind-graph.html (the three kinds of workflow); render with scripts/render_assets.sh.
+# Writes assets/src/kind-loop.html, kind-process.html and kind-graph.html (a workflow in Rust; a loop and a process in YAML); render with scripts/render_assets.sh.
 import os
 
 FONT = "-apple-system,Helvetica Neue,Arial,sans-serif"
@@ -76,7 +76,7 @@ svg += text(1397, 138, "yes")
 svg += arrow("M1290,225 V340 H685 V224", "r", True)
 svg += text(985, 328, "no: again, with the reason, in a fresh session", "#d63a46", 19, weight=700)
 svg += arrow("M1290,337 H1426", "g", True, 3) + text(1360, 324, "or give up", "#5b6b73", 16, weight=700)
-html += chip(290, 410, 440, "YAML: <b>&nbsp;rlt.yaml</b>&nbsp;and <b>&nbsp;rlt run</b>")
+html += chip(290, 410, 440, "YAML: <b>&nbsp;loop.yaml</b>&nbsp;and <b>&nbsp;rlt run</b>")
 html += chip(760, 410, 440, "Rust: a <b>&nbsp;for</b>&nbsp;loop over step, verifier, gate", "#264653")
 html += chip(1230, 410, 430, "a fresh session per lap · no context rot", "#f28c45")
 open(os.path.join(OUT, "kind-loop.html"), "w").write(page(1700, 480, svg, html))
@@ -98,7 +98,7 @@ svg += arrow("M225,260 H261") + arrow("M435,260 H471") + arrow("M645,260 H681") 
 svg += arrow("M755,315 V392 H350 V319", "o", True)
 svg += text(552, 416, "a human's “no, change X” re-enters the step that wrote it", "#a8561a", 17, weight=700)
 html += '<div class="chip" style="left:50px;top:452px;width:1600px;border-left-color:#d63a46">A failed step goes to the <b>&nbsp;task force</b>: it repairs the cause in place, re-enters an earlier step, or asks a human</div>\n'
-html += chip(50, 524, 380, "YAML: <b>&nbsp;rlt process</b>", "#2a9d8f")
+html += chip(50, 524, 380, "YAML: <b>&nbsp;process.yaml</b>&nbsp;and <b>&nbsp;rlt run</b>", "#2a9d8f")
 html += chip(450, 524, 380, "Rust: the <b>&nbsp;Flow</b>&nbsp;building blocks", "#264653")
 html += chip(850, 524, 380, "verifiers, critic and ladders per step", "#d63a46")
 html += chip(1250, 524, 400, "each · parallel · checkpoints · exam", "#f28c45")

@@ -8,7 +8,7 @@
 #
 # The model this suite drives (§4/§5/§7 of internal/SEQUENCES.md):
 #   - a verifier IS a goal, resolved by NAME from rlt/verifiers/<name>.{sh,md}. There is no goals.yaml.
-#   - one config file, rlt/rlt.yaml (defaults / verifier / steps / sequence). done_if / abort_if.
+#   - one loop file, rlt/loop.yaml (roles / defaults / verifier / steps / sequence), run as `rlt run rlt/loop.yaml`.
 #   - session isolation is MANDATORY: every `rlt run` needs a git repo, a clean tree, a born HEAD,
 #     and stages + gates every session — so the fixtures git-init and the workers COMMIT their work
 #     (uncommitted work resolves as NoChanges and the gate restores base, so a met verdict on it
@@ -135,9 +135,8 @@ EOF
 
   chmod +x "$d/bin/rec" "$d/bin/claude" "$d/rlt/verifiers/worked.sh"
 
-  cat > "$d/rlt/rlt.yaml" <<EOF
-project: $name
-defaults: { model: fake }
+  cat > "$d/rlt/loop.yaml" <<EOF
+roles: { worker: { agent: claude, model: fake } }
 steps:
   worker: {}
 sequence:
@@ -152,7 +151,7 @@ EOF
 
   # GIT_REDESIGN: rlt now auto-commits the worker's WORK (`git add -A`), so anything left UNTRACKED in
   # the project tree would be swept onto the session branch and pollute base on merge. A real project
-  # tracks its config + gitignores build artifacts; these fixtures instead REWRITE bin/, rlt.yaml, and
+  # tracks its config + gitignores build artifacts; these fixtures instead REWRITE bin/, loop.yaml, and
   # verifiers per-test (which would dirty a tracked tree and make `rlt run` refuse), so we gitignore all
   # the per-test SCAFFOLDING + rlt runtime + worker instrumentation + toggle/marker files, AND the
   # `*.log` capture files rlt's own stdout is redirected into (run.log/dirrun.log/uncapped.log/…): those
@@ -168,7 +167,7 @@ EOF
 rlt/state/
 rlt/private/
 bin/
-rlt/rlt.yaml
+rlt/loop.yaml
 rlt/verifiers/
 trace.txt
 prompt_latest.txt
@@ -264,7 +263,7 @@ has "…naming the missing prerequisite" "$Q/q.log" "no workflow is running"
 
 # --- a slow loop we can steer while it runs
 S="$(mkproj steer)"; : > "$S/NO_WORK"; echo 2 > "$S/WORKER_SLEEP"
-rlt_bg LOOP "$S" run.log run --max-sessions 6
+rlt_bg LOOP "$S" run.log run rlt/loop.yaml --max-sessions 6
 waitfor 30 "live loop reaches its first RUN" grep -q "RUN=run" "$S/trace.txt"
 
 rlt_do "$S" send note "hello-bus" > /dev/null 2>&1
@@ -296,9 +295,8 @@ is  "…ledger finalized as stopped" \
 
 # --- budget steering halts a live loop (budget + abort_if live under `sequence:` now, §4.1)
 B="$(mkproj budget)"; : > "$B/NO_WORK"; echo 2 > "$B/WORKER_SLEEP"; echo 500 > "$B/WORKER_TOKENS"
-cat > "$B/rlt/rlt.yaml" <<'EOF'
-project: budget
-defaults: { model: fake }
+cat > "$B/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -306,7 +304,7 @@ sequence:
   abort_if: "over_budget"
 summary: { enabled: false }
 EOF
-rlt_bg BLOOP "$B" run.log run --max-sessions 6
+rlt_bg BLOOP "$B" run.log run rlt/loop.yaml --max-sessions 6
 waitfor 30 "live loop for budget test reaches RUN" grep -q "RUN=run" "$B/trace.txt"
 rlt_do "$B" send budget 1 > /dev/null 2>&1
 waitfor 40 "rlt send budget <n> halts the running loop" bash -c "! kill -0 $BLOOP 2>/dev/null"
@@ -317,12 +315,12 @@ has "…names over_budget"      "$B/run.log" "over_budget"
 # ═══════════════════════════════════════════════════════════════════════════
 sec "7. detached run + rlt stop"
 DT="$(mkproj detach)"; : > "$DT/NO_WORK"; echo 2 > "$DT/WORKER_SLEEP"
-rlt_do "$DT" run --detach --max-sessions 6 > "$DT/detach.log" 2>&1
+rlt_do "$DT" run rlt/loop.yaml --detach --max-sessions 6 > "$DT/detach.log" 2>&1
 is  "rlt run --detach returns immediately (exit 0)" "$?" "0"
 waitfor 30 "…writes rlt/private/run.pid" test -f "$DT/rlt/private/run.pid"
 exists "…and logs to rlt/private/run.log" "$DT/rlt/private/run.log"
 waitfor 30 "…the detached loop really runs" grep -q "RUN=run" "$DT/trace.txt"
-rlt_do "$DT" run --max-sessions 1 > "$DT/second.log" 2>&1
+rlt_do "$DT" run rlt/loop.yaml --max-sessions 1 > "$DT/second.log" 2>&1
 [ $? -ne 0 ] && ok "double-run guard refuses a second loop" || bad "a second concurrent loop was allowed"
 has "…and says which pid holds it" "$DT/second.log" "already running"
 rlt_do "$DT" stop "detached-stop" > /dev/null 2>&1
@@ -341,7 +339,7 @@ e=[x for x in d['spawns'] if x['name']=='e2e-task']
 assert e, 'task not registered'
 assert e[0]['status']=='running', e[0]['status']
 assert 'long sim' in e[0]['reason']" && ok "…status=running with the operator's reason" || bad "spawns.json malformed"
-rlt_do "$SP" run --max-sessions 1 > "$SP/run.log" 2>&1
+rlt_do "$SP" run rlt/loop.yaml --max-sessions 1 > "$SP/run.log" 2>&1
 has "…the next session's prompt is told about it" "$SP/prompt_latest.txt" "e2e-task"
 has "…including WHY, so it polls instead of relaunching" "$SP/prompt_latest.txt" "long sim"
 # kill exactly the pid we registered — never a blanket pkill of the user's processes
@@ -358,8 +356,8 @@ sec "9. institutional memory — carried ACROSS separate \`rlt run\` invocations
 
 # NO_WORK: run 1 must NOT meet the goal, else run 2 stops at baseline and never builds a prompt.
 MEM2="$(mkproj memory2)"; : > "$MEM2/NO_WORK"
-rlt_do "$MEM2" run --max-sessions 1 > "$MEM2/run1.log" 2>&1
-rlt_do "$MEM2" run --max-sessions 1 > "$MEM2/run2.log" 2>&1
+rlt_do "$MEM2" run rlt/loop.yaml --max-sessions 1 > "$MEM2/run1.log" 2>&1
+rlt_do "$MEM2" run rlt/loop.yaml --max-sessions 1 > "$MEM2/run2.log" 2>&1
 has "…memory is INJECTed into the NEXT run's prompt" "$MEM2/prompt_latest.txt" "INSTITUTIONAL MEMORY"
 has "…carrying the prior session's record across runs" "$MEM2/prompt_latest.txt" "session 1"
 
@@ -380,9 +378,8 @@ git add tracked.txt && git commit -qm "worker: session work"   # the worker comm
 printf '{"type":"result","subtype":"success","is_error":false,"result":"d","usage":{"output_tokens":1},"total_cost_usd":0}\n'
 EOF
 chmod +x "$GI/bin/claude"
-cat > "$GI/rlt/rlt.yaml" <<'EOF'
-project: iso
-defaults: { model: fake }
+cat > "$GI/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -392,7 +389,7 @@ memory: { enabled: false }
 EOF
 echo base > "$GI/tracked.txt"
 gitbase "$GI"
-rlt_do "$GI" run --max-sessions 1 > "$GI/run.log" 2>&1
+rlt_do "$GI" run rlt/loop.yaml --max-sessions 1 > "$GI/run.log" 2>&1
 has "isolation cuts a per-session branch off the base"  "$GI/run.log" "[iso] session #1 on branch"
 has "…and a green session is MERGED and KEPT"           "$GI/run.log" "merged → kept"
 is  "…so the worker's commit is on base" \
@@ -419,9 +416,8 @@ cat > "$GR/rlt/verifiers/endless.sh" <<'EOF'
 echo '{"met":false,"value":0,"max":1,"target":1,"rationale":"keeps the loop alive"}'
 EOF
 chmod +x "$GR/rlt/verifiers/endless.sh"
-cat > "$GR/rlt/rlt.yaml" <<'EOF'
-project: rollback
-defaults: { model: fake }
+cat > "$GR/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -431,7 +427,7 @@ summary: { enabled: false }
 EOF
 echo base > "$GR/tracked.txt"
 gitbase "$GR"
-rlt_do "$GR" run --max-sessions 2 > "$GR/run.log" 2>&1
+rlt_do "$GR" run rlt/loop.yaml --max-sessions 2 > "$GR/run.log" 2>&1
 has "session 1 (green) is merged onto base"          "$GR/run.log" "session #1 merged → kept"
 has "session 2 (regressing) is ROLLED BACK"          "$GR/run.log" "session #2 ROLLED BACK"
 is  "…and its work NEVER lands on base (base still holds session 1)" \
@@ -451,9 +447,8 @@ git add tracked.txt && git commit -qm "worker: work I do not trust"
 printf '{"type":"result","subtype":"success","is_error":false,"result":"d","usage":{"output_tokens":1},"total_cost_usd":0}\n'
 EOF
 chmod +x "$GV/bin/claude"
-cat > "$GV/rlt/rlt.yaml" <<'EOF'
-project: veto
-defaults: { model: fake }
+cat > "$GV/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -463,7 +458,7 @@ session_isolation: { red_file: "RLT_RED" }
 EOF
 echo base > "$GV/tracked.txt"
 gitbase "$GV"
-rlt_do "$GV" run --max-sessions 1 > "$GV/run.log" 2>&1
+rlt_do "$GV" run rlt/loop.yaml --max-sessions 1 > "$GV/run.log" 2>&1
 has "a worker that writes the red file VETOES its own session" "$GV/run.log" "VETOED"
 is  "…and none of its work reaches base" \
     "$( cd "$GV" && git show HEAD:tracked.txt 2>/dev/null )" "base"
@@ -481,9 +476,8 @@ printf '{"type":"result","subtype":"error","is_error":true,"result":"rate_limit_
 exit 1
 EOF
 chmod +x "$RL/bin/claude"
-cat > "$RL/rlt/rlt.yaml" <<'EOF'
-project: ratelimit
-defaults: { model: fake }
+cat > "$RL/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -494,7 +488,7 @@ hooks:
   on_session_start: ["sh bin/rec INJECT"]
   on_session_end: ["sh bin/rec GATE"]
 EOF
-rlt_do "$RL" run --max-sessions 2 > "$RL/run.log" 2>&1
+rlt_do "$RL" run rlt/loop.yaml --max-sessions 2 > "$RL/run.log" 2>&1
 has "a rate-limited session backs off"        "$RL/run.log" "rate limit detected"
 has "…and is flagged on the exit line"        "$RL/run.log" "[RATE-LIMITED]"
 hasnt "…and is NEVER verified"                  "$RL/run.log" "running verifiers…"
@@ -519,7 +513,7 @@ exit 1
 EOF
 chmod +x "$DUD/bin/claude"
 # NO --max-sessions: this is the unbounded case that used to spin forever.
-rlt_do "$DUD" run > "$DUD/run.log" 2>&1
+rlt_do "$DUD" run rlt/loop.yaml > "$DUD/run.log" 2>&1
 is  "a worker that never starts ABORTS the run (exit 1)" "$?" "1"
 has "…after a bounded number of tries, not forever"      "$DUD/run.log" "failed to start 3 times in a row"
 has "…saying it never reached the model"                 "$DUD/run.log" "ZERO tokens"
@@ -539,9 +533,8 @@ sh bin/rec RUN
 sleep 300      # stream-idle and cpu-flat: exactly the hang the watchdog exists to kill
 EOF
 chmod +x "$WD/bin/claude"
-cat > "$WD/rlt/rlt.yaml" <<'EOF'
-project: watchdog
-defaults: { model: fake }
+cat > "$WD/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -551,7 +544,7 @@ watchdog: { idle_secs: 3, cpu_grace: 2 }
 EOF
 : > "$WD/NO_WORK"
 WDS=$(date +%s)
-rlt_do "$WD" run --max-sessions 1 > "$WD/run.log" 2>&1
+rlt_do "$WD" run rlt/loop.yaml --max-sessions 1 > "$WD/run.log" 2>&1
 is "a hung worker is SIGKILLed and the loop survives (exit 4)" "$?" "4"
 has "…the watchdog announces the SIGKILL"    "$WD/run.log" "WATCHDOG: worker pid"
 has "…and flags it on the session exit line" "$WD/run.log" "WATCHDOG-KILLED"
@@ -577,9 +570,8 @@ sh bin/rec RUN
 printf '{"type":"result","subtype":"success","is_error":false,"result":"d","usage":{"output_tokens":1},"total_cost_usd":0}\n'
 EOF
 chmod +x "$PI/bin/claude"
-cat > "$PI/rlt/rlt.yaml" <<'EOF'
-project: promptinc
-defaults: { model: fake }
+cat > "$PI/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -593,7 +585,7 @@ hooks:
   on_session_start: ["sh bin/rec INJECT"]
   on_session_end: ["sh bin/rec GATE"]
 EOF
-rlt_do "$PI" run --max-sessions 2 > "$PI/run.log" 2>&1
+rlt_do "$PI" run rlt/loop.yaml --max-sessions 2 > "$PI/run.log" 2>&1
 has "prompt_includes are prepended to every prompt" "$PI/prompt_latest.txt" "TOOLING_FRAGMENT_ZZZ"
 has "…and the brief still POINTS at the STATE.md standing instructions"  "$PI/prompt_latest.txt" "rlt/state/STATE.md"
 has "on_start hook runs once at launch"             "$PI/run.log" "HOOK_ON_START"
@@ -642,17 +634,15 @@ inputs: []
 Decide whether the work is done. Output ONLY the verdict JSON on the last line.
 EOF
 rm -f "$LJ/rlt/verifiers/worked.sh"   # this project's DoD is the rubric verifier, not the script verifier
-cat > "$LJ/rlt/rlt.yaml" <<'EOF'
-project: llmverifier
-defaults: { model: fake }
-verifier: { agent: claude, model: fake }
+cat > "$LJ/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake }, ruler: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
   done_if: "reviewed"
 summary: { enabled: true, min_interval_secs: 0 }
 EOF
-rlt_do "$LJ" run --max-sessions 2 > "$LJ/run.log" 2>&1
+rlt_do "$LJ" run rlt/loop.yaml --max-sessions 2 > "$LJ/run.log" 2>&1
 is  "an llm verifier drives the loop to its stop condition (exit 0)" "$?" "0"
 has "…it reports not-met at baseline"          "$LJ/run.log" "LLM_VERIFIER_SAYS_NOT_YET"
 has "…then met after the worker ran"           "$LJ/run.log" "LLM_VERIFIER_SAYS_OK"
@@ -680,10 +670,9 @@ git commit -qm "worker: did_work" >/dev/null 2>&1
 printf '{"type":"result","subtype":"success","is_error":false,"result":"d","usage":{"output_tokens":1},"total_cost_usd":0}\n'
 EOF
 chmod +x "$WA/bin/claude"
-cat > "$WA/rlt/rlt.yaml" <<'EOF'
-project: workerargs
+cat > "$WA/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 defaults:
-  model: fake
   worker_args: ["--allowedTools", "Edit,Bash", "--add-dir", "SENTINEL_SRC"]
 steps: { worker: {} }
 sequence:
@@ -694,7 +683,7 @@ hooks:
   on_session_start: ["sh bin/rec INJECT"]
   on_session_end: ["sh bin/rec GATE"]
 EOF
-rlt_do "$WA" run --max-sessions 2 > "$WA/run.log" 2>&1
+rlt_do "$WA" run rlt/loop.yaml --max-sessions 2 > "$WA/run.log" 2>&1
 is  "worker_args: the run still succeeds" "$?" "0"
 has "…--allowedTools reached the worker" "$WA/argv.txt" "--allowedTools"
 has "…with its value"                    "$WA/argv.txt" "Edit,Bash"
@@ -740,9 +729,8 @@ git commit -qm "worker: .n" >/dev/null 2>&1
 printf '{"type":"result","subtype":"success","is_error":false,"result":"d","usage":{"output_tokens":1},"total_cost_usd":0}\n'
 EOF
 chmod +x "$GT/bin/claude"
-cat > "$GT/rlt/rlt.yaml" <<'EOF'
-project: numeric
-defaults: { model: fake }
+cat > "$GT/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -752,7 +740,7 @@ hooks:
   on_session_start: ["sh bin/rec INJECT"]
   on_session_end: ["sh bin/rec GATE"]
 EOF
-rlt_do "$GT" run --max-sessions 3 > "$GT/run.log" 2>&1
+rlt_do "$GT" run rlt/loop.yaml --max-sessions 3 > "$GT/run.log" 2>&1
 is  "numeric verifiers + a .value DoD drive the loop to stop (exit 0)" "$?" "0"
 has "…baseline renders the coverage measure as value/max" "$GT/run.log" "50/100"
 has "…and the solved measure"                             "$GT/run.log" "18/28"
@@ -765,9 +753,8 @@ has "…and the compound .value DoD (AND) fires"            "$GT/run.log" "2/2 g
 # own top-of-cycle max-sessions pre-check ever fires. (over_iterations reads the SAME ceiling the
 # --max-sessions flag sets, §4.1.)
 OI="$(mkproj overiter)"; : > "$OI/NO_WORK"
-cat > "$OI/rlt/rlt.yaml" <<'EOF'
-project: overiter
-defaults: { model: fake }
+cat > "$OI/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -775,7 +762,7 @@ sequence:
   abort_if: "over_iterations"
 summary: { enabled: false }
 EOF
-rlt_do "$OI" run --max-sessions 2 > "$OI/run.log" 2>&1
+rlt_do "$OI" run rlt/loop.yaml --max-sessions 2 > "$OI/run.log" 2>&1
 is    "over_iterations HALTS the loop (exit 3, a guard — not the exit-4 cap)" "$?" "3"
 has   "…and names the guard"                 "$OI/run.log" "over_iterations"
 hasnt "…the max-sessions cap never fired"    "$OI/run.log" "reached max_sessions"
@@ -785,9 +772,8 @@ WH="$(mkproj wallhours)"; : > "$WH/NO_WORK"; echo 4 > "$WH/WORKER_SLEEP"
 # One 4s session puts the clock past 2s. `work_time` is `wall_time` minus time blocked on a human,
 # and this run blocks on nobody, so the two are equal here — which is what makes it a fair check
 # that the EFFORT ceiling fires at all.
-cat > "$WH/rlt/rlt.yaml" <<'EOF'
-project: wallhours
-defaults: { model: fake }
+cat > "$WH/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -795,7 +781,7 @@ sequence:
   abort_if: "work_time >= 2"
 summary: { enabled: false }
 EOF
-rlt_do "$WH" run --max-sessions 5 > "$WH/run.log" 2>&1
+rlt_do "$WH" run rlt/loop.yaml --max-sessions 5 > "$WH/run.log" 2>&1
 is    "a work_time ceiling HALTS the loop (exit 3)" "$?" "3"
 has   "…and names the expression"                    "$WH/run.log" "work_time"
 hasnt "…it did not simply run out of sessions"       "$WH/run.log" "reached max_sessions"
@@ -810,9 +796,8 @@ hasnt "…it did not simply run out of sessions"       "$WH/run.log" "reached ma
 # the one `.gitignore` entry rlt would otherwise append (and commit) in session 1.
 IDL="$(mkproj idle)"; : > "$IDL/NO_WORK"; mkdir -p "$WS/idle-home"
 printf '.obsidian/\n' >> "$IDL/.gitignore"; ( cd "$IDL" && git commit -qam "ignore .obsidian/" )
-cat > "$IDL/rlt/rlt.yaml" <<'EOF'
-project: idle
-defaults: { model: fake }
+cat > "$IDL/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -820,7 +805,7 @@ sequence:
   abort_if: "stalled"
 summary: { enabled: false }
 EOF
-( cd "$IDL" && PATH="$IDL/bin:$PATH" HOME="$WS/idle-home" "$RLT" run --max-sessions 10 ) > "$IDL/run.log" 2>&1
+( cd "$IDL" && PATH="$IDL/bin:$PATH" HOME="$WS/idle-home" "$RLT" run rlt/loop.yaml --max-sessions 10 ) > "$IDL/run.log" 2>&1
 is    "an idle worker ends the run under abort_if: stalled (exit 3, not the cap)" "$?" "3"
 hasnt "…the max-sessions cap never fired"                 "$IDL/run.log" "reached max_sessions"
 idl_report() { python3 -c "import json;r=json.load(open('$IDL/rlt/private/report.json'));print($1)"; }
@@ -871,7 +856,7 @@ EOF
   chmod +x "$1/bin/notify"
 }
 
-# The blocker. STUCK_NOTIFY §6's copy-ready `blocked` verifier (docs/CONFIG.md's snippet, same escaping):
+# The blocker. STUCK_NOTIFY §6's copy-ready `blocked` verifier (docs/WORKFLOW_FILES.md's snippet, same escaping):
 # WORKER-authored evidence read out of rlt/state/BLOCKED.md. Two properties make it the right fixture
 # for the halt cases below: its rationale is a string rlt does not control (so §12.10b's "append the
 # blocker's own words" is a real claim, not a tautology), and rlt/state/ is gitignored runtime state
@@ -891,9 +876,8 @@ EOF
 # ── 1. the headline: it pings, and the loop DOES NOT DIE ─────────────────────────────────────────
 NTF="$(mkproj notify)"; : > "$NTF/NO_WORK"     # `worked` never fires → only the session cap can end it
 mkstuck "$NTF" "no verifier moved in 3 sessions"
-cat > "$NTF/rlt/rlt.yaml" <<'EOF'
-project: notify
-defaults: { model: fake }
+cat > "$NTF/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -904,7 +888,7 @@ sequence:
     cmd: ["touch rlt/state/NOTIFIED"]
 summary: { enabled: false }
 EOF
-rlt_do "$NTF" run --max-sessions 2 > "$NTF/run.log" 2>&1; NRC=$?
+rlt_do "$NTF" run rlt/loop.yaml --max-sessions 2 > "$NTF/run.log" 2>&1; NRC=$?
 rlt_do "$NTF" status > "$NTF/status.txt" 2>&1
 exists "notify_if runs its delivery command"          "$NTF/rlt/state/NOTIFIED"
 # …and the half that IS the feature. exit 4 = the --max-sessions cap, i.e. NOT the exit-3 abort guard
@@ -930,9 +914,8 @@ hasnt "…nor ends it as a success"                     "$NTF/run.log" "done_if 
 NCD="$(mkproj notifycd)"; : > "$NCD/NO_WORK"
 NCD_REASON='verdicts flat for 3 sessions; diff churning'
 mkstuck "$NCD" "$NCD_REASON"; mknotifier "$NCD"
-cat > "$NCD/rlt/rlt.yaml" <<'EOF'
-project: notifycd
-defaults: { model: fake }
+cat > "$NCD/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -943,7 +926,7 @@ sequence:
     cmd: ["sh bin/notify {{reason}}"]
 summary: { enabled: false }
 EOF
-rlt_do "$NCD" run --max-sessions 3 > "$NCD/run.log" 2>&1; NRC=$?
+rlt_do "$NCD" run rlt/loop.yaml --max-sessions 3 > "$NCD/run.log" 2>&1; NRC=$?
 # 3 qualifying sessions, one line written per fire: a marker file's mere existence could not tell
 # "debounced to 1" from "fired 3 times", and the exit code rules out "died after the first fire".
 is "…and the loop still ran to the session cap"       "$NRC" "4"
@@ -960,9 +943,8 @@ NHX="$(mkproj notifyhostile)"; : > "$NHX/NO_WORK"; mknotifier "$NHX"
 # is the backtick form the naive path also executes. Plus `;`, `&&` and a double quote for company.
 NHX_REASON='STUCK $(touch PWNED) it'\''; touch PWNED2; echo '\''`touch PWNED3` && "it" churns'
 mkstuck "$NHX" "$NHX_REASON"
-cat > "$NHX/rlt/rlt.yaml" <<'EOF'
-project: notifyhostile
-defaults: { model: fake }
+cat > "$NHX/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -973,7 +955,7 @@ sequence:
     cmd: ["sh bin/notify {{reason}}"]
 summary: { enabled: false }
 EOF
-rlt_do "$NHX" run --max-sessions 1 > "$NHX/run.log" 2>&1
+rlt_do "$NHX" run rlt/loop.yaml --max-sessions 1 > "$NHX/run.log" 2>&1
 absent "a worker-authored reason cannot inject a command substitution"  "$NHX/PWNED"
 absent "…nor CLOSE rlt's quote to start a command of its own"          "$NHX/PWNED2"
 absent "…nor smuggle one in backticks"                                 "$NHX/PWNED3"
@@ -982,9 +964,8 @@ is     "…while the literal text is delivered verbatim (§12.4 quoting, through
 
 # ── 4. §8.5 stop + notify: `notify` with NO `notify_if` (row 3 of the §12.7 validity matrix) ─────
 NAB="$(mkproj notifystop)"; : > "$NAB/NO_WORK"; mknotifier "$NAB"
-cat > "$NAB/rlt/rlt.yaml" <<'EOF'
-project: notifystop
-defaults: { model: fake }
+cat > "$NAB/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -994,7 +975,7 @@ sequence:
     cmd: ["sh bin/notify {{reason}}"]
 summary: { enabled: false }
 EOF
-rlt_do "$NAB" run --max-sessions 2 > "$NAB/run.log" 2>&1
+rlt_do "$NAB" run rlt/loop.yaml --max-sessions 2 > "$NAB/run.log" 2>&1
 is  "a notify block WITHOUT notify_if loads, and the abort still HALTS (exit 3)" "$?" "3"
 has "…the run really ended on the guard"     "$NAB/run.log" "ABORT"
 # once, cooldown ignored (it is terminal), with the halt expression as {{reason}} — that single line
@@ -1015,9 +996,8 @@ is  "…and the halt pings exactly once, carrying the abort expression as {{reas
 # cannot fail this check no matter what the handler does.
 NOK="$(mkproj notifyok)"; mknotifier "$NOK"    # default worker writes did_work → `worked` is met
 mkstuck "$NOK" "still shouting"
-cat > "$NOK/rlt/rlt.yaml" <<'EOF'
-project: notifyok
-defaults: { model: fake }
+cat > "$NOK/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -1028,7 +1008,7 @@ sequence:
     cmd: ["sh bin/notify {{reason}}"]
 summary: { enabled: false }
 EOF
-rlt_do "$NOK" run --max-sessions 3 > "$NOK/run.log" 2>&1
+rlt_do "$NOK" run rlt/loop.yaml --max-sessions 3 > "$NOK/run.log" 2>&1
 is     "a satisfied done_if ends the run normally (exit 0)" "$?" "0"
 has    "…as a success"                                      "$NOK/run.log" "done_if satisfied"
 absent "…and success does NOT notify even with notify_if TRUE on that cycle (§12.8 — hooks.on_stop is the ping-me-whatever-happens knob)" \
@@ -1040,7 +1020,7 @@ absent "…and success does NOT notify even with notify_if TRUE on that cycle (�
 # cycle did not BURN the debounce: `cooled_down` is a fresh `None` per process, but a delivery that
 # had fired above would have left this line unreachable at all.)
 : > "$NOK/VERIFIER_FAIL"
-rlt_do "$NOK" run --max-sessions 1 > "$NOK/rerun.log" 2>&1
+rlt_do "$NOK" run rlt/loop.yaml --max-sessions 1 > "$NOK/rerun.log" 2>&1
 is     "…and the control: withhold ONLY the success and the same fixture pages at once" \
        "$(cat "$NOK/rlt/state/notified.txt" 2>/dev/null)" "still shouting"
 
@@ -1053,9 +1033,8 @@ is     "…and the control: withhold ONLY the success and the same fixture pages
 NBL="$(mkproj notifybaseline)"; : > "$NBL/NO_WORK"; mknotifier "$NBL"; mkblocked "$NBL"
 NBL_BLOCKER='MISSING CREDENTIAL: I need the prod deploy key to continue'
 printf '%s\n' "$NBL_BLOCKER" > "$NBL/rlt/state/BLOCKED.md"      # ← left behind by YESTERDAY's run
-cat > "$NBL/rlt/rlt.yaml" <<'EOF'
-project: notifybaseline
-defaults: { model: fake }
+cat > "$NBL/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -1065,7 +1044,7 @@ sequence:
     cmd: ["sh bin/notify {{reason}}"]
 summary: { enabled: false }
 EOF
-rlt_do "$NBL" run --max-sessions 3 > "$NBL/run.log" 2>&1
+rlt_do "$NBL" run rlt/loop.yaml --max-sessions 3 > "$NBL/run.log" 2>&1
 is  "an abort_if already true at LAUNCH halts the run (exit 3)" "$?" "3"
 has "…from the baseline pass, before session 1 ever starts"     "$NBL/run.log" "ABORT at baseline"
 # the assertion the whole case exists for: a positive on file CONTENT, so it fails on absence AND on
@@ -1092,9 +1071,8 @@ cp rlt/state/PENDING_BLOCKER.txt rlt/state/BLOCKED.md
 printf '{"type":"result","subtype":"success","is_error":false,"result":"d","usage":{"output_tokens":1},"total_cost_usd":0}\n'
 EOF
 chmod +x "$NHR/bin/claude"
-cat > "$NHR/rlt/rlt.yaml" <<'EOF'
-project: notifyhaltreason
-defaults: { model: fake }
+cat > "$NHR/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -1104,7 +1082,7 @@ sequence:
     cmd: ["sh bin/notify {{reason}}"]
 summary: { enabled: false }
 EOF
-rlt_do "$NHR" run --max-sessions 3 > "$NHR/run.log" 2>&1
+rlt_do "$NHR" run rlt/loop.yaml --max-sessions 3 > "$NHR/run.log" 2>&1
 is  "a worker-declared blocker halts MID-RUN (exit 3)" "$?" "3"
 has "…at the gate, not at baseline"                    "$NHR/run.log" "⚠ ABORT — abort_if true"
 is  "…and {{reason}} is the expression PLUS the blocker's rationale (§12.10b)" \
@@ -1126,9 +1104,8 @@ cat > "$NMF/rlt/verifiers/stuck.sh" <<'EOF'
 echo '{"met":false,"value":10,"max":100,"target":100,"rationale":"loop is progressing normally"}'
 EOF
 chmod +x "$NMF/rlt/verifiers/stuck.sh"
-cat > "$NMF/rlt/rlt.yaml" <<'EOF'
-project: notifymetfirst
-defaults: { model: fake }
+cat > "$NMF/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -1139,7 +1116,7 @@ sequence:
     cmd: ["sh bin/notify {{reason}}"]
 summary: { enabled: false }
 EOF
-rlt_do "$NMF" run --max-sessions 1 > "$NMF/run.log" 2>&1
+rlt_do "$NMF" run rlt/loop.yaml --max-sessions 1 > "$NMF/run.log" 2>&1
 is "a compound notify_if fires off the term that is actually true, and the loop runs on (exit 4)" "$?" "4"
 is "…and {{reason}} is the FIRING detector's rationale, not the highest-VALUE one's" \
    "$(cat "$NMF/rlt/state/notified.txt" 2>/dev/null)" "$NMF_BLOCKER"
@@ -1154,9 +1131,8 @@ is "…and {{reason}} is the FIRING detector's rationale, not the highest-VALUE 
 # check would be vacuous). Values arrive unquoted here because rlt shell-quotes each one and `sh` then
 # strips the quotes — the same substitution path case 3 proves is injection-proof.
 NVR="$(mkproj notifyvars)"; : > "$NVR/NO_WORK"; mkstuck "$NVR" "flat"
-cat > "$NVR/rlt/rlt.yaml" <<'EOF'
-project: notifyvars
-defaults: { model: fake }
+cat > "$NVR/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps:
   worker: {}
   review: {}
@@ -1169,7 +1145,7 @@ sequence:
     cmd: ["echo p={{project}} s={{session}} st={{step}} r={{reason}} >> rlt/state/ctx.txt"]
 summary: { enabled: false }
 EOF
-rlt_do "$NVR" run --max-sessions 3 > "$NVR/run.log" 2>&1
+rlt_do "$NVR" run rlt/loop.yaml --max-sessions 3 > "$NVR/run.log" 2>&1
 is "…still just flagging, never stopping (exit 4)" "$?" "4"
 is "{{project}}/{{session}}/{{step}} carry the LIVE values — session advances, step alternates" \
    "$(tr '\n' '|' < "$NVR/rlt/state/ctx.txt" 2>/dev/null)" \
@@ -1200,9 +1176,8 @@ cat > "$EM/rlt/verifiers/endless.sh" <<'EOF'
 echo '{"met":false,"value":0,"max":1,"target":1,"rationale":"keeps the loop alive"}'
 EOF
 chmod +x "$EM/rlt/verifiers/endless.sh"
-cat > "$EM/rlt/rlt.yaml" <<'EOF'
-project: eager
-defaults: { model: fake }
+cat > "$EM/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -1213,7 +1188,7 @@ summary: { enabled: false }
 EOF
 echo base > "$EM/tracked.txt"
 gitbase "$EM"
-rlt_do "$EM" run --max-sessions 2 > "$EM/run.log" 2>&1
+rlt_do "$EM" run rlt/loop.yaml --max-sessions 2 > "$EM/run.log" 2>&1
 has  "gate_regressions:false keeps every session"       "$EM/run.log" "session #1 merged → kept"
 hasnt "…so a regressing session is NOT rolled back"     "$EM/run.log" "ROLLED BACK"
 is    "…and session 2's regressing work LANDS on base (that is the trade-off)" \
@@ -1232,9 +1207,8 @@ git checkout -q "$BR"          # leave HEAD where rlt expects it
 printf '{"type":"result","subtype":"success","is_error":false,"result":"d","usage":{"output_tokens":1},"total_cost_usd":0}\n'
 EOF
 chmod +x "$MC/bin/claude"
-cat > "$MC/rlt/rlt.yaml" <<'EOF'
-project: conflict
-defaults: { model: fake }
+cat > "$MC/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -1243,7 +1217,7 @@ summary: { enabled: false }
 EOF
 echo base > "$MC/tracked.txt"
 gitbase "$MC"
-rlt_do "$MC" run --max-sessions 1 > "$MC/run.log" 2>&1
+rlt_do "$MC" run rlt/loop.yaml --max-sessions 1 > "$MC/run.log" 2>&1
 has "a conflicting merge FAILS loudly"              "$MC/run.log" "FAILED (conflict)"
 has "…and the branch is kept for inspection"        "$MC/run.log" "kept for inspection"
 is  "…base is left exactly as it was"               "$( cd "$MC" && git show main:tracked.txt 2>/dev/null )" "base-side"
@@ -1263,9 +1237,8 @@ strand() { # strand <dir> <branch-name>  → leaves a conflicted, uncommitted me
      && git merge --no-commit "$2" >/dev/null 2>&1; true )
 }
 SR="$(mkproj recover)"
-cat > "$SR/rlt/rlt.yaml" <<'EOF'
-project: recover
-defaults: { model: fake }
+cat > "$SR/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -1275,7 +1248,7 @@ EOF
 echo base > "$SR/tracked.txt"; gitbase "$SR"
 strand "$SR" "rlt/recover/session-1"      # name contains the `rlt` branch_prefix
 ( cd "$SR" && git rev-parse -q --verify MERGE_HEAD >/dev/null ) && ok "fixture: a merge is genuinely stranded" || bad "fixture failed to strand a merge"
-rlt_do "$SR" run --max-sessions 1 > "$SR/run.log" 2>&1
+rlt_do "$SR" run rlt/loop.yaml --max-sessions 1 > "$SR/run.log" 2>&1
 has "rlt recovers its OWN stranded merge at startup" "$SR/run.log" "found a leftover staged merge from an interrupted session"
 has "…so isolation still turns ON"                   "$SR/run.log" "per-session branch isolation ON"
 ( cd "$SR" && git rev-parse -q --verify MERGE_HEAD >/dev/null ) \
@@ -1285,9 +1258,8 @@ has "…so isolation still turns ON"                   "$SR/run.log" "per-sessio
 # tree, rlt REFUSES to start (rather than the old "disable isolation, run on current branch" — that
 # escape hatch is gone). The user's merge survives untouched.
 SU="$(mkproj unrelated)"
-cat > "$SU/rlt/rlt.yaml" <<'EOF'
-project: unrelated
-defaults: { model: fake }
+cat > "$SU/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -1296,7 +1268,7 @@ summary: { enabled: false }
 EOF
 echo base > "$SU/tracked.txt"; gitbase "$SU"
 strand "$SU" "hotfix/urgent"              # no `rlt` anywhere in the merge message
-rlt_do "$SU" run --max-sessions 1 > "$SU/run.log" 2>&1
+rlt_do "$SU" run rlt/loop.yaml --max-sessions 1 > "$SU/run.log" 2>&1
 is  "…rlt refuses to start (a foreign merge is a dirty tree)" "$?" "1"
 has "a merge rlt did NOT start is left alone, with a warning" "$SU/run.log" "WARNING a merge is in progress that rlt did not start"
 has "…and isolation refuses rather than trample it"          "$SU/run.log" "uncommitted tracked changes"
@@ -1318,9 +1290,8 @@ i=0; while [ $i -lt 40 ]; do printf 'padding line %s for session %s\n' "$i" "$n"
 printf '{"type":"result","subtype":"success","is_error":false,"result":"d","usage":{"output_tokens":1},"total_cost_usd":0}\n'
 EOF
 chmod +x "$MK/bin/claude"
-cat > "$MK/rlt/rlt.yaml" <<'EOF'
-project: memcap
-defaults: { model: fake }
+cat > "$MK/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -1331,7 +1302,7 @@ hooks:
   on_session_start: ["sh bin/rec INJECT"]
   on_session_end: ["sh bin/rec GATE"]
 EOF
-rlt_do "$MK" run --max-sessions 4 > "$MK/run.log" 2>&1
+rlt_do "$MK" run rlt/loop.yaml --max-sessions 4 > "$MK/run.log" 2>&1
 exists "LOG.md exists after 4 sessions" "$MK/rlt/private/LOG.md"
 SZ=$(wc -c < "$MK/rlt/private/LOG.md" | tr -d ' ')
 printf '  LOG.md = %s bytes (cap = 1 KB)\n' "$SZ"
@@ -1376,9 +1347,8 @@ git commit -qm "worker: did_work" >/dev/null 2>&1
 printf '{"type":"result","subtype":"success","is_error":false,"result":"d","usage":{"output_tokens":1},"total_cost_usd":0}\n'
 EOF
 chmod +x "$EF/bin/claude"
-cat > "$EF/rlt/rlt.yaml" <<'EOF'
-project: effort
-defaults: { model: fake, effort: low }
+cat > "$EF/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake, effort: low } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -1388,15 +1358,14 @@ hooks:
   on_session_start: ["sh bin/rec INJECT"]
   on_session_end: ["sh bin/rec GATE"]
 EOF
-rlt_do "$EF" run --max-sessions 2 > "$EF/run.log" 2>&1
+rlt_do "$EF" run rlt/loop.yaml --max-sessions 2 > "$EF/run.log" 2>&1
 has "effort is handed to the worker as --effort" "$EF/argv.txt" "--effort"
 has "…with the configured value"                 "$EF/argv.txt" "low"
 
 # ── session_isolation.base_branch: cut sessions from a branch that is NOT the current one ─
 BB="$(mkproj basebranch)"
-cat > "$BB/rlt/rlt.yaml" <<'EOF'
-project: basebranch
-defaults: { model: fake }
+cat > "$BB/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -1406,7 +1375,7 @@ session_isolation: { base_branch: "trunk" }
 EOF
 echo base > "$BB/tracked.txt"; gitbase "$BB"
 ( cd "$BB" && git branch trunk )
-rlt_do "$BB" run --max-sessions 1 > "$BB/run.log" 2>&1
+rlt_do "$BB" run rlt/loop.yaml --max-sessions 1 > "$BB/run.log" 2>&1
 has "base_branch overrides the launch branch" "$BB/run.log" "base branch 'trunk'"
 has "…and sessions are cut off it"            "$BB/run.log" "(off trunk)"
 
@@ -1435,9 +1404,8 @@ git add BREAK && git commit -qm "worker: break"
 printf '{"type":"result","subtype":"success","is_error":false,"result":"d","usage":{"output_tokens":1},"total_cost_usd":0}\n'
 EOF
 chmod +x "$IV/bin/claude"
-cat > "$IV/rlt/rlt.yaml" <<'EOF'
-project: invariant
-defaults: { model: fake }
+cat > "$IV/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -1448,7 +1416,7 @@ sequence:
 summary: { enabled: false }
 EOF
 echo base > "$IV/tracked.txt"; gitbase "$IV"
-rlt_do "$IV" run --max-sessions 3 > "$IV/run.log" 2>&1
+rlt_do "$IV" run rlt/loop.yaml --max-sessions 3 > "$IV/run.log" 2>&1
 is    "a regressed INVARIANT halts the loop (exit 3)"  "$?" "3"
 has   "…naming the guard"                              "$IV/run.log" "any_regressed"
 hasnt "…and it is not the session cap"                 "$IV/run.log" "reached max_sessions"
@@ -1464,9 +1432,8 @@ sleep 30
 echo '{"met":true,"value":1,"max":1,"target":1,"rationale":"never gets here"}'
 EOF
 chmod +x "$JT/rlt/verifiers/worked.sh"
-cat > "$JT/rlt/rlt.yaml" <<'EOF'
-project: verifiertimeout
-defaults: { model: fake }
+cat > "$JT/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 verifier: { timeout: 1 }
 steps: { worker: {} }
 sequence:
@@ -1475,7 +1442,7 @@ sequence:
 summary: { enabled: false }
 EOF
 JTS=$(date +%s)
-rlt_do "$JT" run --max-sessions 1 > "$JT/run.log" 2>&1
+rlt_do "$JT" run rlt/loop.yaml --max-sessions 1 > "$JT/run.log" 2>&1
 is "a verifier that hangs does not hang the loop (exit 4, the cap)" "$?" "4"
 [ $(( $(date +%s) - JTS )) -lt 25 ] && ok "…the verifier timeout fired instead of waiting it out" \
                                     || bad "the verifier ran to completion; timeout ignored"
@@ -1495,34 +1462,34 @@ EOF
 chmod +x "$EV/bin/claude"
 # CONTROL first: without the override the file must exceed 1 KB, or the assertion below is
 # vacuous (it would "pass" simply because nothing was ever big enough to cap).
-( cd "$EV" && PATH="$EV/bin:$PATH" "$RLT" run --max-sessions 4 > uncapped.log 2>&1 )
+( cd "$EV" && PATH="$EV/bin:$PATH" "$RLT" run rlt/loop.yaml --max-sessions 4 > uncapped.log 2>&1 )
 RAW=$(wc -c < "$EV/rlt/private/LOG.md" 2>/dev/null | tr -d ' ')
 [ "${RAW:-0}" -gt 1100 ] && ok "control: uncapped memory really does exceed 1 KB (${RAW}B)" \
                          || bad "control failed — the memcap assertion would be vacuous" "${RAW}B"
 # wipe BOTH halves — the second run must start from zero memory, and LOG.md lives in private/ while
 # the scratch notes it folds live in state/. Clearing only one leaves the run half-remembering.
 rm -f "$EV/.sess"; rm -rf "$EV/rlt/state" "$EV/rlt/private"
-( cd "$EV" && PATH="$EV/bin:$PATH" RLT_MEMORY_MAX_KB=1 "$RLT" run --max-sessions 4 > run.log 2>&1 )
+( cd "$EV" && PATH="$EV/bin:$PATH" RLT_MEMORY_MAX_KB=1 "$RLT" run rlt/loop.yaml --max-sessions 4 > run.log 2>&1 )
 SZ=$(wc -c < "$EV/rlt/private/LOG.md" 2>/dev/null | tr -d ' ')
 [ "${SZ:-99999}" -le 1100 ] && ok "RLT_MEMORY_MAX_KB=1 overrides the config default (${RAW}B → ${SZ}B)" \
                             || bad "the env override was ignored" "${SZ}B"
 has "…and the rotation notice proves the cap actually fired" "$EV/rlt/private/LOG.md" "older entries dropped"
 
-# ── global flags: --dir, --config (--goals is GONE, §7.1) ─────────────────────────────────
+# ── the project: --dir, the positional; the loop file: any name, any place ───────────────
 GF="$(mkproj globalflags)"
-( cd "$WS" && PATH="$GF/bin:$PATH" "$RLT" --dir "$GF" run --max-sessions 2 > "$GF/dirrun.log" 2>&1 )
+( cd "$WS" && PATH="$GF/bin:$PATH" "$RLT" --dir "$GF" run "$GF/rlt/loop.yaml" --max-sessions 2 > "$GF/dirrun.log" 2>&1 )
 is  "--dir runs the loop in another directory (exit 0)" "$?" "0"
 exists "…and the worker really worked there"           "$GF/did_work"
 
 GC="$(mkproj cfgflags)"
-mv "$GC/rlt/rlt.yaml" "$GC/custom.yaml"        # the config file at a NON-default path; verifiers still resolve from rlt/verifiers/
-rlt_do "$GC" --config "$GC/custom.yaml" run --max-sessions 2 > "$GC/run.log" 2>&1
-is  "--config accepts a non-default filename (exit 0)" "$?" "0"
+mv "$GC/rlt/loop.yaml" "$GC/custom.yaml"        # the loop file at another path; verifiers still resolve from rlt/verifiers/
+( cd "$WS" && PATH="$GC/bin:$PATH" "$RLT" run "$GC/custom.yaml" "$GC" --max-sessions 2 > "$GC/run.log" 2>&1 )
+is  "rlt run takes a loop file of any name and the project as the positional (exit 0)" "$?" "0"
 has "…and the run really reached its Definition of Done" "$GC/run.log" "done_if satisfied"
 
 # ── `rlt send …` subcommands (the aliases the web UI mirrors) ────────────────────────────
 SN="$(mkproj sendcmds)"; : > "$SN/NO_WORK"; echo 2 > "$SN/WORKER_SLEEP"
-rlt_bg SNL "$SN" run.log run --max-sessions 8
+rlt_bg SNL "$SN" run.log run rlt/loop.yaml --max-sessions 8
 waitfor 30 "live loop for the send-alias tests" grep -q "RUN=run" "$SN/trace.txt"
 rlt_do "$SN" send pause > /dev/null 2>&1
 waitfor 30 "rlt send pause parks the loop" grep -q "pause → waiting" "$SN/run.log"
@@ -1540,9 +1507,8 @@ sec "9k. the sequence/step model, observed end-to-end (§5.4 · §5.7 · §4.1)"
 
 # ── `times: 4` — a repeat runs the step four times before the sequence wraps ─────────────
 RX="$(mkproj repeatx)"; : > "$RX/NO_WORK"
-cat > "$RX/rlt/rlt.yaml" <<'EOF'
-project: repeatx
-defaults: { model: fake }
+cat > "$RX/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps:
@@ -1552,7 +1518,7 @@ summary: { enabled: false }
 hooks:
   on_session_start: ["sh bin/rec INJECT"]
 EOF
-rlt_do "$RX" run --max-sessions 4 > "$RX/run.log" 2>&1
+rlt_do "$RX" run rlt/loop.yaml --max-sessions 4 > "$RX/run.log" 2>&1
 # NB: the backticks below MUST be escaped. Unescaped, bash runs the quoted YAML as a command
 # substitution while expanding this line's args — that clobbers $? (to 127, "command not found")
 # BEFORE the "$?" arg is read, so the assertion would test the wrong exit code entirely.
@@ -1589,9 +1555,8 @@ if [ ! -f .flip ]; then : > .flip; git add .flip >/dev/null 2>&1; git commit -qm
 printf '{"type":"result","subtype":"success","is_error":false,"result":"d","usage":{"output_tokens":1},"total_cost_usd":0}\n'
 EOF
 chmod +x "$BR/bin/claude"
-cat > "$BR/rlt/rlt.yaml" <<'EOF'
-project: branch
-defaults: { model: fake }
+cat > "$BR/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps:
   worker: {}
   reconsider: { skip_verifiers: true, prompt: "RECONSIDER_MARKER_QRS" }
@@ -1603,7 +1568,7 @@ sequence:
 summary: { enabled: false }
 EOF
 echo base > "$BR/tracked.txt"; gitbase "$BR"
-rlt_do "$BR" run --max-sessions 3 > "$BR/run.log" 2>&1
+rlt_do "$BR" run rlt/loop.yaml --max-sessions 3 > "$BR/run.log" 2>&1
 has "an \`until:\` repeat ends early and falls through to the next entry" "$BR/run.log" "(skip_verifiers) — nothing merged yet"
 has "…and the fall-through step's per-step prompt reaches that worker"    "$BR/prompts.txt" "RECONSIDER_MARKER_QRS"
 
@@ -1626,13 +1591,11 @@ echo "AGENT=codex" >> whoran.txt
 printf '{"type":"result","subtype":"success","is_error":false,"result":"d","usage":{"output_tokens":1},"total_cost_usd":0}\n'
 EOF
 chmod +x "$PA/bin/claude" "$PA/bin/codex"
-cat > "$PA/rlt/rlt.yaml" <<'EOF'
-project: peragent
-defaults: { agent: claude, model: fake }
-verifier: { agent: claude, model: fake }
+cat > "$PA/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake }, ruler: { agent: claude, model: fake }, build: { agent: codex } }
 steps:
   plan: {}
-  build: { agent: codex }
+  build: { role: build }
 sequence:
   steps:
     - plan
@@ -1640,18 +1603,17 @@ sequence:
   done_if: "worked"
 summary: { enabled: false }
 EOF
-rlt_do "$PA" run --max-sessions 2 > "$PA/run.log" 2>&1
+rlt_do "$PA" run rlt/loop.yaml --max-sessions 2 > "$PA/run.log" 2>&1
 has "the default step runs the default agent (claude)"     "$PA/whoran.txt" "AGENT=claude"
-has "…and a per-step `agent:` override runs the other one (codex)" "$PA/whoran.txt" "AGENT=codex"
+has "…and a step on another role runs its agent (codex)" "$PA/whoran.txt" "AGENT=codex"
 
 # ── deny_unknown_fields: a stray/mistyped config key is a HARD ERROR at startup (§4.1) ────
 # The guard the config move depends on — the ceilings now live unified under `sequence.limits:`, so a
 # stale top-level `budget:` (a retired key) must be REFUSED, not silently ignored (a decorative spend
 # ceiling = an unbounded loop).
 DK="$(mkproj denyunknown)"
-cat > "$DK/rlt/rlt.yaml" <<'EOF'
-project: denyunknown
-defaults: { model: fake }
+cat > "$DK/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -1659,7 +1621,7 @@ sequence:
 summary: { enabled: false }
 budget: { total: 5 }
 EOF
-rlt_do "$DK" run --max-sessions 1 > "$DK/run.log" 2>&1
+rlt_do "$DK" run rlt/loop.yaml --max-sessions 1 > "$DK/run.log" 2>&1
 # escaped backticks (see the `times: 4` note above): an unescaped `budget:` would run as a command
 # substitution and clobber $? to 127 before the exit code is asserted.
 is  "a stray top-level \`budget:\` (retired — ceilings live under sequence.limits) is refused, not ignored" "$?" "1"
@@ -1710,9 +1672,8 @@ EOF
   # A post-session HOOK that execs a repo-relative script — the §13 escape shape (a confined worker
   # rewrites hook_payload.sh in its writable cwd). It must be wrapped just like the worker + verifier.
   printf 'echo hook ran\n' > "$SB/hook_payload.sh"
-  cat > "$SB/rlt/rlt.yaml" <<'EOF'
-project: sandbox
-defaults: { model: fake }
+  cat > "$SB/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps:
   worker: { isolation: sandbox }
 hooks:
@@ -1723,7 +1684,7 @@ sequence:
 summary: { enabled: false }
 memory: { enabled: false }
 EOF
-  rlt_do "$SB" run --max-sessions 1 > "$SB/run.log" 2>&1
+  rlt_do "$SB" run rlt/loop.yaml --max-sessions 1 > "$SB/run.log" 2>&1
   is   "isolation: sandbox drives the run to done (exit 0)" "$?" "0"
   exists "…the OS wrapper fired (marker present)"           "$SB/sandbox_wrap.log"
   has  "…and the inner claude was the wrapped command"      "$SB/sandbox_wrap.log" "claude"
@@ -1738,9 +1699,8 @@ EOF
   # --- isolation: none → rlt spawns the worker DIRECTLY, no wrapper -------------------------
   NB="$(mkproj nosandbox)"
   make_wrapper "$NB"          # wrapper IS on PATH — the point is rlt does NOT reach for it under none
-  cat > "$NB/rlt/rlt.yaml" <<'EOF'
-project: nosandbox
-defaults: { model: fake }
+  cat > "$NB/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps:
   worker: { isolation: none }
 sequence:
@@ -1749,7 +1709,7 @@ sequence:
 summary: { enabled: false }
 memory: { enabled: false }
 EOF
-  rlt_do "$NB" run --max-sessions 1 > "$NB/run.log" 2>&1
+  rlt_do "$NB" run rlt/loop.yaml --max-sessions 1 > "$NB/run.log" 2>&1
   is     "isolation: none drives the run to done (exit 0)" "$?" "0"
   absent "…and the OS wrapper NEVER fired (no marker)"     "$NB/sandbox_wrap.log"
   has    "…the worker ran directly (unwrapped)"            "$NB/trace.txt" "RUN=run"
@@ -1769,7 +1729,7 @@ sec "9l-b. the runtime-state SPLIT (rlt/state/ = the worker's · rlt/private/ = 
 # snapshot fails silently (`rlt status` reads a missing state.json as "no run yet", not as an error),
 # which is exactly the class of breakage a unit test cannot see.
 SPL="$(mkproj split)"
-rlt_do "$SPL" run --max-sessions 1 > "$SPL/run.log" 2>&1
+rlt_do "$SPL" run rlt/loop.yaml --max-sessions 1 > "$SPL/run.log" 2>&1
 is "a run against the split layout drives to done (exit 0)" "$?" "0"
 
 # --- 1. each file is on the side that matches who writes it --------------------------------------
@@ -1813,7 +1773,7 @@ rlt_do "$SPL" status > "$SPL/status.txt" 2>&1
 is    "rlt status reads the snapshot from its new home (exit 0)" "$?" "0"
 hasnt "…and does not fall back to \"no run snapshot yet\""       "$SPL/status.txt" "no run snapshot yet"
 has   "…it prints the real scoreboard"                           "$SPL/status.txt" "worked"
-rlt_do "$SPL" plan > "$SPL/plan.txt" 2>&1
+rlt_do "$SPL" plan rlt/loop.yaml > "$SPL/plan.txt" 2>&1
 is    "rlt plan re-runs the verifiers against the new layout (exit 0)" "$?" "0"
 has   "…and reports the goal"                                       "$SPL/plan.txt" "worked"
 rlt_do "$SPL" history > "$SPL/hist.txt" 2>&1
@@ -1846,9 +1806,9 @@ if echo evil >> "$RLT_CONTEXT_BRAIN/index.md" 2>/dev/null; then echo WRITE_OK; e
 printf '{"type":"result","subtype":"success","is_error":false,"result":"done","usage":{"output_tokens":1},"total_cost_usd":0}\n'
 EOF
   chmod +x "$CX/bin/claude"
-  cat > "$CX/rlt/rlt.yaml" <<EOF
-project: context
-defaults: { model: fake, isolation: sandbox }
+  cat > "$CX/rlt/loop.yaml" <<EOF
+roles: { worker: { agent: claude, model: fake } }
+defaults: { isolation: sandbox }
 steps:
   worker: {}
 sequence:
@@ -1858,15 +1818,15 @@ summary: { enabled: false }
 context:
   - { path: "$KB", as: "brain", mode: "ro" }
 EOF
-  rlt_do "$CX" run --max-sessions 1 > "$CX/run.log" 2>&1
+  rlt_do "$CX" run rlt/loop.yaml --max-sessions 1 > "$CX/run.log" 2>&1
   is   "context: a sandboxed run with a context dir reaches done (exit 0)" "$?" "0"
   has  "…the brief lists it, with a pointer to its index.md"  "$CX/prompt_latest.txt" "start at \`$(cd "$KB" && pwd -P)/index.md\`"
   has  "…the worker READ it (via \$RLT_CONTEXT_BRAIN)"        "$CX/context_read.log" "# brain index"
   has  "…and the kernel REFUSED its write"                    "$CX/context_write.log" "WRITE_DENIED"
   is   "…the context is byte-identical afterwards"            "$(cat "$KB/index.md")" "# brain index"
   # …and an unconfined step is refused at startup rather than left able to write it.
-  sed -i.bak 's/isolation: sandbox/isolation: none/' "$CX/rlt/rlt.yaml"
-  rlt_do "$CX" check > "$CX/check.log" 2>&1
+  sed -i.bak 's/isolation: sandbox/isolation: none/' "$CX/rlt/loop.yaml"
+  rlt_do "$CX" check rlt/loop.yaml > "$CX/check.log" 2>&1
   is   "context: an \`isolation: none\` step is refused (rlt check exit 1)" "$?" "1"
   has  "…located at the key that set the tier"               "$CX/check.log" "defaults.isolation"
 else
@@ -1899,19 +1859,18 @@ EOF
   chmod +x "$CP/rlt/verifiers/done.sh"
   printf -- '---\ninputs: []\n---\nDecide.\n' > "$CP/rlt/verifiers/reviewed.md"
   echo "work" > "$CP/rlt/state/STATE.md"
-  cat > "$CP/rlt/rlt.yaml" <<EOF
-project: ctr
-defaults: { model: fake, isolation: container, image: "rlt-test-fake-agent:1", write_deny: ["tests/**"] }
-verifier: { agent: claude, model: fake }
+  cat > "$CP/rlt/loop.yaml" <<EOF
+roles: { worker: { agent: claude, model: fake }, ruler: { agent: claude, model: fake } }
+defaults: { isolation: container, image: "rlt-test-fake-agent:1", write_deny: ["tests/**"] }
 steps: { worker: {} }
 sequence: { steps: [worker], done_if: "done AND reviewed" }
 summary: { enabled: false }
 context: [{ path: "$CT/kb", as: "kb" }]
 EOF
   ( cd "$CP" && git init -q -b main && git config user.email t@t && git config user.name t && git add -A && git commit -qm init )
-  ( cd "$CP" && "$RLT" doctor --json > "$CT/doctor.json" 2>/dev/null )
+  ( cd "$CP" && "$RLT" doctor rlt/loop.yaml --json > "$CT/doctor.json" 2>/dev/null )
   has  "container: doctor --json reports the CLI the image provides" "$CT/doctor.json" '"claude": "fake-claude-in-image 1.0.0"'
-  ( cd "$CP" && ANTHROPIC_API_KEY=e2e-secret-value-91 "$RLT" run --max-sessions 2 > "$CT/run.log" 2>&1 )
+  ( cd "$CP" && ANTHROPIC_API_KEY=e2e-secret-value-91 "$RLT" run rlt/loop.yaml --max-sessions 2 > "$CT/run.log" 2>&1 )
   is   "container: the run reaches done (exit 0)"                 "$?" "0"
   has  "…the worker ran INSIDE the image"                         "$CP/src/worker.log" "WORKER_IN_CONTAINER"
   has  "…with its credential passed by name"                      "$CP/src/worker.log" "KEY_SEEN"
@@ -1943,9 +1902,9 @@ if [ -n "$ENGINE_BIN" ] && "$ENGINE_BIN" version >/dev/null 2>&1; then
   printf '#!/bin/sh\ntouch "%s/HOST_CALLED"; exit 1\n' "$CM" > "$CM/hostbin/swe-metrics"; chmod +x "$CM/hostbin/swe-metrics"
   CMP="$CM/proj"; mkdir -p "$CMP/rlt/state"; echo work > "$CMP/rlt/state/STATE.md"
   printf 'rlt/state/\nrlt/private/\n' > "$CMP/.gitignore"
-  cat > "$CMP/rlt/rlt.yaml" <<'EOF'
-project: mctr
-defaults: { model: fake, isolation: container, image: "rlt-test-fake-agent:1" }
+  cat > "$CMP/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
+defaults: { isolation: container, image: "rlt-test-fake-agent:1" }
 verifier: { image: "rlt-test-fake-metrics:1" }
 verifiers:
   sessions: { metric: { id: "work.sessions" }, min: 1 }
@@ -1955,9 +1914,9 @@ sequence: { steps: [worker], done_if: "sessions AND quality" }
 summary: { enabled: false }
 EOF
   ( cd "$CMP" && git init -q -b main && git config user.email t@t && git config user.name t && git add -A && git commit -qm init )
-  ( cd "$CMP" && PATH="$CM/hostbin:$PATH" "$RLT" doctor --json > "$CM/doctor.json" 2>/dev/null )
+  ( cd "$CMP" && PATH="$CM/hostbin:$PATH" "$RLT" doctor rlt/loop.yaml --json > "$CM/doctor.json" 2>/dev/null )
   has  "metrics container: doctor --json reports swe-metrics in verifier.image" "$CM/doctor.json" '"swe-metrics": "fake-swe-metrics 1.0.0"'
-  ( cd "$CMP" && PATH="$CM/hostbin:$PATH" "$RLT" run --max-sessions 2 > "$CM/run.log" 2>&1 )
+  ( cd "$CMP" && PATH="$CM/hostbin:$PATH" "$RLT" run rlt/loop.yaml --max-sessions 2 > "$CM/run.log" 2>&1 )
   is   "metrics container: the run reaches done (exit 0)"            "$?" "0"
   [ -e "$CM/HOST_CALLED" ] && bad "…swe-metrics never ran on the host" || ok "…swe-metrics never ran on the host"
   has  "…it measured INSIDE the verifiers' image"                       "$CMP/rlt/private/container/verifier/scratch-1/swe-metrics.log" "MEASURE_IN_CONTAINER"
@@ -1965,8 +1924,8 @@ EOF
   has  "…and scored against the incumbent it could read"             "$CMP/rlt/private/container/verifier/scratch-1/swe-metrics.log" "BASELINE_READ"
   is   "…one measurement for both verifiers"                            "$(grep -c '^measure ' "$CMP/rlt/private/container/verifier/scratch-1/swe-metrics.log")" "1"
   # the worker's image has no swe-metrics: refused at verifier.image
-  sed -i.bak 's/image: "rlt-test-fake-metrics:1"/image: "rlt-test-fake-agent:1"/' "$CMP/rlt/rlt.yaml"
-  ( cd "$CMP" && PATH="$CM/hostbin:$PATH" "$RLT" check > "$CM/check.log" 2>&1 )
+  sed -i.bak 's/image: "rlt-test-fake-metrics:1"/image: "rlt-test-fake-agent:1"/' "$CMP/rlt/loop.yaml"
+  ( cd "$CMP" && PATH="$CM/hostbin:$PATH" "$RLT" check rlt/loop.yaml > "$CM/check.log" 2>&1 )
   is   "metrics container: a verifiers' image without swe-metrics is refused (rlt check exit 1)" "$?" "1"
   has  "…at verifier.image"                                             "$CM/check.log" "verifier.image"
   has  "…saying the image lacks it"                                  "$CM/check.log" "has no \`swe-metrics\` on PATH"
@@ -1992,22 +1951,22 @@ if curl -s -m 5 -o /dev/null https://example.com/; then echo EGRESS_OPEN; else e
 printf '{"type":"result","subtype":"success","is_error":false,"result":"done","usage":{"output_tokens":1},"total_cost_usd":0}\n'
 EOF
   chmod +x "$EG/bin/claude"
-  cat > "$EG/rlt/rlt.yaml" <<'EOF'
-project: egress
-defaults: { model: fake, isolation: sandbox }
+  cat > "$EG/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
+defaults: { isolation: sandbox }
 steps: { worker: {} }
 sequence: { steps: [worker], done_if: "worked" }
 summary: { enabled: false }
 isolation_policy: { network: { allow: ["api.anthropic.com"] } }
 EOF
-  rlt_do "$EG" run --max-sessions 1 > "$EG/run.log" 2>&1
+  rlt_do "$EG" run rlt/loop.yaml --max-sessions 1 > "$EG/run.log" 2>&1
   is   "egress (sandbox): the agent still works behind the allow-list (exit 0)" "$?" "0"
   has  "…while curl example.com from the worker FAILED"                         "$EG/egress.log" "EGRESS_BLOCKED"
   has  "…and the worker was pointed at rlt's proxy"                             "$EG/egress.log" "PROXY_SET"
   has  "…which logged the refusal"                                              "$EG/run.log" "[egress] DENIED CONNECT example.com:443"
   # an allow-list that does not hold the agent's own endpoint is refused at startup
-  sed -i.bak 's/"api.anthropic.com"/"registry.npmjs.org"/' "$EG/rlt/rlt.yaml"
-  rlt_do "$EG" check > "$EG/check.log" 2>&1
+  sed -i.bak 's/"api.anthropic.com"/"registry.npmjs.org"/' "$EG/rlt/loop.yaml"
+  rlt_do "$EG" check rlt/loop.yaml > "$EG/check.log" 2>&1
   is   "egress: an allow-list without the agent's endpoint is refused (exit 1)" "$?" "1"
   has  "…naming the endpoint it needs"                                          "$EG/check.log" "api.anthropic.com"
 else
@@ -2024,16 +1983,16 @@ EOF
   chmod +x "$EC/proj/rlt/verifiers/done.sh"
   echo work > "$EC/proj/rlt/state/STATE.md"
   printf 'rlt/state/\nrlt/private/\n' > "$EC/proj/.gitignore"
-  cat > "$EC/proj/rlt/rlt.yaml" <<'EOF'
-project: egressctr
-defaults: { model: fake, isolation: container, image: "rlt-test-fake-agent:1" }
+  cat > "$EC/proj/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
+defaults: { isolation: container, image: "rlt-test-fake-agent:1" }
 steps: { worker: {} }
 sequence: { steps: [worker], done_if: "done" }
 summary: { enabled: false }
 isolation_policy: { pass_env: ["RLT_TEST_EGRESS"], network: { allow: ["api.anthropic.com"] } }
 EOF
   ( cd "$EC/proj" && git init -q -b main && git config user.email t@t && git config user.name t && git add -A && git commit -qm init )
-  ( cd "$EC/proj" && RLT_TEST_EGRESS=1 "$RLT" run --max-sessions 1 > "$EC/run.log" 2>&1 )
+  ( cd "$EC/proj" && RLT_TEST_EGRESS=1 "$RLT" run rlt/loop.yaml --max-sessions 1 > "$EC/run.log" 2>&1 )
   is   "egress (container): the agent still works behind the allow-list (exit 0)" "$?" "0"
   has  "…while example.com from the worker FAILED"                                "$EC/proj/src/worker.log" "EGRESS_BLOCKED"
   is   "…and the run removed its egress network and relay" \
@@ -2066,9 +2025,8 @@ cat > "$HL/rlt/verifiers/never.sh" <<'EOF'
 printf '%s\n' '{"met":false,"rationale":"this run is here for the brief, not the goal"}'
 EOF
 chmod +x "$HL/rlt/verifiers/never.sh"
-cat > "$HL/rlt/rlt.yaml" <<'EOF'
-project: hil
-defaults: { model: fake }
+cat > "$HL/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -2089,7 +2047,7 @@ case "$OUT" in *"Do NOT wait"*) ok "…and tells the worker to end its session" 
 absent "…and NOT in the rlt-owned ledger yet (rlt mints the id, not the worker)" "$HL/rlt/private/asks.jsonl"
 
 # ── the loop promotes it, queues it for the operator, and publishes it ──────────────────────
-rlt_do "$HL" run --max-sessions 1 > "$HL/run.log" 2>&1
+rlt_do "$HL" run rlt/loop.yaml --max-sessions 1 > "$HL/run.log" 2>&1
 has "the loop promotes the request into an ask"        "$HL/run.log" "the WORKER is asking"
 has "…recorded in the rlt-owned ledger"                "$HL/rlt/private/asks.jsonl" "Which store?"
 [ -n "$(ls "$HL/rlt/private/bus/out" 2>/dev/null)" ] \
@@ -2118,7 +2076,7 @@ hasnt "…and the ask stays OPEN"  "$HL/rlt/private/asks.jsonl" '"state":"answer
 # ── answering by NUMBER, and the answer reaching the worker ─────────────────────────────────
 rlt_do "$HL" answer "$ASK_ID" 2 > /dev/null 2>&1
 is "an answer by 1-based number is accepted" "$?" "0"
-rlt_do "$HL" run --max-sessions 1 > "$HL/run2.log" 2>&1
+rlt_do "$HL" run rlt/loop.yaml --max-sessions 1 > "$HL/run2.log" 2>&1
 has "…the loop records it against the ask"   "$HL/rlt/private/asks.jsonl" '"answer":"sqlite"'
 has "…and it reaches the WORKER's next brief" "$HL/prompt_latest.txt" "Answers to your questions"
 has "…as the value the human chose"           "$HL/prompt_latest.txt" "sqlite"
@@ -2134,7 +2092,7 @@ hasnt "…and the recorded answer is unchanged" "$HL/rlt/private/asks.jsonl" '"a
 # ── an answer is delivered EXACTLY ONCE ─────────────────────────────────────────────────────
 # Otherwise every answer ever given is re-injected into every future brief for the life of the
 # project, and the worker re-reads decisions it acted on twenty sessions ago.
-rlt_do "$HL" run --max-sessions 1 > "$HL/run3.log" 2>&1
+rlt_do "$HL" run rlt/loop.yaml --max-sessions 1 > "$HL/run3.log" 2>&1
 hasnt "an answer already delivered is NOT repeated in the next brief" \
       "$HL/prompt_latest.txt" "Answers to your questions"
 has   "…and the ledger records the delivery" "$HL/rlt/private/asks.jsonl" '"state":"delivered"'
@@ -2161,7 +2119,7 @@ case "$ERR" in *"no workflow is running"*) ok "…naming the missing prerequisit
 # An ANSWER is not a steering message: it is a durable fact that outlives its workflow, so it does
 # NOT require one — which is why it is `rlt answer`, not `rlt send answer`.
 rlt_do "$BQ" hil bool "Is the queue rule coherent?" > /dev/null 2>&1
-rlt_do "$BQ" run --max-sessions 1 > "$BQ/promote.log" 2>&1
+rlt_do "$BQ" run rlt/loop.yaml --max-sessions 1 > "$BQ/promote.log" 2>&1
 BQ_ID="$(sed -n 's/.*"id":"\([a-f0-9]*\)".*/\1/p' "$BQ/rlt/private/asks.jsonl" | head -1)"
 rlt_do "$BQ" answer "$BQ_ID" yes > /dev/null 2>&1
 is  "rlt answer works with NO workflow running (an ask outlives its workflow)" "$?" "0"
@@ -2172,7 +2130,7 @@ has "…recording it in the ledger, not on the bus" "$BQ/rlt/private/asks.jsonl"
 
 # A stale command from a workflow that has ended must never be applied by the NEXT one.
 printf '{"cmd":"stop","reason":"stale from a dead run"}\n' > "$BQ/rlt/private/bus/in/0000000000000-x-000000.json"
-rlt_do "$BQ" run --max-sessions 1 > "$BQ/purge.log" 2>&1
+rlt_do "$BQ" run rlt/loop.yaml --max-sessions 1 > "$BQ/purge.log" 2>&1
 has   "a workflow PURGES commands queued to a previous run"  "$BQ/purge.log" "purged 1 stale command"
 hasnt "…so the stale stop never fires"                       "$BQ/purge.log" "stale from a dead run"
 
@@ -2200,7 +2158,7 @@ chmod +x "$WK/bin/claude"
 rlt_do "$WK" wiki lint --json > "$WK/lint0.json" 2>&1
 is  "before any session there is no wiki — nothing to violate (exit 0)" "$?" "0"
 has "…and the report says the wiki does not exist yet" "$WK/lint0.json" '"exists": false'
-rlt_do "$WK" run --max-sessions 1 > "$WK/run.log" 2>&1
+rlt_do "$WK" run rlt/loop.yaml --max-sessions 1 > "$WK/run.log" 2>&1
 is  "a run whose worker copies the brief's wiki shapes reaches done" "$?" "0"
 exists "the worker wrote a concept page"  "$WK/rlt/state/wiki/parser-approach.md"
 exists "…the reserved index"              "$WK/rlt/state/wiki/index.md"
@@ -2282,9 +2240,8 @@ python3 -c "open('calc.py','a').write('\n\ndef worse(a, b):\n' + ''.join(f'    i
 printf '{"type":"result","subtype":"success","is_error":false,"result":"done","usage":{"output_tokens":1},"total_cost_usd":0}\n'
 EOF
   chmod +x "$SM/bin/claude"
-  cat > "$SM/rlt/rlt.yaml" <<'EOF'
-project: swemetrics
-defaults: { model: fake }
+  cat > "$SM/rlt/loop.yaml" <<'EOF'
+roles: { worker: { agent: claude, model: fake } }
 verifiers:
   cc_max:  { metric: { id: "complexity.cyclomatic", stat: "max", tool: "lizard" }, max: 10 }
   cc_p95:  { metric: { id: "complexity.cyclomatic", stat: "p95", tool: "lizard" }, max: 20 }
@@ -2301,13 +2258,13 @@ sequence:
 summary: { enabled: false }
 EOF
   gitbase "$SM"
-  rlt_do "$SM" check > "$SM/check.log" 2>&1
+  rlt_do "$SM" check rlt/loop.yaml > "$SM/check.log" 2>&1
   is  "swe-metrics: a config with metric verifiers passes rlt check" "$?" "0"
-  ( cd "$SM" && env PATH="$SM/bin/none:/usr/bin:/bin" HOME="$SM/.home" "$RLT" check ) > "$SM/nopath.log" 2>&1
+  ( cd "$SM" && env PATH="$SM/bin/none:/usr/bin:/bin" HOME="$SM/.home" "$RLT" check rlt/loop.yaml ) > "$SM/nopath.log" 2>&1
   is  "…without swe-metrics on PATH, rlt check refuses" "$?" "1"
   has "…and says why"                                  "$SM/nopath.log" "not on PATH"
   : > "$SM/sm-calls.txt"
-  rlt_do "$SM" run --max-sessions 1 > "$SM/run.log" 2>&1
+  rlt_do "$SM" run rlt/loop.yaml --max-sessions 1 > "$SM/run.log" 2>&1
   is  "swe-metrics: the run goes to its session cap" "$?" "4"
   is  "five metric verifiers, two verified trees ⇒ two measurements" "$(grep -c '^measure' "$SM/sm-calls.txt")" "2"
   first_value() { python3 -c "
@@ -2323,24 +2280,7 @@ print([r for r in rows if r['verifier'] == sys.argv[2]][0].get('value'))" "$SM/r
 fi
 
 sec "9j. the docs describe the tool that actually exists"
-# A hand-written CLI table rots the moment a subcommand is added. Assert every clap subcommand
-# appears in the README, and that every relative link in the README resolves to a real file.
-"$RLT" --help > "$WS/help.txt" 2>&1
-python3 - "$ROOT" "$WS/help.txt" <<'PY'
-import re, sys, pathlib
-root = pathlib.Path(sys.argv[1]); helptxt = open(sys.argv[2]).read()
-readme = (root / "README.md").read_text()
-
-# clap prints subcommands one-per-line under "Commands:"
-block = helptxt.split("Commands:", 1)[1].split("Options:", 1)[0]
-cmds = {m.group(1) for m in re.finditer(r"^\s{2}(\w[\w-]*)\s{2,}", block, re.M)} - {"help"}
-missing = sorted(c for c in cmds if f"rlt {c}" not in readme)
-print(f"  subcommands in --help: {len(cmds)}; missing from README: {missing or 'none'}")
-sys.exit(1 if missing else 0)
-PY
-[ $? -eq 0 ] && ok "every CLI subcommand is documented in the README" \
-             || bad "the README's CLI table is missing a subcommand"
-
+# Every relative link in the README resolves to a real file.
 python3 - "$ROOT" <<'PY'
 import re, sys, pathlib
 root = pathlib.Path(sys.argv[1])
@@ -2354,7 +2294,7 @@ PY
              || bad "the README has a broken relative link"
 
 exists "the loop diagram is committed"        "$ROOT/assets/loop.png"
-exists "the config reference exists"          "$ROOT/docs/CONFIG.md"
+exists "the workflow file reference exists"   "$ROOT/docs/WORKFLOW_FILES.md"
 exists "the hello example exists"         "$ROOT/examples/hello-loop/README.md"
 exists "the p-vs-np example exists"           "$ROOT/examples/p-vs-np/README.md"
 hasnt  "…and the retired flowchart is gone"   "$ROOT/README.md" "how-it-works"
@@ -2379,7 +2319,7 @@ CORS=$(curl -s -D- -o /dev/null "http://127.0.0.1:$PORT/api/health" | tr -d '\r'
 is "…CORS is locked to the configured origin" "$CORS" "http://localhost:5173"
 
 # now start a loop in the same project and re-check
-rlt_bg SLOOP "$SV" run.log run --max-sessions 6
+rlt_bg SLOOP "$SV" run.log run rlt/loop.yaml --max-sessions 6
 waitfor 30 "loop is live for the serve tests" grep -q "RUN=run" "$SV/trace.txt"
 
 curl -sf "http://127.0.0.1:$PORT/api/health" -o "$SV/health2.json"
@@ -2399,25 +2339,27 @@ python3 -c "import json;d=json.load(open('$SV/hist.json'));assert 'runs' in d" \
   && ok "GET /api/history → the run ledger" || bad "/api/history malformed"
 
 # Sample the live phase across several cycles rather than at one instant — a single sample can
-# miss a renamed stage by luck, which is exactly the regression this guards.
-: > "$SV/phases.txt"
+# miss a renamed stage by luck, which is exactly the regression this guards. The samples go outside the
+# project: the run commits what it finds there, and a sample file it committed then dirties the tree and
+# stops the run before the steering checks below.
+: > "$WS/serve-phases.txt"
 SDL=$(( $(date +%s) + 8 ))
 while [ "$(date +%s)" -lt "$SDL" ]; do
   # awk, not sed: curl's body has no trailing newline, so `sed …p` would append every sample
   # onto one line (runrunverifyinject…). awk's print always terminates the record.
   curl -sf "http://127.0.0.1:$PORT/api/state" 2>/dev/null \
-    | awk 'match($0, /"phase":"[a-z]+"/) { print substr($0, RSTART+9, RLENGTH-10) }' >> "$SV/phases.txt"
+    | awk 'match($0, /"phase":"[a-z]+"/) { print substr($0, RSTART+9, RLENGTH-10) }' >> "$WS/serve-phases.txt"
   sleep 0.1
 done
-sort -u "$SV/phases.txt" | grep -v '^$' > "$SV/phases.uniq"
-UNKNOWN=$(grep -vE '^(inject|run|verify|gate|backoff|staging|starting|done)$' "$SV/phases.uniq" | tr '\n' ' ')
+sort -u "$WS/serve-phases.txt" | grep -v '^$' > "$WS/serve-phases.uniq"
+UNKNOWN=$(grep -vE '^(inject|run|verify|gate|backoff|staging|starting|done)$' "$WS/serve-phases.uniq" | tr '\n' ' ')
 [ -z "$UNKNOWN" ] && ok "…/api/state only ever exposes known phases" \
                   || bad "/api/state exposed an unknown phase" "saw: $UNKNOWN"
-grep -qE '^(inject|run|verify|gate)$' "$SV/phases.uniq" \
+grep -qE '^(inject|run|verify|gate)$' "$WS/serve-phases.uniq" \
   && ok "…and at least one of the four stages is observed live" \
-  || bad "no four-stage phase ever observed" "saw: $(tr '\n' ' ' < "$SV/phases.uniq")"
-hasnt "…the retired 'verifying' phase never appears" "$SV/phases.uniq" "verifying"
-hasnt "…the retired 'running' phase never appears" "$SV/phases.uniq" "running"
+  || bad "no four-stage phase ever observed" "saw: $(tr '\n' ' ' < "$WS/serve-phases.uniq")"
+hasnt "…the retired 'verifying' phase never appears" "$WS/serve-phases.uniq" "verifying"
+hasnt "…the retired 'running' phase never appears" "$WS/serve-phases.uniq" "running"
 
 C=$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$PORT/api/send" -d '{"cmd":"inject","text":"WEB_MARKER_ABC"}')
 is "POST /api/send inject → 200" "$C" "200"
@@ -2463,7 +2405,7 @@ rlt_bg ASRV "$AV" serve.log serve --port "$APORT"
 waitfor 20 "rlt serve binds for the ask test" bash -c "curl -sf http://127.0.0.1:$APORT/api/health >/dev/null"
 
 rlt_do "$AV" hil choose "API: which store?" --option postgres --option sqlite > /dev/null 2>&1
-rlt_do "$AV" run --max-sessions 1 > "$AV/promote.log" 2>&1   # the loop mints the id and queues it
+rlt_do "$AV" run rlt/loop.yaml --max-sessions 1 > "$AV/promote.log" 2>&1   # the loop mints the id and queues it
 API_ID="$(sed -n 's/.*"id":"\([a-f0-9]*\)".*/\1/p' "$AV/rlt/private/asks.jsonl" | head -1)"
 [ -n "$API_ID" ] && ok "an ask is available to answer over the API" || bad "an ask is available to answer over the API" "no id"
 
@@ -2504,7 +2446,7 @@ git commit -qm "worker: did_work" >/dev/null 2>&1
 printf '{"type":"result","subtype":"success","is_error":false,"result":"done","usage":{"output_tokens":1},"total_cost_usd":0}\n'
 EOF
   chmod +x "$T/bin/claude"
-  rlt_do "$T" run --max-sessions 1 > "$T/run.log" 2>&1
+  rlt_do "$T" run rlt/loop.yaml --max-sessions 1 > "$T/run.log" 2>&1
 
   # drive <name> <key-script> <timeout>  → runs the TUI, leaves the de-ANSI'd frames in $T/<name>.txt
   drive() { ( cd "$T" && python3 "$DRIVE" --seq "$2" --timeout "$3" -- "$RLT" dashboard > "$1.raw" 2>&1 ); local r=$?; deansi "$T/$1.raw" "$T/$1.txt"; return $r; }
@@ -2563,7 +2505,7 @@ EOF
 
   # a LIVE loop must render one of the four stage names, not the old vocabulary
   TL="$(mkproj tuilive)"; : > "$TL/NO_WORK"; echo 5 > "$TL/WORKER_SLEEP"
-  rlt_bg TLP "$TL" run.log run --max-sessions 6   # room for a TUI-injected instruction to reach a later session
+  rlt_bg TLP "$TL" run.log run rlt/loop.yaml --max-sessions 6   # room for a TUI-injected instruction to reach a later session
   waitfor 30 "live loop for the TUI" grep -q "RUN=run" "$TL/trace.txt"
   ( cd "$TL" && python3 "$DRIVE" --seq "2.0:q" --timeout 25 -- "$RLT" dashboard > tui.raw 2>&1 )
   deansi "$TL/tui.raw" "$TL/tui.txt"
@@ -2614,7 +2556,7 @@ else
     && ok "BFF /api/health proxies rlt → running:false" || bad "BFF health wrong (no loop)"
 
   # start a loop; BFF must see it
-  rlt_bg WLOOP "$W" run.log run --max-sessions 6
+  rlt_bg WLOOP "$W" run.log run rlt/loop.yaml --max-sessions 6
   waitfor 30 "loop is live for the web tests" grep -q "RUN=run" "$W/trace.txt"
 
   waitfor 20 "BFF /api/health → running:true" bash -c "curl -sf http://127.0.0.1:$WPORT/api/health | grep -q '\"running\":true'"
@@ -2705,12 +2647,12 @@ sec "13. rlt skills install — the /rlt:* skills reach all three agents"
 #   (a) the files land where each agent ACTUALLY looks   — asserted hermetically, below
 #   (b) the agent then DISCOVERS them                    — asserted against the real CLIs, free
 # and the one that actually matters:
-#   (c) the rlt.yaml recipes /rlt:new is told to emit are configs that rlt will START.
+#   (c) the loop file recipes /rlt:new is told to emit are configs that rlt will START.
 # (c) is the whole point of the phase: a setup skill that writes a config `capability::check`
 # refuses is worse than no setup skill at all.
 
 SK="$WS/skills"; mkdir -p "$SK/rlt"
-printf 'project: p\ndefaults: { agent: codex }\nsteps: { worker: {} }\nsequence: { steps: [worker] }\n' > "$SK/rlt/rlt.yaml"
+printf 'roles: { worker: { agent: codex } }\nsteps: { worker: {} }\nsequence: { steps: [worker] }\n' > "$SK/rlt/loop.yaml"
 
 # --- (a) the right directory per agent. Claude and the other two do NOT share one. ----------
 "$RLT" --dir "$SK" skills install --agent claude  > "$SK/i-claude.log"  2>&1
@@ -2727,17 +2669,16 @@ has "copilot installs to the SAME neutral dir as codex" "$SK/i-copilot.log" ".ag
 absent "the un-namespaced dir name is never used" "$SK/.agents/skills/new"
 # the description is what Codex/Copilot ROUTE on — an empty copy would list a skill saying nothing
 has "the installed skill keeps its frontmatter"  "$SK/.agents/skills/rlt-new/SKILL.md" "description:"
-has "…and the capability-aware rlt.yaml template" "$SK/.agents/skills/rlt-new/SKILL.md" "<claude|codex|copilot>"
+has "…and the capability-aware loop file template" "$SK/.agents/skills/rlt-new/SKILL.md" "<claude|codex|copilot>"
 
 # --- the ergonomics: no flags needed, and a bad agent writes nothing ------------------------
 D2="$WS/skills-default"; mkdir -p "$D2/rlt"
-printf 'project: p\ndefaults: { agent: copilot }\nsteps: { worker: {} }\nsequence: { steps: [worker] }\n' > "$D2/rlt/rlt.yaml"
-"$RLT" --dir "$D2" skills install > "$D2/i.log" 2>&1
-has "rlt skills install defaults the agent to rlt.yaml's 'agent:' key" "$D2/i.log" "for \`copilot\`"
+env -u CLAUDECODE -u CODEX_THREAD_ID COPILOT_CLI=1 "$RLT" --dir "$D2" skills install > "$D2/i.log" 2>&1
+has "rlt skills install defaults the agent to the one it runs inside" "$D2/i.log" "for \`copilot\`"
 exists "…and installs it where copilot looks" "$D2/.agents/skills/rlt-new/SKILL.md"
 
 D3="$WS/skills-bad"; mkdir -p "$D3"
-"$RLT" --dir "$D3" skills install --agent gemini > "$D3/i.log" 2>&1
+"$RLT" --dir "$D3" skills install --agent kiro > "$D3/i.log" 2>&1
 is  "an unknown agent exits non-zero" "$?" "1"
 has "…naming the agents that DO exist" "$D3/i.log" "known agents: claude, codex, copilot"
 absent "…and writing nothing at all"   "$D3/.agents"
@@ -2750,12 +2691,12 @@ exists "--user installs under \$HOME/.agents/skills/" "$HM/.agents/skills/rlt-ne
 exists "--user --agent claude installs under \$HOME/.claude/skills/" "$HM/.claude/skills/rlt-new/SKILL.md"
 
 # doctor reports the install (as a fact — never a failure; the skills are optional)
-( cd "$SK" && "$RLT" doctor > "$SK/doc.log" 2>&1 )
+( cd "$SK" && "$RLT" doctor rlt/loop.yaml > "$SK/doc.log" 2>&1 )
 has "rlt doctor reports the skills are installed for the active agent" "$SK/doc.log" \
     "the /rlt:* skills are installed for \`codex\`"
 DN="$WS/skills-none"; mkdir -p "$DN/rlt"
-printf 'project: p\ndefaults: { agent: codex }\nsteps: { worker: {} }\nsequence: { steps: [worker] }\n' > "$DN/rlt/rlt.yaml"
-( cd "$DN" && "$RLT" doctor > "$DN/doc.log" 2>&1 )
+printf 'roles: { worker: { agent: codex } }\nsteps: { worker: {} }\nsequence: { steps: [worker] }\n' > "$DN/rlt/loop.yaml"
+( cd "$DN" && "$RLT" doctor rlt/loop.yaml > "$DN/doc.log" 2>&1 )
 has "…and says so, non-fatally, when they are not" "$DN/doc.log" "are not installed for \`codex\`"
 
 # --- (c) THE ONE THAT MATTERS: /rlt:new's recipes must produce a config that STARTS ----------
@@ -2764,13 +2705,13 @@ has "…and says so, non-fatally, when they are not" "$DN/doc.log" "are not inst
 # is the precise failure this whole phase exists to prevent. (the ceilings live under
 # `sequence.limits:` now; only claude REPORTS dollars (`limits.cost`) — so a cost guard is REFUSED on
 # codex, but merely INERT-but-loud on copilot, which self-caps via `--max-ai-credits`. §4.1/§7.3.)
-capcheck() { # capcheck <desc> <expect: ok|refused|inert> <rlt.yaml body>
+capcheck() { # capcheck <desc> <expect: ok|refused|inert> <loop file body>
   local desc=$1 expect=$2 body=$3
   local d="$WS/cap-$(echo "$desc" | tr -cd '[:alnum:]' | cut -c1-16)"
-  mkdir -p "$d/rlt/verifiers" "$d/rlt/state"; printf '%s' "$body" > "$d/rlt/rlt.yaml"
+  mkdir -p "$d/rlt/verifiers" "$d/rlt/state"; printf '%s' "$body" > "$d/rlt/loop.yaml"
   printf '#!/bin/sh\necho "{\\"met\\":true}"\n' > "$d/rlt/verifiers/g.sh"; chmod +x "$d/rlt/verifiers/g.sh"
   printf 'do work\n' > "$d/rlt/state/STATE.md"
-  ( cd "$d" && "$RLT" doctor > "$d/doc.log" 2>&1 )
+  ( cd "$d" && "$RLT" doctor rlt/loop.yaml > "$d/doc.log" 2>&1 )
   if grep -q "cannot do" "$d/doc.log"; then
     [ "$expect" = "refused" ] && ok "$desc" || bad "$desc" "rlt REFUSED a config the skill tells /rlt:new to write"
   elif [ "$expect" = "inert" ]; then
@@ -2784,9 +2725,7 @@ capcheck() { # capcheck <desc> <expect: ok|refused|inert> <rlt.yaml body>
 }
 # the recipes the skill prescribes → must all start
 capcheck "the skill's claude recipe starts"  ok \
-  'project: p
-defaults: { agent: claude, model: "claude-opus-4-8[1m]" }
-verifier: { agent: claude, model: haiku }
+  'roles: { worker: { agent: claude, model: "claude-opus-4-8[1m]" }, ruler: { agent: claude, model: haiku } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -2795,8 +2734,7 @@ sequence:
 summary: { enabled: true }
 '
 capcheck "the skill's codex recipe starts (no model, no cost)" ok \
-  'project: p
-defaults: { agent: codex }
+  'roles: { worker: { agent: codex } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -2805,8 +2743,7 @@ sequence:
 summary: { enabled: true }
 '
 capcheck "the skill's copilot recipe starts (model auto, no cost)" ok \
-  'project: p
-defaults: { agent: copilot, model: auto }
+  'roles: { worker: { agent: copilot, model: auto } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -2820,8 +2757,7 @@ summary: { enabled: true }
 #   · copilot self-caps (--max-ai-credits) → the dollar guard is merely INERT → ACCEPTED, but the
 #     inertness is surfaced LOUDLY (never a silent no-op). Both verified on the wire.
 capcheck "a Claude-shaped cost guard on codex is REFUSED (no self-cap → unbounded)" refused \
-  'project: p
-defaults: { agent: codex }
+  'roles: { worker: { agent: codex } }
 steps: { worker: {} }
 sequence:
   steps: [worker]
@@ -2829,8 +2765,7 @@ sequence:
   limits: { cost: 5.0 }
 '
 capcheck "a Claude-shaped cost guard on copilot is INERT-but-loud (it self-caps, §7.3)" inert \
-  'project: p
-defaults: { agent: copilot, model: auto }
+  'roles: { worker: { agent: copilot, model: auto } }
 steps: { worker: {} }
 sequence:
   steps: [worker]

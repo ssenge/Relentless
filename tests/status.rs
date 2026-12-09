@@ -84,8 +84,8 @@ fn live_project() -> (tempfile::TempDir, PathBuf, PathBuf, String) {
     write(&verifier, "#!/bin/sh\n[ -f did_work ] && echo '{\"met\":true,\"value\":1,\"max\":1}' || echo '{\"met\":false,\"value\":0,\"max\":1}'\n");
     chmod_x(&verifier);
     write(
-        &dir.join("rlt/rlt.yaml"),
-        "project: \"live\"\ndefaults: { model: \"configured-model\" }\nsteps:\n  worker: {}\nsequence:\n  steps: [\"worker\"]\n  done_if: \"worked\"\nsummary: { enabled: false }\n",
+        &dir.join("rlt/loop.yaml"),
+        "roles: { worker: { agent: claude, model: \"configured-model\" } }\nsteps:\n  worker: {}\nsequence:\n  steps: [\"worker\"]\n  done_if: \"worked\"\nsummary: { enabled: false }\n",
     );
     write(&relentless::paths::rlt_dir(&dir).join("STATE.md"), "work\n");
     git(&dir, &["init", "-q", "-b", "main"]);
@@ -138,7 +138,7 @@ fn status_follows_a_live_run_and_an_answer_reaches_the_next_brief() {
         .current_dir(&dir)
         .env("PATH", &path)
         .env("HOME", dir.join(".home"))
-        .arg("run")
+        .args(["run", "rlt/loop.yaml"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

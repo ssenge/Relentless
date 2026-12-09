@@ -172,7 +172,7 @@ fn deliver(ctx: &mut LoopState, cfg: &crate::core::config::NotifyCfg, reason: &s
     ];
     let cmds: Vec<String> = cfg.cmd.iter().map(|c| template(c, &vars)).collect();
 
-    // Same jail as the step that just ran (ISOLATION.md §14): `notify.cmd` lives in rlt.yaml and
+    // Same jail as the step that just ran (ISOLATION.md §14): `notify.cmd` lives in the loop file and
     // typically execs a project script — both inside the worker's writable cwd. `hooks::run`
     // SKIPS a command it cannot confine rather than running it unconfined. At baseline there is no
     // step yet, and none has run, so `None` is both the fallback and the correct tier.
@@ -273,11 +273,11 @@ mod tests {
         std::fs::create_dir_all(crate::paths::rlt_dir(tmp.path())).unwrap();
         std::fs::create_dir_all(crate::paths::private_dir(tmp.path())).unwrap();
         let yaml = format!(
-            "project: probe\nsequence:\n  steps: []\n  notify:\n    cooldown_sessions: {cooldown}\n    cmd:\n      - '{cmd}'\n"
+            "sequence:\n  steps: []\n  notify:\n    cooldown_sessions: {cooldown}\n    cmd:\n      - '{cmd}'\n"
         );
-        let path = tmp.path().join("rlt.yaml");
+        let path = tmp.path().join("loop.yaml");
         std::fs::write(&path, yaml).unwrap();
-        let cfg = RelentlessConfig::load(&path).unwrap();
+        let cfg = RelentlessConfig::load(&path, tmp.path()).unwrap();
         (tmp, cfg)
     }
 
@@ -434,7 +434,7 @@ mod tests {
     /// SANITIZED form. `notify_reason` collapses whitespace, strips control chars and caps at 400 —
     /// so a raw expression that differs from its own echo in ANY of those three ways gets appended to
     /// itself and the operator is paged the guard twice. A whitespace-only collapse (the obvious
-    /// half-fix) still fails the third case, which is why the cap is tested here too: docs/CONFIG.md
+    /// half-fix) still fails the third case, which is why the cap is tested here too: docs/WORKFLOW_FILES.md
     /// promises `{{reason}}` is one line capped at 400 chars, and that has to hold on the halt path.
     #[test]
     fn a_non_canonical_abort_expression_is_never_appended_to_itself() {

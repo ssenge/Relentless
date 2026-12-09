@@ -323,7 +323,8 @@ impl std::str::FromStr for Agent {
             .into_iter()
             .find(|a| a.name() == name)
             .or_else(|| crate::backend::command_named(name).map(|b| Agent::Custom(std::sync::Arc::new(b.clone()))))
-            .ok_or_else(|| format!("unknown agent `{name}`: one of claude, codex, copilot, gemini, opencode, qwen, pi, or one under `agents:`"))
+            // the backend lookup's refusal: it lists the known agents, the presets and the configured ones
+            .ok_or_else(|| crate::backend::for_name(name).err().map_or_else(|| format!("unknown agent `{name}`"), |e| e.to_string()))
     }
 }
 
@@ -358,7 +359,7 @@ pub enum Effort {
 }
 
 impl Effort {
-    /// The literal rlt.yaml/CLI spelling, or `None` for [`Effort::Default`] (= defer to the
+    /// The literal loop file/CLI spelling, or `None` for [`Effort::Default`] (= defer to the
     /// backend). Mirrors `ResolvedStep::effort`'s `Option<String>`, so the two paths agree.
     pub fn as_str(self) -> Option<&'static str> {
         match self {

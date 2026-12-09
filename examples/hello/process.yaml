@@ -1,7 +1,6 @@
 # The smallest workflow: one agent step with a verifier and a review, then a checkpoint where a human decides.
-# Run it:   rlt process examples/hello/process.yaml <project>        (the project is a git repo holding add.py and tools.yaml)
-# Try it without tokens: `rlt process examples/hello/process.yaml --scenario examples/hello/scenario.yaml --projects examples/hello/projects`.
-version: 1
+# Run it:   rlt run examples/hello/process.yaml <project>        (the project is a git repo holding add.py and tools.yaml)
+# Try it without tokens: `rlt run examples/hello/process.yaml --scenario examples/hello/scenario.yaml --projects examples/hello/projects`.
 roles: { file: tools.yaml }          # in the project: which agent works (the worker) and which one reviews (the critic)
 run: { history: reports/steps.jsonl }   # the record of what ran, kept in git
 phases:

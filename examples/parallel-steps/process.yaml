@@ -1,12 +1,10 @@
 # Different steps at once: the children of a `kind: parallel` step run as lanes, each in a worktree of its own, and are joined
-# in the order they are listed. Run it:   rlt process examples/parallel-steps/process.yaml <project>
+# in the order they are listed. Run it:   rlt run examples/parallel-steps/process.yaml <project>
 # Try it without tokens: see README.md (the writer is a script that sleeps a moment).
-version: 1
-rlt:
-  agents:                            # a CLI of your own: `{brief_file}` holds the step's brief, `{workdir}` is the lane's folder
-    writer:
-      command: [sh, "{workdir}/agents/worker.sh", "{brief_file}"]
-      output: text
+agents:                            # a CLI of your own: `{brief_file}` holds the step's brief, `{workdir}` is the lane's folder
+  writer:
+    command: [sh, "{workdir}/agents/worker.sh", "{brief_file}"]
+    output: text
 roles: { file: tools.yaml }
 run:
   history: reports/steps.jsonl

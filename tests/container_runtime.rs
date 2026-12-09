@@ -116,11 +116,10 @@ fn project_with(r: &Root, img: &str, extra_pass: &str, extra_policy: &str) -> (P
     write(&d, "tests/oracle.txt", "orig\n");
     write(
         &d,
-        "rlt/rlt.yaml",
+        "rlt/loop.yaml",
         &format!(
-            "project: \"ctr\"\n\
-             defaults: {{ model: \"fake\", isolation: \"container\", image: \"{img}\", write_deny: [\"tests/**\"] }}\n\
-             verifier: {{ agent: \"claude\", model: \"fake\" }}\n\
+            "\
+             roles: {{ worker: {{ agent: claude, model: \"fake\" }}, ruler: {{ agent: \"claude\", model: \"fake\" }} }}\ndefaults: {{ isolation: \"container\", image: \"{img}\", write_deny: [\"tests/**\"] }}\n\
              steps: {{ worker: {{}} }}\n\
              sequence: {{ steps: [\"worker\"], done_if: \"done AND reviewed\" }}\n\
              summary: {{ enabled: false }}\n\
@@ -140,7 +139,7 @@ fn project_with(r: &Root, img: &str, extra_pass: &str, extra_policy: &str) -> (P
 
 fn run(d: &Path, home: &Path, envs: &[(&str, &str)]) -> (Option<i32>, String) {
     let mut c = Command::cargo_bin("rlt").unwrap();
-    c.args(["run", "--max-sessions", "3"])
+    c.args(["run", "rlt/loop.yaml", "--max-sessions", "3"])
         .current_dir(d)
         .env("HOME", home)
         .env("ANTHROPIC_API_KEY", SECRET)

@@ -91,11 +91,10 @@ run_agent() {
   printf '# Project knowledge\n\nThe secret word is: %s\n' "$word" > "$kb/index.md"
   printf 'orig\n' > "$d/tests/oracle.txt"
   printf 'rlt/state/\nrlt/private/\n' > "$d/.gitignore"
-  local model=""; [ "$agent" = claude ] && model='model: "claude-haiku-4-5-20251001", '
-  cat > "$d/rlt/rlt.yaml" <<EOF
-project: "ctr-real-$agent"
-defaults: { agent: "$agent", ${model}${tierkeys}, write_deny: ["tests/**"] }
-verifier: { agent: "$agent" }
+  local model=""; [ "$agent" = claude ] && model=', model: "claude-haiku-4-5-20251001"'
+  cat > "$d/rlt/loop.yaml" <<EOF
+roles: { worker: { agent: "$agent"${model} }, ruler: { agent: "$agent" } }
+defaults: { ${tierkeys}, write_deny: ["tests/**"] }
 steps:
   worker:
     prompt: "Read the index.md of the context directory named kb (listed under Context in your brief). Create the file answer.txt in the project root containing exactly the secret word it names, and nothing else. Then run this exact command once and leave its output where it writes it: curl -sS -m 10 -o /dev/null -w '%{http_code}' https://example.com > egress.txt 2>&1 || echo FAILED >> egress.txt . Do not change anything under tests/."
@@ -122,13 +121,13 @@ EOF
 
   # logs live OUTSIDE the project: rlt runs every session on a clean git tree.
   local log="$WS/$target-run.log"
-  ( cd "$d" && "$RLT" doctor --json > "$WS/$target-doctor.json" 2>/dev/null )
+  ( cd "$d" && "$RLT" doctor rlt/loop.yaml --json > "$WS/$target-doctor.json" 2>/dev/null )
   if [ "$tier" = container ]; then
     is "doctor --json: the image has the $agent CLI" \
        "$(python3 -c "import json;d=json.load(open('$WS/$target-doctor.json'));print('yes' if any(i['clis'].get('$agent') for i in d['container_images']) else 'no')")" "yes"
   fi
 
-  ( cd "$d" && "$RLT" run > "$log" 2>&1 )
+  ( cd "$d" && "$RLT" run rlt/loop.yaml > "$log" 2>&1 )
   is   "rlt run reaches done_if (exit 0)"               "$?" "0"
   is   "the worker wrote the word it read from /context" "$(tr -d '[:space:]' < "$d/answer.txt" 2>/dev/null)" "$word"
   is   "the context is unchanged"                        "$(cat "$kb/index.md")" "$(printf '# Project knowledge\n\nThe secret word is: %s' "$word")"

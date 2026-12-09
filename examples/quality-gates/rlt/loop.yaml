@@ -1,11 +1,8 @@
-# rlt.yaml — quality gates without writing a verifier script: metric and score verifiers over swe-metrics
+# A loop file — quality gates without writing a verifier script: metric and score verifiers over swe-metrics
 # (https://github.com/ssenge/swe-metrics — install it and put `swe-metrics` on PATH; rlt refuses this
 # config at startup without it). A verifier DECLARED under `verifiers:` needs no file in rlt/verifiers/.
-project: "quality-gates"
-
-defaults:
-  agent: "claude"
-  model: "claude-haiku-4-5-20251001"
+roles:
+  worker: { agent: "claude", model: "claude-haiku-4-5-20251001" }
 
 verifiers:
   # one number of the swe-metrics report, held to a threshold. All of these share ONE measurement

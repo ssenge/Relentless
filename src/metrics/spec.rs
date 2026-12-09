@@ -1,4 +1,4 @@
-//! The `metric:` / `score:` blocks of a `verifiers.<name>` entry as written in `rlt.yaml`, the runtime
+//! The `metric:` / `score:` blocks of a `verifiers.<name>` entry as written in a loop file, the runtime
 //! verifiers they become, and the startup checks of their SHAPE (the probe of swe-metrics itself is
 //! [`super::probe`]).
 

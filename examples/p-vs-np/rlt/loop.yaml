@@ -1,21 +1,21 @@
 # p-vs-np — full-feature showcase. Every rlt mechanism on one famous problem.
-# A verifier IS a goal, resolved by NAME from rlt/verifiers/<name>.{sh,md}.
-project: "p-vs-np"
+# A verifier IS a goal, resolved by NAME from rlt/verifiers/<name>.{sh,md}. Run it: `rlt run rlt/loop.yaml`.
+
+# Who does the work. The worker runs every step that names no other role: Claude/Opus at the highest thinking
+# effort — this is a HARD problem (`max` is Claude's headless ceiling). THE RULER runs the rubric verifier
+# (paper_written) + the summarizer, and stays the same across the run: a grader that moves makes verdicts
+# incomparable across cycles. A cheap model grades the paper; the worker stays on Opus. `diverse` is the
+# `reconsider` step's role, on another vendor. See the README to port.
+roles:
+  worker: { agent: "claude", model: "claude-opus-4-8[1m]", effort: "max" }
+  ruler: { agent: "claude", model: "claude-haiku-4-5-20251001" }
+  diverse: { agent: "codex" }
 
 # Inherited by EVERY step; a step body may override any of these.
 defaults:
-  agent: "claude"                        # the grunt worker runs on Claude/Opus. See the README to port.
-  model: "claude-opus-4-8[1m]"           # the heavy lifting runs on Opus
-  effort: "max"                          # highest thinking effort — this is a HARD problem. `max` is Claude's
-                                         # headless ceiling; the `reconsider` step below runs on codex, which
-                                         # clamps `max`→`high` (its own ceiling). See docs/CONFIG.md.
   state: "state/STATE.md"                # worker-curated forward advice; under gitignored rlt/state/, survives a rollback
 
-# THE RULER — runs the rubric verifier (paper_written) + the summarizer. Immutable across the run:
-# a grader that moves makes verdicts incomparable across cycles.
 verifier:
-  agent: "claude"
-  model: "claude-haiku-4-5-20251001"     # a cheap model grades the paper; the worker stays on Opus
   timeout: 1800                          # Lean builds are slow — every verifier gets 30 min
 
 # The step palette. Two steps: the grunt worker, and a vendor-diverse `reconsider` (the headline).
@@ -24,9 +24,9 @@ steps:
 
   # THE PERSPECTIVE-DIVERSITY STEP. When the run stalls, step back on a DIFFERENT VENDOR — a Claude
   # rabbit hole is not necessarily a Codex rabbit hole. skip_verifiers ⇒ nothing merges; the work stages
-  # and the next worker step gates it. (Swap `codex` for any installed agent; run `rlt doctor` first.)
+  # and the next worker step gates it. (Swap `codex` for any installed agent; run `rlt doctor rlt/loop.yaml` first.)
   reconsider:
-    agent: "codex"
+    role: diverse
     prompt: >
       Assume the current proof strategy is a dead end. Name 2-3 fundamentally different lemma
       routes, pick the most promising, and write the rejected routes and WHY they fail into your

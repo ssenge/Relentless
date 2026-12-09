@@ -1,4 +1,4 @@
-//! `rlt check` — validate `rlt.yaml` and the verifiers it names exactly as `rlt run` does at startup,
+//! `rlt check <loop file>` — validate a loop file and the verifiers it names exactly as `rlt run` does at startup,
 //! and report EVERY problem at once, each at its dotted config path. Runs no verifier and no agent
 //! (the only subprocess is each agent CLI's `--version`, the same probe startup makes).
 //!
@@ -57,17 +57,14 @@ impl Validation {
     }
 }
 
-/// Run every startup check on `config` (verifiers resolved against `config_base`), collecting all
-/// problems.
-pub fn validate(config_base: &Path, config: &Path) -> Validation {
+/// Run every startup check on the loop file `config` for the project at `project` (its inputs resolved
+/// against `config_base`, the file's folder), collecting all problems.
+pub fn validate(config_base: &Path, config: &Path, project: &Path) -> Validation {
     let mut v = Validation::default();
     let Some(mut cfg) = parse(config, &mut v.problems) else { return v };
-    cfg.finish_load();
-    if let Err(e) = cfg.register_agents() {
-        v.problems.push(Problem::new("agents", e.to_string()));
-    }
+    v.problems.extend(cfg.finish_load(project));
 
-    let verifiers: Vec<Verifier> = match assembly::build(&cfg, config_base) {
+    let verifiers: Vec<Verifier> = match assembly::build(&cfg, config_base, project) {
         Ok(asm) => {
             let j = asm.engine.verifiers.clone();
             v.assembly = Some(asm);
@@ -79,7 +76,6 @@ pub fn validate(config_base: &Path, config: &Path) -> Validation {
         }
     };
 
-    let project = config_base.parent().unwrap_or(config_base);
     let a = crate::capability::assess(&cfg, &verifiers, project);
     v.problems.extend(a.unknown_agents);
     // the swe-metrics probe (assembly) and the image probe (here) both report an image without it.
@@ -102,16 +98,16 @@ pub fn validate(config_base: &Path, config: &Path) -> Validation {
     v
 }
 
-/// Each distinct agent name with the FIRST key that names it (`defaults.agent`, `verifier.agent`,
-/// `steps.<name>.agent`), so a missing CLI is reported once, where it is chosen.
+/// Each distinct agent name with the FIRST key that names it (`roles.worker.agent`, `roles.ruler.agent`,
+/// `roles.<a step's role>.agent`), so a missing CLI is reported once, where it is chosen.
 pub fn agent_sites(cfg: &RelentlessConfig) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = vec![
-        ("defaults.agent".into(), cfg.defaults.agent.clone()),
-        ("verifier.agent".into(), cfg.verifier.agent.clone()),
+        ("roles.worker.agent".into(), cfg.defaults.agent.clone()),
+        ("roles.ruler.agent".into(), cfg.verifier.agent.clone()),
     ];
-    for (step, body) in &cfg.steps {
-        if let Some(a) = &body.agent {
-            out.push((format!("steps.{step}.agent"), a.clone()));
+    for body in cfg.steps.values() {
+        if let (Some(a), Some(role)) = (&body.agent, &body.role) {
+            out.push((format!("roles.{role}.agent"), a.clone()));
         }
     }
     let mut seen: Vec<String> = Vec::new();
@@ -131,7 +127,7 @@ fn parse(config: &Path, problems: &mut Vec<Problem>) -> Option<RelentlessConfig>
         Ok(t) => t,
         Err(e) => {
             let why = if config.exists() { format!("reading {}: {e}", config.display()) } else {
-                format!("no {} here — run `rlt init` to scaffold one", config.display())
+                format!("no {} here — `rlt init` scaffolds `rlt/loop.yaml`", config.display())
             };
             problems.push(Problem::new("", why));
             return None;
@@ -227,9 +223,9 @@ fn remove_at(doc: &mut Yaml, path: &str) -> bool {
     }
 }
 
-/// `rlt check [--json]`: print the result and return whether the config is valid.
-pub fn run(config_base: &Path, config: &Path, json: bool) -> anyhow::Result<bool> {
-    let v = validate(config_base, config);
+/// `rlt check <loop file> [--json]`: print the result and return whether the file is valid.
+pub fn run(config_base: &Path, config: &Path, project: &Path, json: bool) -> anyhow::Result<bool> {
+    let v = validate(config_base, config, project);
     let r = v.report(config);
     if json {
         println!("{}", serde_json::to_string_pretty(&r)?);

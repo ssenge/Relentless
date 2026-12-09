@@ -8,18 +8,18 @@ use anyhow::anyhow;
 use std::path::Path;
 
 impl RelentlessConfig {
-    /// The **RULER**: the backend that runs the rubric verifiers and the summarizer. Reads `verifier.agent`.
+    /// The **RULER**: the backend that runs the rubric verifiers and the summarizer — the role `ruler`'s agent.
     pub fn ruler_backend(&self) -> Result<&'static dyn AgentBackend> {
         for_name(&self.verifier.agent)
     }
 
-    /// The default WORKER backend (`defaults.agent`) — for the banner/dashboard and for the paths
+    /// The default WORKER backend (the role `worker`'s agent) — for the banner/dashboard and for the paths
     /// that want "the primary agent" without a specific step. Per-step, use [`Self::resolve_step`].
     pub fn worker_backend(&self) -> Result<&'static dyn AgentBackend> {
         for_name(&self.defaults.agent)
     }
 
-    /// The verifier model (`verifier.model`), resolved against the ruler. Absent = the ruler's cheap default.
+    /// The ruler's model (the role `ruler`'s), resolved against the ruler. Absent = the ruler's cheap default.
     pub fn verifier_model(&self, ruler: &dyn AgentBackend) -> String {
         self.verifier.model.clone().unwrap_or_else(|| ruler.default_summary_model().to_string())
     }
@@ -36,11 +36,17 @@ impl RelentlessConfig {
         } else {
             (&self.defaults.role_prompt, &self.defaults.role_prompt_file)
         };
+        // a step on a role of its own (not `worker`) takes that role's agent, model and effort TOGETHER: a codex
+        // reviewer must not inherit the claude worker's model.
+        let (model, effort) = match &body.agent {
+            Some(_) => (body.model.clone(), body.effort.clone()),
+            None => (self.defaults.model.clone(), self.defaults.effort.clone()),
+        };
         Ok(ResolvedStep {
             name: name.to_string(),
             agent: body.agent.clone().unwrap_or_else(|| self.defaults.agent.clone()),
-            model: body.model.clone().or_else(|| self.defaults.model.clone()),
-            effort: body.effort.clone().or_else(|| self.defaults.effort.clone()),
+            model,
+            effort,
             worker_args: body.worker_args.clone().unwrap_or_else(|| self.defaults.worker_args.clone()),
             state: body.state.clone().unwrap_or_else(|| self.defaults.state.clone()),
             retry: crate::retry::resolved(body.retry.as_ref().or(self.defaults.retry.as_ref())),
@@ -126,7 +132,7 @@ impl RelentlessConfig {
         }
     }
 
-    /// Every distinct agent named anywhere (defaults + verifier + each step) — so `rlt doctor` and the
+    /// Every distinct agent the roles give (the worker, the ruler, each step's role) — so `rlt doctor` and the
     /// capability check can cover EVERY agent the sequence names (§7.3), not just one.
     pub fn agent_names(&self) -> Vec<String> {
         let mut names = vec![self.defaults.agent.clone(), self.verifier.agent.clone()];
@@ -140,31 +146,79 @@ impl RelentlessConfig {
         names
     }
 
-    /// Read ONLY the worker agent (`defaults.agent`), tolerating a missing / unparseable / partial
-    /// config — for `doctor` / `skills install`, which must name an agent when rlt.yaml may be
-    /// absent or broken. Missing → `"claude"`.
+    /// Read ONLY the worker agent (the inline role `worker`'s), tolerating a missing / unparseable /
+    /// partial file — for `doctor`, which must name an agent when the loop file may be broken.
+    /// Missing → `"claude"`.
     pub fn agent_name(path: &Path) -> String {
-        read_agent(path, false)
+        read_agent(path, "worker")
     }
 
-    /// Read ONLY the ruler agent (`verifier.agent`, else `defaults.agent`) — for `plan` / `verifier`,
-    /// which run verifiers on the RULER off rlt.yaml alone.
+    /// Read ONLY the ruler agent (the inline role `ruler`'s) — for `verify`, which runs a verifier on
+    /// the RULER off a loop file that may not load.
     pub fn ruler_name(path: &Path) -> String {
-        read_agent(path, true)
+        read_agent(path, "ruler")
     }
 
-    pub fn load(path: &Path) -> Result<Self> {
+    /// Load the loop file at `path` for the project at `project` (which names it, and holds a roles file).
+    pub fn load(path: &Path, project: &Path) -> Result<Self> {
+        if !path.exists() {
+            anyhow::bail!("no loop file {} — `rlt init` scaffolds `rlt/loop.yaml`, `/rlt:new` writes one from your plans", path.display());
+        }
         // BEFORE serde, because `deny_unknown_fields` would report `wall_hours` as merely unknown
         // and the reader would "fix" it by renaming — which is the one migration that silently
         // breaks. Checked on the RAW text so it catches the key AND the condition term in one pass.
         Self::reject_removed_keys(path)?;
         let mut cfg: RelentlessConfig = crate::util::load_yaml(path)?;
-        cfg.finish_load();
-        cfg.register_agents()?;
+        let problems = cfg.finish_load(project);
+        if !problems.is_empty() {
+            anyhow::bail!("{}: {}", path.display(), crate::problem::render(&problems));
+        }
         Ok(cfg)
     }
 
-    /// Makes the command agents of `agents:` known by name (so a step can name one as its `agent:`).
+    /// The project's name: its folder's (canonical, so `.` names the folder it is).
+    pub fn project_name(project: &Path) -> String {
+        let dir = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
+        dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "project".into())
+    }
+
+    /// Fills the agent, model and effort of the worker (`defaults`), the ruler (`verifier`) and each step whose
+    /// `role:` is not `worker` from `roles:`; each problem located. A role left out keeps rlt's default.
+    pub(crate) fn apply_roles(&mut self, project: &Path) -> Vec<crate::problem::Problem> {
+        use crate::problem::Problem;
+        let roles = match self.roles.as_ref().map(|r| r.resolve(project)) {
+            None => None,
+            Some(Ok(r)) => Some(r),
+            Some(Err(e)) => return vec![Problem::new("roles", format!("{e:#}"))],
+        };
+        let find = |name: &str| roles.as_ref().and_then(|r| r.find(name)).cloned();
+        let mut problems = vec![];
+        if let Some(w) = find("worker") {
+            (self.defaults.agent, self.defaults.model) = (w.agent.name().to_string(), w.model.clone());
+            self.defaults.effort = w.effort.as_str().map(String::from);
+        }
+        if let Some(r) = find("ruler") {
+            (self.verifier.agent, self.verifier.model) = (r.agent.name().to_string(), r.model.clone());
+            if r.effort != crate::driver::Effort::Default {
+                problems.push(Problem::new("roles.ruler.effort", "the ruler of a loop takes no effort: its one-shot calls run at the agent's own"));
+            }
+        }
+        for (name, body) in &mut self.steps {
+            let role = body.role.as_deref().unwrap_or("worker");
+            match find(role) {
+                // the worker's role is `defaults`, which the step inherits
+                _ if role == "worker" => {}
+                Some(r) => {
+                    (body.agent, body.model) = (Some(r.agent.name().to_string()), r.model.clone());
+                    body.effort = r.effort.as_str().map(String::from);
+                }
+                None => problems.push(Problem::new(format!("steps.{name}.role"), format!("no role `{role}` under `roles:`"))),
+            }
+        }
+        problems
+    }
+
+    /// Makes the command agents of `agents:` known by name (so a role can name one as its `agent:`).
     pub fn register_agents(&self) -> Result<()> {
         for (name, spec) in &self.agents {
             crate::backend::register_command(name, spec.clone())?;
@@ -172,11 +226,19 @@ impl RelentlessConfig {
         Ok(())
     }
 
-    /// What [`Self::load`] does after serde: the env overrides, then the clock-unit warning. Shared
-    /// with `rlt check`, which parses the text itself so it can collect every problem.
-    pub(crate) fn finish_load(&mut self) {
+    /// What [`Self::load`] does after serde: the project's name, the command agents, the roles, the env
+    /// overrides, then the clock-unit warning; the problems found, located. Shared with `rlt check`, which
+    /// parses the text itself so it can collect every problem.
+    pub(crate) fn finish_load(&mut self, project: &Path) -> Vec<crate::problem::Problem> {
+        self.project = Self::project_name(project);
+        let mut problems = vec![];
+        if let Err(e) = self.register_agents() {
+            problems.push(crate::problem::Problem::new("agents", e.to_string()));
+        }
+        problems.extend(self.apply_roles(project));
         self.apply_env_overrides();
         self.warn_suspicious_clock_bounds();
+        problems
     }
 
     /// A hard error naming the replacement AND doing the arithmetic.
@@ -271,7 +333,7 @@ impl RelentlessConfig {
         }
     }
 
-    /// CI-friendly env overrides, re-homed under the new shape (§4.1). `RLT_MODEL` → defaults.model,
+    /// CI-friendly env overrides, re-homed under the new shape (§4.1). `RLT_MODEL` → the worker's model,
     /// `RLT_COST_TOTAL` → sequence.limits.cost, `RLT_TOKEN_BUDGET` → sequence.limits.tokens.
     pub(super) fn apply_env_overrides(&mut self) {
         if let Ok(v) = std::env::var("RLT_MODEL") {
@@ -304,29 +366,13 @@ impl RelentlessConfig {
     }
 }
 
-/// Partial-parse the agent name(s) from rlt.yaml without the deny_unknown_fields full parse, so it
-/// survives a config that is missing / broken / half-written. `ruler` picks `verifier.agent`.
-fn read_agent(path: &Path, ruler: bool) -> String {
-    #[derive(Deserialize, Default)]
-    struct AgentOnly {
-        agent: Option<String>,
-    }
-    #[derive(Deserialize, Default)]
-    struct Partial {
-        #[serde(default)]
-        defaults: AgentOnly,
-        #[serde(default)]
-        verifier: AgentOnly,
-    }
-    let parsed: Option<Partial> =
-        std::fs::read_to_string(path).ok().and_then(|t| serde_yaml::from_str(&t).ok());
-    let p = parsed.unwrap_or_default();
-    if ruler {
-        p.verifier.agent.or(p.defaults.agent)
-    } else {
-        p.defaults.agent
-    }
-    .unwrap_or_else(default_agent)
+/// Partial-parse the agent of the inline role `role` from a loop file without the deny_unknown_fields
+/// full parse, so it survives a file that is missing / broken / half-written. Missing → `"claude"`.
+fn read_agent(path: &Path, role: &str) -> String {
+    let doc: Option<serde_yaml::Value> = std::fs::read_to_string(path).ok().and_then(|t| serde_yaml::from_str(&t).ok());
+    doc.as_ref()
+        .and_then(|d| d.get("roles")?.get(role)?.get("agent")?.as_str().map(String::from))
+        .unwrap_or_else(default_agent)
 }
 
 fn env_u64(key: &str) -> Option<u64> {

@@ -20,11 +20,11 @@ fn sample(name: &str) -> PathBuf {
 /// on a stale key rather than silently ignoring it — which is exactly what it is here to catch.
 #[test]
 fn the_yaml_sample_loads() {
-    let cfg = RelentlessConfig::load(&sample("workflow.yaml")).expect("examples/workflow.yaml must load");
+    let cfg = RelentlessConfig::load(&sample("workflow.yaml"), &sample("")).expect("examples/workflow.yaml must load");
 
-    assert_eq!(cfg.project, "rate-limiting");
+    assert_eq!(cfg.project, "examples", "the project is named by its folder");
 
-    // ---- defaults: the one inherited block ----
+    // ---- the worker role fills the one inherited block ----
     assert_eq!(cfg.defaults.agent, "claude");
     assert_eq!(cfg.defaults.model.as_deref(), Some("claude-opus-4-8[1m]"));
     assert_eq!(cfg.defaults.effort.as_deref(), Some("high"));
@@ -33,7 +33,7 @@ fn the_yaml_sample_loads() {
     let names: Vec<&str> = cfg.steps.keys().map(String::as_str).collect();
     assert_eq!(names, ["document", "fix", "harden", "implement", "spec", "survey"], "BTreeMap ⇒ sorted");
 
-    // `spec` is the PERSPECTIVE-DIVERSITY step: it overrides the `defaults:` model so a second
+    // `spec` is the PERSPECTIVE-DIVERSITY step: its role overrides the worker's model so a second
     // reviewer looks at the survey. It shipped as `agent: codex` (a different VENDOR — the stronger
     // form) until 2026-08-05 and now names a different MODEL, so the sample runs for a reader with
     // one agent installed. What must hold either way is that the override EXISTS and differs from
@@ -133,7 +133,7 @@ fn the_yaml_sample_loads() {
 /// parsed and named the verifiers the sample says they do.
 #[test]
 fn the_yaml_samples_expressions_name_real_verifiers() {
-    let cfg = RelentlessConfig::load(&sample("workflow.yaml")).unwrap();
+    let cfg = RelentlessConfig::load(&sample("workflow.yaml"), &sample("")).unwrap();
     let names = relentless::core::stop::verifier_names(&cfg.sequence.done_if).expect("done_if parses");
     assert_eq!(names, ["tests_pass", "lint_clean", "load_ok", "p99_ok"]);
 

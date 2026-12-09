@@ -369,7 +369,7 @@ impl CommandBackend {
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|v| !v.is_empty());
         Err(format!(
             "`{shown} --help` does not list {}: this agent's command is for another version of the CLI{}. \
-             Define the agent under `agents:` in rlt.yaml with the flags this version has.",
+             Define the agent under `agents:` in the workflow file with the flags this version has.",
             missing.join(", "),
             version.map(|v| format!(" (this one says `{v}`)")).unwrap_or_default()
         ))

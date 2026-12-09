@@ -12,25 +12,47 @@ use super::settings::{Role, StepSettings};
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Process {
-    /// the format's version; only 1 exists
-    pub version: u32,
     /// `{{ name }}` values for prompts, rubrics and every string of the file
     #[serde(default)]
     pub vars: BTreeMap<String, String>,
     /// a YAML map of more variables, in the process home; `vars` wins on a name both have
     #[serde(default)]
     pub vars_file: Option<String>,
-    /// the roles file in the project: the worker's and the critic's agent, model and effort
+    /// the roles: the worker's and the critic's agent, model and effort, inline or from a file in the project
     #[serde(default)]
-    pub roles: Option<RolesSpec>,
+    pub roles: Option<crate::workflow::RolesSpec>,
     /// where prompts and rubrics are by convention
     #[serde(default)]
     pub dirs: Dirs,
     #[serde(default)]
     pub settings: ProcessSettings,
-    /// run-level options of rlt
+    /// working memory between sessions (rlt's STATE.md, wiki, summary): off by default for a process
     #[serde(default)]
-    pub rlt: RltSpec,
+    pub memory: ProcessMemory,
+    /// the operator's own plugins, hooks and connectors in the workers' sessions: off by default
+    #[serde(default)]
+    pub user_settings: bool,
+    /// the keys of the operator's settings `env` block the Claude workers and verifiers get without loading the rest of
+    /// those settings: `false` (none, the default), `true` (every key) or a list of key names; the environment of rlt
+    /// itself wins over the file
+    #[serde(default)]
+    pub user_env: crate::backend::user_env::UserEnv,
+    /// one tiny call with the worker's agent and model before the first step, so an unreachable agent stops the run
+    /// with its cause before any work (default true)
+    #[serde(default = "default_on")]
+    pub preflight: bool,
+    /// `annotate` (record a regression, keep the work) or `rollback`
+    #[serde(default = "default_annotate")]
+    pub on_regression: String,
+    /// the verifiers' run-level settings
+    #[serde(default)]
+    pub verifier: ProcessVerifier,
+    /// the least free disk space the run needs (`10GB`, `5%` or `false`); below it the run stops, and resumes
+    #[serde(default)]
+    pub min_free_disk: Option<crate::os::disk::Floor>,
+    /// agent CLIs of your own, by name (the generic command harness); a role or a step's worker names one as its agent
+    #[serde(default)]
+    pub agents: BTreeMap<String, crate::backend::command::CommandSpec>,
     #[serde(default)]
     pub run: RunSpec,
     /// named write-deny lists, referenced by name in `deny:` lists
@@ -92,21 +114,6 @@ pub struct Field {
     /// a `select`'s choices
     #[serde(default)]
     pub options: Vec<String>,
-}
-
-/// The roles file: its name in the project and the roles it must have.
-#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RolesSpec {
-    pub file: String,
-    #[serde(default = "RolesSpec::default_names")]
-    pub names: Vec<String>,
-}
-
-impl RolesSpec {
-    fn default_names() -> Vec<String> {
-        vec!["worker".into(), "critic".into()]
-    }
 }
 
 /// Where a step's prompt and its rubric are unless it names them (relative to the process home).
@@ -171,56 +178,37 @@ pub struct QualitySpec {
     pub scope: Option<String>,
 }
 
-/// Options of the rlt run itself.
+/// A process's `memory:` (the loop's spelling; a process takes only `enabled`).
+#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessMemory {
+    #[serde(default)]
+    pub enabled: bool,
+}
+
+/// A process's `verifier:` (the loop's spelling; a process takes only `timeout`).
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct RltSpec {
-    /// working memory between sessions (rlt's STATE.md, wiki, summary): off by default for a process
-    #[serde(default)]
-    pub memory: bool,
-    /// the operator's own plugins, hooks and connectors in the workers' sessions: off by default
-    #[serde(default)]
-    pub user_settings: bool,
-    /// the keys of the operator's settings `env` block the Claude workers and verifiers get without loading the rest of
-    /// those settings: `false` (none, the default), `true` (every key) or a list of key names; the environment of rlt
-    /// itself wins over the file
-    #[serde(default)]
-    pub user_env: crate::backend::user_env::UserEnv,
-    /// one tiny call with the worker's agent and model before the first step, so an unreachable agent stops the run
-    /// with its cause before any work (default true)
-    #[serde(default = "RltSpec::on")]
-    pub preflight: bool,
-    /// `annotate` (record a regression, keep the work) or `rollback`
-    #[serde(default = "RltSpec::annotate")]
-    pub on_regression: String,
+pub struct ProcessVerifier {
     /// a verifier's time limit, seconds
-    #[serde(default = "RltSpec::timeout")]
-    pub verifier_timeout: u64,
-    /// the least free disk space the run needs (`10GB`, `5%` or `false`); below it the run stops, and resumes
-    #[serde(default)]
-    pub min_free_disk: Option<crate::os::disk::Floor>,
-    /// agent CLIs of your own, by name (the generic command harness); a role or a step's worker names one as its agent
-    #[serde(default)]
-    pub agents: std::collections::BTreeMap<String, crate::backend::command::CommandSpec>,
+    #[serde(default = "default_timeout")]
+    pub timeout: u64,
 }
 
-impl RltSpec {
-    fn annotate() -> String {
-        "annotate".into()
-    }
-    fn timeout() -> u64 {
-        3600
-    }
-    fn on() -> bool {
-        true
+impl Default for ProcessVerifier {
+    fn default() -> ProcessVerifier {
+        ProcessVerifier { timeout: default_timeout() }
     }
 }
 
-impl Default for RltSpec {
-    fn default() -> RltSpec {
-        RltSpec { memory: false, user_settings: false, user_env: Default::default(), preflight: true,
-                  on_regression: RltSpec::annotate(), verifier_timeout: RltSpec::timeout(), min_free_disk: None, agents: Default::default() }
-    }
+fn default_annotate() -> String {
+    "annotate".into()
+}
+fn default_timeout() -> u64 {
+    3600
+}
+fn default_on() -> bool {
+    true
 }
 
 /// How the run goes about its steps.
@@ -669,7 +657,7 @@ pub enum TargetKind {
 }
 
 /// Where the lanes of a parallel `each` run (`parallel.target`). A lane that doesn't run in this process works on a standalone
-/// clone of the project that is shipped there and fetched back; see `docs/PROCESS.md`, "Where lanes run".
+/// clone of the project that is shipped there and fetched back; see `docs/WORKFLOW_FILES.md`, "Where lanes run".
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Target {
@@ -767,11 +755,7 @@ pub type Roles = BTreeMap<String, Role>;
 impl Process {
     /// Parses a process file's text.
     pub fn parse(text: &str) -> anyhow::Result<Process> {
-        let process: Process = serde_yaml::from_str(text)?;
-        if process.version != 1 {
-            anyhow::bail!("version: {} is not a version of the process format (1)", process.version);
-        }
-        Ok(process)
+        Ok(serde_yaml::from_str(text)?)
     }
 }
 
@@ -779,15 +763,33 @@ impl Process {
 mod tests {
     use super::*;
 
-    /// A small file parses with its defaults; a typo is refused by name.
+    /// A small file parses with its defaults; a typo is refused by name, and so are the removed `version:` and `rlt:`.
     #[test]
     fn a_process_parses_and_a_typo_is_refused() {
-        let text = "version: 1\nphases:\n- id: a\n  name: A\n  steps:\n  - { id: s, name: S, kind: script, run: x.sh }\n";
+        let text = "phases:\n- id: a\n  name: A\n  steps:\n  - { id: s, name: S, kind: script, run: x.sh }\n";
         let p = Process::parse(text).unwrap();
-        assert_eq!((p.phases[0].steps[0].kind, p.dirs.prompts.as_str(), p.rlt.verifier_timeout), (Kind::Script, "prompts", 3600));
+        assert_eq!((p.phases[0].steps[0].kind, p.dirs.prompts.as_str(), p.verifier.timeout), (Kind::Script, "prompts", 3600));
+        assert!(!p.memory.enabled && p.preflight && p.on_regression == "annotate");
         let err = Process::parse(&text.replace("run:", "runn:")).unwrap_err().to_string();
         assert!(err.contains("runn"), "{err}");
-        assert!(Process::parse(&text.replace("version: 1", "version: 2")).is_err());
+        for gone in ["version: 1\n", "rlt: { memory: true }\n"] {
+            assert!(Process::parse(&format!("{gone}{text}")).is_err(), "{gone}");
+        }
+    }
+
+    /// The run settings sit at the top level, spelled as a loop spells them; a process's `memory:` and `verifier:` take
+    /// only `enabled` and `timeout`; `roles:` takes the inline form too.
+    #[test]
+    fn the_run_settings_are_top_level_keys() {
+        let text = "memory: { enabled: true }\nverifier: { timeout: 60 }\nmin_free_disk: false\nuser_settings: true\n\
+                    preflight: false\non_regression: rollback\nagents: {}\nroles: { worker: { agent: claude }, critic: { agent: codex } }\n\
+                    phases: []\n";
+        let p = Process::parse(text).unwrap();
+        assert!(p.memory.enabled && p.user_settings && !p.preflight && p.on_regression == "rollback");
+        assert_eq!(p.verifier.timeout, 60);
+        assert_eq!(p.roles.unwrap().names(), ["critic", "worker"]);
+        assert!(Process::parse("memory: { enabled: true, max_kb: 9 }\nphases: []\n").is_err(), "a process's memory takes only `enabled`");
+        assert!(Process::parse("verifier: { timeout: 1, agent: claude }\nphases: []\n").is_err(), "and its verifier only `timeout`");
     }
 
     /// The forms of `when`, `verifiers` and `review`.

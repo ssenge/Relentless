@@ -215,14 +215,14 @@ fn a_verifier_that_cannot_guard_leaves_the_step_unguarded() {
     assert!(!args.contains("--settings"), "{args}");
 }
 
-/// A single-step `rlt.yaml` whose `done_if` names `done_if`; `verifiers` is the `verifiers:` block (YAML, may be "").
+/// A single-step loop file whose `done_if` names `done_if`; `verifiers` is the `verifiers:` block (YAML, may be "").
 fn loop_project(done_if: &str, verifiers: &str) -> tempfile::TempDir {
     let d = project();
     script(d.path(), "rlt/verifiers/did.sh", "#!/bin/sh\nls worker-*.txt >/dev/null 2>&1 && echo '{\"met\": true, \"rationale\": \"ok\"}' || echo '{\"met\": false, \"rationale\": \"nope\"}'\n");
     script(d.path(), "rlt/verifiers/lint.sh", NOT_YET);
     std::fs::write(
-        d.path().join("rlt/rlt.yaml"),
-        format!("project: p\ndefaults: {{ model: fake }}\nsteps:\n  worker: {{}}\nsequence:\n  steps: [worker]\n  done_if: \"{done_if}\"\nsummary: {{ enabled: false }}\n{verifiers}"),
+        d.path().join("rlt/loop.yaml"),
+        format!("roles: {{ worker: {{ agent: claude, model: fake }} }}\nsteps:\n  worker: {{}}\nsequence:\n  steps: [worker]\n  done_if: \"{done_if}\"\nsummary: {{ enabled: false }}\n{verifiers}"),
     )
     .unwrap();
     std::fs::create_dir_all(d.path().join("rlt/state")).unwrap();
@@ -232,7 +232,7 @@ fn loop_project(done_if: &str, verifiers: &str) -> tempfile::TempDir {
 
 fn rlt_run(dir: &Path) -> (i32, String) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_rlt"));
-    c.current_dir(dir).args(["run", "--max-sessions", "1"]);
+    c.current_dir(dir).args(["run", "rlt/loop.yaml", "--max-sessions", "1"]);
     let out = c.output_bounded().unwrap();
     (out.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
 }
@@ -283,8 +283,8 @@ fn rlt_check_names_the_guards_and_observes_that_cannot_work() {
         "did",
         "verifiers:\n  both: { observe: true, guard: true }\n  lonely: { guard: true }\n  size: { metric: { id: size.lines }, max: 100, guard: true }\n",
     );
-    let config = d.path().join("rlt/rlt.yaml");
-    let v = relentless::check::validate(&d.path().join("rlt"), &config);
+    let config = d.path().join("rlt/loop.yaml");
+    let v = relentless::check::validate(&d.path().join("rlt"), &config, d.path());
     let problems: Vec<String> = v.problems.iter().map(|p| format!("{}: {}", p.path, p.message)).collect();
     let warnings: Vec<String> = v.warnings.iter().map(|p| format!("{}: {}", p.path, p.message)).collect();
     assert!(problems.iter().any(|p| p.starts_with("verifiers.both: `observe` and `guard` together")), "{problems:#?}");
@@ -320,14 +320,14 @@ fn a_process_check_can_be_observed_or_guard() {
     assert_eq!(marks, [(true, None), (false, Some(Guard { max_blocks: 2 })), (false, Some(Guard::default())), (false, None)]);
 }
 
-/// `rlt process --check` refuses a check that is both, and a guard on a template verifier (a closure of rlt's own process).
+/// `rlt check` refuses a check that is both, and a guard on a template verifier (a closure of rlt's own process).
 #[test]
 fn rlt_process_check_refuses_what_a_check_cannot_be() {
     let d = tempfile::tempdir().unwrap();
     let file = d.path().join("process.yaml");
     std::fs::write(
         &file,
-        "version: 1\nverifiers:\n  size: { template: { doc: a.md, from: t.md } }\nphases:\n- id: p\n  name: P\n  steps:\n  - id: a\n    name: A\n    kind: agent\n    verifiers: [{ run: x.sh, observe: true, guard: true }, { verifier: size, guard: true }]\n",
+        "verifiers:\n  size: { template: { doc: a.md, from: t.md } }\nphases:\n- id: p\n  name: P\n  steps:\n  - id: a\n    name: A\n    kind: agent\n    verifiers: [{ run: x.sh, observe: true, guard: true }, { verifier: size, guard: true }]\n",
     )
     .unwrap();
     let found = relentless::workflow::process::check::check(&file);
@@ -349,13 +349,13 @@ fn the_marks_of_a_check_survive_the_verifier_cache() {
     std::fs::write(d.path().join(".gitignore"), "rlt/state/\nrlt/private/\n").unwrap();
     std::fs::write(
         home.join("process.yaml"),
-        "version: 1\nroles: { file: tools.yaml }\nrun: { verifier_cache: { ignore: [] } }\nphases:\n- id: p\n  name: P\n  steps:\n  - id: work\n    name: Work\n    kind: agent\n    \
+        "roles: { file: tools.yaml }\nrun: { verifier_cache: { ignore: [] } }\nphases:\n- id: p\n  name: P\n  steps:\n  - id: work\n    name: Work\n    kind: agent\n    \
          verifiers: [{ run: verifiers/ok.sh, guard: true }, { run: verifiers/bad.sh, observe: true }]\n",
     )
     .unwrap();
     git(d.path(), &["add", "-A"]);
     git(d.path(), &["commit", "-qm", "process"]);
-    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).args(["process"]).arg(home.join("process.yaml")).arg(d.path()).current_dir(d.path()).output_bounded().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("run").arg(home.join("process.yaml")).arg(d.path()).current_dir(d.path()).output_bounded().unwrap();
     let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_eq!(out.status.code(), Some(0), "the observed check never holds the step back:\n{log}");
     let args = std::fs::read_to_string(args_log(d.path())).unwrap_or_default();
@@ -375,13 +375,13 @@ fn a_check_that_yields_ends_the_step_and_leaves_an_open_point() {
     std::fs::write(d.path().join(".gitignore"), "rlt/state/\nrlt/private/\n").unwrap();
     std::fs::write(
         home.join("process.yaml"),
-        "version: 1\nroles: { file: tools.yaml }\nrun: { open_points: open-points.md }\nphases:\n- id: p\n  name: P\n  steps:\n  - id: work\n    name: Work\n    kind: agent\n    repairs: 5\n    \
+        "roles: { file: tools.yaml }\nrun: { open_points: open-points.md }\nphases:\n- id: p\n  name: P\n  steps:\n  - id: work\n    name: Work\n    kind: agent\n    repairs: 5\n    \
          verifiers: [{ run: verifiers/bad.sh, yield_after: 2 }]\n",
     )
     .unwrap();
     git(d.path(), &["add", "-A"]);
     git(d.path(), &["commit", "-qm", "process"]);
-    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).args(["process"]).arg(home.join("process.yaml")).arg(d.path()).current_dir(d.path()).output_bounded().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("run").arg(home.join("process.yaml")).arg(d.path()).current_dir(d.path()).output_bounded().unwrap();
     let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_eq!(out.status.code(), Some(0), "the yielded check no longer holds the step back:\n{log}");
     let points = std::fs::read_to_string(d.path().join("open-points.md")).unwrap_or_default();

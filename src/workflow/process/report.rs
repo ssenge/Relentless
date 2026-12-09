@@ -365,11 +365,11 @@ fn text(kind: &str, report: &Value) -> String {
     }
 }
 
-/// `rlt process <file> <project> --report map|timeline|profile [--json]`.
+/// `rlt show <file> --report map|timeline|profile <project> [--json]`.
 pub fn command(file: &Path, project: &Path, args: &[String]) -> Result<ExitCode> {
     let kind = args.iter().position(|a| a == "--report").and_then(|i| args.get(i + 1)).map(String::as_str).unwrap_or_default();
     if !["map", "timeline", "profile"].contains(&kind) {
-        bail!("rlt process <file> <project> --report map|timeline|profile [--json] [--since <epoch seconds>] [--current <step>] [--stopped] [--log <driver log>]");
+        bail!("rlt show <file> --report map|timeline|profile <project> [--json] [--since <epoch seconds>] [--current <step>] [--stopped] [--log <driver log>]");
     }
     let mut run = Run::open(file, project)?;
     if let Some(since) = args.iter().position(|a| a == "--since").and_then(|i| args.get(i + 1)) {

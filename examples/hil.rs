@@ -340,7 +340,7 @@ fn drive(rlt: &Relentless) -> Result<(), Fatal> {
 //      claims something about the world is checked, not trusted.
 //   2. An answer may NAME a secret, never CONTAIN one.
 //   3. `gate()` before you block for a human who will touch the tree.
-//   4. Only a driver author may open a block. Not the worker, not `rlt.yaml`. That asymmetry is the
+//   4. Only a driver author may open a block. Not the worker, not the loop file. That asymmetry is the
 //      only thing standing between this feature and the interactive agent rlt exists to replace.
 //
 // ⚠ WHAT WRITING THIS FILE SURFACED — four additions the plan must absorb before Stage 1:

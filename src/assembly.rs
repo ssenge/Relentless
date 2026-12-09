@@ -38,13 +38,14 @@ pub struct Refused {
 /// The resulting run-set is EMPTY (nothing is declared to rlt on that path: no `abort_if`, no
 /// `notify_if`, no `invariants`), which is correct rather than a gap — driver verifiers are LAZY and
 /// the driver asks for them by hand.
-pub fn assemble(cfg: &RelentlessConfig, config_base: &Path) -> Result<Assembly> {
-    build(cfg, config_base).map_err(|r| anyhow::anyhow!(problem::render(&r.problems)))
+pub fn assemble(cfg: &RelentlessConfig, config_base: &Path, project: &Path) -> Result<Assembly> {
+    build(cfg, config_base, project).map_err(|r| anyhow::anyhow!(problem::render(&r.problems)))
 }
 
 /// [`assemble`], collecting EVERY problem (each with its config path) instead of stopping at the
-/// first. The one validation both `rlt run` and `rlt check` go through.
-pub fn build(cfg: &RelentlessConfig, config_base: &Path) -> std::result::Result<Assembly, Refused> {
+/// first. The one validation both `rlt run` and `rlt check` go through. `config_base` is the workflow
+/// file's folder (its inputs resolve there first), `project` the project folder.
+pub fn build(cfg: &RelentlessConfig, config_base: &Path, project: &Path) -> std::result::Result<Assembly, Refused> {
     use crate::core::verifiers;
     use crate::core::model::Lifecycle;
 
@@ -80,7 +81,7 @@ pub fn build(cfg: &RelentlessConfig, config_base: &Path) -> std::result::Result<
     // the verifiers DECLARED in `verifiers:` (a `metric:`/`score:` block, `crate::metrics`) — and the
     // ratchets whose direction such a verifier states. swe-metrics is probed only if one is in the run.
     let names: Vec<String> = named.iter().map(|n| n.name.clone()).collect();
-    let declared = crate::metrics::declare::declare(cfg, &names, config_base, true);
+    let declared = crate::metrics::declare::declare(cfg, &names, config_base, project, true);
     problems.extend(declared.problems);
 
     // resolve every run-set name to a declared verifier or a verifier FILE (§5.1) — a name with neither
@@ -90,7 +91,7 @@ pub fn build(cfg: &RelentlessConfig, config_base: &Path) -> std::result::Result<
     for n in &named {
         let kind = match declared.kinds.get(&n.name) {
             Some(k) => Ok(k.clone()),
-            None => verifiers::resolve(&n.name, config_base),
+            None => verifiers::resolve(&n.name, config_base, project),
         };
         match kind {
             Ok(kind) => verifiers_vec.push(Verifier {
@@ -366,7 +367,7 @@ mod tests {
     /// 2-space indented and newline-terminated). `done_if` is always the verifier `goal`.
     fn cfg_with(seq_extra: &str) -> RelentlessConfig {
         let body = format!(
-            "project: p\nsteps: {{ worker: {{}} }}\nsequence:\n  steps: [worker]\n  done_if: \"goal\"\n{seq_extra}"
+            "steps: {{ worker: {{}} }}\nsequence:\n  steps: [worker]\n  done_if: \"goal\"\n{seq_extra}"
         );
         serde_yaml::from_str(&body).unwrap_or_else(|e| panic!("test config must parse: {e}\n--- body ---\n{body}"))
     }
@@ -375,7 +376,7 @@ mod tests {
     /// would be written inline in YAML. One verified step (`worker`) is always defined.
     fn cfg_with_steps(seq_steps: &str) -> RelentlessConfig {
         let body = format!(
-            "project: p\nsteps: {{ worker: {{}} }}\nsequence:\n  steps: {seq_steps}\n  done_if: \"goal\"\n"
+            "steps: {{ worker: {{}} }}\nsequence:\n  steps: {seq_steps}\n  done_if: \"goal\"\n"
         );
         serde_yaml::from_str(&body).unwrap_or_else(|e| panic!("test config must parse: {e}\n--- body ---\n{body}"))
     }
@@ -383,7 +384,7 @@ mod tests {
     /// The message of an `assemble` that must FAIL. Hand-rolled because `Assembly` is deliberately
     /// not `Debug` (it holds verifier state), so `Result::unwrap_err` is unavailable here.
     fn assemble_err(cfg: &RelentlessConfig, base: &Path) -> String {
-        match assemble(cfg, base) {
+        match assemble(cfg, base, base) {
             Ok(_) => panic!("assemble was expected to REFUSE this config, but it succeeded"),
             Err(e) => format!("{e:#}"),
         }
@@ -399,7 +400,7 @@ mod tests {
         // the new shape, in both spellings: the mapping form and the scalar shorthand.
         for steps in ["[{ step: stage }]", "[stage]"] {
             let body = format!(
-                "project: p\nsteps: {{ stage: {{ skip_verifiers: true }} }}\nsequence:\n  steps: {steps}\n  done_if: \"goal\"\n"
+                "steps: {{ stage: {{ skip_verifiers: true }} }}\nsequence:\n  steps: {steps}\n  done_if: \"goal\"\n"
             );
             let cfg: RelentlessConfig = serde_yaml::from_str(&body).expect("the fixture must parse");
             let err = assemble_err(&cfg, tmp.path());
@@ -415,10 +416,10 @@ mod tests {
     #[test]
     fn one_verified_step_anywhere_in_the_sequence_is_enough() {
         let tmp = base_with_verifiers(&["goal"]);
-        let body = "project: p\nsteps: { stage: { skip_verifiers: true }, worker: {} }\nsequence:\n  \
+        let body = "steps: { stage: { skip_verifiers: true }, worker: {} }\nsequence:\n  \
                     steps: [{ step: stage }, { step: worker, until: goal, max: 3 }]\n  done_if: \"goal\"\n";
         let cfg: RelentlessConfig = serde_yaml::from_str(body).expect("the fixture must parse");
-        assemble(&cfg, tmp.path()).expect("one verified step must be enough");
+        assemble(&cfg, tmp.path(), tmp.path()).expect("one verified step must be enough");
     }
 
     /// BUILD.md §3.6 / §12.6: an EMPTY `sequence:` is a DRIVER project — it starts, and NEITHER
@@ -427,9 +428,9 @@ mod tests {
     #[test]
     fn an_empty_sequence_assembles_and_neither_refusal_fires() {
         let tmp = base_with_verifiers(&["goal"]);
-        for body in ["project: p\n", "project: p\nsequence: { steps: [] }\n"] {
+        for body in ["", "sequence: { steps: [] }\n"] {
             let cfg: RelentlessConfig = serde_yaml::from_str(body).expect("an empty sequence must parse");
-            let asm = assemble(&cfg, tmp.path()).expect("an empty sequence is a driver project and must assemble");
+            let asm = assemble(&cfg, tmp.path(), tmp.path()).expect("an empty sequence is a driver project and must assemble");
             assert!(asm.engine.verifiers.is_empty(), "a driver project declares nothing to rlt — the run-set is EMPTY");
         }
     }
@@ -468,7 +469,7 @@ mod tests {
     fn an_until_condition_verifier_joins_the_run_set_but_never_the_dod() {
         let tmp = base_with_verifiers(&["goal", "converged"]);
         let cfg = cfg_with_steps("[{ step: worker, until: \"converged.value >= 85\", max: 3 }]");
-        let asm = assemble(&cfg, tmp.path()).expect("an until-condition verifier must assemble");
+        let asm = assemble(&cfg, tmp.path(), tmp.path()).expect("an until-condition verifier must assemble");
         let c = asm
             .engine
             .verifiers
@@ -494,7 +495,7 @@ mod tests {
     fn a_notify_if_only_verifier_joins_the_run_set_but_never_the_dod() {
         let tmp = base_with_verifiers(&["goal", "detector"]);
         let cfg = cfg_with("  notify_if: \"detector.value >= 85\"\n  notify: { cmd: [\"true\"] }\n");
-        let asm = assemble(&cfg, tmp.path()).expect("a notify_if-only verifier must assemble");
+        let asm = assemble(&cfg, tmp.path(), tmp.path()).expect("a notify_if-only verifier must assemble");
 
         let detector = asm
             .engine
@@ -528,7 +529,7 @@ mod tests {
     fn a_ratcheted_verifier_joins_the_run_set_but_never_the_dod() {
         let tmp = base_with_verifiers(&["goal", "cc"]);
         let cfg = cfg_with("  ratchet: { cc: { direction: down, tolerance: 0.5 } }\n  abort_if: \"cc.ref > 100 OR rollbacks >= 2\"\n");
-        let asm = assemble(&cfg, tmp.path()).expect("a ratcheted verifier must assemble");
+        let asm = assemble(&cfg, tmp.path(), tmp.path()).expect("a ratcheted verifier must assemble");
         let cc = asm.engine.verifiers.iter().find(|g| g.name == "cc").expect("`cc` must be in the run-set");
         assert!(!cc.in_dod, "a ratchet is a gate rule, not a goal");
         assert!(asm.engine.gate.is_ratcheted("cc"));
@@ -550,7 +551,7 @@ mod tests {
         let err = assemble_err(&cfg_with("  oscillation_window: 1\n"), tmp.path());
         assert!(err.contains("oscillation_window"), "{err}");
         let bad = "  ratchet: { cc: { direction: up, best: true } }\n";
-        let body = format!("project: p\nsteps: {{ worker: {{}} }}\nsequence:\n  steps: [worker]\n  done_if: \"goal\"\n{bad}");
+        let body = format!("steps: {{ worker: {{}} }}\nsequence:\n  steps: [worker]\n  done_if: \"goal\"\n{bad}");
         assert!(serde_yaml::from_str::<RelentlessConfig>(&body).is_err(), "deny_unknown_fields: {bad}");
         // a script verifier states no direction of its own, so leaving it out is refused at startup —
         // at the key to edit (only a metric or score verifier may leave it to the verifier).
@@ -568,7 +569,7 @@ mod tests {
         let base = tmp.path();
 
         // row 1 — notify_if + non-empty notify.cmd: the notify ladder.
-        assemble(&cfg_with("  notify_if: \"detector\"\n  notify: { cmd: [\"true\"] }\n"), base)
+        assemble(&cfg_with("  notify_if: \"detector\"\n  notify: { cmd: [\"true\"] }\n"), base, base)
             .expect("row 1: notify_if with a delivery command is the supported shape");
 
         // row 2 — notify_if with nothing to deliver: a hard error naming BOTH halves, so the operator
@@ -583,16 +584,16 @@ mod tests {
         }
 
         // row 3 — `notify:` alone: VALID, and the whole point of §8.5.
-        assemble(&cfg_with("  notify: { cmd: [\"true\"] }\n"), base)
+        assemble(&cfg_with("  notify: { cmd: [\"true\"] }\n"), base, base)
             .expect("row 3: `notify:` without `notify_if` is the stop+notify policy and must load");
 
         // row 4 — neither key: today's pure autonomy, untouched by the feature.
-        assemble(&cfg_with(""), base).expect("row 4: a config naming neither key must be unaffected");
+        assemble(&cfg_with(""), base, base).expect("row 4: a config naming neither key must be unaffected");
     }
 
     /// The paths of a REFUSED build — hand-rolled for the same reason as `assemble_err`.
     fn refused_paths(cfg: &RelentlessConfig, base: &Path) -> Vec<String> {
-        match build(cfg, base) {
+        match build(cfg, base, base) {
             Ok(_) => panic!("build was expected to REFUSE this config"),
             Err(r) => r.problems.into_iter().map(|p| p.path).collect(),
         }
@@ -603,7 +604,7 @@ mod tests {
     #[test]
     fn build_collects_every_problem_with_its_path() {
         let tmp = base_with_verifiers(&["goal"]);
-        let body = "project: p\nsteps: { worker: {} }\nsequence:\n  steps: [ghost, { step: worker, times: 0 }, \
+        let body = "steps: { worker: {} }\nsequence:\n  steps: [ghost, { step: worker, times: 0 }, \
                     { step: worker, max: 2 }]\n  done_if: \"goal AND missing\"\n  invariants: [lost]\n  \
                     abort_if: \"(\"\n  notify_if: \"goal\"\n";
         let cfg: RelentlessConfig = serde_yaml::from_str(body).expect("the fixture must parse");
@@ -627,7 +628,7 @@ mod tests {
     fn a_refusal_keeps_the_resolved_verifiers_and_renders_every_problem() {
         let tmp = base_with_verifiers(&["goal"]);
         let cfg = cfg_with_steps("[ghost, { step: worker, times: 0 }]");
-        match build(&cfg, tmp.path()) {
+        match build(&cfg, tmp.path(), tmp.path()) {
             Ok(_) => panic!("must refuse"),
             Err(r) => assert_eq!(r.verifiers.iter().map(|j| j.name.as_str()).collect::<Vec<_>>(), ["goal"]),
         }
@@ -665,7 +666,7 @@ mod tests {
         );
         let mut cfg = cfg;
         cfg.sequence.done_if = "goal AND count_met(qs) >= 2".into();
-        let asm = assemble(&cfg, tmp.path()).expect("groups must assemble");
+        let asm = assemble(&cfg, tmp.path(), tmp.path()).expect("groups must assemble");
         let dod = |n: &str| asm.engine.verifiers.iter().find(|j| j.name == n).map(|j| j.in_dod);
         assert_eq!([dod("a"), dod("b"), dod("c")], [Some(true); 3], "a done_if group is its members");
         assert_eq!(dod("d"), Some(false), "an abort_if group is run-set only");
@@ -682,7 +683,7 @@ mod tests {
     fn group_problems_are_located() {
         let tmp = base_with_verifiers(&["goal", "a", "b"]);
         let cfg = cfg_with("  groups: { q: [a, ghost], empty: [], invariants: [a] }\n");
-        let r = match build(&cfg, tmp.path()) {
+        let r = match build(&cfg, tmp.path(), tmp.path()) {
             Ok(_) => panic!("must refuse"),
             Err(r) => r.problems,
         };
@@ -711,9 +712,9 @@ mod tests {
         cfg.sequence.done_if = "over_iterations".into();
         assert_eq!(refused_paths(&cfg, tmp.path()), ["sequence.merge_requires_improvement"]);
         cfg.sequence.ratchet.insert("cc".into(), crate::core::ratchet::Ratchet::down(0.0).into());
-        assemble(&cfg, tmp.path()).expect("a ratchet can improve");
-        assemble(&cfg_with("  merge_requires_improvement: true\n"), tmp.path()).expect("a DoD verifier can improve");
-        let driver: RelentlessConfig = serde_yaml::from_str("project: p\nsequence: { merge_requires_improvement: true }\n").unwrap();
-        assemble(&driver, tmp.path()).expect("a driver project declares no DoD");
+        assemble(&cfg, tmp.path(), tmp.path()).expect("a ratchet can improve");
+        assemble(&cfg_with("  merge_requires_improvement: true\n"), tmp.path(), tmp.path()).expect("a DoD verifier can improve");
+        let driver: RelentlessConfig = serde_yaml::from_str("sequence: { merge_requires_improvement: true }\n").unwrap();
+        assemble(&driver, tmp.path(), tmp.path()).expect("a driver project declares no DoD");
     }
 }

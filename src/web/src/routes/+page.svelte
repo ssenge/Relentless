@@ -32,7 +32,7 @@
     <div class="card notice">
       <strong>Waiting for a run.</strong>
       <code>rlt serve</code> is connected, but no loop has published state yet — start one with
-      <code class="cmd">rlt run</code>.
+      <code class="cmd">rlt run rlt/loop.yaml</code>.
     </div>
   {/if}
 

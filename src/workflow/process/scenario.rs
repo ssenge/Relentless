@@ -1,4 +1,4 @@
-//! Scenario mode (A-38): `rlt process <file> --scenario <scenario.yaml>…` plays a process on a copy
+//! Scenario mode (A-38): `rlt run <file> --scenario <scenario.yaml>…` plays a process on a copy
 //! of an archived project with scripted agents (`rlt scripted-agent`, installed as `claude` and `codex`) and scripted
 //! answers to its asks, then checks what the run record and the agents' calls show. No tokens, seconds to minutes.
 
@@ -101,7 +101,7 @@ impl Scenario {
     }
 }
 
-/// `rlt process <file> --scenario <scenario>… [--projects <dir>] [--keep]`: plays each scenario; exit 0 only when all are
+/// `rlt run <file> --scenario <scenario>… [--projects <dir>] [--keep]`: plays each scenario; exit 0 only when all are
 /// as expected.
 pub fn play(file: &Path, scenarios: &[PathBuf], projects: Option<&Path>, keep: bool) -> Result<ExitCode> {
     // the runs start elsewhere than the caller's folder, and a process's scripts are found from its file's own path
@@ -259,7 +259,7 @@ fn ran(file: &Path, project: &Path, scenario: &Scenario, env: &[(&str, String)],
     for args in runs {
         let out = std::fs::OpenOptions::new().create(true).append(true).open(log)?;
         let mut command = Command::new(std::env::current_exe()?);
-        command.arg("process").arg(file).arg(project).args(&args).envs(env.iter().map(|(k, v)| (*k, v))).process_group(0)
+        command.arg("run").arg(file).arg(project).args(&args).envs(env.iter().map(|(k, v)| (*k, v))).process_group(0)
             .stdout(Stdio::from(out.try_clone()?)).stderr(Stdio::from(out));
         let mut driver = command.spawn()?;
         let mut seen: Vec<String> = open_asks(project).iter().filter_map(|a| a["id"].as_str().map(String::from)).collect();

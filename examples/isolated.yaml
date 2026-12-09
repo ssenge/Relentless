@@ -3,19 +3,19 @@
 #
 #   docker build -t rlt-claude docker/claude     # the reference image (add your toolchain to it)
 #   export CLAUDE_CODE_OAUTH_TOKEN=…             # or ANTHROPIC_API_KEY — passed by NAME, never stored
-#   rlt check && rlt run
+#   rlt check examples/isolated.yaml && rlt run examples/isolated.yaml <project>
 #
-# See docs/CONFIG.md: "The container tier runs the agent", "Context directories", "Network egress".
-project: "isolated"
+# See docs/WORKFLOW_FILES.md: "The container tier runs the agent", "Context directories", "Network egress".
+roles:
+  worker: { agent: "claude" }
+  ruler: { agent: "claude" }
 
 defaults:
-  agent: "claude"
   isolation: "container"            # the worker AND its verifiers run in containers
   image: "rlt-claude"
   write_deny: ["tests/oracles/**"]  # readable, never changed
 
 verifier:
-  agent: "claude"
   image: "rlt-claude"               # the verifiers' image: it needs whatever your verifiers run
 
 context:

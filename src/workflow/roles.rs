@@ -1,5 +1,6 @@
-//! Roles from configuration (A-31): the few roles a process uses across its steps (a worker, a reviewer on
-//! another agent), each an agent, a model and an effort chosen in one file.
+//! Roles (A-31): the few roles a workflow uses across its steps (a worker, a reviewer on another agent, a loop's
+//! ruler), each an agent, a model and an effort. A workflow file names them under `roles:`, inline or as the named
+//! roles of a file in the project; a loop and a process read that key with the one parser here.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -10,12 +11,108 @@ use serde::Deserialize;
 use crate::core::model::Verifier;
 use crate::driver::{Agent, Effort, Step};
 
-/// One role as the file names it.
+/// One role as a workflow file or a roles file names it.
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RoleSpec {
+    /// `claude`, `codex`, `copilot`, a preset agent, or one under `agents:`
+    pub agent: String,
+    /// the model; none: the agent's own (codex: leave it out)
+    #[serde(default)]
+    pub model: Option<String>,
+    /// `low`, `medium`, `high`, `xhigh` or `max`; none: the agent's own
+    #[serde(default)]
+    pub effort: Option<String>,
+}
+
+/// `roles:` of a workflow file: inline (`worker: { agent, model, effort }`), or `{ file, names }`, the roles `names`
+/// from the top-level keys of a YAML file in the project.
+#[derive(Debug, Clone)]
+pub enum RolesSpec {
+    Inline(BTreeMap<String, RoleSpec>),
+    File { file: String, names: Vec<String> },
+}
+
+/// The file form's keys.
 #[derive(Deserialize)]
-struct Named {
-    agent: String,
-    model: Option<String>,
-    effort: Option<String>,
+#[serde(deny_unknown_fields)]
+struct RolesFile {
+    file: String,
+    #[serde(default = "default_names")]
+    names: Vec<String>,
+}
+
+/// The roles a `{ file }` without `names` must have.
+fn default_names() -> Vec<String> {
+    vec!["worker".into(), "critic".into()]
+}
+
+/// A `file:` with a string is the file form; anything else is the inline map. Hand-written (not `untagged`) so a typo
+/// inside a role is refused by name instead of as "did not match any variant".
+impl<'de> Deserialize<'de> for RolesSpec {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let v = serde_yaml::Value::deserialize(d)?;
+        if v.get("file").is_some_and(serde_yaml::Value::is_string) {
+            let f: RolesFile = serde_yaml::from_value(v).map_err(D::Error::custom)?;
+            return Ok(RolesSpec::File { file: f.file, names: f.names });
+        }
+        serde_yaml::from_value(v).map(RolesSpec::Inline).map_err(D::Error::custom)
+    }
+}
+
+/// The schema twin of the `Deserialize` above: one object whose `file`/`names` are the file form and whose other keys
+/// are inline roles (the parser refuses a mix).
+impl schemars::JsonSchema for RolesSpec {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "RolesSpec".into()
+    }
+    fn json_schema(g: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let role = g.subschema_for::<RoleSpec>();
+        schemars::json_schema!({
+            "description": "Inline: role name → `{ agent, model, effort }`. Or `{ file, names }`: the roles `names` (default \
+                            worker, critic) from the top-level keys of a YAML file in the project.",
+            "type": "object",
+            "properties": { "file": { "type": "string" }, "names": { "type": "array", "items": { "type": "string" } } },
+            "additionalProperties": role
+        })
+    }
+}
+
+impl RolesSpec {
+    /// The names of the roles this spec gives.
+    pub fn names(&self) -> Vec<String> {
+        match self {
+            RolesSpec::Inline(map) => map.keys().cloned().collect(),
+            RolesSpec::File { names, .. } => names.clone(),
+        }
+    }
+
+    /// The roles, a file read from `project`; unchecked against the machine. An unknown agent or effort is an error.
+    pub fn resolve(&self, project: &Path) -> anyhow::Result<Roles> {
+        match self {
+            RolesSpec::Inline(map) => {
+                let roles = map.iter().map(|(name, spec)| Ok((name.clone(), role(name, spec)?))).collect::<anyhow::Result<_>>()?;
+                Ok(Roles(roles))
+            }
+            RolesSpec::File { file, names } => {
+                let path = project.join(file);
+                let text = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                Roles::parse(&text, &names).with_context(|| format!("in {}", path.display()))
+            }
+        }
+    }
+}
+
+/// A role from its spec: the agent and the effort parsed.
+fn role(name: &str, spec: &RoleSpec) -> anyhow::Result<Role> {
+    let agent = spec.agent.parse().map_err(|e: String| anyhow!("role `{name}`: {e}"))?;
+    let effort = match &spec.effort {
+        Some(e) => e.parse().map_err(|e: String| anyhow!("role `{name}`: {e}"))?,
+        None => Effort::Default,
+    };
+    Ok(Role { agent, model: spec.model.clone(), effort })
 }
 
 /// A role: its agent, model (none: the agent's own) and effort.
@@ -26,7 +123,7 @@ pub struct Role {
     pub effort: Effort,
 }
 
-/// The roles a process uses, by name.
+/// The roles a workflow uses, by name.
 #[derive(Debug, Clone)]
 pub struct Roles(BTreeMap<String, Role>);
 
@@ -35,33 +132,44 @@ impl Roles {
     /// missing role, an unknown agent or effort, or an agent that isn't installed is an error.
     pub fn load(file: &Path, names: &[&str]) -> anyhow::Result<Roles> {
         let text = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
-        let roles = Roles::parse(&text, names).with_context(|| format!("in {}", file.display()))?;
-        for (name, role) in &roles.0 {
-            crate::backend::for_name(role.agent.name())?.preflight().with_context(|| format!("role `{name}`"))?;
-        }
-        Ok(roles)
+        Roles::parse(&text, names).with_context(|| format!("in {}", file.display()))?.installed()
     }
 
-    /// The roles `names` from YAML `text`, unchecked against the machine.
+    /// The roles a workflow file's `roles:` gives (a file read from `project`); an agent that isn't installed is
+    /// an error.
+    pub fn of(spec: &RolesSpec, project: &Path) -> anyhow::Result<Roles> {
+        spec.resolve(project)?.installed()
+    }
+
+    /// These roles, once each one's agent is known to be installed.
+    fn installed(self) -> anyhow::Result<Roles> {
+        for (name, role) in &self.0 {
+            crate::backend::for_name(role.agent.name())?.preflight().with_context(|| format!("role `{name}`"))?;
+        }
+        Ok(self)
+    }
+
+    /// The roles `names` from the top-level keys of YAML `text` (other keys are left alone), unchecked against the
+    /// machine; a missing role, an unknown agent or effort is an error.
     pub fn parse(text: &str, names: &[&str]) -> anyhow::Result<Roles> {
         let all: BTreeMap<String, serde_yaml::Value> = serde_yaml::from_str(text)?;
         let mut roles = BTreeMap::new();
         for name in names {
             let value = all.get(*name).ok_or_else(|| anyhow!("no role `{name}`"))?;
-            let named: Named = serde_yaml::from_value(value.clone()).with_context(|| format!("role `{name}`"))?;
-            let agent = named.agent.parse().map_err(|e: String| anyhow!("role `{name}`: {e}"))?;
-            let effort = match named.effort {
-                Some(e) => e.parse().map_err(|e: String| anyhow!("role `{name}`: {e}"))?,
-                None => Effort::Default,
-            };
-            roles.insert(name.to_string(), Role { agent, model: named.model, effort });
+            let spec: RoleSpec = serde_yaml::from_value(value.clone()).with_context(|| format!("role `{name}`"))?;
+            roles.insert(name.to_string(), role(name, &spec)?);
         }
         Ok(Roles(roles))
     }
 
+    /// The role `name`, if there is one.
+    pub fn find(&self, name: &str) -> Option<&Role> {
+        self.0.get(name)
+    }
+
     /// The role `name`; panics when it wasn't loaded (a driver names only roles it loaded).
     pub fn get(&self, name: &str) -> &Role {
-        self.0.get(name).unwrap_or_else(|| panic!("role `{name}` was not loaded"))
+        self.find(name).unwrap_or_else(|| panic!("role `{name}` was not loaded"))
     }
 
     /// A step named `name` on role `role`, with its task in `prompt_file`.
@@ -99,5 +207,32 @@ mod tests {
         assert_eq!(roles.get("critic").agent.name(), "codex");
         assert!(Roles::parse(text, &["planner"]).unwrap_err().to_string().contains("no role `planner`"));
         assert!(Roles::parse("worker: { agent: gpt }\n", &["worker"]).is_err());
+    }
+
+    /// `roles:` inline and from a file resolve through the same parse; a typo inside an inline role is refused by name,
+    /// and a file's roles are only those `names` lists.
+    #[test]
+    fn roles_inline_and_from_a_file_resolve_alike() {
+        let inline: RolesSpec = serde_yaml::from_str("worker: { agent: claude, effort: max }\nruler: { agent: codex }\n").unwrap();
+        assert_eq!(inline.names(), ["ruler", "worker"]);
+        let roles = inline.resolve(Path::new("/nowhere")).unwrap();
+        assert_eq!((roles.get("worker").effort, roles.get("ruler").agent.name()), (Effort::Max, "codex"));
+
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("tools.yaml"), "worker: { agent: codex, model: m }\nother: 1\n").unwrap();
+        let file: RolesSpec = serde_yaml::from_str("{ file: tools.yaml, names: [worker] }").unwrap();
+        assert_eq!(file.names(), ["worker"]);
+        let roles = file.resolve(project.path()).unwrap();
+        assert_eq!((roles.get("worker").agent.name(), roles.get("worker").model.as_deref()), ("codex", Some("m")));
+        assert!(roles.find("other").is_none());
+        let default: RolesSpec = serde_yaml::from_str("{ file: tools.yaml }").unwrap();
+        assert_eq!(default.names(), ["worker", "critic"]);
+        assert!(default.resolve(project.path()).unwrap_err().to_string().contains("tools.yaml"), "no critic in the file");
+
+        let typo = serde_yaml::from_str::<RolesSpec>("worker: { agent: claude, modle: m }\n").unwrap_err().to_string();
+        assert!(typo.contains("modle"), "{typo}");
+        assert!(serde_yaml::from_str::<RolesSpec>("{ file: t.yaml, nmes: [w] }").unwrap_err().to_string().contains("nmes"));
+        let bad = serde_yaml::from_str::<RolesSpec>("worker: { agent: claude, effort: huge }\n").unwrap();
+        assert!(bad.resolve(Path::new(".")).is_err(), "an unknown effort");
     }
 }

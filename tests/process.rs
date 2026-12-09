@@ -1,4 +1,4 @@
-//! `rlt process` (A-37) against a real project: the example process (`examples/process/`), a git repo, a fake `claude`
+//! `rlt run` of a process file (A-37) against a real project: the example process (`examples/process/`), a git repo, a fake `claude`
 //! worker and a fake `codex` critic on PATH. Each test runs the `rlt` binary and reads what the run produced: the step
 //! history, the work on `main`, the files the scripts and hooks wrote.
 //!
@@ -95,12 +95,19 @@ fn project_in(d: &Path, settings: &str) {
     git(d, &["commit", "-qm", "baseline"]);
 }
 
-/// `rlt process <example> <project> <args>`.
+/// `rlt run <example> <project> <args>`.
 fn run(dir: &Path, args: &[&str]) -> Output {
     let (bin, home) = &*ENV;
-    Command::new(env!("CARGO_BIN_EXE_rlt")).arg("process").arg(process_file()).arg(dir).args(args).current_dir(dir)
+    Command::new(env!("CARGO_BIN_EXE_rlt")).arg("run").arg(process_file()).arg(dir).args(args).current_dir(dir)
         .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default())).env("HOME", home)
         .output_bounded().unwrap()
+}
+
+/// `rlt show <example> <args> <project>`: a read-only view of the project's run.
+fn show(dir: &Path, args: &[&str]) -> Output {
+    let (_, home) = &*ENV;
+    Command::new(env!("CARGO_BIN_EXE_rlt")).arg("show").arg(process_file()).args(args).arg(dir).current_dir(dir)
+        .env("HOME", home).output_bounded().unwrap()
 }
 
 fn said(out: &Output) -> String {
@@ -440,29 +447,29 @@ fn on_fail_runs_when_the_step_ends_the_run_unmet() {
     assert!(said(&out).contains("on_fail: cleaned up after package"), "{}", said(&out));
 }
 
-/// `--check` prints a verdict JSON and exits 1 on a problem; a process with a problem isn't run; `--list` prints the
-/// numbered steps.
+/// `rlt check` prints a verdict JSON and exits 1 on a problem; a process with a problem isn't run; `rlt show --list` prints
+/// the numbered steps.
 #[test]
 fn check_and_list_read_only_the_file_and_a_bad_process_is_not_run() {
     let tmp = project(AUTO);
     let d = tmp.path();
     let bad = tempfile::tempdir().unwrap();
-    std::fs::write(bad.path().join("process.yaml"), "version: 1\nphases:\n- id: p\n  name: P\n  steps:\n  - { id: s, name: S, kind: script, run: nowhere/x.sh }\n").unwrap();
-    let rlt = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_rlt")).arg("process").args(args).current_dir(d).output_bounded().unwrap();
-    let checked = rlt(&[bad.path().join("process.yaml").to_str().unwrap(), "--check"]);
+    std::fs::write(bad.path().join("process.yaml"), "phases:\n- id: p\n  name: P\n  steps:\n  - { id: s, name: S, kind: script, run: nowhere/x.sh }\n").unwrap();
+    let rlt = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_rlt")).args(args).current_dir(d).output_bounded().unwrap();
+    let checked = rlt(&["check", bad.path().join("process.yaml").to_str().unwrap()]);
     assert_eq!(checked.status.code(), Some(1));
     let verdict: serde_json::Value = serde_json::from_str(String::from_utf8_lossy(&checked.stdout).lines().last().unwrap()).unwrap();
     assert_eq!(verdict["met"], false);
     assert!(verdict["rationale"].as_str().unwrap().contains("nowhere/x.sh"), "{verdict}");
-    let ran = rlt(&[bad.path().join("process.yaml").to_str().unwrap(), d.to_str().unwrap()]);
+    let ran = rlt(&["run", bad.path().join("process.yaml").to_str().unwrap(), d.to_str().unwrap()]);
     assert!(!ran.status.success() && said(&ran).contains("1 problem(s)"), "{}", said(&ran));
-    let listed = rlt(&[process_file().to_str().unwrap(), "--list"]);
+    let listed = rlt(&["show", process_file().to_str().unwrap(), "--list"]);
     let list: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
     let labels: Vec<&str> = list.as_array().unwrap().iter().filter_map(|e| e["label"].as_str()).collect();
     assert!(labels.contains(&"1.4 CP1 Survey approved") && labels.contains(&"2.4 CP2 Build approved") && labels.contains(&"3.4 Handover"), "{labels:?}");
-    let ok = rlt(&[process_file().to_str().unwrap(), "--check"]);
+    let ok = rlt(&["check", process_file().to_str().unwrap()]);
     assert!(ok.status.success(), "{}", said(&ok));
-    let table = rlt(&[process_file().to_str().unwrap(), "--overview", "--columns", "desc,done"]);
+    let table = rlt(&["show", process_file().to_str().unwrap(), "--overview", "--columns", "desc,done"]);
     let text = String::from_utf8_lossy(&table.stdout);
     assert!(text.starts_with("## Phase 1: ") && text.contains("| Step | Desc | Done |"), "{text}");
     assert!(text.contains("| 1.1 Fetch | Gets the sources | the sources are there |"), "{text}");
@@ -477,7 +484,7 @@ fn mini_home() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     std::fs::create_dir_all(d.join("scripts")).unwrap();
-    std::fs::write(d.join("process.yaml"), "version: 1\nrun:\n  history: reports/steps.jsonl\n  declared: true\n  scripts_runnable: [scripts-out]\n  \
+    std::fs::write(d.join("process.yaml"), "run:\n  history: reports/steps.jsonl\n  declared: true\n  scripts_runnable: [scripts-out]\n  \
         commit_inputs: { branch: main, message: \"Inputs at run start\" }\nphases:\n- id: one\n  name: One\n  steps:\n  \
         - { id: write, name: Write, kind: script, run: scripts/write.sh, settings: { outputs: [out/result.txt] } }\n  \
         - { id: drop, name: Drop, kind: script, run: scripts/drop.sh }\n  \
@@ -492,10 +499,10 @@ fn mini_home() -> tempfile::TempDir {
     tmp
 }
 
-/// `rlt process <home>/process.yaml <project>`.
+/// `rlt run <home>/process.yaml <project>`.
 fn run_mini(home: &Path, dir: &Path) -> Output {
     let (bin, h) = &*ENV;
-    Command::new(env!("CARGO_BIN_EXE_rlt")).arg("process").arg(home.join("process.yaml")).arg(dir).current_dir(dir)
+    Command::new(env!("CARGO_BIN_EXE_rlt")).arg("run").arg(home.join("process.yaml")).arg(dir).current_dir(dir)
         .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default())).env("HOME", h).output_bounded().unwrap()
 }
 
@@ -576,10 +583,10 @@ fn scenario_folder(scenarios: &[(&str, &str)]) -> tempfile::TempDir {
     tmp
 }
 
-/// `rlt process <example> --scenario <files> --projects <dir>/projects`.
+/// `rlt run <example> --scenario <files> --projects <dir>/projects`.
 fn play(dir: &Path, files: &[&str]) -> Output {
     let (_, home) = &*ENV;
-    Command::new(env!("CARGO_BIN_EXE_rlt")).arg("process").arg(process_file()).arg("--scenario")
+    Command::new(env!("CARGO_BIN_EXE_rlt")).arg("run").arg(process_file()).arg("--scenario")
         .args(files.iter().map(|f| dir.join(f))).arg("--projects").arg(dir.join("projects")).current_dir(dir)
         .env("HOME", home).output_bounded().unwrap()
 }
@@ -617,9 +624,9 @@ fn a_scenario_with_an_unknown_key_is_refused() {
 
 // ---- A-38: the run report -----------------------------------------------------------------------------------------
 
-/// `rlt process <file> <project> --report <kind> --json`, parsed.
+/// `rlt show <file> --report <kind> <project> --json`, parsed.
 fn report(dir: &Path, kind: &str) -> serde_json::Value {
-    let out = run(dir, &["--report", kind, "--json"]);
+    let out = show(dir, &["--report", kind, "--json"]);
     assert!(out.status.success(), "{}", said(&out));
     serde_json::from_str(String::from_utf8_lossy(&out.stdout).lines().last().unwrap()).unwrap()
 }
@@ -647,9 +654,9 @@ fn the_run_report_has_a_map_a_timeline_and_a_profile() {
     assert_eq!(timeline["checkpoints_asked"], 0, "an auto-approval is no human's answer");
     let profile = report(d, "profile");
     assert!(profile["steps"].as_array().unwrap().len() > 5 && profile["map"]["phases"].is_array(), "{profile}");
-    let text = run(d, &["--report", "timeline"]);
+    let text = show(d, &["--report", "timeline"]);
     assert!(said(&text).contains("wall ") && said(&text).contains("repairs 0"), "{}", said(&text));
-    assert!(!run(d, &["--report", "nonsense"]).status.success());
+    assert!(!show(d, &["--report", "nonsense"]).status.success());
     // what `rlt serve` and `rlt status` read: the project noted its process file
     assert_eq!(relentless::workflow::process::report::of(d, "map").unwrap()["ended"], true);
     assert!(relentless::workflow::process::report::of(d, "nonsense").is_none());
@@ -665,7 +672,7 @@ fn the_run_report_has_a_map_a_timeline_and_a_profile() {
 fn a_brief_shows_the_standing_texts_and_the_files_that_follow_them() {
     let tmp = project(AUTO);
     let d = tmp.path();
-    let out = run(d, &["--brief", "survey"]);
+    let out = show(d, &["--brief", "survey"]);
     assert!(out.status.success(), "{}", said(&out));
     let brief = said(&out);
     let at = |needle: &str| brief.find(needle).unwrap_or_else(|| panic!("{needle} not in the brief:\n{brief}"));
@@ -673,10 +680,10 @@ fn a_brief_shows_the_standing_texts_and_the_files_that_follow_them() {
     assert!(at("the worker's prompt") < at("## Working on a shared machine"), "{brief}");
     assert!(brief.contains("`notes.md` holds what earlier steps learned") && brief.contains("## survey"), "{brief}");
     assert!(at("## What you review, and what you never raise") < at("the critic's rubric"), "rlt's scope, then the file's: {brief}");
-    let force = said(&run(d, &["--brief", "task-force"]));
+    let force = said(&show(d, &["--brief", "task-force"]));
     assert!(force.find("## Goal").unwrap() < force.find("A step failed. Find its cause").unwrap(), "rlt's text, then the file's: {force}");
     assert!(force.contains("**`fixed`**"), "{force}");
-    let script = run(d, &["--brief", "sources"]);
+    let script = show(d, &["--brief", "sources"]);
     assert!(!script.status.success() && said(&script).contains("only an agent step"), "{}", said(&script));
 }
 
@@ -817,14 +824,14 @@ struct Hosted {
 }
 
 impl Hosted {
-    fn new(rlt: &str) -> Hosted {
+    fn new(extra: &str) -> Hosted {
         let (bin, _) = &*ENV;
         let root = tempfile::tempdir().unwrap();
         let (home, shims, config) = (root.path().join("home"), root.path().join("shims"), root.path().join("config"));
         let copy = Command::new("cp").arg("-R").arg(process_file().parent().unwrap()).arg(&home).status().unwrap();
         assert!(copy.success());
         let file = std::fs::read_to_string(home.join("process.yaml")).unwrap();
-        std::fs::write(home.join("process.yaml"), file.replace("rlt: { verifier_timeout: 60 }", &format!("rlt: {{ verifier_timeout: 60{rlt} }}"))).unwrap();
+        std::fs::write(home.join("process.yaml"), file.replace("verifier: { timeout: 60 }", &format!("verifier: {{ timeout: 60 }}\n{extra}"))).unwrap();
         std::fs::create_dir_all(&shims).unwrap();
         std::fs::create_dir_all(&config).unwrap();
         std::fs::write(config.join("settings.json"),
@@ -850,11 +857,19 @@ exec {bin}/claude "$@"
         std::fs::read_to_string(self.root.path().join("ue.log")).unwrap_or_default().lines().map(String::from).collect()
     }
 
-    /// `rlt process <file> <project> <args>` with the shim first on PATH and the settings folder named.
+    /// `rlt check <file>` with the shim first on PATH.
+    fn check(&self) -> Output {
+        let (bin, home) = &*ENV;
+        let path = format!("{}:{}:{}", self.root.path().join("shims").display(), bin.display(), std::env::var("PATH").unwrap_or_default());
+        Command::new(env!("CARGO_BIN_EXE_rlt")).arg("check").arg(self.root.path().join("home/process.yaml")).current_dir(self.project())
+            .env("PATH", path).env("HOME", home).env("UE_LOG", self.root.path().join("ue.log")).output_bounded().unwrap()
+    }
+
+    /// `rlt run <file> <project> <args>` with the shim first on PATH and the settings folder named.
     fn run(&self, args: &[&str]) -> Output {
         let (bin, home) = &*ENV;
         let path = format!("{}:{}:{}", self.root.path().join("shims").display(), bin.display(), std::env::var("PATH").unwrap_or_default());
-        Command::new(env!("CARGO_BIN_EXE_rlt")).arg("process").arg(self.root.path().join("home/process.yaml")).arg(self.project()).args(args)
+        Command::new(env!("CARGO_BIN_EXE_rlt")).arg("run").arg(self.root.path().join("home/process.yaml")).arg(self.project()).args(args)
             .current_dir(self.project()).env("PATH", path).env("HOME", home).env("CLAUDE_CONFIG_DIR", self.root.path().join("config"))
             .env("UE_LOG", self.root.path().join("ue.log")).env("TEST_UE_MINE", "shell").env_remove("ANTHROPIC_BASE_URL")
             .output_bounded().unwrap()
@@ -865,7 +880,7 @@ exec {bin}/claude "$@"
 /// run leaves the operator's settings out; the shell's own variable wins over the file; a list takes only its names.
 #[test]
 fn the_settings_env_reaches_the_workers_without_their_settings() {
-    let all = Hosted::new(", user_env: true");
+    let all = Hosted::new("user_env: true");
     let out = all.run(&["--until", "1.3"]);
     assert!(out.status.success(), "{}", said(&out));
     let log = all.log();
@@ -881,7 +896,7 @@ fn the_settings_env_reaches_the_workers_without_their_settings() {
     assert_eq!(report["session"]["user_env"], serde_json::json!(["ANTHROPIC_BASE_URL", "TEST_UE_OTHER"]), "{report}");
     assert!(!report.to_string().contains("gw.test"), "never a value");
 
-    let some = Hosted::new(", user_env: [ANTHROPIC_BASE_URL, NOT_IN_THE_FILE]");
+    let some = Hosted::new("user_env: [ANTHROPIC_BASE_URL, NOT_IN_THE_FILE]");
     assert!(some.run(&["--until", "1.3"]).status.success());
     assert!(some.log().iter().all(|l| l.starts_with("base=https://gw.test other=unset mine=shell ")), "{:#?}", some.log());
 }
@@ -895,17 +910,17 @@ fn an_unreachable_agent_stops_the_run_before_any_step_with_its_cause() {
     assert!(!out.status.success(), "{}", said(&out));
     let text = said(&out);
     assert!(text.contains("is not reachable") && text.contains("Invalid API key"), "{text}");
-    assert!(text.contains("the operator's settings env has ANTHROPIC_BASE_URL; set rlt: { user_env: true } (or a list) in the process file"), "{text}");
+    assert!(text.contains("the operator's settings env has ANTHROPIC_BASE_URL; set `user_env: true` (or a list) in the process file"), "{text}");
     assert!(off.log()[0].starts_with("base=unset "), "the key of the block was not passed: {:#?}", off.log());
     assert_eq!(off.log().len(), 1, "one call, then the run was abandoned: {:#?}", off.log());
     assert!(steps(&off.project()).is_empty(), "no step ran: {:#?}", steps(&off.project()));
     assert!(!text.contains("gw.test"), "never a value: {text}");
 
-    let skipped = Hosted::new(", preflight: false");
+    let skipped = Hosted::new("preflight: false");
     skipped.run(&["--until", "1.3"]);
     assert!(skipped.log().iter().all(|l| !l.contains("single word ok")), "no preflight call: {:#?}", skipped.log());
 
     let checked = Hosted::new("");
-    let out = checked.run(&["--check"]);
+    let out = checked.check();
     assert!(checked.log().is_empty(), "{}", said(&out));
 }

@@ -28,7 +28,7 @@ use std::process::{Command, Stdio};
 /// invocation reproducible.
 pub const DEFAULT_MODEL: &str = "auto";
 /// The summarizer/verifier model — `default_summary_model()`'s value, i.e. the serde default for
-/// `summary.model` when rlt.yaml omits it.
+/// `summary.model` when the ruler's role names none.
 pub const DEFAULT_SUMMARY_MODEL: &str = "auto";
 
 /// The isolation a VERIFIER/summarizer call runs under. **`--allow-all-tools` is deliberately absent**
@@ -110,7 +110,7 @@ impl AgentBackend for Copilot {
     /// Copilot bills in AI Credits, so it cannot report dollars — but it is NOT unboundable.
     fn spend_ceiling_hint(&self) -> Option<&'static str> {
         Some("Copilot bills in AI Credits, so cap the session with `--max-ai-credits <n>` \
-              via rlt.yaml `worker_args`")
+              via the loop file's `worker_args`")
     }
 
     /// `copilot -p <prompt> --output-format json` — the prompt goes on `-p` (unlike Codex, where
@@ -312,7 +312,7 @@ impl AgentBackend for Copilot {
     /// Error: Model "auto" does not support reasoning effort configuration (requested: "max").
     /// ```
     ///
-    /// So the out-of-the-box Copilot config — no `model:`, no `effort:` in rlt.yaml, both falling
+    /// So the out-of-the-box Copilot config — no `model:`, no `effort:` in its role, both falling
     /// back to these defaults — made **every worker session die in 4s with exit 1 and 0 tokens.**
     /// The loop dutifully ran its sessions, verified, and halted on `over_iterations` having done
     /// nothing at all. Caught by actually driving `rlt run` against Copilot end-to-end; no unit

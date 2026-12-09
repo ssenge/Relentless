@@ -2,7 +2,7 @@
 //!
 //! A verifier IS a goal now (§7.1): there is no `goals.yaml`. A verifier is a file at
 //! `rlt/verifiers/<name>.sh` (or `.md`), resolved by the NAME referenced in `done_if` / `invariants` /
-//! an `if` condition. The config is one file, `rlt/rlt.yaml` (defaults/verifier/steps/sequence).
+//! an `if` condition. The config is one file, `rlt/loop.yaml` (roles/defaults/verifier/steps/sequence).
 //!
 //! The loop spawns `claude -p` workers, so these tests put a FAKE `claude` on PATH: a tiny shell
 //! stub that emits valid stream-json and, as a side effect, advances the project state so a verifier
@@ -49,17 +49,21 @@ fn write_verifier(dir: &Path, name: &str, body: &str) {
     chmod_x(&p);
 }
 
-/// A single-`worker`-step `rlt.yaml`. `done_if` is the DoD expression; `seq_extra` is extra lines
+/// A single-`worker`-step loop file. `done_if` is the DoD expression; `seq_extra` is extra lines
 /// under `sequence:` (each already 2-space indented, may be ""); `top_extra` is extra top-level
 /// lines (may be ""). `summary` is off — these fake-worker tests make no ruler calls.
-fn cfg(project: &str, done_if: &str, seq_extra: &str, top_extra: &str) -> String {
+fn cfg(done_if: &str, seq_extra: &str, top_extra: &str) -> String {
     format!(
-        "project: {project}\n\
-         defaults: {{ model: fake }}\n\
-         steps:\n  worker: {{}}\n\
+        "\
+         roles: {{ worker: {{ agent: claude, model: fake }} }}\nsteps:\n  worker: {{}}\n\
          sequence:\n  steps: [worker]\n  done_if: \"{done_if}\"\n\
          {seq_extra}summary: {{ enabled: false }}\n{top_extra}"
     )
+}
+
+/// The name rlt gives the project in `dir`: its folder's.
+fn project_name(dir: &Path) -> String {
+    dir.file_name().unwrap().to_string_lossy().into_owned()
 }
 
 /// Write the worker's forward-advice file. It is WORKER-writable, so it stays in `rlt/state/` under
@@ -72,9 +76,9 @@ fn write_state_md(dir: &Path, content: &str) -> std::path::PathBuf {
     p
 }
 
-/// Write `rlt/rlt.yaml` (via [`cfg`]) + the forward state file (via [`write_state_md`]).
-fn write_cfg(dir: &Path, project: &str, done_if: &str, seq_extra: &str, top_extra: &str) {
-    write(dir, "rlt/rlt.yaml", &cfg(project, done_if, seq_extra, top_extra));
+/// Write `rlt/loop.yaml` (via [`cfg`]) + the forward state file (via [`write_state_md`]).
+fn write_cfg(dir: &Path, done_if: &str, seq_extra: &str, top_extra: &str) {
+    write(dir, "rlt/loop.yaml", &cfg(done_if, seq_extra, top_extra));
     write_state_md(dir, "do work\n");
 }
 
@@ -154,14 +158,14 @@ fn init_then_plan_shows_scoreboard() {
 
     let out = rlt(dir, &path).arg("init").output_bounded().unwrap();
     assert!(out.status.success(), "rlt init failed: {}", String::from_utf8_lossy(&out.stderr));
-    // init scaffolds rlt.yaml + the committed RLT.md + the gitignored forward-state STATE.md + a
+    // init scaffolds loop.yaml + the committed RLT.md + the gitignored forward-state STATE.md + a
     // starter verifier. No goals.yaml, no RLT_RESUME.md (§7.1).
-    assert!(dir.join("rlt/rlt.yaml").exists(), "init should scaffold rlt.yaml");
+    assert!(dir.join("rlt/loop.yaml").exists(), "init should scaffold loop.yaml");
     assert!(dir.join("rlt/RLT.md").exists(), "init should scaffold the committed RLT.md");
     assert!(relentless::paths::rlt_dir(dir).join("STATE.md").exists(), "init should scaffold the forward state file");
     assert!(dir.join("rlt/verifiers/tests_pass.sh").exists(), "init should scaffold a starter verifier");
 
-    let out = rlt(dir, &path).arg("plan").output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["plan", "rlt/loop.yaml"]).output_bounded().unwrap();
     assert!(out.status.success(), "rlt plan failed: {}", String::from_utf8_lossy(&out.stderr));
     let combined = format!(
         "{}{}",
@@ -187,7 +191,7 @@ fn doctor_passes_a_good_setup() {
     let init = rlt(dir, &path).arg("init").output_bounded().unwrap();
     assert!(init.status.success(), "init failed: {}", String::from_utf8_lossy(&init.stderr));
 
-    let out = rlt(dir, &path).arg("doctor").output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["doctor", "rlt/loop.yaml"]).output_bounded().unwrap();
     let combined = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -205,9 +209,9 @@ fn max_sessions_cap_exits_4_and_says_so() {
     let dir = tmp.path();
     // a verifier that is NEVER satisfied → the loop can only end by hitting the cap.
     write_verifier(dir, "worked", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"not yet\"}'\n");
-    write_cfg(dir, "cap", "worked", "", "");
+    write_cfg(dir, "worked", "", "");
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "2"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "2"]).output_bounded().unwrap();
     let combined = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -232,9 +236,9 @@ fn runtime_state_splits_into_state_and_private_and_both_are_gitignored() {
     let (tmp, path) = project_with_fake_claude();
     let dir = tmp.path();
     write_verifier(dir, "did", "#!/bin/sh\n[ -f did_work ] && echo '{\"met\":true,\"value\":1,\"max\":1,\"target\":1,\"rationale\":\"ok\"}' || echo '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"nope\"}'\n");
-    write_cfg(dir, "splitproj", "did", "", "");
+    write_cfg(dir, "did", "", "");
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "1"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "1"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 0, &combined); // the fake worker commits did_work → the DoD is met.
 
@@ -265,7 +269,7 @@ fn runtime_state_splits_into_state_and_private_and_both_are_gitignored() {
 #[test]
 fn config_lives_in_the_rlt_folder() {
     // ALL user config lives under the mandatory `rlt/` folder and the loop finds + uses it:
-    // rlt.yaml, the state file, and the verifier (resolved by NAME from rlt/verifiers/) all resolve
+    // loop.yaml, the state file, and the verifier (resolved by NAME from rlt/verifiers/) all resolve
     // through config_base, while the verifier SCRIPT still runs from the project root (so `did_work`
     // lands where the next verifier looks for it). This is the end-to-end proof of the config folder.
     let (tmp, path) = project_with_fake_claude();
@@ -273,10 +277,10 @@ fn config_lives_in_the_rlt_folder() {
 
     // verifier `worked` lives under rlt/verifiers/ and checks a root-level marker the worker creates.
     write_verifier(dir, "worked", "#!/bin/sh\n[ -f did_work ] && echo '{\"met\":true}' || echo '{\"met\":false}'\n");
-    write_cfg(dir, "folded", "worked", "", "");
+    write_cfg(dir, "worked", "", "");
     write_state_md(dir, "create the file did_work\n");
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "3"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "3"]).output_bounded().unwrap();
     let combined = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -307,12 +311,12 @@ else
 fi
 "#,
     );
-    write_cfg(dir, "itest", "worked", "", "");
+    write_cfg(dir, "worked", "", "");
     write_state_md(dir, "create the file did_work\n");
 
     // Cap sessions so a logic bug can't hang the test. One fake session should suffice:
     // baseline verifier says not-met → launch worker (creates did_work) → verifier met → stop.
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "3"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "3"]).output_bounded().unwrap();
     let combined = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -332,7 +336,7 @@ fi
         let text = String::from_utf8_lossy(&snap.stdout).into_owned();
         assert!(snap.status.success(), "`rlt {args:?}` failed");
         assert!(
-            text.contains("itest") && text.contains("worked"),
+            text.contains(&project_name(dir)) && text.contains("worked"),
             "`rlt {args:?}` should render the published snapshot (project + verifier), got:\n{text}"
         );
     }
@@ -345,9 +349,9 @@ fn run_stops_immediately_when_goal_already_met() {
     // Pre-create the marker so the baseline verifier is already satisfied → zero sessions.
     write(dir, "did_work", "");
     write_verifier(dir, "worked", "#!/bin/sh\n[ -f did_work ] && echo '{\"met\":true}' || echo '{\"met\":false}'\n");
-    write_cfg(dir, "itest", "worked", "", "");
+    write_cfg(dir, "worked", "", "");
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "1"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "1"]).output_bounded().unwrap();
     let combined = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -369,7 +373,7 @@ fn run_without_config_gives_actionable_hint() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let path = std::env::var("PATH").unwrap_or_default();
-    let out = rlt(dir, &path).arg("run").output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml"]).output_bounded().unwrap();
     assert!(!out.status.success(), "run with no config must fail");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -383,9 +387,11 @@ fn doctor_flags_a_broken_setup() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let path = std::env::var("PATH").unwrap_or_default();
-    // No config at all → doctor should fail and name what's missing.
-    let out = rlt(dir, &path).arg("doctor").output_bounded().unwrap();
+    // A loop file that isn't there → doctor should fail and name what's missing.
+    let out = rlt(dir, &path).args(["doctor", "rlt/loop.yaml"]).output_bounded().unwrap();
     assert!(!out.status.success(), "doctor on an empty dir should report failures");
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(said.contains("rlt/loop.yaml exists"), "it names the missing loop file:\n{said}");
 }
 
 /// The dry-run commands inherit the `notify_if` validation for free, because `doctor` and `plan`
@@ -402,13 +408,12 @@ fn doctor_inherits_the_notify_if_validation() {
     write_verifier(dir, "worked", "#!/bin/sh\necho '{\"met\":true,\"value\":1,\"max\":1,\"target\":1,\"rationale\":\"ok\"}'\n");
     write_cfg(
         dir,
-        "docnotify",
         "worked",
         "  notify_if: \"ghost_detector\"\n  notify: { cmd: [\"true\"] }\n",
         "",
     );
 
-    let out = rlt(dir, &path).arg("doctor").output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["doctor", "rlt/loop.yaml"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(!out.status.success(), "a notify_if naming an unresolvable verifier must fail doctor:\n{combined}");
     assert!(
@@ -429,17 +434,17 @@ fn verifier_runs_one_name_and_prints_raw_verdict() {
     let path = std::env::var("PATH").unwrap_or_default(); // no worker → real PATH is fine
     // a verifier is a FILE resolved by NAME now (§5.1) — no goals.yaml, no inline cmd.
     write_verifier(dir, "ok", "#!/bin/sh\necho '{\"met\":true,\"rationale\":\"fine\"}'\n");
-    write(dir, "rlt/rlt.yaml", "project: jt\nsteps: { worker: {} }\nsequence: { steps: [worker], done_if: ok }\n");
+    write(dir, "rlt/loop.yaml", "steps: { worker: {} }\nsequence: { steps: [worker], done_if: ok }\n");
     write_state_md(dir, "noop\n");
 
     // a known verifier: raw verdict JSON on stdout
-    let out = rlt(dir, &path).args(["verify", "ok"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["verify", "rlt/loop.yaml", "ok"]).output_bounded().unwrap();
     assert!(out.status.success(), "verifier ok failed: {}", String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("\"met\":true"), "stdout should be the raw verdict, got: {stdout}");
 
     // an unknown verifier: error that lists what IS available
-    let out = rlt(dir, &path).args(["verify", "nope"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["verify", "rlt/loop.yaml", "nope"]).output_bounded().unwrap();
     assert!(!out.status.success(), "unknown verifier name must fail");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -461,10 +466,10 @@ fn dollar_budget_aborts_the_loop() {
     // wired, the loop would run to max_sessions instead.
     write_verifier(dir, "impossible", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"never\"}'\n");
     // limits.cost: 0 → any spend (the stub's $0.05) is over budget.
-    write_cfg(dir, "itest", "impossible", "  abort_if: \"over_cost\"\n  limits: { cost: 0 }\n", "");
+    write_cfg(dir, "impossible", "  abort_if: \"over_cost\"\n  limits: { cost: 0 }\n", "");
 
     // generous session cap so the ABORT (not the cap) is what stops us.
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "20"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "20"]).output_bounded().unwrap();
     let combined = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -489,11 +494,11 @@ fn status_and_history_json_are_machine_readable() {
     let (tmp, path) = project_with_fake_claude();
     let dir = tmp.path();
     write_verifier(dir, "worked", "#!/bin/sh\n[ -f did_work ] && echo '{\"met\":true,\"value\":1,\"max\":1,\"target\":1}' || echo '{\"met\":false,\"value\":0,\"max\":1,\"target\":1}'\n");
-    write_cfg(dir, "jsonproj", "worked", "  limits: { cost: 5.0 }\n", "");
+    write_cfg(dir, "worked", "  limits: { cost: 5.0 }\n", "");
     write_state_md(dir, "create the file did_work\n");
 
     // run once so both the snapshot (state.json) and the ledger (project.json) exist.
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "3"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "3"]).output_bounded().unwrap();
     assert!(out.status.success(), "run failed: {}", String::from_utf8_lossy(&out.stderr));
 
     // status --json: the versioned live document (docs/schemas/status.v2.json; validated in
@@ -502,7 +507,7 @@ fn status_and_history_json_are_machine_readable() {
     assert!(snap.status.success(), "status --json failed: {}", String::from_utf8_lossy(&snap.stderr));
     let v: serde_json::Value = serde_json::from_slice(&snap.stdout).expect("status --json must be valid JSON");
     assert_eq!(v["schema_version"], 2);
-    assert_eq!(v["project"], "jsonproj");
+    assert_eq!(v["project"], project_name(dir), "a project is named after its folder");
     assert_eq!(v["running"], false, "the run has exited");
     assert!(v["usage"]["total"]["cost_usd"].as_f64().unwrap() > 0.0, "the usage totals reflect the stub's spend");
     assert_eq!(v["usage"]["worker"]["cost_source"], "reported");
@@ -515,7 +520,7 @@ fn status_and_history_json_are_machine_readable() {
     let hist = rlt(dir, &path).args(["history", "--json"]).output_bounded().unwrap();
     assert!(hist.status.success(), "history --json failed: {}", String::from_utf8_lossy(&hist.stderr));
     let h: serde_json::Value = serde_json::from_slice(&hist.stdout).expect("history --json must be valid JSON");
-    assert_eq!(h["name"], "jsonproj");
+    assert_eq!(h["name"], project_name(dir));
     let runs = h["runs"].as_array().expect("history should have a runs array");
     assert!(!runs.is_empty(), "history should have at least one run");
     assert_eq!(
@@ -537,7 +542,7 @@ fn status_and_history_json_are_machine_readable() {
             String::from_utf8_lossy(&out.stderr)
         );
         assert_exit(&out, 0, &combined);
-        assert!(combined.contains("jsonproj"), "`rlt {args:?}` should render the project:\n{combined}");
+        assert!(combined.contains(&project_name(dir)), "`rlt {args:?}` should render the project:\n{combined}");
         assert!(combined.contains("worked"), "`rlt {args:?}` should render the verifier:\n{combined}");
     }
 }
@@ -550,9 +555,9 @@ fn institutional_memory_is_written_without_worker_cooperation() {
     let dir = tmp.path();
     // a verifier that never meets, so the loop runs the full max_sessions and folds memory each time.
     write_verifier(dir, "impossible", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"nope\"}'\n");
-    write_cfg(dir, "memproj", "impossible", "", "memory: { enabled: true, max_kb: 64, inject_kb: 8 }\n");
+    write_cfg(dir, "impossible", "", "memory: { enabled: true, max_kb: 64, inject_kb: 8 }\n");
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "2"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "2"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 4, &combined); // DoD is `impossible` → reaches the session cap unmet.
 
@@ -598,14 +603,14 @@ exit 0
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
 
     write_verifier(dir, "did", "#!/bin/sh\n[ -f did_work ] && echo '{\"met\":true,\"value\":1,\"max\":1,\"target\":1,\"rationale\":\"ok\"}' || echo '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"nope\"}'\n");
-    write_cfg(dir, "ptrproj", "did", "", "");
+    write_cfg(dir, "did", "", "");
     // a recognisable STATE body, to prove rlt POINTS at it (§3 refinement 1) rather than inlining it.
     write_state_md(dir, "STATE-BODY-MARKER: fix the widget\n");
     // a committed RLT.md so the brief also points at the standing project instructions.
     write(dir, "rlt/RLT.md", "# Project\nThe widget factory.\n");
     git_init(dir);
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "1"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "1"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 0, &combined);
 
@@ -640,9 +645,9 @@ fn lifetime_session_is_published_to_state_json() {
     let (tmp, path) = project_with_fake_claude();
     let dir = tmp.path();
     write_verifier(dir, "impossible", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"nope\"}'\n");
-    write_cfg(dir, "lifeproj", "impossible", "", "");
+    write_cfg(dir, "impossible", "", "");
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "2"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "2"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 4, &combined);
 
@@ -679,10 +684,10 @@ exit 0
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
 
     write_verifier(dir, "impossible", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"nope\"}'\n");
-    write_cfg(dir, "memproj2", "impossible", "", "memory: { enabled: true }\n");
+    write_cfg(dir, "impossible", "", "memory: { enabled: true }\n");
     git_init(dir); // mandatory session isolation needs a git base
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "1"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "1"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 4, &combined); // DoD is `impossible` → reaches the session cap unmet.
 
@@ -737,11 +742,11 @@ exit 0
     // feature: never met (so the loop actually launches a worker rather than stopping at baseline).
     write_verifier(dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"not yet\"}'\n");
     // done_if: feature; build_ok is the invariant that must STAY met.
-    write_cfg(dir, "rbk", "feature", "  invariants: [build_ok]\n", "memory: { enabled: false }\n");
+    write_cfg(dir, "feature", "  invariants: [build_ok]\n", "memory: { enabled: false }\n");
     g(&["add", "-A"]);
     g(&["commit", "-qm", "base"]);
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "1"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "1"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 4, &combined); // `feature` never met → reaches the session cap.
     assert!(combined.contains("ROLLED BACK"), "the regressing merge must be rolled back:\n{combined}");
@@ -791,11 +796,11 @@ exit 0
     write_verifier(dir, "build_ok", "#!/bin/sh\nif [ -f .flake ]; then echo 'transient verifier failure' >&2; exit 3; fi\necho '{\"met\":true,\"value\":1,\"max\":1,\"target\":1,\"rationale\":\"build ok\"}'\n");
     // feature: never met, so the loop actually runs a session (doesn't stop at baseline).
     write_verifier(dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"not yet\"}'\n");
-    write_cfg(dir, "flake", "feature", "  invariants: [build_ok]\n", "memory: { enabled: false }\n");
+    write_cfg(dir, "feature", "  invariants: [build_ok]\n", "memory: { enabled: false }\n");
     g(&["add", "-A"]);
     g(&["commit", "-qm", "base"]);
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "1"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "1"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 4, &combined); // `feature` never met → reaches the session cap.
     // the flake must NOT have rolled anything back — the good work is KEPT on main.
@@ -851,9 +856,9 @@ exit 0
     write_verifier(dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"not yet\"}'\n");
     write(
         dir,
-        "rlt/rlt.yaml",
-        "project: stallflip\ndefaults: { model: fake }\n\
-         steps:\n  worker: {}\n\
+        "rlt/loop.yaml",
+        "\
+         roles: { worker: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n\
          sequence:\n  steps:\n    - { step: worker, until: stalled, max: 4 }\n  \
          done_if: \"feature\"\nsummary: { enabled: false }\nmemory: { enabled: false }\n",
     );
@@ -861,7 +866,7 @@ exit 0
     g(&["add", "-A"]);
     g(&["commit", "-qm", "base"]);
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "1"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "1"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 4, &combined); // `feature` never met → reaches the session cap.
     // the control verifier's flip must NOT have rolled anything back — the good work is KEPT on main.
@@ -915,11 +920,11 @@ exit 0
     write_verifier(dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"not yet\"}'\n");
     // abort_if carries `any_regressed(invariants)` — the exact term `rlt init` ships that the bug
     // fired through. build_ok is the invariant it ranges over.
-    write_cfg(dir, "brokenverifier", "feature", "  invariants: [build_ok]\n  abort_if: \"any_regressed(invariants)\"\n", "memory: { enabled: false }\n");
+    write_cfg(dir, "feature", "  invariants: [build_ok]\n  abort_if: \"any_regressed(invariants)\"\n", "memory: { enabled: false }\n");
     g(&["add", "-A"]);
     g(&["commit", "-qm", "base"]);
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "1"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "1"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     // exit 4 (session cap), NOT 3 (ABORT). A crashed verifier must not masquerade as a regression.
     assert_exit(&out, 4, &combined);
@@ -987,7 +992,6 @@ fi
     );
     write_cfg(
         dir,
-        "phases",
         "worked",
         "",
         "hooks:\n  on_session_start: [\"sh bin/rec INJECT\"]\n  on_session_end: [\"sh bin/rec GATE\"]\n",
@@ -995,7 +999,7 @@ fi
     write_state_md(dir, "create the file did_work\n");
     git_init(dir); // mandatory session isolation needs a git base
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "2"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "2"]).output_bounded().unwrap();
     let combined = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -1035,7 +1039,6 @@ fn a_baseline_satisfied_run_enters_no_stage() {
     );
     write_cfg(
         dir,
-        "baseline",
         "worked",
         "",
         "hooks:\n  on_session_start: [\"sh bin/rec INJECT\"]\n  on_session_end: [\"sh bin/rec GATE\"]\n",
@@ -1043,7 +1046,7 @@ fn a_baseline_satisfied_run_enters_no_stage() {
     write_state_md(dir, "noop\n");
     git_init(dir); // mandatory session isolation needs a git base (did_work stays untracked → clean)
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "3"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "3"]).output_bounded().unwrap();
     let combined = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -1093,7 +1096,6 @@ echo '{"met":false,"value":0,"max":1,"target":1,"rationale":"not yet"}'
     );
     write_cfg(
         dir,
-        "intr",
         "worked",
         "",
         "hooks:\n  on_session_start: [\"sh bin/rec INJECT\"]\n  on_session_end: [\"sh bin/rec GATE\"]\n",
@@ -1103,7 +1105,7 @@ echo '{"met":false,"value":0,"max":1,"target":1,"rationale":"not yet"}'
 
     let log = dir.join("run.log");
     let mut child = rlt(dir, &path)
-        .args(["run", "--max-sessions", "2"])
+        .args(["run", "rlt/loop.yaml", "--max-sessions", "2"])
         .stdout(std::process::Stdio::from(fs::File::create(&log).unwrap()))
         .stderr(std::process::Stdio::from(fs::File::create(dir.join("run.err")).unwrap()))
         .spawn()
@@ -1167,13 +1169,13 @@ fn an_unknown_step_in_the_sequence_is_a_startup_error() {
     // `ghost` is named in the sequence but is not a key in `steps:`.
     write(
         dir,
-        "rlt/rlt.yaml",
-        "project: ghosts\ndefaults: { model: fake }\nsteps:\n  worker: {}\n\
+        "rlt/loop.yaml",
+        "roles: { worker: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n\
          sequence:\n  steps: [worker, ghost]\n  done_if: \"worked\"\nsummary: { enabled: false }\n",
     );
     write_state_md(dir, "do work\n");
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "1"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "1"]).output_bounded().unwrap();
     assert!(!out.status.success(), "an unknown step must refuse to start");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -1191,13 +1193,13 @@ fn a_sequence_of_only_skip_verifiers_is_refused_at_startup() {
     write_verifier(dir, "worked", "#!/bin/sh\necho '{\"met\":true}'\n");
     write(
         dir,
-        "rlt/rlt.yaml",
-        "project: allskip\ndefaults: { model: fake }\nsteps:\n  stage: { skip_verifiers: true }\n\
+        "rlt/loop.yaml",
+        "roles: { worker: { agent: claude, model: fake } }\nsteps:\n  stage: { skip_verifiers: true }\n\
          sequence:\n  steps: [stage]\n  done_if: \"worked\"\nsummary: { enabled: false }\n",
     );
     write_state_md(dir, "do work\n");
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "3"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "3"]).output_bounded().unwrap();
     assert!(!out.status.success(), "an all-skip_verifiers sequence must refuse to start");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -1248,15 +1250,15 @@ exit 0
     // stage (skip_verifiers) → worker (verified), in that order.
     write(
         dir,
-        "rlt/rlt.yaml",
-        "project: span\ndefaults: { model: fake }\nsteps:\n  stage: { skip_verifiers: true }\n  worker: {}\n\
+        "rlt/loop.yaml",
+        "roles: { worker: { agent: claude, model: fake } }\nsteps:\n  stage: { skip_verifiers: true }\n  worker: {}\n\
          sequence:\n  steps: [stage, worker]\n  done_if: \"feature\"\nsummary: { enabled: false }\nmemory: { enabled: false }\n",
     );
     write_state_md(dir, "do work\n");
     g(&["add", "-A"]);
     g(&["commit", "-qm", "base"]);
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "4"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "4"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 0, &combined);
     assert!(combined.contains("done_if satisfied"), "the verified step gates the span to done:\n{combined}");
@@ -1286,15 +1288,15 @@ fn done_if_all_goals_ignores_an_until_condition_verifier() {
     write_verifier(dir, "stalled", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"still churning\"}'\n");
     write(
         dir,
-        "rlt/rlt.yaml",
-        "project: dodset\ndefaults: { model: fake }\n\
-         steps:\n  worker: {}\n\
+        "rlt/loop.yaml",
+        "\
+         roles: { worker: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n\
          sequence:\n  steps:\n    - { step: worker, until: stalled, max: 3 }\n  \
          done_if: \"all_goals\"\n  invariants: [feature]\nsummary: { enabled: false }\nmemory: { enabled: false }\n",
     );
     write_state_md(dir, "create the file did_work\n");
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "3"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "3"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     // exit 0 — NOT 4. all_goals fired over the DoD-set {feature} despite stalled being unmet.
     assert_exit(&out, 0, &combined);
@@ -1345,16 +1347,16 @@ exit 0
     write(dir, "rlt/verifiers/reviewed.md", "---\ninputs: []\n---\nDecide if the work is done. Output the verdict JSON on the last line.\n");
     write(
         dir,
-        "rlt/rlt.yaml",
-        "project: verifiertok\ndefaults: { model: fake }\nverifier: { agent: claude, model: fake }\n\
-         steps:\n  worker: {}\n\
+        "rlt/loop.yaml",
+        "\
+         roles: { worker: { agent: claude, model: fake }, ruler: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n\
          sequence:\n  steps: [worker]\n  done_if: \"reviewed\"\n  abort_if: \"over_budget\"\n  limits: { tokens: 1000 }\n\
          summary: { enabled: false }\nmemory: { enabled: false }\n",
     );
     write_state_md(dir, "do work\n");
     git_init(dir);
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "20"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "20"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     // over_budget aborts (exit 3) — NOT the session cap (exit 4). The ONLY way tokens reach 1000 is by
     // counting the verifier's 600/run, so this asserts exactly the money path.
@@ -1382,9 +1384,9 @@ fn ceilings_are_checked_after_a_skip_verifiers_step_too() {
     write_verifier(dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"never\"}'\n");
     write(
         dir,
-        "rlt/rlt.yaml",
-        "project: skipceil\ndefaults: { model: fake }\n\
-         steps:\n  worker: {}\n  stage: { skip_verifiers: true }\n\
+        "rlt/loop.yaml",
+        "\
+         roles: { worker: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n  stage: { skip_verifiers: true }\n\
          sequence:\n  steps: [worker, stage]\n  done_if: \"feature\"\n  abort_if: \"over_iterations\"\n  limits: { sessions: 2 }\n\
          summary: { enabled: false }\nmemory: { enabled: false }\n",
     );
@@ -1393,7 +1395,7 @@ fn ceilings_are_checked_after_a_skip_verifiers_step_too() {
     // No --max-sessions flag on purpose: the ceiling under test is `limits.sessions`, and a non-zero
     // flag would OVERRIDE it (§4.1). limits.sessions=2 ALSO backs the loop's own exit-4 precheck, so
     // if the skip-path ceiling check regressed the run still terminates (exit 4) rather than hanging.
-    let out = rlt(dir, &path).arg("run").output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 3, &combined);
     assert!(combined.contains("over_iterations"), "the ceiling must abort ON the skip step (exit 3):\n{combined}");
@@ -1438,11 +1440,11 @@ exit 0
     // Verdict::failed, error set), NOT a clean not-met.
     write_verifier(dir, "build_ok", "#!/bin/sh\nif [ -f .flake ]; then echo 'verifier crashed' >&2; exit 1; fi\necho '{\"met\":true,\"value\":1,\"max\":1,\"target\":1,\"rationale\":\"build ok\"}'\n");
     write_verifier(dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"not yet\"}'\n");
-    write_cfg(dir, "crashverifier", "feature", "  invariants: [build_ok]\n  abort_if: \"any_verifier_error\"\n", "memory: { enabled: false }\n");
+    write_cfg(dir, "feature", "  invariants: [build_ok]\n  abort_if: \"any_verifier_error\"\n", "memory: { enabled: false }\n");
     g(&["add", "-A"]);
     g(&["commit", "-qm", "base"]);
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "3"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "3"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 3, &combined);
     assert!(
@@ -1459,9 +1461,9 @@ fn a_clean_not_met_verifier_does_not_trip_any_verifier_error() {
     let (tmp, path) = project_with_fake_claude();
     let dir = tmp.path();
     write_verifier(dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"cleanly not yet\"}'\n");
-    write_cfg(dir, "cleanverifier", "feature", "  abort_if: \"any_verifier_error\"\n", "memory: { enabled: false }\n");
+    write_cfg(dir, "feature", "  abort_if: \"any_verifier_error\"\n", "memory: { enabled: false }\n");
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "2"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "2"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 4, &combined);
     assert!(!combined.contains("ABORT"), "a cleanly not-met verifier must NOT trip any_verifier_error:\n{combined}");
@@ -1471,9 +1473,9 @@ fn a_clean_not_met_verifier_does_not_trip_any_verifier_error() {
 /// `sessions.txt` (one block per session, separated by `=== SESSION ===`), never meets the DoD, runs
 /// exactly two sessions (plan then build) and exits 4 at the cap. Returns the two recorded argv blocks
 /// `(plan_argv, build_argv)`. The worker echoing its own args is the only honest observation channel
-/// for per-step overrides — rlt logs none of `--model`/`--effort`/`worker_args`. `defaults_body` /
-/// `build_body` are the YAML flow-mapping bodies for `defaults:` and the `build` step.
-fn two_step_argv(defaults_body: &str, build_body: &str) -> (String, String) {
+/// for per-step overrides — rlt logs none of `--model`/`--effort`/`worker_args`. `head` is the YAML above `steps:`
+/// (`roles:`, `defaults:`), `build_body` the flow-mapping body of the `build` step.
+fn two_step_argv(head: &str, build_body: &str) -> (String, String) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let bin = dir.join("bin");
@@ -1493,9 +1495,9 @@ exit 0
     write_verifier(dir, "nope", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"never\"}'\n");
     write(
         dir,
-        "rlt/rlt.yaml",
+        "rlt/loop.yaml",
         &format!(
-            "project: argv\ndefaults: {defaults_body}\n\
+            "{head}\n\
              steps:\n  plan: {{}}\n  build: {build_body}\n\
              sequence:\n  steps: [plan, build]\n  done_if: \"nope\"\n\
              summary: {{ enabled: false }}\nmemory: {{ enabled: false }}\n"
@@ -1503,7 +1505,7 @@ exit 0
     );
     write_state_md(dir, "do work\n");
     git_init(dir);
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "2"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "2"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 4, &combined); // never-met DoD → the 2-session cap ends it (plan, then build)
     let sessions = fs::read_to_string(dir.join("sessions.txt")).expect("the worker should have recorded its argv");
@@ -1518,12 +1520,13 @@ fn arg_value(argv: &str, flag: &str) -> Option<String> {
     lines.iter().position(|l| *l == flag).and_then(|i| lines.get(i + 1)).map(|s| s.to_string())
 }
 
-/// #4 — a per-step MODEL override reaches the worker's `--model` argv. `build` overrides
-/// `defaults.model`; the two sessions must carry DIFFERENT `--model` values. If the per-step override
-/// regressed (build fell back to defaults.model), `model-bravo` would never reach argv.
+/// #4 — a step's ROLE sets the worker's `--model` argv. `build` names the role `coder`, `plan` defaults to
+/// `worker`; the two sessions must carry DIFFERENT `--model` values. If the step's role were ignored (build fell
+/// back to the worker), `model-bravo` would never reach argv.
 #[test]
 fn per_step_model_override_reaches_the_worker_argv() {
-    let (plan, build) = two_step_argv("{ model: model-alpha }", "{ model: model-bravo }");
+    let roles = "roles: { worker: { agent: claude, model: model-alpha }, coder: { agent: claude, model: model-bravo } }";
+    let (plan, build) = two_step_argv(roles, "{ role: coder }");
     assert_eq!(arg_value(&plan, "--model").as_deref(), Some("model-alpha"), "plan uses the default model:\n{plan}");
     assert_eq!(
         arg_value(&build, "--model").as_deref(),
@@ -1532,13 +1535,13 @@ fn per_step_model_override_reaches_the_worker_argv() {
     );
 }
 
-/// #5 — a per-step EFFORT OVERRIDE (not merely the inherited default) reaches `--effort`. `plan`
-/// inherits `defaults.effort: low`; `build` overrides to `high`. If the per-step override regressed,
-/// build would inherit `low` and `high` would never reach argv.
+/// #5 — a step's ROLE sets `--effort`. `plan` runs on the role `worker` (`effort: low`); `build` names `coder`
+/// (`effort: high`). If the step's role were ignored, build would run on `low` and `high` would never reach argv.
 #[test]
 fn per_step_effort_override_reaches_the_worker_argv() {
-    let (plan, build) = two_step_argv("{ model: fake, effort: low }", "{ effort: high }");
-    assert_eq!(arg_value(&plan, "--effort").as_deref(), Some("low"), "plan inherits defaults.effort:\n{plan}");
+    let roles = "roles: { worker: { agent: claude, model: fake, effort: low }, coder: { agent: claude, model: fake, effort: high } }";
+    let (plan, build) = two_step_argv(roles, "{ role: coder }");
+    assert_eq!(arg_value(&plan, "--effort").as_deref(), Some("low"), "plan runs on the worker's effort:\n{plan}");
     assert_eq!(
         arg_value(&build, "--effort").as_deref(),
         Some("high"),
@@ -1552,7 +1555,7 @@ fn per_step_effort_override_reaches_the_worker_argv() {
 #[test]
 fn an_emptied_worker_args_list_overrides_the_inherited_defaults() {
     let (plan, build) = two_step_argv(
-        "{ model: fake, worker_args: [\"--SENTINEL-ARG\", \"sentinel-val\"] }",
+        "roles: { worker: { agent: claude, model: fake } }\ndefaults: { worker_args: [\"--SENTINEL-ARG\", \"sentinel-val\"] }",
         "{ worker_args: [] }",
     );
     assert!(plan.contains("--SENTINEL-ARG"), "plan inherits defaults.worker_args:\n{plan}");
@@ -1609,16 +1612,16 @@ exit 0
     write(dir, "rlt/verifiers/reviewed.md", "---\ninputs: [evidence.txt]\n---\nApply the rubric. Output the verdict JSON on the last line.\n");
     write(
         dir,
-        "rlt/rlt.yaml",
-        "project: mdinputs\ndefaults: { model: fake }\nverifier: { agent: claude, model: fake }\n\
-         steps:\n  worker: {}\n\
+        "rlt/loop.yaml",
+        "\
+         roles: { worker: { agent: claude, model: fake }, ruler: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n\
          sequence:\n  steps: [worker]\n  done_if: \"reviewed\"\n\
          summary: { enabled: false }\nmemory: { enabled: false }\n",
     );
     write_state_md(dir, "create the file did_work\n");
     git_init(dir);
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "3"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "3"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success(), "the llm-verified loop should reach done:\n{combined}");
     let jp = fs::read_to_string(dir.join("verifier_prompt.txt")).expect("the ruler one-shot should have recorded its prompt");
@@ -1662,16 +1665,16 @@ exit 0
     write_verifier(dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"not yet\"}'\n");
     write(
         dir,
-        "rlt/rlt.yaml",
-        "project: ifcond\ndefaults: { model: fake }\n\
-         steps:\n  worker: {}\n  reconsider: { skip_verifiers: true, prompt: \"RECONSIDER_MARKER_888\" }\n\
+        "rlt/loop.yaml",
+        "\
+         roles: { worker: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n  reconsider: { skip_verifiers: true, prompt: \"RECONSIDER_MARKER_888\" }\n\
          sequence:\n  steps:\n    - { step: worker, until: stalled, max: 3 }\n    - reconsider\n  done_if: \"feature\"\n\
          summary: { enabled: false }\nmemory: { enabled: false }\n",
     );
     write_state_md(dir, "do work\n");
     git_init(dir);
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "3"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "3"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 4, &combined); // feature never met → the session cap ends it
     // (a) `stalled` actually EXECUTED — the run-set really contains it.
@@ -1738,9 +1741,9 @@ exit 0
     // NB: deliberately NO rlt/verifiers/stalled.sh — `stalled` must resolve to the shipped library verifier.
     write(
         dir,
-        "rlt/rlt.yaml",
-        "project: stallfire\ndefaults: { model: fake }\n\
-         steps:\n  worker: {}\n  reconsider: { skip_verifiers: true, prompt: \"RECONSIDER_FIRED_MARKER\" }\n\
+        "rlt/loop.yaml",
+        "\
+         roles: { worker: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n  reconsider: { skip_verifiers: true, prompt: \"RECONSIDER_FIRED_MARKER\" }\n\
          sequence:\n  steps:\n    - { step: worker, until: stalled, max: 8 }\n    - reconsider\n  done_if: \"feature\"\n\
          summary: { enabled: false }\nmemory: { enabled: false }\n",
     );
@@ -1750,7 +1753,7 @@ exit 0
     // feature never met + no abort_if → the ONLY terminator is the session cap (exit 4). 8 is ample:
     // stalled fires during session 4's verify (it then sees 3 flat merged steps), so reconsider is
     // dispatched at session 5.
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "8"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "8"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 4, &combined);
 
@@ -1805,10 +1808,10 @@ exit 1
     // a verifier that never meets (absent the rate-limit the loop would verifier every session); backoff 0
     // so the test never sleeps; memory on so a would-be refine fold would show up in the log.
     write_verifier(dir, "impossible", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"nope\"}'\n");
-    write_cfg(dir, "rl", "impossible", "", "ratelimit_backoff_secs: 0\nmemory: { enabled: true, max_kb: 64, inject_kb: 8 }\n");
+    write_cfg(dir, "impossible", "", "ratelimit_backoff_secs: 0\nmemory: { enabled: true, max_kb: 64, inject_kb: 8 }\n");
     git_init(dir);
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "1"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "1"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 4, &combined); // one rate-limited session, then the cap → MaxSessions.
 
@@ -1836,9 +1839,9 @@ fn a_winning_session_still_folds_memory_and_fires_on_session_end() {
     let (tmp, path) = project_with_fake_claude(); // the worker creates + commits `did_work`
     let dir = tmp.path();
     write_verifier(dir, "won", "#!/bin/sh\n[ -f did_work ] && echo '{\"met\":true,\"value\":1,\"max\":1,\"target\":1,\"rationale\":\"done\"}' || echo '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"not yet\"}'\n");
-    write_cfg(dir, "win", "won", "", "memory: { enabled: true, max_kb: 64, inject_kb: 8 }\nhooks:\n  on_session_end: [\"touch session_end_ran\"]\n");
+    write_cfg(dir, "won", "", "memory: { enabled: true, max_kb: 64, inject_kb: 8 }\nhooks:\n  on_session_end: [\"touch session_end_ran\"]\n");
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "3"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "3"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 0, &combined); // done_if fires on session 1 → GoalsMet.
 
@@ -1880,11 +1883,11 @@ exit 0
     g(&["config", "user.email", "t@t"]);
     g(&["config", "user.name", "t"]);
     write_verifier(dir, "answered", "#!/bin/sh\n[ -f answer.txt ] && grep -q made-it answer.txt && echo '{\"met\":true,\"value\":1,\"max\":1,\"target\":1,\"rationale\":\"answered\"}' || echo '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"not yet\"}'\n");
-    write_cfg(dir, "autocommit", "answered", "", "memory: { enabled: false }\n");
+    write_cfg(dir, "answered", "", "memory: { enabled: false }\n");
     g(&["add", "-A"]);
     g(&["commit", "-qm", "base"]);
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "3"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "3"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 0, &combined); // rlt committed the edit → merged → answered met → done.
     // the worker never ran git, yet its edit is on main (rlt auto-committed it).
@@ -1931,11 +1934,11 @@ exit 0
     write_verifier(dir, "build_ok", "#!/bin/sh\n[ -f .regressed ] && echo '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"regressed\"}' || echo '{\"met\":true,\"value\":1,\"max\":1,\"target\":1,\"rationale\":\"ok\"}'\n");
     // feature: never met (so the loop runs a session rather than stopping at baseline).
     write_verifier(dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"not yet\"}'\n");
-    write_cfg(dir, "tamper", "feature", "  invariants: [build_ok]\n", "memory: { enabled: false }\n");
+    write_cfg(dir, "feature", "  invariants: [build_ok]\n", "memory: { enabled: false }\n");
     g(&["add", "-A"]);
     g(&["commit", "-qm", "base"]);
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "1"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "1"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 4, &combined); // feature never met → cap; the regressing session rolled back.
     assert!(combined.contains("ROLLED BACK"), "the verifier-tampering, regressing session must roll back:\n{combined}");
@@ -1968,16 +1971,15 @@ fn a_sequence_entry_that_exhausts_max_without_converging_aborts_the_run() {
     write_verifier(dir, "worked", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1}'\n");
     write(
         dir,
-        "rlt/rlt.yaml",
-        "project: bounded\n\
-         defaults: { model: fake }\n\
-         steps:\n  worker: {}\n\
+        "rlt/loop.yaml",
+        "\
+         roles: { worker: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n\
          sequence:\n  steps: [{ step: worker, until: worked, max: 2 }]\n  done_if: \"worked\"\n\
          summary: { enabled: false }\n",
     );
     write_state_md(dir, "do work\n");
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "9"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "9"]).output_bounded().unwrap();
     let combined =
         format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 3, &combined);
@@ -2037,16 +2039,15 @@ fn a_step_that_commits_nothing_can_still_satisfy_its_until() {
     write_verifier(dir, "never", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1}'\n");
     write(
         dir,
-        "rlt/rlt.yaml",
-        "project: statework\n\
-         defaults: { model: fake }\n\
-         steps:\n  worker: {}\n  second: {}\n\
+        "rlt/loop.yaml",
+        "\
+         roles: { worker: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n  second: {}\n\
          sequence:\n  steps: [{ step: worker, until: spec_ok, max: 3 }, { step: second }]\n  done_if: \"never\"\n\
          summary: { enabled: false }\n",
     );
     write_state_md(dir, "write the spec\n");
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "4"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "4"]).output_bounded().unwrap();
     let combined =
         format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(
@@ -2067,15 +2068,15 @@ fn a_full_disk_stops_the_run_before_the_next_session_and_it_resumes() {
     let (tmp, path) = project_with_fake_claude();
     let dir = tmp.path();
     write_verifier(dir, "worked", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"not yet\"}'\n");
-    write_cfg(dir, "disk", "worked", "", "");
-    let out = rlt(dir, &path).env("RLT_TEST_FREE_DISK", "1000000:1000000000000").args(["run", "--max-sessions", "2"]).output_bounded().unwrap();
+    write_cfg(dir, "worked", "", "");
+    let out = rlt(dir, &path).env("RLT_TEST_FREE_DISK", "1000000:1000000000000").args(["run", "rlt/loop.yaml", "--max-sessions", "2"]).output_bounded().unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 7, &said);
     assert!(said.contains("below the floor 10.0 GB") && said.contains("then resume"), "{said}");
     let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("rlt/private/report.json")).unwrap()).unwrap();
     assert_eq!(report["outcome"], "stopped");
     assert!(report["stop_reason"].as_str().unwrap().contains("free disk"), "{report}");
-    let resumed = rlt(dir, &path).args(["run", "--resume", "--max-sessions", "2"]).output_bounded().unwrap();
+    let resumed = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--resume", "--max-sessions", "2"]).output_bounded().unwrap();
     assert_exit(&resumed, 4, &format!("{}{}", String::from_utf8_lossy(&resumed.stdout), String::from_utf8_lossy(&resumed.stderr)));
 }
 
@@ -2085,18 +2086,18 @@ fn the_disk_floor_can_be_off_or_a_share() {
     let (tmp, path) = project_with_fake_claude();
     let dir = tmp.path();
     write_verifier(dir, "worked", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"not yet\"}'\n");
-    write_cfg(dir, "disk", "worked", "", "min_free_disk: false\n");
-    let off = rlt(dir, &path).env("RLT_TEST_FREE_DISK", "1:1000000000000").args(["run", "--max-sessions", "1"]).output_bounded().unwrap();
+    write_cfg(dir, "worked", "", "min_free_disk: false\n");
+    let off = rlt(dir, &path).env("RLT_TEST_FREE_DISK", "1:1000000000000").args(["run", "rlt/loop.yaml", "--max-sessions", "1"]).output_bounded().unwrap();
     assert_exit(&off, 4, &String::from_utf8_lossy(&off.stderr));
-    write_cfg(dir, "disk", "worked", "", "min_free_disk: \"5%\"\n");
+    write_cfg(dir, "worked", "", "min_free_disk: \"5%\"\n");
     // isolation is mandatory: a changed config is committed before the next run
     for args in [vec!["add", "-A"], vec!["commit", "-qm", "a share"]] {
         assert!(Command::new("git").args(args).current_dir(dir).output().unwrap().status.success());
     }
-    let low = rlt(dir, &path).env("RLT_TEST_FREE_DISK", "10:1000").args(["run", "--max-sessions", "1"]).output_bounded().unwrap();
+    let low = rlt(dir, &path).env("RLT_TEST_FREE_DISK", "10:1000").args(["run", "rlt/loop.yaml", "--max-sessions", "1"]).output_bounded().unwrap();
     assert_exit(&low, 7, &String::from_utf8_lossy(&low.stderr));
     assert!(String::from_utf8_lossy(&low.stderr).contains("below the floor 5 %"));
-    let roomy = rlt(dir, &path).env("RLT_TEST_FREE_DISK", "500:1000").args(["run", "--max-sessions", "1"]).output_bounded().unwrap();
+    let roomy = rlt(dir, &path).env("RLT_TEST_FREE_DISK", "500:1000").args(["run", "rlt/loop.yaml", "--max-sessions", "1"]).output_bounded().unwrap();
     assert_exit(&roomy, 4, &String::from_utf8_lossy(&roomy.stderr));
 }
 
@@ -2106,8 +2107,8 @@ fn verify_names_a_full_disk() {
     let (tmp, path) = project_with_fake_claude();
     let dir = tmp.path();
     write_verifier(dir, "ok", "#!/bin/sh\necho '{\"met\":true,\"rationale\":\"fine\"}'\n");
-    write_cfg(dir, "disk", "ok", "", "");
-    let out = rlt(dir, &path).env("RLT_TEST_FREE_DISK", "5:1000000000000").args(["verify", "ok"]).output_bounded().unwrap();
+    write_cfg(dir, "ok", "", "");
+    let out = rlt(dir, &path).env("RLT_TEST_FREE_DISK", "5:1000000000000").args(["verify", "rlt/loop.yaml", "ok"]).output_bounded().unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("free disk on"), "{}", String::from_utf8_lossy(&out.stderr));
 }
@@ -2129,8 +2130,8 @@ fn sessions_and_script_verifiers_get_their_own_short_temp_folder_that_goes_when_
     );
     chmod_x(&claude);
     write_verifier(dir, "seen", "#!/bin/sh\nprintf '%s' \"$TMPDIR\" > \"$HOME/verifier_tmp.txt\"; : > \"$TMPDIR/left\"\nif [ -f worker_tmp.txt ]; then m=true; else m=false; fi\nprintf '{\"met\":%s,\"rationale\":\"seen\"}\\n' $m\n");
-    write_cfg(dir, "tmp", "seen", "", "");
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "1"]).output_bounded().unwrap();
+    write_cfg(dir, "seen", "", "");
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "1"]).output_bounded().unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 0, &said);
     let worker = std::fs::read_to_string(dir.join("worker_tmp.txt")).unwrap();
@@ -2170,7 +2171,7 @@ fn flaky_project(fail: u32, error: &str, defaults: &str) -> (tempfile::TempDir, 
     let dir = tmp.path();
     flaky_claude(dir, fail, error);
     write_verifier(dir, "worked", "#!/bin/sh\nif [ -f did_work ]; then m=true; else m=false; fi\nprintf '{\"met\":%s,\"rationale\":\"w\"}\\n' $m\n");
-    write(dir, "rlt/rlt.yaml", &format!("project: retry\ndefaults: {{ model: fake, {defaults} }}\nsteps:\n  worker: {{}}\nsequence:\n  steps: [worker]\n  done_if: \"worked\"\nsummary: {{ enabled: false }}\n"));
+    write(dir, "rlt/loop.yaml", &format!("roles: {{ worker: {{ agent: claude, model: fake }} }}\ndefaults: {{ {defaults} }}\nsteps:\n  worker: {{}}\nsequence:\n  steps: [worker]\n  done_if: \"worked\"\nsummary: {{ enabled: false }}\n"));
     write_state_md(dir, "do work\n");
     (tmp, path)
 }
@@ -2191,7 +2192,7 @@ fn step_attempts(dir: &Path) -> Vec<(String, u64)> {
 fn a_transient_failure_is_tried_again_inside_the_same_session() {
     let (tmp, path) = flaky_project(2, "API Error: 529 overloaded", "retry: { attempts: 3, backoff: { initial: 1s, factor: 1, jitter: false } }");
     let dir = tmp.path();
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "3"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "3"]).output_bounded().unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 0, &said);
     assert!(said.contains("try 1 of 3 failed (transient)") && said.contains("[3 tries]"), "{said}");
@@ -2207,18 +2208,18 @@ fn a_transient_failure_is_tried_again_inside_the_same_session() {
 #[test]
 fn an_auth_failure_is_not_retried_and_retry_false_and_exhaustion_are_honoured() {
     let (tmp, path) = flaky_project(5, "Invalid API key", "retry: { attempts: 3, backoff: { initial: 1s, jitter: false } }");
-    let out = rlt(tmp.path(), &path).args(["run", "--max-sessions", "1"]).output_bounded().unwrap();
+    let out = rlt(tmp.path(), &path).args(["run", "rlt/loop.yaml", "--max-sessions", "1"]).output_bounded().unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(!said.contains("trying again"), "auth is never retried: {said}");
     assert_eq!(fs::read_to_string(tmp.path().join("tries")).unwrap().trim(), "1");
 
     let (off, path) = flaky_project(5, "API Error: 529 overloaded", "retry: false");
-    let out = rlt(off.path(), &path).args(["run", "--max-sessions", "1"]).output_bounded().unwrap();
+    let out = rlt(off.path(), &path).args(["run", "rlt/loop.yaml", "--max-sessions", "1"]).output_bounded().unwrap();
     assert!(!String::from_utf8_lossy(&out.stderr).contains("trying again"));
     assert_eq!(fs::read_to_string(off.path().join("tries")).unwrap().trim(), "1");
 
     let (spent, path) = flaky_project(5, "API Error: 503", "retry: { attempts: 2, backoff: { initial: 1s, jitter: false } }");
-    let out = rlt(spent.path(), &path).args(["run", "--max-sessions", "1"]).output_bounded().unwrap();
+    let out = rlt(spent.path(), &path).args(["run", "rlt/loop.yaml", "--max-sessions", "1"]).output_bounded().unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_eq!(fs::read_to_string(spent.path().join("tries")).unwrap().trim(), "2", "two tries in all: {said}");
     assert_exit(&out, 4, &said);
@@ -2229,7 +2230,7 @@ fn an_auth_failure_is_not_retried_and_retry_false_and_exhaustion_are_honoured() 
 fn a_timeout_kills_a_hung_session_and_the_retry_goes_on() {
     let (tmp, path) = flaky_project(1, "hang", "timeout: 10s, retry: { attempts: 2, backoff: { initial: 1s, jitter: false } }");
     let dir = tmp.path();
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "2"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "2"]).output_bounded().unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 0, &said);
     assert!(said.contains("TIMEOUT") && said.contains("failed (timeout)"), "{said}");
@@ -2243,7 +2244,7 @@ fn a_stop_ends_a_retry_backoff_wait() {
     let dir = tmp.path();
     let log = dir.join("run.out");
     let mut child = rlt(dir, &path)
-        .args(["run", "--max-sessions", "2"])
+        .args(["run", "rlt/loop.yaml", "--max-sessions", "2"])
         .stdout(std::process::Stdio::from(fs::File::create(&log).unwrap()))
         .stderr(std::process::Stdio::from(fs::File::create(dir.join("run.err")).unwrap()))
         .spawn()

@@ -129,7 +129,7 @@ mod tests {
     use super::*;
 
     fn process() -> Process {
-        Process::parse("version: 1\nphases:\n\
+        Process::parse("phases:\n\
             - id: one\n  name: One\n  steps:\n\
             \x20 - { id: a, name: Alpha, kind: outside }\n\
             \x20 - { id: b, name: Beta, kind: script, run: x }\n\

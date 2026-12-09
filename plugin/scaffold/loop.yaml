@@ -1,17 +1,21 @@
-# rlt.yaml — harness + steps + sequence. One file: a verifier IS a goal, resolved by NAME from
-# rlt/verifiers/<name>.{sh,md} (then ~/.rlt/verifiers/).
-project: "my-project"
+# loop.yaml — a LOOP: roles + steps + sequence, run with `rlt run rlt/loop.yaml`. One file: a verifier
+# IS a goal, resolved by NAME next to this file (verifiers/<name>.{sh,md}), then ~/.rlt/verifiers/.
+# The project is the folder you run it in; its name comes from that folder.
 
+# The roles the steps run as: a step picks one with `role:` (default `worker`). `ruler` runs the rubric
+# verifiers + the summarizer — immutable across a run (a grader that moves makes verdicts incomparable).
+roles:
+  worker:
+    agent: "{{AGENT}}"
+{{MODEL_LINE}}{{EFFORT_LINE}}  ruler:
+    agent: "{{AGENT}}"
+{{VERIFIER_MODEL}}
 # Inherited by EVERY step; a step body may override any of these.
 defaults:
-  agent: "{{AGENT}}"
-{{MODEL_LINE}}{{EFFORT_LINE}}  state: "state/STATE.md"          # forward "what to do next" file the AGENT maintains (under rlt/, gitignored)
+  state: "state/STATE.md"          # forward "what to do next" file the AGENT maintains (under rlt/, gitignored)
 
-# THE RULER — runs the rubric verifiers + the summarizer. Immutable; naming any of these in a step is a
-# HARD ERROR (a grader that moves makes verdicts incomparable across cycles).
 verifier:
-  agent: "{{AGENT}}"
-{{VERIFIER_MODEL}}  timeout: 300                     # seconds, EVERY verifier (script + LLM)
+  timeout: 300                     # seconds, EVERY verifier (script + LLM)
 
 # The step palette. The NAME is your own label; the body is overrides only. A step may also carry
 # `role_prompt:` (generic role framing, e.g. a red-team "reconsider" step) and `prompt:` (its

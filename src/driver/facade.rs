@@ -44,7 +44,7 @@ const BLOCK_CHUNK_SECS: u64 = 5;
 /// Built by [`Relentless::open`], configured by the self-consuming builder chain
 /// ([`Relentless::limits`] / [`Relentless::on_regression`] / [`Relentless::instructions`]), then used through `&self`.
 ///
-/// ⛔ **A stray `rlt.yaml` in the project is IGNORED** — not merged, not a fallback.
+/// ⛔ **A loop file in the project is IGNORED** — not merged, not a fallback.
 /// [`RelentlessConfig::load`] is never called on this path. The two entry points share FILES
 /// (`rlt/verifiers/`, the instructions file, `rlt/state/`), never configuration.
 ///
@@ -359,7 +359,7 @@ impl Relentless {
 
     /// The image every [`Isolation::Container`](crate::isolation::Isolation::Container) step runs in
     /// unless it names its own ([`Step::image`]) — YAML's `defaults.image`. It must follow the
-    /// image contract (`docs/CONFIG.md`): the step's agent CLI on PATH for any uid, `/bin/sh`.
+    /// image contract (`docs/WORKFLOW_FILES.md`): the step's agent CLI on PATH for any uid, `/bin/sh`.
     pub fn image(mut self, image: impl Into<String>) -> Relentless {
         self.cfg.defaults.image = Some(image.into());
         self
@@ -579,7 +579,7 @@ impl Relentless {
 
         // the driver variant: an empty `sequence.steps` means no entry list to validate, no
         // `done_if`, and an EMPTY run-set — verifiers are lazy and the driver asks.
-        let asm = crate::assembly::assemble(&cfg, &config_base)?;
+        let asm = crate::assembly::assemble(&cfg, &config_base, &dir)?;
         crate::capability::check(&cfg, &asm.engine.verifiers, &dir)?;
         for name in cfg.agent_names() {
             crate::backend::for_name(&name)?.preflight()?;
@@ -1632,7 +1632,7 @@ impl Relentless {
     // ⛔ THE WORKER CANNOT REACH THESE. `rlt hil` records an ask and exits; only a driver author,
     // at a call site they wrote, can make the loop wait. With no bound on the wait that asymmetry
     // is the ONLY thing standing between this feature and the interactive agent rlt replaces — so
-    // do not add a `--wait` to `rlt hil`, and do not give `rlt.yaml` a `hil` key.
+    // do not add a `--wait` to `rlt hil`, and do not give the loop file a `hil` key.
     //
     // Two things make an indefinite wait safe rather than reckless:
     //   · `rlt stop` / Ctrl-C interrupt it — the bus is drained on every poll (verified on the wire);

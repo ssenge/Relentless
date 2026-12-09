@@ -1,21 +1,22 @@
 # The Rust driver API
 
-**This is heavier and Rust-only — use `rlt.yaml` unless you need flow it cannot express.**
+Relentless is Rust. A workflow is a Rust program on the engine's calls — `rlt.step()`, `rlt.verifier()`, `rlt.gate()`,
+[forks](#forks-parallel-work) — and the [`relentless::workflow`](#workflow-building-blocks-relentlessworkflow) blocks,
+with any control flow: a branch that depends on a verifier's number, the best of several tries, a retry ladder whose bound
+changes with what it learned, cycles, a loop that asks an expensive verifier only when three cheap ones already passed.
+That is the general case, and this page is its reference.
 
-The YAML path is a *list of steps that laps forever* until `done_if` fires. That covers most of what
-people build. The Rust API exists for the runs where the shape of the work is a program: a branch
-that depends on a verifier's number, a retry ladder whose bound changes with what it learned, a loop
-that asks an expensive verifier only when three cheap ones already passed.
-
-Everything below is the same engine. `rlt.step()` dispatches through the identical primitive the
-YAML walk does — one execution model, two ways to drive it. What you gain is `if`, `for`, `?` and
-the borrow checker. What you pay is a compiled binary instead of a config file.
+YAML supports two simple cases of it, in one format ([WORKFLOW_FILES.md](WORKFLOW_FILES.md)): a **loop** (one job,
+repeated until verified) and a **process** (phases of steps, checkpoints, lists, ladders). Both run on this engine:
+`rlt.step()` dispatches through the identical primitive a loop's walk does, and every entry of a process is a call of a
+`relentless::workflow` block — one execution model. A program adds `if`, `for`, `?` and the borrow checker, and is compiled
+into a binary of its own.
 
 ---
 
-## When the YAML path is the right answer
+## The two cases YAML covers
 
-Reach for YAML when the flow is a **sequence with bounded repetition**:
+A **loop** is a sequence with bounded repetition:
 
 ```yaml
 sequence:
@@ -26,27 +27,25 @@ sequence:
   done_if: tests_pass AND lint_clean
 ```
 
-That is a real loop with real convergence conditions, and it needs no compiler. If your flow fits
-this shape, stop here — `examples/workflow.yaml` is a heavily-commented reference.
+That is a real loop with real convergence conditions, and it needs no program: `rlt run <file>` runs it
+([A loop](WORKFLOW_FILES.md#a-loop)). `examples/workflow.yaml` is a heavily-commented reference.
 
-## A process of standard steps: a process file
+A **process** is phases of steps, each a script, an agent's work verified by checks and a critic, a human's approval, a
+loop over a list or an exam: `rlt run <file> <project>` runs it ([A process](WORKFLOW_FILES.md#a-process)). It composes the
+blocks of [`relentless::workflow`](#workflow-building-blocks-relentlessworkflow); the YAML has no logic of its own.
 
-When the flow is a **process** — phases of steps, each a script, an agent's work verified by checks and a critic, a human's
-approval, a loop over a list or an exam — it needs no Rust either: write a **process file** and run `rlt process <file>
-<project>` ([PROCESS.md](PROCESS.md)). It composes the blocks of [`relentless::workflow`](#workflow-building-blocks-aggworkflow); the YAML has no logic of its own.
+## What takes a program
 
-## When it is not
+Four things a loop file cannot express, each of which is a `for`/`if` in Rust:
 
-Four things YAML deliberately cannot do, each of which is a `for`/`if` in Rust:
-
-| you want | YAML | Rust |
+| you want | a loop file | Rust |
 |---|---|---|
-| skip a step based on a verdict | ✗ — a lap runs every entry (`if:` was cut) | `if rlt.verifier(&x).met() { continue }` |
+| skip a step based on a verdict | ✗ — a lap runs every entry (there is no `if:`) | `if rlt.verifier(&x).met() { continue }` |
 | **not run** an expensive verifier unless cheap ones pass | ✗ — every run-set verifier runs after every verified step | `rlt.verifier(&cheap).met() && rlt.verifier(&slow).met()` |
 | a bound that changes with what the run learned | ✗ — `max:` is a literal | any expression |
 | state that changes *within* a cycle | ✗ — verdict rows land per gate | a local variable |
 
-The second row is the one that costs money. A 40-minute load test in a YAML run-set executes after
+The second row is the one that costs money. A 40-minute load test in a loop's run-set executes after
 **every** verified step; in a driver, `&&` short-circuits and it runs only where it matters.
 
 ---
@@ -90,12 +89,12 @@ fn main() -> Result<(), relentless::driver::Fatal> {
 | `.limits()` `.on_regression()` `.ratchet()` `.merge_requires_improvement()` `.instructions()` | the builder chain (self-consuming; build verifiers *above* it) |
 | `.user_settings(bool)` | whether workers load the operator's own agent settings (plugins, MCP servers, hooks, personal instructions). On by default; off, Claude workers start with `--setting-sources project,local`, and an agent that can't leave them out says so |
 | `.user_env(false \| true \| [keys])` | which keys of the operator's settings `env` block (`$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`) every Claude worker and one-shot call gets as environment variables without the rest of those settings: none (default), every key, or the named ones. A variable rlt's own environment has wins; `RLT_*` keys are never taken; string values only; only names are logged. Process-wide like `RLT_MODELS`. Other agents: no-op |
-| `.reachable(&step)` | one tiny call with the step's agent and model, its settings and `user_env` as the run has them, before the run starts: `Ok` with what answered, or an error naming the agent's cause (and, for an authentication error where the operator's settings hold `ANTHROPIC_*` keys the run does not pass, the setting that passes them). `rlt process` calls it before its first step (`rlt: { preflight: false }` skips it) |
+| `.reachable(&step)` | one tiny call with the step's agent and model, its settings and `user_env` as the run has them, before the run starts: `Ok` with what answered, or an error naming the agent's cause (and, for an authentication error where the operator's settings hold `ANTHROPIC_*` keys the run does not pass, the setting that passes them). A process calls it before its first step (`preflight: false` skips it) |
 | `.system_prompt(text)` | text every worker's agent adds to its system prompt, for a rule that must hold for the whole session rather than the first turn (A-34). Claude: `--append-system-prompt`; an agent that can't take it runs without it and says so |
 | `.vars([(name, value), ..])` | the workflow's variables: `{{ name }}` in every step's prompt **file** (the role prompt's too) and every rubric verifier's rubric (its `inputs:` frontmatter too) is filled in where rlt reads it; a name the map lacks fails that step or verifier. Inline prompts a driver builds aren't templates (they may carry a project's own `{{ … }}`; code has `format!`), and other `{{` (no plain name inside) stays as it is. `relentless::prelude::render(text, &vars)` renders a file of the driver's own (its config) the same way |
 | `.memory(bool)` | the run's default for `Step::memory`: whether sessions keep rlt's working memory (forward state, wiki, memory log, summary). On by default; a step's own setting wins |
-| `.verifier_agent(Agent::Codex)` `.verifier_model(m)` `.verifier_timeout(secs)` | the ruler — YAML's `verifier.agent` / `verifier.model` / `verifier.timeout` ([CONFIG](CONFIG.md#verifier--the-ruler)). `Agent::Custom` is refused when the run boots: the ruler is resolved by name |
-| `.context(path, name)` `.network(Network::Allow(..))` `.image()` `.verifier_image()` `.pass_env([..])` `.credentials([..])` | the run's confinement: read-only context dirs, the egress allow-list, the container images and what crosses into a container — YAML's `context:` / `isolation_policy:` / `image:` / `verifier.image` ([CONFIG](CONFIG.md#network-egress--isolation_policynetwork)) |
+| `.verifier_agent(Agent::Codex)` `.verifier_model(m)` `.verifier_timeout(secs)` | the ruler — a workflow file's role `ruler` and its `verifier.timeout` ([Roles](WORKFLOW_FILES.md#roles)). `Agent::Custom` is refused when the run boots: the ruler is resolved by name |
+| `.context(path, name)` `.network(Network::Allow(..))` `.image()` `.verifier_image()` `.pass_env([..])` `.credentials([..])` | the run's confinement: read-only context dirs, the egress allow-list, the container images and what crosses into a container — a loop's `context:` / `isolation_policy:` / `image:` / `verifier.image` ([WORKFLOW_FILES](WORKFLOW_FILES.md#network-egress--isolation_policynetwork)) |
 | `rlt.step(&s)` | run one session. Commits on a session branch — **stages**, never merges |
 | `rlt.verifier(&j)` | this step's verdict, running it if not yet asked. **Memoized per step** |
 | `rlt.group(&g)` | every member of a `Group`'s verdict, through `verifier()`'s memoized cache — count over it: `.at_least(2)`, `.all()`, `.any()` |
@@ -111,11 +110,11 @@ fn main() -> Result<(), relentless::driver::Fatal> {
 
 A step's task can live in a file: `Step::new("implement").prompt_file("steps/implement.md")` (relative
 to `rlt/`, or absolute) is read at every session start and hashed into `rlt/private/prompts.jsonl`,
-exactly like YAML's `prompt_file:`. `.prompt()` and `.prompt_file()` replace each other — a derived
+exactly like a loop's `prompt_file:`. `.prompt()` and `.prompt_file()` replace each other — a derived
 step overrides its template's choice — and `rlt.step()` refuses a step carrying both, or naming a
 file it cannot read.
 
-The role works the same way: `.role_prompt(text)` / `.role_prompt_file("roles/tester.md")` are YAML's
+The role works the same way: `.role_prompt(text)` / `.role_prompt_file("roles/tester.md")` are a loop's
 per-step `role_prompt:` / `role_prompt_file:`, replace each other, and — set either — replace the run's
 defaults for that step; a step that sets neither runs with the defaults.
 
@@ -125,7 +124,7 @@ fold or summary runs after it. Memory stays on for steps that loop, where one se
 
 `.retry(Retry { attempts: 5, ..Retry::default() })`, `.no_retry()` and `.timeout(Duration::from_secs(2700))` set how a session that
 failed for no fault of the work (an overload, a dropped connection, a crash, a hang) is tried again; a retry is one
-ledger record with `attempts`, not a session ([CONFIG.md](CONFIG.md#retries-and-timeouts)). `rlt.min_free_disk(Floor::Bytes(…))`
+ledger record with `attempts`, not a session ([WORKFLOW_FILES.md](WORKFLOW_FILES.md#retries-and-timeouts)). `rlt.min_free_disk(Floor::Bytes(…))`
 sets the free-disk floor the run stops below (default 10 GB, `Floor::Off` for none).
 
 `.tools(["Bash", "Read", "Edit", "Write"])` limits a worker to these tools of its agent, by the agent's own
@@ -170,7 +169,7 @@ can measure and another apply a threshold. A verifier able to write the tree it 
 pass, so under a confining tier the project tree is read-only to it and writes are relocated:
 `$RLT_VERIFIER_SCRATCH` for working files, a persistent per-project dir for toolchain caches
 (`CARGO_TARGET_DIR`, `PYTHONPYCACHEPREFIX`, `GOCACHE`, …). Full table in
-[docs/CONFIG.md](CONFIG.md#-a-verifier-may-not-write-the-project-tree).
+[WORKFLOW_FILES.md](WORKFLOW_FILES.md#-a-verifier-may-not-write-the-project-tree).
 
 A verdict's `.with_evidence([...])` paths are KEPT: when the driver asks a verifier, rlt copies each
 named file (relative paths resolve in `c.scratch()` first, then the project) to
@@ -189,7 +188,7 @@ let build = Step::new("implement").isolation(Isolation::Sandbox);   // ← this 
 
 A context dir or a network allow-list needs EVERY step confined: `rlt.step()` refuses an
 `Isolation::None` step when the run has either, and refuses a step whose agent's endpoint is not on
-the allow-list (a driver's steps never reach the YAML startup check, so the rule runs per step).
+the allow-list (a driver's steps never reach a loop's startup check, so the rule runs per step).
 `Step::image("…")` picks a container step's image; under `Isolation::Container` the verifiers run in
 `.verifier_image()` (else `.image()`, else the base image), with the project read-only.
 
@@ -200,7 +199,7 @@ of that step: when the agent (Claude Code) tries to stop, the verifier runs in t
 work, in the same session, with its reason; `Verifier::max_blocks(n)` limits the blocks (default 3). A guard is a nudge, not the
 contract: ask the same verifier at the gate (`rlt.verifier(&tests)`, then `rlt.gate()`; the gate warns when a guard was never asked). A script, a command, a
 rubric, a metric or a score verifier can guard; a native one cannot (the step then runs without the guard and says so). The hook runs `rlt guard`, so
-`rlt` must be on `PATH` for a driver. `rlt observed` tallies what the observe-only verifiers of a project would have blocked. See [CONFIG.md](CONFIG.md#stop-guards--guard).
+`rlt` must be on `PATH` for a driver. `rlt observed` tallies what the observe-only verifiers of a project would have blocked. See [WORKFLOW_FILES.md](WORKFLOW_FILES.md#stop-guards--guard).
 
 A driver that declares no tier anywhere runs its verifiers unconfined, exactly as it runs its workers
 unconfined. That is the default and it is the honest one — but if you sandbox the worker and not the
@@ -213,8 +212,8 @@ its own writable cwd.
 
 `gate()`'s boolean rule protects `met`. A ratchet protects a NUMBER: a ratcheted verifier's `value` may not
 get worse than at the last kept gate by more than its tolerance, or the gate counts a regression and,
-under `OnRegression::Rollback`, discards the span. Same engine, same body as the YAML
-[`sequence.ratchet`](CONFIG.md#the-ratchet--numeric-no-regression):
+under `OnRegression::Rollback`, discards the span. Same engine, same body as a loop's
+[`sequence.ratchet`](WORKFLOW_FILES.md#the-ratchet--numeric-no-regression):
 
 ```rust
 let rlt = Relentless::open(".")?
@@ -228,7 +227,7 @@ for _ in 0..20 {
     rlt.verifier(&mutation);
     rlt.gate()?;                 // a regression beyond tolerance ⇒ GateOutcome::RolledBack
     let g = rlt.gate_state();
-    if g.consecutive_rollbacks >= 3 || g.oscillating(4) { break; }   // YAML's abort_if terms, in Rust
+    if g.consecutive_rollbacks >= 3 || g.oscillating(4) { break; }   // a loop's abort_if terms, in Rust
 }
 ```
 
@@ -236,7 +235,7 @@ for _ in 0..20 {
   `step()`; without either, the first kept gate sets it. A kept gate moves it; a rollback never does.
 - **A ratcheted verifier that errored or emitted no number never passes** — it rolls the span back.
 - **`gate_state()`** is what `ratchet_regressed`, `<verifier>.ref`, `rollbacks`, `consecutive_rollbacks`,
-  `no_improvements`, `no_changes` (and their `consecutive_` forms) and `oscillating` read on the YAML path.
+  `no_improvements`, `no_changes` (and their `consecutive_` forms) and `oscillating` read in a loop.
   A span with no commits returns `GateOutcome::Nothing` from `gate()`, but it is still a gate: its rows
   are stamped `no_changes` and it counts for `no_changes` / `consecutive_no_changes` — bound an idle
   worker with `rlt.gate_state().consecutive_no_changes >= 3`. The signature `oscillating` compares is every verifier asked since the
@@ -246,8 +245,8 @@ for _ in 0..20 {
 
 ### Metric and score verifiers (swe-metrics)
 
-The YAML `verifiers.<name>.metric` / `.score` declarations
-([CONFIG](CONFIG.md#verifiers-built-on-swe-metrics--metric-and-score)) are two more verifier constructors —
+A workflow file's `verifiers.<name>.metric` / `.score` declarations
+([WORKFLOW_FILES](WORKFLOW_FILES.md#verifiers-built-on-swe-metrics--metric-and-score)) are two more verifier constructors —
 the same engine, so verifiers asked in one span share ONE `swe-metrics measure` of the tree:
 
 ```rust
@@ -262,16 +261,16 @@ let rlt = Relentless::open(".")?.ratchet("cc_p95", Ratchet::down(0.5));   // the
 `.scope(Scope::Path("work".into()))` (never `Scope::Changed`), and both take `Scope::ChangedIn { path, since }`:
 the files of `path` changed since the Git ref `since` (a step's own changes; a score of them has no incumbent,
 and is vacuously met when nothing changed). `ScoreVerifier::reports(script)` scores the build's reports too (see
-`score.reports` in CONFIG.md); a relative
+`score.reports` in [WORKFLOW_FILES.md](WORKFLOW_FILES.md#verifiers-built-on-swe-metrics--metric-and-score)); a relative
 `ScoreVerifier` definition file is resolved against the project dir. A missing value fails closed exactly
-as on the YAML path. When the run's tier is `container` (a step with `Isolation::Container`),
+as in a loop. When the run's tier is `container` (a step with `Isolation::Container`),
 swe-metrics runs in `.verifier_image()` like every verifier. Two differences: a driver has no startup, so a
 missing or incompatible `swe-metrics` shows as an ERRORED verdict, not a refusal; and a driver run has no incumbent until its
 first kept gate — a score asked before that is computed without `--baseline`.
 
 ### Groups and the improvement rule
 
-A [`Group`](CONFIG.md#verifier-groups--k-of-n) names verifiers that measure one thing; `rlt.group(&g)` asks
+A [`Group`](WORKFLOW_FILES.md#verifier-groups--k-of-n) names verifiers that measure one thing; `rlt.group(&g)` asks
 every member (each through the same memoized cache as `rlt.verifier()`) and returns a `GroupVerdict` to
 count over. The threshold lives where you branch, never on the group:
 
@@ -313,7 +312,7 @@ A human answers with `rlt answer <id> …` (`rlt status` lists open asks and the
 `choose`/`bool` ask the value must be on the recorded list, so the CLI refuses anything else and this
 call cannot hand you a value you did not offer — that is why `hil_choose` exists next to `hil_input`.
 
-⛔ **`rlt.yaml` has no `hil` key and the worker cannot reach these.** `rlt hil` records an ask and
+⛔ **A loop file has no `hil` key and the worker cannot reach these.** `rlt hil` records an ask and
 exits; only a driver author, at a call site they wrote, can make the loop wait. With no bound on the
 wait, that asymmetry is the only thing standing between this and the interactive agent rlt replaces.
 
@@ -349,7 +348,7 @@ because the task force's re-entries and repairs for the failed step are spent (a
 again; something it works on must change first).
 
 A driver run writes the same `rlt/private/report.json` as `rlt run` (see
-[CONFIG.md](CONFIG.md#the-run-report-aggprivatereportjson)), when the `Relentless` drops. `Drop` cannot see
+[WORKFLOW_FILES.md](WORKFLOW_FILES.md#the-run-report-rltprivatereportjson)), when the `Relentless` drops. `Drop` cannot see
 whether `main` returned `Err`, so a driver's own error reads as `done` there — `relentless::driver::run`
 corrects it to `outcome: error`, which is one more reason to use it. A driver that panics leaves no
 report; a consumer reads a missing report as `error`.
@@ -394,7 +393,7 @@ fn drive() -> Result<(), Fatal> {
 | `.history(path)` `.own(paths)` `.hooks(f)` `.on_start(f)` `.on_failure(step, max)` `.trust(rule)` | the step history; files `--reset` keeps; checks before and after every step (recorded as `hook`); what the driver does as a step starts; the task force (at most `max` re-entries and repairs in place per failed step of a run, kept in `rlt/private/task-force.json` across the driver's processes, a restart `--from` a step included; a run from the start begins the count anew; past it the run exits 6); which of the task force's proposals go ahead without a human's yes (`rule(failed step, re-enter at)`) |
 | `.order(keys)` `.constraints(f)` | every step key of the driver in order, built or not, so `--until` ends the run before the first step after it even when the steps up to it never run; what a failed step must keep to (`f(flow, step) -> Option<String>`: its scope, its rubric), in the task force's brief |
 | `flow.script_step(name, &verifier)` | a script does the step; met: its changes are committed, recorded `tool`; unmet: the step fails, and after the task force's repair in place the script runs again |
-| `flow.recover(name, why, &again)` | the driver's own failure that `again` can verifier again (`Ok(None)`: met now): the task force may repair it in place, and when `again` is met the call returns and the step goes on; `flow.fail(name, why)` for one it can't verifier again |
+| `flow.recover(name, why, &again)` | the driver's own failure that `again` can verify again (`Ok(None)`: met now): the task force may repair it in place, and when `again` is met the call returns and the step goes on; `flow.fail(name, why)` for one it can't verify again |
 | `flow.applies(name, &when)` | the step applies when `when` is met; otherwise recorded `skipped` with the reason, no session; a condition that errs fails the step |
 | `flow.task(&Task)` | an agent step: `Task::new(step)` `.check(j)` (several, in order) `.critic(j)` `.critic_context(t)` `.repairs(n)` `.first(script)` `.inputs(paths)` `.section(text)` `.voices(roles)`; returns `Outcome::{Done, Unchanged, Accepted(point), NotReached}` |
 | `flow.approval(name, doc, question, decisions, inputs)` | a human approves `doc`, writing their decisions first; after a re-entry, unchanged inputs (else the document) stand without asking |
@@ -413,7 +412,7 @@ repair is a fresh session with the review leading the brief and a file for dispu
 round, after which its open point is accepted and returned. No further round when the worker can't fix it, a
 check fails exactly as before, or a check's verdict is `blocked_by` another step's result. A failed step goes
 to the task force: its agent writes `outcome`, `reenter`, `cause` and `note` to the file its brief names. `fixed`: it
-repaired the cause in place, and the step's verifiers (a script step: its script) verifier it again; met, the step
+repaired the cause in place, and the step's verifiers (a script step: its script) verify it again; met, the step
 is done and the run goes on, recorded `task-force` with the files it changed; still unmet, the run ends.
 `reenter`: an approval is never a re-entry point; a yes ends the run, and `workflow::run` starts it again.
 `escalate` (or no step): the run ends for a human. Repairs in place and re-entries share the task force's limit.
@@ -546,5 +545,5 @@ the right default.
 |---|---|
 | `examples/workflow.rs` | the full surface in use — steps, all three verifier kinds, `&&` gating, `block()` |
 | `examples/selfimprove.rs` | a driver that improves the tool that runs it, and the hazards that come with it |
-| `examples/workflow.yaml` | the same workflow in YAML, with an honest list of what it loses |
-| `docs/CONFIG.md` | every `rlt.yaml` key |
+| `examples/workflow.yaml` | the same workflow as a loop file, with an honest list of what it loses |
+| `docs/WORKFLOW_FILES.md` | every key of a loop or a process file |

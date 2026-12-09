@@ -40,7 +40,7 @@ use events::{clean, result_event, think, tool, tool_result};
 /// fails at runtime with *"The 'gpt-5-codex' model is not supported when using Codex with a ChatGPT
 /// account"* — the model a Codex user may use depends on how they AUTHENTICATED (ChatGPT plan vs.
 /// API key), which rlt cannot know. Codex already picks a model appropriate to the account; an
-/// operator who wants a specific one sets `model:` in rlt.yaml explicitly.
+/// operator who wants a specific one sets the role's `model:` explicitly.
 pub const DEFAULT_MODEL: &str = "";
 /// The summarizer/verifier model. EMPTY on purpose: Codex must not be handed a model name (a hard
 /// 400 on a ChatGPT account), so the flag is omitted entirely and Codex picks its own.

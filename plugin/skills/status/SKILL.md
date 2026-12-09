@@ -20,11 +20,11 @@ cat rlt/private/state.json 2>/dev/null
 The worker's own files live next door in `rlt/state/`. Reading either is always fine.)
 
 If it's missing, the loop hasn't been started — tell the user to run `/rlt:new` (to set up)
-or `rlt run` (if already configured), and stop here.
+or `rlt run rlt/loop.yaml` (if already configured; the loop file may have another name), and stop here.
 
 You can also run the dry-run scoreboard directly (re-evaluates every verifier right now):
 ```bash
-rlt plan
+rlt plan rlt/loop.yaml
 ```
 Use `rlt plan` when the user wants a FRESH evaluation; use `rlt/private/state.json` when they
 want the state of the currently-running loop without re-verifying.
@@ -66,7 +66,7 @@ view, suggest `rlt dashboard` in a second terminal.
 
 - A regressed invariant → the loop likely aborted; investigate that verifier's rationale.
 - Stalled (high idle, no token growth) → the watchdog should auto-recover; if not, the
-  worker may be wedged — suggest checking `rlt/private/run.log` / restarting `rlt run`.
+  worker may be wedged — suggest checking `rlt/private/run.log` / restarting with `rlt run rlt/loop.yaml --resume`.
 - Close to done (e.g. `met_fraction` high) → let it run.
-- Out of budget (`over_budget`) → raise `sequence.limits.tokens` in `rlt/rlt.yaml` and restart,
+- Out of budget (`over_budget`) → raise `sequence.limits.tokens` in the loop file (`rlt/loop.yaml`) and restart,
   or accept the partial result.

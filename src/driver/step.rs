@@ -148,7 +148,7 @@ impl Step {
         self
     }
     /// The image this step runs in under [`Isolation::Container`] — one with the step's agent CLI
-    /// in it (the image contract, `docs/CONFIG.md`). The twin of YAML's `image:`.
+    /// in it (the image contract, `docs/WORKFLOW_FILES.md`). The twin of YAML's `image:`.
     pub fn image(mut self, image: impl Into<String>) -> Step {
         self.image = Some(image.into());
         self

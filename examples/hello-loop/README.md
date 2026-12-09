@@ -9,14 +9,14 @@ Definition of Done, made executable.**
 ## Layout
 
 Everything rlt reads as config lives under `rlt/` (committed). Runtime state lands in two gitignored
-dirs beside it, split by **who may write them**. One config file, `rlt/rlt.yaml` — a verifier is
-resolved by NAME from `rlt/verifiers/`.
+dirs beside it, split by **who may write them**. One loop file, `rlt/loop.yaml` — a verifier is
+resolved by NAME from `rlt/verifiers/`, the folder beside it.
 
 ```
 hello-loop/
   add.py                    # the (broken) target the worker fixes  — at the project root
   rlt/
-    rlt.yaml                # defaults / verifier / steps / sequence — the whole config
+    loop.yaml               # roles / defaults / verifier / steps / sequence — the whole loop
     RLT.md                # the stable goal + rules the worker reads for orientation
     verifiers/
       prints_two.sh         # the verifier — resolved by the NAME `prints_two` in `done_if`
@@ -34,15 +34,15 @@ follow it." rlt regenerates that `INSTRUCTIONS.md` fresh every session, composin
 the worker's own `state/STATE.md`, and the `private/LOG.md` memory tail. The brief is private
 because it is the worker's *orders* — it reads the file, it never rewrites it. Reads across the
 split always work; only writes are denied. See
-[State and memory](../../docs/CONFIG.md#state-and-memory).
+[State and memory](../../docs/WORKFLOW_FILES.md#state-and-memory).
 
 ## Run it
 ```bash
-rlt plan        # dry run: evaluate the verifier once, print the scoreboard. No agent launched.
-rlt run         # drive the loop until done_if (`prints_two`) is met
+rlt plan rlt/loop.yaml   # dry run: evaluate the verifier once, print the scoreboard. No agent launched.
+rlt run rlt/loop.yaml    # drive the loop until done_if (`prints_two`) is met
 ```
 
-`rlt plan` prints:
+`rlt plan rlt/loop.yaml` prints:
 
 ```
 rlt: evaluating 2 verifier(s) once (dry run)…
@@ -50,7 +50,7 @@ Goals: 0/1   done_if: prints_two
   · prints_two         script     no   — add.py did not print 2
   · stalled            script     no   — no verdicts.jsonl yet — nothing to stall on
 
-→ 0/1 met; loop would continue. Run `rlt run` to start.
+→ 0/1 met; loop would continue. Run `rlt run rlt/loop.yaml` to start.
 ```
 
 Two verifiers run, but the scoreboard says **0/1** — `stalled` is only there to drive the `notify_if`
@@ -90,7 +90,7 @@ bound it (`curl --max-time 10`), because delivery is foreground and rlt imposes 
 
 `stalled` is the right detector here because this sequence has no `until: "NOT stalled"` recovery repeat.
 Put the same detector in both and the ping lands a cycle *before* the recovery runs; see
-[the escalation ladder](../../docs/CONFIG.md#the-escalation-ladder-is-composition-not-a-config-object).
+[the escalation ladder](../../docs/WORKFLOW_FILES.md#the-escalation-ladder-is-composition-not-a-config-object).
 
 `{{reason}}` becomes the firing verifier's rationale — *"STALLED — no verifier moved across the last 3
 merged steps"* — and rlt substitutes it **shell-quoted**, so a reason full of spaces, quotes or `;`
@@ -101,38 +101,37 @@ This toy usually finishes in one session, so you won't see a ping — it's here 
 it by watching `rlt/state/NOTIFY.log` on a run that actually grinds. Note the *`state/`* half of the
 split: `notify.cmd` runs confined with the step under `isolation: sandbox`, and `rlt/private/` is
 carved out of that writable set, so anything your own hooks write belongs on the `state/` side. Full reference (the three human
-policies, authoring a `stuck` detector, the sandbox caveat) → [`docs/CONFIG.md`](../../docs/CONFIG.md).
+policies, authoring a `stuck` detector, the sandbox caveat) → [`docs/WORKFLOW_FILES.md`](../../docs/WORKFLOW_FILES.md).
 
 ## Run it on another agent
 
-The verifier is a shell script, so nothing here is Claude-specific — only the `agent:` and `model:`
-keys in `rlt/rlt.yaml` are. Edit `defaults:` (and `verifier:`) and re-run, or let
-`rlt init --agent <a>` write a correct config for you:
+The verifier is a shell script, so nothing here is Claude-specific — only the `roles:` in
+`rlt/loop.yaml` are. Edit the `worker` (and `ruler`) role and re-run, or let `rlt init --agent <a>`
+write a correct loop file for you:
 
 ```yaml
 # Claude Code (as shipped)
-defaults:
-  agent: "claude"
-  model: "claude-haiku-4-5-20251001"
+roles:
+  worker: { agent: "claude", model: "claude-haiku-4-5-20251001" }
 ```
 ```yaml
 # OpenAI Codex — omit `model:` entirely; Codex picks one that fits your account
-defaults:
-  agent: "codex"
+roles:
+  worker: { agent: "codex" }
 ```
 ```yaml
 # GitHub Copilot CLI
-defaults:
-  agent: "copilot"
-  model: "auto"
+roles:
+  worker: { agent: "copilot", model: "auto" }
 ```
 
-Then `rlt doctor` (checks the agent is installed and can do what this config asks) and `rlt run`.
+Then `rlt doctor rlt/loop.yaml` (checks the agent is installed and can do what this loop asks) and
+`rlt run rlt/loop.yaml`.
 The loop, the verifier and the gate behave identically on all three.
 
 ## Files
 - `add.py` — the (broken) target the worker fixes
-- `rlt/rlt.yaml` — the config: one `worker` step, `done_if: prints_two`, and a `notify_if` that pings without stopping
+- `rlt/loop.yaml` — the loop file: one `worker` step, `done_if: prints_two`, and a `notify_if` that pings without stopping
 - `rlt/RLT.md` — the stable goal + rules the worker reads for orientation (rlt folds it into `private/INSTRUCTIONS.md` every session)
 - `rlt/verifiers/prints_two.sh` — the verifier; prints `{"met":…}` — a plain script, so it works on any agent
 
@@ -169,17 +168,15 @@ The verifier emits `value`/`max` so the dashboard shows partial progress (`18/28
 decides. There is no `type:` field any more — a verifier that emits a `value` is displayed as a count;
 one that emits only `{"met":…}` is binary.
 
-**3. `rlt/rlt.yaml`** — the config, with a Definition of Done and a wall-clock ceiling:
+**3. `rlt/loop.yaml`** — the loop file, with a Definition of Done and a wall-clock ceiling:
 
 ```yaml
-project: "calc"
+roles:
+  worker: { agent: "claude", model: "claude-opus-4-8[1m]" }   # ⚠️ CLAUDE-SHAPED — see "Run it on another agent" above
+  ruler: { agent: "claude", model: "claude-haiku-4-5-20251001" } # the cheap RULER model for any rubric verifiers
 defaults:
-  agent: "claude"                  # ⚠️ CLAUDE-SHAPED — see "Run it on another agent" above
-  model: "claude-opus-4-8[1m]"
   state: "state/STATE.md"
 verifier:
-  agent: "claude"
-  model: "claude-haiku-4-5-20251001" # the cheap RULER model for any rubric verifiers
   timeout: 300
 steps:
   worker: {}
@@ -216,8 +213,8 @@ the worker — which is exactly why it lives on the `private/` side of the split
 **5. Run it:**
 
 ```bash
-rlt plan        # dry run: one VERIFY pass — shows "tests_pass  0/3 — loop would continue"
-rlt run         # the outer loop: RUN real agents until VERIFY passes, then GATE stops
+rlt plan rlt/loop.yaml   # dry run: one VERIFY pass — shows "tests_pass  0/3 — loop would continue"
+rlt run rlt/loop.yaml    # the outer loop: RUN real agents until VERIFY passes, then GATE stops
 rlt dashboard   # (optional, second terminal) live colored TUI
 ```
 
@@ -231,7 +228,7 @@ In a project you've already planned (a PRD, ROADMAP, get-shit-done `.planning/`,
 let the skill do it. First install it (once per project, or `--user` for good):
 
 ```bash
-rlt skills install        # installs for the agent in rlt.yaml — or --agent claude|codex|copilot
+rlt skills install        # installs for the agent you run it in — or --agent claude|codex|copilot
 ```
 
 Then, inside your agent:
@@ -245,5 +242,5 @@ $rlt-new                                  # OpenAI Codex — it uses $, not /
 Or just **ask** on any of them: "set up Relentless for this project".
 
 It **translates** whatever plan exists into a `done_if` plus a verifier per clause (it doesn't replicate
-your spec tooling), asks only about genuine gaps, and writes an `rlt.yaml` shaped for **your** agent —
-no cost guard on Codex or Copilot, which cannot report one. Then exit the agent and `rlt run`.
+your spec tooling), asks only about genuine gaps, and writes an `rlt/loop.yaml` shaped for **your** agent —
+no cost guard on Codex or Copilot, which cannot report one. Then exit the agent and `rlt run rlt/loop.yaml`.

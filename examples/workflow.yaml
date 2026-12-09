@@ -21,7 +21,7 @@
 # ═══ WHAT THIS FILE IS, EXACTLY (HANDOFF §4c, D1) ═════════════════════════════════════════════
 # THIS FILE IS THE YAML PATH'S CONFIGURATION, AND NOTHING ELSE. **A RUST DRIVER NEVER READS IT.**
 #
-# The two paths are INDEPENDENT. The YAML path reads `rlt.yaml`. The Rust path configures in Rust:
+# The two paths are INDEPENDENT. The YAML path reads a loop file. The Rust path configures in Rust:
 #
 #     let rlt = Relentless::open(".")?
 #         .limits(Limits { tokens: Some(40_000_000), cost: None,
@@ -39,8 +39,8 @@
 # this YAML deserializes into: one struct, two constructors.)
 #
 # So every knob below — `limits:`, `gate_regressions:`, `abort_if:`, `notify:`, `defaults:` — has a
-# Rust-side twin that is a METHOD, not a file. If you write Rust, everything is Rust. Drop an
-# `rlt.yaml` next to a Rust driver and it is IGNORED — not layered, not merged, not consulted.
+# Rust-side twin that is a METHOD, not a file. If you write Rust, everything is Rust. Drop a
+# loop file next to a Rust driver and it is IGNORED — not layered, not merged, not consulted.
 #
 # WHY SO ABSOLUTE: a half-merge is the split-brain this design spent months avoiding. If `.limits()`
 # were overlaid on `limits:`, "what is my token ceiling" would have two answers and a precedence
@@ -76,7 +76,24 @@
 # `abort_if` and `notify_if` need it regardless, so `until:` costs nothing extra. Since rev 5 those
 # four are the ONLY expression sites in YAML: `if:` and per-verifier `gate:`/`when:` are gone.
 
-project: rate-limiting
+# ─────────────────────────────────────────────────────────────────────────────────────────────
+# roles — who does the work: an agent, a model, an effort each. The worker runs every step that names
+# no other role; a step names one with `role:`. The project's name is its folder's.
+# ─────────────────────────────────────────────────────────────────────────────────────────────
+roles:
+  worker:
+    agent: claude                  # `claude` · `codex` · `copilot`. ONE closed set — there is no
+                                   # `harness/` or `llm/` prefix any more. Revision 3 of this file
+                                   # had `harness/claude`, which only made sense while a second
+                                   # family (naked LLMs) existed. D6 cut that family: without tools
+                                   # a model cannot open a file or explore a repo, so it only ever
+                                   # covered fixed-input steps — not worth an HTTP client plus an
+                                   # async runtime in a codebase that has neither. Every agent is a
+                                   # coding harness now, so the prefix distinguishes nothing.
+    model: claude-opus-4-8[1m]     # a String, not an enum: new models arrive weekly
+    effort: high
+  reviewer: { agent: claude, model: "claude-sonnet-5" }   # the `spec` step's second opinion
+  grinder: { agent: claude, model: claude-sonnet-5 }      # a cheaper model for the grind
 
 # ─────────────────────────────────────────────────────────────────────────────────────────────
 # defaults — YAML has exactly ONE of these. Rust has as many templates as the workflow has kinds
@@ -90,24 +107,13 @@ project: rate-limiting
 # confined at all. Never read a `readonly:` line in this file as a protection without checking the
 # tier of the step it sits on.
 defaults:
-  agent: claude                    # `claude` · `codex` · `copilot`. ONE closed set — there is no
-                                   # `harness/` or `llm/` prefix any more. Revision 3 of this file
-                                   # had `harness/claude`, which only made sense while a second
-                                   # family (naked LLMs) existed. D6 cut that family: without tools
-                                   # a model cannot open a file or explore a repo, so it only ever
-                                   # covered fixed-input steps — not worth an HTTP client plus an
-                                   # async runtime in a codebase that has neither. Every agent is a
-                                   # coding harness now, so the prefix distinguishes nothing.
-  model: claude-opus-4-8[1m]       # a String, not an enum: new models arrive weekly
-  effort: high
   isolation: none
 
 # ─────────────────────────────────────────────────────────────────────────────────────────────
 # steps — a bag of overrides per name, keyed by name. Same `Step` struct as the Rust builder.
 # ─────────────────────────────────────────────────────────────────────────────────────────────
 steps:
-  survey:
-    effort: high                   # nothing else to override: `agent: claude` from `defaults:` is
+  survey:                          # nothing to override: the worker role (claude, effort high) is
                                    # already right. Revision 3 set `agent: llm/claude` here on the
                                    # argument that ideation needs no tools — D6 retired that whole
                                    # option, and the argument was weaker than it looked: a survey
@@ -118,37 +124,26 @@ steps:
       Cite sources. Write the comparison to rlt/state/wiki/survey.md.
 
   spec:
-    model: "claude-sonnet-5"       # a DIFFERENT REVIEWER looks at the survey — perspective
+    role: reviewer                 # a DIFFERENT REVIEWER looks at the survey — perspective
                                    # diversity, bought per step.
                                    #
                                    # ⚠ THE STRONGEST FORM IS A DIFFERENT VENDOR, and this step shipped
-                                   # as `agent: codex` until 2026-08-05. It is a model override now so
+                                   # on codex until 2026-08-05. Its role names another model now so
                                    # the sample runs for a reader with a single agent installed; if
-                                   # you have two, put `agent: codex` back — the point being
-                                   # demonstrated is that the knob is PER STEP either way.
+                                   # you have two, make the `reviewer` role `{ agent: codex }` — the
+                                   # point being demonstrated is that the knob is PER STEP either way.
                                    #
-                                   # ⚠ IF YOU DO: Codex must ALSO get `model: ""`. It must not be
+                                   # ⚠ IF YOU DO: leave the role's `model:` out. Codex must not be
                                    # handed a model name — on a ChatGPT account that is a hard 400,
                                    # and which models are legal depends on how the user
                                    # AUTHENTICATED, which rlt cannot know (backend/codex/mod.rs
-                                   # :37-46). `defaults:` above would otherwise inject one.
-                                   #
-                                   # THE SENTINEL IS `""`, NOT `null`, and revision 2 of this file
-                                   # had it wrong. `StepBody.model` is `Option<String>`, so YAML
-                                   # `null` deserializes to exactly what OMITTING the key gives —
-                                   # and `resolve_step` merges with
-                                   # `body.model.or_else(|| defaults.model)` (config/methods.rs:37),
-                                   # so `null` inherits the default instead of clearing it. The
-                                   # empty string is the opt-out the tree already honours:
-                                   # `if !spec.model.is_empty() { --model }` (codex/mod.rs:152-156),
-                                   # and `effort: ""` works the same way. Clearing a default needs a
-                                   # value that survives `Option`, not an absence.
+                                   # :37-46).
     prompt: >
       Turn rlt/state/wiki/survey.md into an implementable spec at rlt/state/wiki/spec.md.
       Assume the survey is incomplete; say what it missed.
 
   # The next three steps touch real source. Each one repeats `isolation` + `readonly` because the
-  # single `defaults:` block is already spent on the harness/model/effort family. In Rust these are
+  # single `defaults:` block holds one family only. In Rust these are
   # three `.create()` calls off one `sandboxed` template. See gap (8).
   implement:
     isolation: sandbox             # under THIS tier the WORKER gets: `rlt/private/` carved out of
@@ -162,14 +157,14 @@ steps:
                                    # `rlt/verifiers/` included, so it cannot rewrite the grader, itself
                                    # included. Its writes are relocated to `$RLT_VERIFIER_SCRATCH`
                                    # instead, so that costs a well-behaved verifier nothing.
-                                   # See docs/CONFIG.md → "A verifier may not write the project tree".
+                                   # See docs/WORKFLOW_FILES.md → "A verifier may not write the project tree".
     readonly: [tests/, rlt/verifiers/]
     writable: [tests/]             # this step SHOULD add tests, so it re-grants exactly that one
                                    # deny. `rlt/verifiers/` stays denied.
     prompt: "Implement rlt/state/wiki/spec.md. Add tests alongside."
 
   fix:
-    model: claude-sonnet-5         # a cheaper model for the grind
+    role: grinder                  # a cheaper model for the grind
     isolation: sandbox
     readonly: [tests/, rlt/verifiers/]  # NOT re-granted: the obvious way to make a failing test pass
                                      # is to delete it. Enforced by the kernel, not by the prompt.

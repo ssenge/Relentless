@@ -60,10 +60,10 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
-/// `rlt process <process> <project> <args…>`, bounded; the exit code and what it said.
+/// `rlt run <process> <project> <args…>`, bounded; the exit code and what it said.
 fn rlt(f: &Fixture, args: &[&str]) -> (i32, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_rlt"))
-        .arg("process")
+        .arg("run")
         .arg(&f.process)
         .arg(&f.project)
         .args(args)
@@ -147,11 +147,11 @@ fn a_parallel_each_refuses_a_checkpoint_and_no_room() {
         &[("      verifiers: [verifiers/made.sh]    # runs in the lane, with RLT_ITEM set\n",
            "      verifiers: [verifiers/made.sh]\n    - { id: cp-unit, name: Approve, kind: checkpoint, doc: summary.txt, question: \"ok?\" }\n")],
         &[], None);
-    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).args(["process"]).arg(&with_cp.process).arg("--check").output_bounded().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("check").arg(&with_cp.process).output_bounded().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && said.contains("a checkpoint inside a parallel `each`"), "{said}");
     let none = fixture(&[("max: 4", "max: 0")], &[], None);
-    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).args(["process"]).arg(&none.process).arg("--check").output_bounded().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("check").arg(&none.process).output_bounded().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && said.contains("`parallel.max` must be at least 1"), "{said}");
 }
@@ -182,7 +182,7 @@ fn a_failed_lane_resumes_and_the_joined_lanes_do_not_run_again() {
     assert!(f.project.join("rlt/private/lanes/units-c").exists() && f.project.join("rlt/private/lanes/units-d").exists());
     let before: Vec<String> = ["a", "b"].iter().map(|u| fs::read_to_string(f.project.join(format!("out/{u}.txt"))).unwrap()).collect();
     let out = Command::new(env!("CARGO_BIN_EXE_rlt"))
-        .arg("process").arg(&f.process).arg(&f.project).arg("--resume")
+        .arg("run").arg(&f.process).arg(&f.project).arg("--resume")
         .env("HOME", f.project.join(".home")).env("LANE_OK", "1")
         .output_for(300).unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -213,7 +213,7 @@ fn stop_reaches_the_lanes_and_the_run_ends_stopped() {
     use std::os::unix::process::CommandExt;
     let f = fixture(&[], &[("sleep 2", "sleep 25")], Some("units:\n  - { id: a }\n  - { id: b }\n"));
     let mut child = Command::new(env!("CARGO_BIN_EXE_rlt"))
-        .arg("process").arg(&f.process).arg(&f.project)
+        .arg("run").arg(&f.process).arg(&f.project)
         .env("HOME", f.project.join(".home"))
         .process_group(0).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
         .spawn().unwrap();
@@ -246,7 +246,7 @@ fn stop_reaches_the_lanes_and_the_run_ends_stopped() {
 fn the_parallel_example_plays_through_its_scenario() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/parallel");
     let out = Command::new(env!("CARGO_BIN_EXE_rlt"))
-        .arg("process").arg(root.join("process.yaml"))
+        .arg("run").arg(root.join("process.yaml"))
         .arg("--scenario").arg(root.join("scenario.yaml"))
         .arg("--projects").arg(root.join("projects"))
         .output_for(600).unwrap();
@@ -279,7 +279,7 @@ fn an_ssh_lane_runs_remotely_and_joins_like_a_local_one() {
     let remote = tempfile::tempdir().unwrap();
     let f = ssh_fixture(remote.path(), &[("sleep 2", "sleep 1"), ("git add out", "echo \"secret=$LANE_SECRET\" >> \"out/$item.txt\"; git add out")], "units:\n  - { id: a }\n  - { id: b }\n");
     let path = fake_ssh(remote.path());
-    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("process").arg(&f.process).arg(&f.project)
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("run").arg(&f.process).arg(&f.project)
         .env("HOME", f.project.join(".home")).env("PATH", path).env("LANE_SECRET", "s3cr3t-value").env("RLT_LANE_POLL_MS", "300")
         .output_for(600).unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -303,7 +303,7 @@ fn a_stopped_ssh_lane_is_launched_again_by_a_resume() {
     let remote = tempfile::tempdir().unwrap();
     let f = ssh_fixture(remote.path(), &[("sleep 2", "sleep 20")], "units:\n  - { id: a }\n");
     let path = fake_ssh(remote.path());
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("process").arg(&f.process).arg(&f.project)
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("run").arg(&f.process).arg(&f.project)
         .env("HOME", f.project.join(".home")).env("PATH", &path).env("LANE_SECRET", "x").env("RLT_LANE_POLL_MS", "300")
         .process_group(0).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
         .spawn().unwrap();
@@ -327,7 +327,7 @@ fn a_stopped_ssh_lane_is_launched_again_by_a_resume() {
     };
     assert_eq!(code, Some(5), "stopped");
     assert!(!f.project.join("out/a.txt").exists());
-    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("process").arg(&f.process).arg(&f.project).arg("--resume")
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("run").arg(&f.process).arg(&f.project).arg("--resume")
         .env("HOME", f.project.join(".home")).env("PATH", path).env("LANE_SECRET", "x").env("RLT_LANE_POLL_MS", "300")
         .output_for(600).unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -342,7 +342,7 @@ fn a_failing_ssh_lane_is_reported_and_keeps_its_clone() {
     let remote = tempfile::tempdir().unwrap();
     let f = ssh_fixture(remote.path(), &[FAILS_C, ("sleep 2", "sleep 1")], "units:\n  - { id: a }\n  - { id: c }\n");
     let path = fake_ssh(remote.path());
-    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("process").arg(&f.process).arg(&f.project)
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("run").arg(&f.process).arg(&f.project)
         .env("HOME", f.project.join(".home")).env("PATH", path).env("LANE_SECRET", "x").env("RLT_LANE_POLL_MS", "300")
         .output_for(600).unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -365,7 +365,7 @@ fn executable(path: &Path, text: &str) {
 fn a_command_target_runs_the_users_own_launcher() {
     let target = "parallel:\n      max: 3\n      target:\n        kind: command\n        launch: \"cd {lane_dir} && (nohup $RLT_BIN lane --spec rlt/private/lane-spec.json > rlt/private/lane.log 2>&1 &)\"\n        poll: \"test -f {lane_dir}/rlt/private/lane-result.json\"\n        fetch: \"true\"\n    #";
     let f = fixture(&[("parallel: { max: 4 }", target)], &[("sleep 2", "sleep 1")], Some("units:\n  - { id: a }\n  - { id: b }\n"));
-    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("process").arg(&f.process).arg(&f.project)
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("run").arg(&f.process).arg(&f.project)
         .env("HOME", f.project.join(".home")).env("RLT_BIN", env!("CARGO_BIN_EXE_rlt")).env("RLT_LANE_POLL_MS", "300")
         .output_for(600).unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -399,7 +399,7 @@ esac
     let target = "parallel:\n      max: 2\n      target: { kind: container, image: fake-image, network: none, pass_env: [LANE_SECRET] }\n    #";
     let f = fixture(&[("parallel: { max: 4 }", target)], &[("sleep 2", "sleep 1")], Some("units:\n  - { id: a }\n  - { id: b }\n"));
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
-    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("process").arg(&f.process).arg(&f.project)
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("run").arg(&f.process).arg(&f.project)
         .env("HOME", f.project.join(".home")).env("PATH", path).env("STATE", &state).env("RLT_BIN", env!("CARGO_BIN_EXE_rlt"))
         .env("LANE_SECRET", "s3cr3t").env("RLT_LANE_POLL_MS", "300").output_for(600).unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -415,7 +415,7 @@ esac
 #[test]
 fn the_remote_session_example_checks() {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/remote-session/process.yaml");
-    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("process").arg(&file).arg("--check").output_bounded().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("check").arg(&file).output_bounded().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{said}");
 }
@@ -424,11 +424,11 @@ fn the_remote_session_example_checks() {
 #[test]
 fn a_target_without_what_its_kind_needs_is_refused() {
     let f = fixture(&[("parallel: { max: 4 }", "parallel: { max: 2, target: { kind: ssh, user: deploy } }\n    #"),], &[], None);
-    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("process").arg(&f.process).arg("--check").output_bounded().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("check").arg(&f.process).output_bounded().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && said.contains("`ssh` target needs `host`") && said.contains("needs `dir`"), "{said}");
     let g = fixture(&[("parallel: { max: 4 }", "parallel: { max: 2, target: { kind: container, host: x } }\n    #"),], &[], None);
-    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("process").arg(&g.process).arg("--check").output_bounded().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("check").arg(&g.process).output_bounded().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && said.contains("`target.host` doesn't belong to a `container` target"), "{said}");
 }

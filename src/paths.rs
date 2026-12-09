@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! <project>/
-//!   rlt/                  user config — COMMITTED (rlt.yaml, RLT.md, verifiers/<name>.{sh,md})
+//!   rlt/                  user config — COMMITTED (loop.yaml, RLT.md, verifiers/<name>.{sh,md})
 //!     RLT.md            standing project instructions the WORKER reads (the CLAUDE.md-analog) — COMMITTED
 //!     state/              WORKER-WRITABLE runtime state — GITIGNORED
 //!       STATE.md            worker-curated forward advice (survives rollback)
@@ -57,17 +57,26 @@
 
 use std::path::{Path, PathBuf};
 
-/// The MANDATORY config-dir name. User inputs (rlt.yaml, the state file, the verifiers under verifiers/)
-/// live under `<project>/rlt/`, and all runtime state under `<project>/rlt/state/`.
+/// The MANDATORY config-dir name. A project's own inputs (the loop file `rlt/loop.yaml` by `rlt init`'s
+/// convention, `RLT.md`, the verifiers under verifiers/) live under `<project>/rlt/`, and all runtime state
+/// under `<project>/rlt/state/` and `<project>/rlt/private/`.
 /// (Runtime state living inside `rlt/` is what makes the folder mandatory.)
 pub const CONFIG_DIR: &str = "rlt";
 
-/// Where user-provided config lives for `dir`: `<dir>/rlt/`. This is the base that `rlt.yaml`,
-/// the state file, and `.md` verifier rubrics resolve against. (Verifier *scripts* still run
+/// The project's own `rlt/` folder for `dir`: `<dir>/rlt/`. The state file resolves against it, and a
+/// workflow file's verifiers are looked for in its `verifiers/` after the file's own folder. (Verifier *scripts* still run
 /// from the project root, so a verifier's `cmd`/`inputs` reference real project files — only
 /// config-adjacent files live here.)
 pub fn config_base(dir: &Path) -> PathBuf {
     dir.join(CONFIG_DIR)
+}
+
+/// Where a workflow file's inputs (prompt files, verifiers, rubrics, metric definitions) resolve first: the
+/// file's own folder, absolute — a verifier runs from the project root, where a relative `rlt/verifiers/x.sh`
+/// named from elsewhere would name nothing. A file in `<project>/rlt/` makes it [`config_base`].
+pub fn inputs_base(file: &Path) -> PathBuf {
+    let file = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
+    file.parent().map(Path::to_path_buf).unwrap_or_default()
 }
 
 /// The WORKER-WRITABLE runtime-state root: `<dir>/rlt/state`. Gitignored. The worker curates its

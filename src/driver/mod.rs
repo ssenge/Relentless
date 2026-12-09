@@ -1,4 +1,4 @@
-//! The Rust driver API — a second entry point beside `rlt.yaml`, for flow YAML cannot express.
+//! The Rust driver API — a second entry point beside the loop file, for flow YAML cannot express.
 //!
 //! YAML + `rlt run` stays the default and the 80% case. This path exists for the runs whose shape
 //! is `for` / `if` / `break` / labeled `continue` — i.e. the host language's control flow, used
@@ -24,7 +24,7 @@
 //!
 //! # The rule that shapes every type in here
 //!
-//! ⛔ **A stray `rlt.yaml` in a driver project is IGNORED** — not merged, not a fallback. The two
+//! ⛔ **A loop file in a driver project is IGNORED** — not merged, not a fallback. The two
 //! paths share FILES (`rlt/verifiers/`, `rlt/RLT.md`, `rlt/state/`), never configuration. Types that
 //! look like config ([`Limits`](crate::core::config::Limits), [`Isolation`](crate::isolation::Isolation))
 //! are REUSED from the shipped structs rather than redefined, so there is one definition of each

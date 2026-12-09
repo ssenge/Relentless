@@ -1,6 +1,6 @@
 ---
 name: rlt-new
-description: Set up Relentless for the current project — read existing plans, then generate rlt/rlt.yaml (defaults/verifier/steps/sequence), the verifier files under rlt/verifiers/, rlt/RLT.md (stable scope) and rlt/state/STATE.md (forward advice) so `rlt run` can drive the work to completion. Use when the user wants to turn a plan/spec/roadmap into an autonomous agent loop.
+description: Set up Relentless for the current project — read existing plans, then generate the loop file rlt/loop.yaml (roles/defaults/verifier/steps/sequence), the verifier files under rlt/verifiers/, rlt/RLT.md (stable scope) and rlt/state/STATE.md (forward advice) so `rlt run rlt/loop.yaml` can drive the work to completion. Use when the user wants to turn a plan/spec/roadmap into an autonomous agent loop.
 disable-model-invocation: false
 ---
 
@@ -10,7 +10,7 @@ You are setting up **Relentless** (`rlt`): a loop that runs fresh headless agent
 **Definition of Done** — expressed as verifiers — is met. Your job in this skill is to turn whatever
 planning material already exists into the files the loop reads, all under the mandatory `rlt/` folder:
 
-- `rlt/rlt.yaml` — the whole config: `defaults` / `verifier` / `steps` / `sequence`
+- `rlt/loop.yaml` — the loop file: `roles` / `defaults` / `verifier` / `steps` / `sequence`
 - `rlt/verifiers/<name>.sh` (a script verifier) or `rlt/verifiers/<name>.md` (an LLM rubric verifier) — one per
   clause of the Definition of Done. **A verifier IS a goal.**
 - `rlt/RLT.md` — the stable scope/goals/architecture each worker reads for orientation (committed)
@@ -24,9 +24,9 @@ verifiers. Only ask the user for what's genuinely missing.
 Each verifier decides one clause; `done_if` composes them into "done"; rlt runs the verifiers, never the
 worker, so the loop cannot fake its own completion.
 
-`rlt` can drive **Claude Code, OpenAI Codex, or GitHub Copilot** — chosen by the `agent:` keys you
-write into `rlt.yaml`. They are **not interchangeable**, and `rlt` REFUSES to start a run whose config
-asks for something the chosen agent cannot do. **Step 0 is therefore not optional: get the agent
+`rlt` can drive **Claude Code, OpenAI Codex, or GitHub Copilot** — chosen by the `roles:` you
+write into `rlt/loop.yaml`. They are **not interchangeable**, and `rlt` REFUSES to start a run whose loop
+file asks for something the chosen agent cannot do. **Step 0 is therefore not optional: get the agent
 right, or the config you generate will not start.**
 
 ---
@@ -60,8 +60,8 @@ claude --version; codex --version; copilot --version
 the one Step 0a printed — but they are independent choices (you can drive Codex from Claude Code),
 so let the user override. **If 0a printed `UNKNOWN`, ASK. Never assume.**
 
-Write the worker default as `defaults.agent: claude|codex|copilot` in `rlt.yaml`. Then obey the
-matrix below.
+Write it as the role every step runs on by default, `roles: { worker: { agent: claude|codex|copilot } }`
+in `rlt/loop.yaml`. Then obey the matrix below.
 
 ### The capability matrix — VERIFIED, do not re-derive
 
@@ -79,11 +79,11 @@ matrix below.
 
 1. **`sequence.limits.cost` and `abort_if: over_cost` are CLAUDE-ONLY.** Codex and Copilot cannot
    price a session in dollars, so `rlt` refuses the config outright rather than let a spend guard
-   silently never fire. **This is checked per step:** even one `agent: codex` step in an otherwise
+   silently never fire. **This is checked per step:** even one step on a Codex role in an otherwise
    Claude sequence makes a `cost` guard uncoverable — use **`sequence.limits.tokens` (output
    tokens)** instead, which works on all three. (Copilot can additionally cap itself with
    `--max-ai-credits <n>` via `worker_args`.)
-2. **Codex: OMIT `model:` entirely** unless the user explicitly names one. Guessing (e.g.
+2. **Codex: OMIT a role's `model:` entirely** unless the user explicitly names one. Guessing (e.g.
    `gpt-5-codex`) is a hard 400 — *"not supported when using Codex with a ChatGPT account"*. Which
    models exist depends on how the user authenticated, so let `rlt` pick its default.
 3. **Copilot: `model: auto` is safe — but then do NOT set `effort:`.** Copilot refuses the pair
@@ -91,8 +91,8 @@ matrix below.
    instantly having spent 0 tokens. Use `model: auto` with **no** `effort:` (the default), or name a
    concrete model if the user really wants an effort level.
    Claude: `model: "claude-opus-4-8[1m]"` is the default.
-4. **Finish by running `rlt doctor`** (Step 7). It re-checks every rule above against **every agent
-   the sequence names**. It is a free correctness check — if it passes, the config starts.
+4. **Finish by running `rlt doctor rlt/loop.yaml`** (Step 7). It re-checks every rule above against
+   **every agent the loop file names**. It is a free correctness check — if it passes, the config starts.
 
 > ⚠️ **The failure this ordering exists to prevent:** an early version of this skill said "default
 > to the agent you are running in", and Copilot — unable to introspect its own identity — wrote
@@ -161,7 +161,7 @@ Two kinds, chosen by extension:
   `chmod +x` it. A verifier that exits non-zero but prints a valid verdict is still accepted.
 - **llm → `rlt/verifiers/<name>.md`** (for qualitative goals) — **the file IS the rubric.** It declares
   the files it reads in its own YAML **frontmatter**, and its body is the grading criteria. It runs
-  tools-off on the RULER (the `verifier:` block), so a repo file can't talk the verifier into a pass.
+  tools-off on the RULER (the role `ruler`), so a repo file can't talk the verifier into a pass.
   ```markdown
   ---
   inputs: ["diff", "log:logs/test.out", "src/main.rs"]
@@ -172,7 +172,7 @@ Two kinds, chosen by extension:
   {"met": <bool>, "value": <0..1>, "max": 1, "target": 1, "rationale": "<one line>"}
   ```
   Valid `inputs` tokens: `"diff"`, `"diff:<rev>"`, `"status"`, `"log:<path>"` (tail), or a file path.
-  The rubric verifier's model comes from the **`verifier:` block** (Step 6), not the rubric — so it is set once
+  The rubric verifier's model comes from the **role `ruler`** (Step 6), not the rubric — so it is set once
   for the whole run, on the RULER. (Nothing model-specific goes in the `.md`.)
 
 **Reuse the standard library.** A set of parameterless verifiers ships inside the binary and installs to
@@ -254,13 +254,13 @@ getting stuck.
 
 ## Step 4.5 — Design the steps and the sequence
 
-This is what's new and powerful. A **step** is an `(agent, model, role)` triple; a **sequence** is a
-repeating list of entries over those steps. Most projects need just one plain `worker` step. Reach
+This is what's new and powerful. A **step** is a role (an agent, a model and an effort, declared under
+`roles:`) plus its prompts; a **sequence** is a repeating list of entries over those steps. Most projects need just one plain `worker` step. Reach
 for more when the run risks going down a rabbit hole.
 
-- **`steps:`** — a palette. Each NAME maps to a body of *overrides* over `defaults:` (legal keys:
-  `agent`, `model`, `effort`, `worker_args`, `state`, `role_prompt`, `prompt`, `skip_verifiers` —
-  anything else is a hard error). `prompt:` is ADDITIVE to the composed prompt; `role_prompt:` is a
+- **`steps:`** — a palette. Each NAME maps to a body of *overrides* over `defaults:` (keys you'll use:
+  `role` (default `worker`), `worker_args`, `state`, `role_prompt`, `prompt`, `skip_verifiers` — an
+  unknown key is a hard error). `prompt:` is ADDITIVE to the composed prompt; `role_prompt:` is a
   generic ROLE framing composed *above* `prompt:` (e.g. a red-team "reconsider" step). `skip_verifiers:
   true` means no verifiers run after that step, so nothing merges — its work **stages**, and the next
   verified step gates the whole span.
@@ -272,7 +272,7 @@ for more when the run risks going down a rabbit hole.
 
   `times:` and `until:`+`max:` are alternatives, and both bounds are mandatory — rlt refuses an
   unbounded or zero repetition at startup. There is **no `if:`**: a lap dispatches every entry, in
-  order. Conditional flow is the Rust driver API, not this file.
+  order. Conditional flow is a workflow in Rust (the driver API), not this file.
 
   The sequence repeats from the top, forever, until `done_if` fires (exit 0) or `abort_if` (exit 3).
 
@@ -282,10 +282,13 @@ is not necessarily a Codex one. And grunt work on a cheap worker + the step-back
 the cost argument. Offer this when the project is open-ended/research-shaped:
 
 ```yaml
+roles:
+  worker:     { agent: "claude" }
+  reconsider: { agent: "codex" }   # a DIFFERENT vendor — perspective diversity
 steps:
-  worker: {}                       # pure defaults — the grunt worker
+  worker: {}                       # pure defaults, on the role `worker` — the grunt worker
   reconsider:
-    agent: "codex"                 # a DIFFERENT vendor — perspective diversity
+    role: reconsider
     prompt: >
       Assume the current approach is wrong. Name 2-3 fundamentally different approaches, pick one,
       and write the rejected ones and WHY into your scratch note — rlt will persist them.
@@ -337,7 +340,7 @@ whether to wire it in — and infer HOW from the tool's own purpose:**
 
 **Rules:** never invent a tool that isn't present; only offer what you actually detected. Only write
 hooks the user confirms. If the user declines all, write no hooks — that's fine. The result goes into
-`rlt.yaml` (`hooks:` + `prompt_includes:`) and, for prompt guidance, a small `RLT_TOOLING.md` you
+`rlt/loop.yaml` (`hooks:` + `prompt_includes:`) and, for prompt guidance, a small `RLT_TOOLING.md` you
 reference from `prompt_includes`.
 
 ## Step 5 — Ask ONLY what's missing
@@ -350,28 +353,30 @@ you couldn't infer, e.g.:
 - the token budget and max wall-time, if the user wants guards
 - the inner-worker model — but see Step 0 rules 2–3: **never guess one for codex**
 
-Show the user the proposed `rlt.yaml` (and the verifier files) and let them approve or edit before writing.
+Show the user the proposed `rlt/loop.yaml` (and the verifier files) and let them approve or edit before writing.
 
 ## Step 6 — Write the files (all under `rlt/`)
 
-Everything rlt reads as config lives under `rlt/` (committed). Runtime state is auto-created in two
+Everything rlt reads as the loop's files lives under `rlt/` (committed). Runtime state is auto-created in two
 gitignored dirs beside it: `rlt/state/` (the WORKER writes it) and `rlt/private/` (rlt owns it — the
 verdict ledger, the bus, the scoreboard). You author nothing in either. Write:
 
-### `rlt/rlt.yaml`
+### `rlt/loop.yaml`
 
 ```yaml
-project: "<name>"
+roles:
+  worker:                                # the role every step runs on unless it names `role:`
+    agent: "<claude|codex|copilot>"      # from Step 0 — REQUIRED
+    # model: "<model>"                   # claude: "claude-opus-4-8[1m]" · copilot: auto · codex: OMIT
+    # effort: <low|medium|high|xhigh|max>  # NOT with copilot's model: auto
+  ruler:                                 # THE RULER — runs rubric verifiers + the summarizer; immutable
+    agent: "<claude|codex|copilot>"      # usually the same as the worker's
+    # model: "<cheap model>"             # claude: a haiku · copilot: auto · codex: OMIT
 
 defaults:
-  agent: "<claude|codex|copilot>"        # from Step 0 — REQUIRED (the worker default)
-  # model: "<model>"                     # claude: "claude-opus-4-8[1m]" · copilot: auto · codex: OMIT
-  # effort: <low|medium|high|xhigh|max>  # NOT with copilot's model: auto
   state: "state/STATE.md"                # forward-advice file (under rlt/, gitignored)
 
-verifier:                                   # THE RULER — runs rubric verifiers + the summarizer; immutable
-  agent: "<claude|codex|copilot>"        # usually the same as defaults.agent
-  # model: "<cheap model>"               # claude: a haiku · copilot: auto · codex: OMIT
+verifier:
   timeout: 300                           # seconds, EVERY verifier (script + LLM)
 
 steps:
@@ -398,11 +403,11 @@ sequence:
 # heartbeat_secs: 30
 # watchdog: { idle_secs: 900, cpu_grace: 180 }
 # ratelimit_backoff_secs: 1800           # claude + codex; copilot cannot flag a rate-limit
-summary: { enabled: true, min_interval_secs: 300 }   # runs on the RULER (no model: here)
+summary: { enabled: true, min_interval_secs: 300 }   # runs on the role `ruler` (no model: here)
 # hooks + prompt_includes: ONLY if Step 4.7 wired tools the user confirmed
 ```
 
-Agent-specific reminders (Step 0): **codex** — no `model:` in `defaults` OR `verifier`, no `cost:`.
+Agent-specific reminders (Step 0): **codex** — no `model:` in any codex role (`worker` OR `ruler`), no `cost:`.
 **copilot** — `model: auto`, no `effort:`, no `cost:`, no `ratelimit_backoff_secs`, optional
 `worker_args: ["--max-ai-credits", "50"]`.
 
@@ -433,17 +438,17 @@ runs the session on a throwaway branch, and keeps it only if the verifiers pass;
 
 ## Step 7 — Validate: `rlt doctor`, then `rlt plan`
 
-**`rlt doctor` first — it is the check that catches a config the chosen agent(s) cannot honour**
+**`rlt doctor` first — it is the check that catches a loop file the chosen agent(s) cannot honour**
 (a cost guard on a codex step, a model name codex will reject, a stray `effort:`). It verifies every
-agent the sequence names is installed AND that every key you wrote is one that agent can deliver:
+agent the file names is installed AND that every key you wrote is one that agent can deliver:
 ```bash
-rlt doctor
+rlt doctor rlt/loop.yaml
 ```
 Fix anything it marks ✗ — a ✗ here means `rlt run` would refuse to start.
 
 Then the dry-run, to confirm the verifiers resolve and work, and show the starting scoreboard:
 ```bash
-rlt plan
+rlt plan rlt/loop.yaml
 ```
 If a verifier errors or fails to resolve, fix its file/name before finishing. (`rlt plan` lists every
 available verifier name on a resolution failure.)
@@ -454,8 +459,8 @@ available verifier name on a resolution failure.)
 Setup complete — driving <agent>. Starting scoreboard above.
 
 To run the loop:
-  rlt run                # foreground, watch it live
-  rlt run --detach       # background (pidfile + rlt/private/run.log), survives the terminal
+  rlt run rlt/loop.yaml            # foreground, watch it live
+  rlt run rlt/loop.yaml --detach   # background (pidfile + rlt/private/run.log), survives the terminal
 
 To watch the dashboard (second terminal):
   rlt dashboard

@@ -227,11 +227,11 @@ mod tests {
     /// and zeroes/nulls rather than invented facts.
     #[test]
     fn a_fallback_reports_the_error_and_invents_nothing() {
-        let r = fallback(Path::new("/proj"), "p", "run-1", 7, "no rlt.yaml here");
+        let r = fallback(Path::new("/proj"), "p", "run-1", 7, "no loop file here");
         assert_eq!(r.outcome, Outcome::Error);
         assert_eq!(r.exit_code, 1);
-        assert_eq!(r.error.as_deref(), Some("no rlt.yaml here"));
-        assert_eq!(r.stop_reason, "error: no rlt.yaml here");
+        assert_eq!(r.error.as_deref(), Some("no loop file here"));
+        assert_eq!(r.stop_reason, "error: no loop file here");
         assert_eq!(r.sessions, Sessions::default());
         assert_eq!(r.result, RunResult::default());
         assert_eq!(r.paths.report, "/proj/rlt/private/report.json");

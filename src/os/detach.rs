@@ -31,9 +31,10 @@ pub fn clear_run_pid(dir: &Path) {
     let _ = std::fs::remove_file(run_pid(dir));
 }
 
-/// Spawn the loop detached and return immediately. Refuses if a previous detached run
-/// is still alive (a stale pidfile from a dead process is cleaned up and ignored).
-pub fn spawn_detached(dir: &Path) -> Result<()> {
+/// Spawn the loop detached — `rlt <args>`, the foreground run's own command without `--detach`, its
+/// paths absolute since the child runs in `dir` — and return immediately. Refuses if a previous
+/// detached run is still alive (a stale pidfile from a dead process is cleaned up and ignored).
+pub fn spawn_detached(dir: &Path, args: &[String]) -> Result<()> {
     std::fs::create_dir_all(private_dir(dir)).with_context(|| "creating rlt/private dir")?;
 
     // Guard against a double-detach: if run.pid points at a live process, bail.
@@ -46,13 +47,7 @@ pub fn spawn_detached(dir: &Path) -> Result<()> {
         );
     }
 
-    // Reconstruct the child's argv from our own, dropping the detach flag so the child
-    // runs in the foreground (of its own detached session).
-    let child_args: Vec<String> = std::env::args()
-        .skip(1) // drop argv[0]
-        .filter(|a| a != "--detach" && a != "-d")
-        .collect();
-    let pid = spawn_logged(dir, &child_args)?;
+    let pid = spawn_logged(dir, args)?;
     std::fs::write(run_pid(dir), pid.to_string())
         .with_context(|| format!("writing {}", run_pid(dir).display()))?;
 

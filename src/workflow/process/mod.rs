@@ -1,10 +1,12 @@
-//! Process files (A-37): `rlt process <file> <project>` runs a process of standard steps from YAML. A process is
-//! phases of steps, each step one of a closed set of kinds (a script, an agent's work verified by checks and a
-//! critic, a human's approval, a loop over a list, an exam), with its prompt, checks, critic and limits as data.
-//! The interpreter builds each entry into the block rlt already has ([`super::Flow`]); the YAML has no logic of its
-//! own. A step's identity is its id; its number and a checkpoint's name are computed from position.
+//! Process files (A-37): `rlt run <file> <project>` runs a process of standard steps from YAML (a workflow file whose
+//! top level has `phases:`). A process is phases of steps, each step one of a closed set of kinds (a script, an agent's
+//! work verified by checks and a critic, a human's approval, a loop over a list, an exam), with its prompt, checks,
+//! critic and limits as data. The interpreter builds each entry into the block rlt already has ([`super::Flow`]); the
+//! YAML has no logic of its own. A step's identity is its id; its number and a checkpoint's name are computed from
+//! position.
 //!
-//! `rlt process <file> --check` validates the file, `--list` prints its numbered steps as JSON.
+//! `rlt check <file>` validates the file; `rlt show <file> …` prints its numbered steps, its overview, a step's brief or
+//! a report of a project's run.
 
 pub mod agent;
 pub mod bases;
@@ -45,75 +47,56 @@ pub mod standing;
 pub mod template;
 pub mod tiers;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{anyhow, bail, Result};
 
-use super::Run;
+/// How `rlt show` is called; what it prints is a process's, read-only.
+pub const SHOW_USAGE: &str = "usage: rlt show <file> --list\n       rlt show <file> --overview [--columns <key>,…] [--only-with <key>]\n       \
+    rlt show <file> --brief <step> <project>\n       \
+    rlt show <file> --report map|timeline|profile <project> [--json] [--since <epoch>] [--current <step>] [--stopped] [--log <file>]";
 
-const USAGE: &str = "usage: rlt process <file> <project> [--resume] [--from <step>] [--note <text> | --note-file <file> \
-    [--decided]] [--reset] [--until <step>] [--reentries <n>]\n       rlt process <file> --check\n       rlt process <file> --list\n       rlt process <file> --overview [--columns <key>,…] [--only-with <key>]\n       \
-    rlt process <file> --scenario <scenario.yaml>… [--projects <dir>] [--keep]\n       \
-    rlt process <file> <project> --brief <step>\n       rlt process <file> <project> --report map|timeline|profile [--json] [--since <epoch>] [--current <step>] [--stopped] [--log <file>]";
+/// The flags of `rlt show` that take a value, so the file and the project can be told from their values.
+const SHOW_VALUED: [&str; 7] = ["--brief", "--report", "--columns", "--only-with", "--since", "--current", "--log"];
 
-/// `rlt process …`: the arguments after the subcommand. `--check` and `--list` read only the file; otherwise the
-/// process runs on the project, and starts again where the task force sent it (`--from`, `--note`).
-pub fn command(args: &[String]) -> Result<ExitCode> {
+/// `rlt show <file> …`: the process's read-only views — its numbered steps (`--list`), its overview, a step's brief or a
+/// report of a project's run; `args` are the arguments after `show`.
+pub fn show(args: &[String]) -> Result<ExitCode> {
     let positional = positionals(args);
-    let Some(file) = positional.first().map(PathBuf::from) else { bail!("{USAGE}") };
-    if args.iter().any(|a| a == "--check") {
-        return report(&check::check(&file));
-    }
-    if args.iter().any(|a| a == "--list") {
+    let Some(file) = positional.first().map(PathBuf::from) else { bail!("{SHOW_USAGE}") };
+    crate::workflow_file::require(&file, crate::workflow_file::Type::Process, "rlt show")?;
+    let has = |flag: &str| args.iter().any(|a| a == flag);
+    if has("--list") {
         let text = std::fs::read_to_string(&file).map_err(|e| anyhow!("{}: {e}", file.display()))?;
         let process = format::Process::parse(&text).map_err(|e| anyhow!("{}: {e}", file.display()))?;
         let list: Vec<serde_json::Value> = number::number(&process).iter().map(number::Numbered::json).collect();
         println!("{}", serde_json::to_string_pretty(&list)?);
         return Ok(ExitCode::SUCCESS);
     }
-    if args.iter().any(|a| a == "--overview") {
+    if has("--overview") {
         overview::command(&file, args)?;
         return Ok(ExitCode::SUCCESS);
     }
-    if args.iter().any(|a| a == "--scenario") {
-        return scenarios(&file, args);
-    }
-    let Some(project) = positional.get(1).map(PathBuf::from) else { bail!("{USAGE}") };
+    let Some(project) = positional.get(1).map(PathBuf::from) else { bail!("{SHOW_USAGE}") };
     if let Some(step) = args.iter().position(|a| a == "--brief").and_then(|i| args.get(i + 1)) {
         return brief::command(&file, &project, step);
     }
-    if args.iter().any(|a| a == "--report") {
+    if has("--report") {
         return report::command(&file, &project, args);
     }
-    Ok(run::start(file, project, args.to_vec()))
+    bail!("{SHOW_USAGE}")
 }
 
-/// `rlt process <file> --scenario <scenario.yaml>… [--projects <dir>] [--keep]`: plays the scenarios (Unix only).
+/// `rlt run <process file> --scenario <scenario.yaml>… [--projects <dir>] [--keep]`: plays the scenarios (Unix only).
 #[cfg(unix)]
-fn scenarios(file: &std::path::Path, args: &[String]) -> Result<ExitCode> {
-    let mut files: Vec<PathBuf> = vec![];
-    let (mut projects, mut keep, mut taking) = (None, false, false);
-    let mut rest = args.iter().skip(1);
-    while let Some(a) = rest.next() {
-        match a.as_str() {
-            "--scenario" => taking = true,
-            "--keep" => keep = true,
-            "--projects" => projects = rest.next().map(PathBuf::from),
-            flag if flag.starts_with("--") => bail!("rlt process --scenario: unknown flag {flag}"),
-            path if taking => files.push(PathBuf::from(path)),
-            _ => {}
-        }
-    }
-    if files.is_empty() {
-        bail!("rlt process <file> --scenario <scenario.yaml>… [--projects <dir>] [--keep]");
-    }
-    scenario::play(file, &files, projects.as_deref(), keep)
+pub fn scenarios(file: &Path, files: &[PathBuf], projects: Option<&Path>, keep: bool) -> Result<ExitCode> {
+    scenario::play(file, files, projects, keep)
 }
 
 #[cfg(not(unix))]
-fn scenarios(_file: &std::path::Path, _args: &[String]) -> Result<ExitCode> {
-    bail!("rlt process --scenario: scenario mode needs Unix (its scripted agents are shell scripts)")
+pub fn scenarios(_file: &Path, _files: &[PathBuf], _projects: Option<&Path>, _keep: bool) -> Result<ExitCode> {
+    bail!("rlt run --scenario: scenario mode needs Unix (its scripted agents are shell scripts)")
 }
 
 /// The JSON Schema (draft 2020-12) of a process file, derived from the types the file parses into, so it cannot drift
@@ -121,7 +104,7 @@ fn scenarios(_file: &std::path::Path, _args: &[String]) -> Result<ExitCode> {
 pub fn schema() -> serde_json::Value {
     let mut s = schemars::schema_for!(format::Process).to_value();
     if let Some(o) = s.as_object_mut() {
-        o.insert("title".into(), "rlt process file".into());
+        o.insert("title".into(), "process file".into());
         o.insert("$comment".into(), format!("generated by rlt {}", env!("CARGO_PKG_VERSION")).into());
     }
     s
@@ -130,20 +113,21 @@ pub fn schema() -> serde_json::Value {
 /// The arguments that aren't flags or flags' values: the file, then the project.
 fn positionals(args: &[String]) -> Vec<String> {
     args.iter().enumerate()
-        .filter(|(i, a)| !a.starts_with("--") && (*i == 0 || !Run::VALUED.contains(&args[i - 1].as_str())))
+        .filter(|(i, a)| !a.starts_with("--") && (*i == 0 || !SHOW_VALUED.contains(&args[i - 1].as_str())))
         .map(|(_, a)| a.clone()).collect()
 }
 
-/// Prints the problems of `--check` one per line and a verdict JSON last; exit 1 when there are any.
-fn report(problems: &[String]) -> Result<ExitCode> {
-    for p in problems {
+/// `rlt check <process file>`: prints the problems one per line and a verdict JSON last; exit 1 when there are any.
+pub fn check_command(file: &Path) -> ExitCode {
+    let problems = check::check(file);
+    for p in &problems {
         eprintln!("{p}");
     }
     let verdict = serde_json::json!({"met": problems.is_empty(),
         "rationale": if problems.is_empty() { "the process file is sound".to_string() } else { problems.join("; ") },
         "problems": problems});
     println!("{verdict}");
-    Ok(if problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) })
+    if problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }
 
 #[cfg(test)]
@@ -157,11 +141,24 @@ mod tests {
         assert!(s.contains("\"checkpoint\"") && s.contains("\"phases\"") && s.contains("\"additionalProperties\":false"), "{s}");
     }
 
-    /// The file and the project are the arguments that no flag takes.
+    /// The file and the project are the arguments that no flag takes, wherever the flags stand.
     #[test]
     fn the_file_and_the_project_are_the_positional_arguments() {
-        let args: Vec<String> = ["p.yaml", "proj", "--from", "3.4", "--note", "x", "--resume", "--until", "7.1"]
-            .map(String::from).to_vec();
-        assert_eq!(positionals(&args), ["p.yaml", "proj"]);
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(positionals(&args(&["p.yaml", "--report", "map", "proj", "--json", "--since", "5"])), ["p.yaml", "proj"]);
+        assert_eq!(positionals(&args(&["p.yaml", "--brief", "build", "proj"])), ["p.yaml", "proj"]);
+    }
+
+    /// `rlt show` reads a process file only, and names what it takes.
+    #[test]
+    fn show_takes_a_process_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("l.yaml");
+        std::fs::write(&file, "sequence: {}\n").unwrap();
+        let err = show(&[file.display().to_string(), "--list".into()]).unwrap_err().to_string();
+        assert!(err.contains("rlt show takes a process file") && err.ends_with("is a loop"), "{err}");
+        std::fs::write(&file, "phases: []\n").unwrap();
+        assert!(show(&[file.display().to_string(), "--list".into()]).is_ok());
+        assert!(show(&[file.display().to_string(), "--brief".into(), "x".into()]).unwrap_err().to_string().contains("usage: rlt show"), "no project");
     }
 }

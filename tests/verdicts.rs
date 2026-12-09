@@ -79,22 +79,18 @@ fn read_rows(dir: &Path) -> Vec<serde_json::Value> {
 }
 
 /// A single-worker config whose Definition of Done is the verifier named `feature`.
-fn base_config(project: &str) -> String {
-    format!(
-        "project: {project}\n\
-         defaults: {{ model: fake }}\n\
-         steps:\n  worker: {{}}\n\
-         sequence:\n  steps: [worker]\n  done_if: \"feature\"\n\
-         summary: {{ enabled: false }}\n\
-         memory: {{ enabled: false }}\n"
-    )
+fn base_config() -> &'static str {
+    "roles: { worker: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n\
+     sequence:\n  steps: [worker]\n  done_if: \"feature\"\n\
+     summary: { enabled: false }\n\
+     memory: { enabled: false }\n"
 }
 
 /// A fake `claude` on a private `bin/` that, on a `-p` run, creates `feature_done` and COMMITS it
 /// on the session branch (so the merge stages something real), then emits one stream-json result.
 /// Returns (project_dir, PATH-with-fake-claude-first). The `feature` verifier is met once the file
 /// exists; the DoD is `done_if: feature`.
-fn committing_project(project: &str) -> (tempfile::TempDir, String) {
+fn committing_project() -> (tempfile::TempDir, String) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let bin = dir.join("bin");
@@ -116,7 +112,7 @@ exit 0
     chmod_x(&bin.join("claude"));
 
     write_verifier(dir, "feature", "#!/bin/sh\n[ -f feature_done ] && echo '{\"met\":true,\"value\":1,\"max\":1,\"target\":1,\"rationale\":\"done\"}' || echo '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"not yet\"}'\n");
-    write(dir, "rlt/rlt.yaml", &base_config(project));
+    write(dir, "rlt/loop.yaml", base_config());
     write(dir, "rlt/state/STATE.md", "create feature_done\n");
     git_init(dir);
 
@@ -130,10 +126,10 @@ fn baseline_and_merged_rows_are_written_and_survive_a_restart() {
     // → one `baseline` row (session null, met false) and one `merged` row (session 1, met true).
     // Run 2 on the SAME dir: `feature` is already satisfied at launch, so it stops after the
     // baseline — but the run-1 rows must still be there, with a second `baseline` row appended.
-    let (tmp, path) = committing_project("verd");
+    let (tmp, path) = committing_project();
     let dir = tmp.path();
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "2"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "2"]).output_bounded().unwrap();
     let c = combined(&out);
     assert_eq!(out.status.code(), Some(0), "the worker meets the goal → exit 0:\n{c}");
 
@@ -168,7 +164,7 @@ fn baseline_and_merged_rows_are_written_and_survive_a_restart() {
     assert!(n_run1 >= 2, "run 1 writes at least a baseline + a merged row, got {n_run1}");
 
     // ── restart ─────────────────────────────────────────────────────────────────────────────
-    let out2 = rlt(dir, &path).args(["run", "--max-sessions", "2"]).output_bounded().unwrap();
+    let out2 = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "2"]).output_bounded().unwrap();
     let c2 = combined(&out2);
     assert_eq!(out2.status.code(), Some(0), "feature is already met on base → exit 0:\n{c2}");
     assert!(c2.contains("already satisfied at launch"), "run 2 stops at the baseline:\n{c2}");
@@ -226,8 +222,8 @@ exit 0
     // defaults ON, so the regression rolls the session back.
     write(
         dir,
-        "rlt/rlt.yaml",
-        "project: rbkv\ndefaults: { model: fake }\nsteps:\n  worker: {}\n\
+        "rlt/loop.yaml",
+        "roles: { worker: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n\
          sequence:\n  steps: [worker]\n  done_if: \"feature\"\n  invariants: [build_ok]\n\
          summary: { enabled: false }\nmemory: { enabled: false }\n",
     );
@@ -235,7 +231,7 @@ exit 0
     git(dir, &["add", "-A"]);
     git(dir, &["commit", "-qm", "base"]);
 
-    let out = rlt(dir, &path).args(["run", "--max-sessions", "1"]).output_bounded().unwrap();
+    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "1"]).output_bounded().unwrap();
     let c = combined(&out);
     assert_eq!(out.status.code(), Some(4), "`feature` never met → session cap (exit 4):\n{c}");
     assert!(c.contains("ROLLED BACK"), "the regressing merge must be rolled back:\n{c}");

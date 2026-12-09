@@ -1,11 +1,10 @@
-# A process file (docs/PROCESS.md): phases of steps, each step one of a closed set of kinds. `rlt process
-# examples/process/process.yaml <project>` runs it; `--check` validates it, `--list` prints its numbers. Every path is
+# A process file (docs/WORKFLOW_FILES.md): phases of steps, each step one of a closed set of kinds. `rlt run
+# examples/process/process.yaml <project>` runs it; `rlt check` validates it, `rlt show … --list` prints its numbers. Every path is
 # relative to this folder; scripts run in the project. Numbers (1.1, 2.3) and checkpoint names (CP1, CP2) come from
 # position: reorder or add a phase here and nothing else changes.
-version: 1
 vars: { app: app }
 roles: { file: tools.yaml }
-rlt: { verifier_timeout: 60 }
+verifier: { timeout: 60 }
 run:
   history: reports/steps.jsonl
   own: [task.md, tools.yaml, reports/steps.jsonl]

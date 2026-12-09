@@ -20,7 +20,7 @@ The name a verifier is referenced by in `done_if` / `invariants` **is its filena
 p-vs-np/
   proof/Basic.lean              # the Lean work the worker grows — at the project root (verifiers read it)
   rlt/
-    rlt.yaml                    # defaults / verifier / steps / sequence           — COMMITTED
+    loop.yaml                   # roles / defaults / verifier / steps / sequence   — COMMITTED
     RLT.md                    # stable scope / goal / rules the worker reads   — COMMITTED
     verifiers/                     # the moat — a verifier IS a goal, resolved by name — COMMITTED
       proof_verified.sh         #   → the `proof_verified` name (was verify_proof.sh)
@@ -44,7 +44,7 @@ loop ends, what it may spend, or what rlt believes happened, it is `private/`. O
 that matters — `stalled` gates the `reconsider` step off `verdicts.jsonl`, and under `isolation:
 sandbox` the ledger is carved out of the worker's writable set so it cannot forge its way past the
 detector. Under the default `isolation: none` nothing enforces that; see
-[State and memory](../../docs/CONFIG.md#state-and-memory).
+[State and memory](../../docs/WORKFLOW_FILES.md#state-and-memory).
 
 Each session the worker's `-p` is a tiny fixed pointer — *"read `rlt/private/INSTRUCTIONS.md` and
 follow it"* — and rlt COMPOSES that file fresh from the stable `RLT.md`, the forward `STATE.md` the
@@ -73,12 +73,12 @@ The `.sh`/`.md` extension is what decides script-vs-LLM.
 ```bash
 # 1. install Lean 4 + lake (elan): https://lean-lang.org/  then `lake init` / add Mathlib
 # 2. authenticate Codex too (the reconsider step drives it), or change that step to `claude`
-rlt doctor      # checks BOTH agents the sequence names, and that budget (not cost) is the guard
-rlt plan        # dry run: evaluate every verifier once, print the scoreboard
-rlt run         # watch lemmas_verified climb; it will not reach proof_verified
+rlt doctor rlt/loop.yaml   # checks BOTH agents the sequence names, and that budget (not cost) is the guard
+rlt plan rlt/loop.yaml     # dry run: evaluate every verifier once, print the scoreboard
+rlt run rlt/loop.yaml      # watch lemmas_verified climb; it will not reach proof_verified
 ```
 
-`rlt plan` prints a scoreboard even before Lean is installed (the Lean verifiers just report "does not
+`rlt plan rlt/loop.yaml` prints a scoreboard even before Lean is installed (the Lean verifiers just report "does not
 build yet"):
 
 ```
@@ -125,10 +125,12 @@ future session repeats them. That indirection is the point of the split: the not
 write, the trail rlt reasons from is not.
 
 ```yaml
+roles:
+  diverse: { agent: "codex" }    # a DIFFERENT VENDOR — perspective diversity breaks a local optimum
 steps:
   worker: {}
   reconsider:
-    agent: "codex"               # a DIFFERENT VENDOR — perspective diversity breaks a local optimum
+    role: diverse
     prompt: "Assume the current strategy is a dead end. Name 2-3 different routes…"
     skip_verifiers: true            # stages; the next worker step gates it
 sequence:
@@ -139,18 +141,18 @@ sequence:
 
 ## Porting to another agent
 
-The config names two agents already (`claude` worker, `codex` reconsider). To change either, edit
-`defaults.agent` / the step's `agent:`. Two rules the capability check enforces at startup:
+The loop file names two agents already (the `claude` role `worker`, the `codex` role `diverse` the reconsider
+step runs on). To change either, edit its role under `roles:`. Two rules the capability check enforces at startup:
 
 - **`limits.cost` is Claude-only.** Because this sequence names a `codex` step, a dollar guard could
-  never cover the whole run — so this config uses **`limits.tokens`**, which works on every agent. Add
-  `limits.cost` back only in an all-Claude sequence. `rlt doctor` refuses the contradiction outright.
+  never cover the whole run — so this loop uses **`limits.tokens`**, which works on every agent. Add
+  `limits.cost` back only in an all-Claude sequence. `rlt doctor rlt/loop.yaml` refuses the contradiction outright.
 - **Codex: omit `model:`** (naming one is a hard 400). **Copilot: `model: auto`** with no `effort:`.
 
-`rlt doctor` checks **every** agent the sequence names, not just one.
+`rlt doctor rlt/loop.yaml` checks **every** agent the sequence names, not just one.
 
 ## Files
-- `rlt/rlt.yaml` — defaults/verifier/steps/sequence: two agents, a stall-triggered reconsider, budget
+- `rlt/loop.yaml` — roles/defaults/verifier/steps/sequence: two agents, a stall-triggered reconsider, budget
 - `rlt/RLT.md` — the stable scope / goal / rules the worker reads for orientation (committed)
 - `rlt/verifiers/proof_verified.sh` — Lean compiles + no smuggled assumptions → the real check
 - `rlt/verifiers/lemmas_verified.sh` — counts Lean-verified, sorry-free lemmas (partial progress)

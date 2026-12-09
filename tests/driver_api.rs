@@ -329,10 +329,10 @@ fn check_limits_is_opt_in_in_both_directions() {
     assert_eq!(rlt.ended(), Some(RunOutcome::MaxSessions));
 }
 
-/// ⛔ A STRAY `rlt.yaml` IS IGNORED — not merged, not a fallback.
+/// ⛔ A STRAY LOOP FILE IS IGNORED — not merged, not a fallback.
 ///
 /// The project below declares a token ceiling of 1 in YAML; the driver declares a far larger one in
-/// Rust and runs past the YAML number. The second half is the sharper one: the `rlt.yaml` is
+/// Rust and runs past the YAML number. The second half is the sharper one: the loop file is
 /// **malformed**, and the run does not care — a file that is never parsed cannot be malformed.
 ///
 /// The policy half of the rule (`on_regression`) is asserted with the `gate()` tests, since a policy
@@ -343,7 +343,7 @@ fn a_stray_and_even_malformed_rlt_yaml_changes_nothing() {
     let dir = tmp.path();
     std::fs::create_dir_all(dir.join("rlt")).unwrap();
     std::fs::write(
-        dir.join("rlt/rlt.yaml"),
+        dir.join("rlt/loop.yaml"),
         "project: [this is not\n  valid: yaml at all\nsequence: { limits: { tokens: 1 } }\n",
     )
     .unwrap();
@@ -361,7 +361,7 @@ fn a_stray_and_even_malformed_rlt_yaml_changes_nothing() {
     let last = last.unwrap();
     assert_eq!(rlt.sessions(), 3, "the YAML `limits.tokens: 1` never applied");
     assert!(last.tokens > 1, "…and the run really did spend past it: {} tokens", last.tokens);
-    assert_eq!(rlt.ended(), None, "a malformed rlt.yaml cannot fail a run that never reads it");
+    assert_eq!(rlt.ended(), None, "a malformed loop file cannot fail a run that never reads it");
 }
 
 // ── the gate ─────────────────────────────────────────────────────────────────────────────────

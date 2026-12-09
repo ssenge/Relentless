@@ -1,4 +1,4 @@
-//! One config problem: WHERE (a dotted path into `rlt.yaml`) and WHAT (the message startup gives).
+//! One config problem: WHERE (a dotted path into a workflow file) and WHAT (the message startup gives).
 //!
 //! Startup validation used to stop at the first error, which turns fixing a generated config into
 //! a loop of "run, read one error, fix, run again". The validators now COLLECT [`Problem`]s, so

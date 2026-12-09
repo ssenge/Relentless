@@ -141,7 +141,9 @@ mod tests {
     use super::*;
 
     fn cfg(yaml: &str) -> RelentlessConfig {
-        serde_yaml::from_str(yaml).unwrap()
+        let mut cfg: RelentlessConfig = serde_yaml::from_str(yaml).unwrap();
+        assert!(cfg.apply_roles(std::path::Path::new(".")).is_empty(), "the test config's roles must apply");
+        cfg
     }
 
     fn base() -> tempfile::TempDir {
@@ -162,7 +164,7 @@ mod tests {
     fn both_forms_in_one_block_are_refused_at_the_file_key() {
         let t = base();
         let c = cfg(
-            "project: p\ndefaults: { role_prompt: x, role_prompt_file: role.md }\n\
+            "defaults: { role_prompt: x, role_prompt_file: role.md }\n\
              steps:\n  w: { prompt: x, prompt_file: steps/w.md, role_prompt: y, role_prompt_file: role.md }\n",
         );
         let paths: Vec<String> = problems(&c, t.path()).into_iter().map(|p| p.path).collect();
@@ -172,7 +174,7 @@ mod tests {
     #[test]
     fn a_missing_file_is_refused_and_a_present_one_is_not() {
         let t = base();
-        let c = cfg("project: p\nsteps:\n  ok: { prompt_file: steps/w.md }\n  bad: { prompt_file: steps/nope.md }\n");
+        let c = cfg("steps:\n  ok: { prompt_file: steps/w.md }\n  bad: { prompt_file: steps/nope.md }\n");
         let ps = problems(&c, t.path());
         assert_eq!(ps.len(), 1, "{ps:?}");
         assert_eq!(ps[0].path, "steps.bad.prompt_file");
@@ -182,7 +184,7 @@ mod tests {
     /// A step's file overrides the defaults' INLINE role text — the pair inherits as a pair.
     #[test]
     fn a_step_role_file_replaces_the_defaults_inline_role() {
-        let c = cfg("project: p\ndefaults: { role_prompt: inline }\nsteps:\n  a: { role_prompt_file: role.md }\n  b: {}\n");
+        let c = cfg("defaults: { role_prompt: inline }\nsteps:\n  a: { role_prompt_file: role.md }\n  b: {}\n");
         let a = c.resolve_step("a").unwrap();
         assert_eq!((a.role_prompt.as_deref(), a.role_prompt_file.as_deref()), (None, Some("role.md")));
         let b = c.resolve_step("b").unwrap();
@@ -194,8 +196,8 @@ mod tests {
     #[test]
     fn a_loaded_step_equals_the_inline_form() {
         let t = base();
-        let inline = cfg("project: p\nsteps:\n  w: { role_prompt: \"you are a tester\\n\", prompt: \"do the work\\n\" }\n");
-        let filed = cfg("project: p\nsteps:\n  w: { role_prompt_file: role.md, prompt_file: steps/w.md }\n");
+        let inline = cfg("steps:\n  w: { role_prompt: \"you are a tester\\n\", prompt: \"do the work\\n\" }\n");
+        let filed = cfg("steps:\n  w: { role_prompt_file: role.md, prompt_file: steps/w.md }\n");
         let (loaded, files) = load(t.path(), &filed.resolve_step("w").unwrap()).unwrap();
         let want = inline.resolve_step("w").unwrap();
         assert_eq!((loaded.role_prompt, loaded.prompt), (want.role_prompt, want.prompt));
@@ -206,7 +208,7 @@ mod tests {
     #[test]
     fn an_inline_only_step_loads_unchanged_and_reads_nothing() {
         let t = base();
-        let step = cfg("project: p\nsteps:\n  w: { prompt: x }\n").resolve_step("w").unwrap();
+        let step = cfg("steps:\n  w: { prompt: x }\n").resolve_step("w").unwrap();
         let (loaded, files) = load(t.path(), &step).unwrap();
         assert_eq!(loaded.prompt.as_deref(), Some("x"));
         assert!(files.is_empty());
@@ -216,7 +218,7 @@ mod tests {
     #[test]
     fn an_edited_file_applies_next_load_and_records_a_new_hash() {
         let t = base();
-        let step = cfg("project: p\nsteps:\n  w: { prompt_file: steps/w.md }\n").resolve_step("w").unwrap();
+        let step = cfg("steps:\n  w: { prompt_file: steps/w.md }\n").resolve_step("w").unwrap();
         let (_, first) = load(t.path(), &step).unwrap();
         record(t.path(), 1, "w", &first).unwrap();
         std::fs::write(t.path().join("steps/w.md"), "do it differently\n").unwrap();
@@ -232,7 +234,7 @@ mod tests {
     fn a_prompt_file_that_is_not_utf8_is_an_error() {
         let t = base();
         std::fs::write(t.path().join("bin.md"), [0xff, 0xfe, 0x00]).unwrap();
-        let step = cfg("project: p\nsteps:\n  w: { prompt_file: bin.md }\n").resolve_step("w").unwrap();
+        let step = cfg("steps:\n  w: { prompt_file: bin.md }\n").resolve_step("w").unwrap();
         let err = load(t.path(), &step).unwrap_err();
         assert!(format!("{err:#}").contains("not UTF-8"), "{err:#}");
     }
@@ -240,7 +242,7 @@ mod tests {
     #[test]
     fn a_file_gone_at_session_start_is_an_error_and_nothing_records_nothing() {
         let t = base();
-        let step = cfg("project: p\nsteps:\n  w: { prompt_file: steps/gone.md }\n").resolve_step("w").unwrap();
+        let step = cfg("steps:\n  w: { prompt_file: steps/gone.md }\n").resolve_step("w").unwrap();
         assert!(load(t.path(), &step).is_err());
         record(t.path(), 1, "w", &[]).unwrap();
         assert!(!crate::paths::prompts_jsonl(t.path()).exists());

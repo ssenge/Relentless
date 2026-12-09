@@ -98,13 +98,15 @@ mod tests {
     use super::*;
 
     fn cfg(yaml: &str) -> RelentlessConfig {
-        serde_yaml::from_str(yaml).unwrap()
+        let mut cfg: RelentlessConfig = serde_yaml::from_str(yaml).unwrap();
+        assert!(cfg.apply_roles(std::path::Path::new(".")).is_empty(), "the test config's roles must apply");
+        cfg
     }
 
     #[test]
     fn a_config_without_a_policy_registers_the_empty_one() {
         let tmp = tempfile::tempdir().unwrap();
-        let _g = register(&cfg("project: p\n"), tmp.path()).unwrap();
+        let _g = register(&cfg(""), tmp.path()).unwrap();
         let p = policy::for_dir(tmp.path());
         assert!(p.contexts.is_empty() && p.pass_env.is_empty() && p.credentials.is_empty() && p.egress.is_none());
         assert_eq!(p.verifier_image, super::super::DEFAULT_IMAGE);
@@ -114,23 +116,23 @@ mod tests {
     fn a_context_is_registered_and_a_bad_one_refuses_the_run() {
         let tmp = tempfile::tempdir().unwrap();
         let kb = tempfile::tempdir().unwrap();
-        let yaml = format!("project: p\ncontext: [{{ path: \"{}\", as: \"kb\" }}]\n", kb.path().display());
+        let yaml = format!("context: [{{ path: \"{}\", as: \"kb\" }}]\n", kb.path().display());
         let g = register(&cfg(&yaml), tmp.path()).unwrap();
         assert_eq!(policy::for_dir(tmp.path()).contexts[0].name, "kb");
         drop(g);
-        let bad = cfg("project: p\ncontext: [{ path: \"/no/such/dir\", as: \"kb\" }]\n");
+        let bad = cfg("context: [{ path: \"/no/such/dir\", as: \"kb\" }]\n");
         let err = register(&bad, tmp.path()).err().expect("refused").to_string();
         assert!(err.contains("does not exist"), "{err}");
     }
 
-    /// `pass_env` takes NAMES (a `NAME=value` would put the secret in rlt.yaml); `credentials` must
+    /// `pass_env` takes NAMES (a `NAME=value` would put the secret in the loop file); `credentials` must
     /// exist. Each refusal at its own key.
     #[test]
     fn pass_env_and_credentials_are_validated_at_their_keys() {
         let tmp = tempfile::tempdir().unwrap();
         let cred = tempfile::NamedTempFile::new().unwrap();
         let yaml = format!(
-            "project: p\nisolation_policy:\n  pass_env: [\"NPM_TOKEN\", \"BAD=1\", \"_OK\"]\n  credentials: [\"{}\", \"/no/such/cred\"]\n",
+            "isolation_policy:\n  pass_env: [\"NPM_TOKEN\", \"BAD=1\", \"_OK\"]\n  credentials: [\"{}\", \"/no/such/cred\"]\n",
             cred.path().display()
         );
         let (p, problems) = resolve(&cfg(&yaml), tmp.path());
@@ -144,10 +146,10 @@ mod tests {
     #[test]
     fn an_allow_list_is_parsed_and_each_bad_entry_located() {
         let tmp = tempfile::tempdir().unwrap();
-        let (p, problems) = resolve(&cfg("project: p\nisolation_policy: { network: { allow: [\"api.x.com\", \"https://bad\"] } }\n"), tmp.path());
+        let (p, problems) = resolve(&cfg("isolation_policy: { network: { allow: [\"api.x.com\", \"https://bad\"] } }\n"), tmp.path());
         assert_eq!(problems.iter().map(|p| p.path.as_str()).collect::<Vec<_>>(), ["isolation_policy.network.allow[1]"]);
         assert!(p.egress.is_none());
-        let (p, problems) = resolve(&cfg("project: p\nisolation_policy: { network: { allow: [\"api.x.com\"] } }\n"), tmp.path());
+        let (p, problems) = resolve(&cfg("isolation_policy: { network: { allow: [\"api.x.com\"] } }\n"), tmp.path());
         assert!(problems.is_empty() && p.egress.is_some_and(|e| e.allow.allows_host("api.x.com")));
     }
 
@@ -156,7 +158,7 @@ mod tests {
     #[test]
     fn an_ambiguous_verifier_image_is_refused_only_for_a_container_run() {
         let tmp = tempfile::tempdir().unwrap();
-        let two = "project: p\nsteps:\n  a: { isolation: container, image: \"x:1\" }\n  b: { isolation: container, image: \"y:1\" }\n";
+        let two = "steps:\n  a: { isolation: container, image: \"x:1\" }\n  b: { isolation: container, image: \"y:1\" }\n";
         let (_, problems) = resolve(&cfg(two), tmp.path());
         assert_eq!(problems.iter().map(|p| p.path.as_str()).collect::<Vec<_>>(), ["verifier.image"]);
         assert!(problems[0].message.contains("x:1, y:1"), "{}", problems[0].message);
@@ -164,7 +166,7 @@ mod tests {
         let (p, problems) = resolve(&cfg(&named), tmp.path());
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(p.verifier_image, "j:1");
-        let one = "project: p\nsteps:\n  a: { isolation: container, image: \"x:1\" }\n  b: { isolation: sandbox }\n";
+        let one = "steps:\n  a: { isolation: container, image: \"x:1\" }\n  b: { isolation: sandbox }\n";
         assert_eq!(resolve(&cfg(one), tmp.path()).0.verifier_image, "x:1", "the one container image");
     }
 }

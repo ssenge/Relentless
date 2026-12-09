@@ -301,13 +301,13 @@ pub(super) fn steps(env: &Env, lane: &Lane, job: &Job, spec: &Process, (services
     let mut rlt = Relentless::open_with(&lane.dir, Opts { resume: env.resume && existed })?
         .project_name(&lane.project)
         .lanes(svc, &lane.key)
-        .memory(spec.rlt.memory)
+        .memory(spec.memory.enabled)
         .vars(env.vars.clone())
-        .user_settings(spec.rlt.user_settings)
-        .user_env(spec.rlt.user_env.clone())
-        .on_regression(if spec.rlt.on_regression == "rollback" { crate::driver::OnRegression::Rollback } else { crate::driver::OnRegression::Annotate })
-        .verifier_timeout(spec.rlt.verifier_timeout)
-        .min_free_disk(spec.rlt.min_free_disk.unwrap_or_default());
+        .user_settings(spec.user_settings)
+        .user_env(spec.user_env.clone())
+        .on_regression(if spec.on_regression == "rollback" { crate::driver::OnRegression::Rollback } else { crate::driver::OnRegression::Annotate })
+        .verifier_timeout(spec.verifier.timeout)
+        .min_free_disk(spec.min_free_disk.unwrap_or_default());
     rlt = rlt.system_prompt(standing::text(spec.run.system_prompt.as_ref(), standing::SYSTEM, env.home)?);
     let force = run::task_force(spec, env.home, &lane.dir, env.vars, env.roles)?;
     let init = Init { spec: spec.clone(), list: env.list.to_vec(), home: env.home.to_path_buf(), settings: env.settings.clone(),

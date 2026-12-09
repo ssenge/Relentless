@@ -86,7 +86,7 @@ pub fn missing_cli(at: &str, image: &str, bin: &str) -> Problem {
     Problem::new(at, format!(
         "the container image `{image}` has no `{bin}` on PATH — `{bin}` runs INSIDE it under \
          `isolation: container`. Use an image that follows the image contract (reference \
-         Dockerfiles: `docker/{bin}/`), see docs/CONFIG.md → container tier"
+         Dockerfiles: `docker/{bin}/`), see docs/WORKFLOW_FILES.md → container tier"
     ))
 }
 
@@ -217,14 +217,16 @@ mod tests {
     use super::*;
 
     fn cfg(yaml: &str) -> RelentlessConfig {
-        serde_yaml::from_str(yaml).unwrap()
+        let mut cfg: RelentlessConfig = serde_yaml::from_str(yaml).unwrap();
+        assert!(cfg.apply_roles(std::path::Path::new(".")).is_empty(), "the test config's roles must apply");
+        cfg
     }
 
     /// Each image once, with the CLIs it needs and the key that chose it: a container step's agent;
     /// the ruler in the verifiers' image only when an rubric verifier exists.
     #[test]
     fn every_container_image_is_needed_with_its_clis_at_its_key() {
-        let c = cfg("project: p\nsteps:\n  a: { isolation: container, image: \"x:1\" }\n  b: { isolation: container, image: \"x:1\", agent: codex }\n  c: { isolation: sandbox }\nverifier: { image: \"j:1\" }\n");
+        let c = cfg("roles: { b: { agent: codex } }\nsteps:\n  a: { isolation: container, image: \"x:1\" }\n  b: { role: b, isolation: container, image: \"x:1\" }\n  c: { isolation: sandbox }\nverifier: { image: \"j:1\" }\n");
         let n = needs(&c, &[]);
         assert_eq!(n.keys().collect::<Vec<_>>(), ["j:1", "x:1"]);
         let bins = |n: &Need| n.bins.iter().map(|(b, _)| b.clone()).collect::<Vec<_>>();
@@ -246,7 +248,7 @@ mod tests {
             guard: None,
         };
         assert_eq!(bins(&needs(&c, &[llm])["j:1"]), ["claude"]);
-        assert!(needs(&cfg("project: p\nsteps: { a: { isolation: sandbox } }\n"), &[]).is_empty());
+        assert!(needs(&cfg("steps: { a: { isolation: sandbox } }\n"), &[]).is_empty());
         let metric = Verifier {
             name: "cc".into(),
             kind: VerifierKind::Metric(Box::new(crate::metrics::MetricVerifier::new("complexity.cyclomatic").max(10.0))),
@@ -263,7 +265,7 @@ mod tests {
         };
         assert_eq!(needs(&c, std::slice::from_ref(&metric))["j:1"].bins, [("swe-metrics".to_string(), "verifier.image".to_string())], "a metric verifier ⇒ swe-metrics in the verifiers' image");
         // one image for the worker and the verifiers: each CLI is reported at the key of what runs it
-        let shared = cfg("project: p\ndefaults: { isolation: container, image: \"x:1\" }\nsteps: { a: {} }\nverifier: { image: \"x:1\" }\n");
+        let shared = cfg("defaults: { isolation: container, image: \"x:1\" }\nsteps: { a: {} }\nverifier: { image: \"x:1\" }\n");
         let n = needs(&shared, &[metric]);
         assert_eq!(n["x:1"].bins, [("claude".to_string(), "defaults.image".to_string()), ("swe-metrics".to_string(), "verifier.image".to_string())]);
         assert_eq!(verifier_image_key(&c), "verifier.image");

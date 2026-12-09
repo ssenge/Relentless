@@ -20,5 +20,5 @@ parallel:
 - `vm-fetch.sh`: tar the clone back into `{lane_dir}`, then `<cloud> delete-machine`.
 - `vm-remove.sh`: `<cloud> delete-machine` (the operator stopped the run).
 
-The machine needs `git`, `rlt` ([`rlt install-remote`](../PROCESS.md#where-lanes-run)) and the agent CLI. Pass credentials by
+The machine needs `git`, `rlt` ([`rlt install-remote`](../WORKFLOW_FILES.md#where-lanes-run)) and the agent CLI. Pass credentials by
 `pass_env` (the `command` target's launch command inherits them in its environment), never in a script.

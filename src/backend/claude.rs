@@ -16,7 +16,7 @@ use anyhow::Result;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// Default worker model (rlt.yaml `model:`).
+/// Default worker model (a role's `model:`).
 pub const DEFAULT_MODEL: &str = "claude-opus-4-8[1m]";
 /// Default summarizer / rubric verifier model — the cheap one.
 pub const DEFAULT_SUMMARY_MODEL: &str = "haiku";
@@ -75,7 +75,7 @@ impl AgentBackend for Claude {
             .arg("--output-format")
             .arg("stream-json")
             .arg("--verbose");
-        // Max thinking effort for the headless worker (rlt.yaml `effort:`; default "max").
+        // Max thinking effort for the headless worker (a role's `effort:`; default "max").
         // `ultracode` is interactive-only and not a valid `-p` flag value, so workers get the
         // highest effort reachable from `-p` here and opt into subagent orchestration through the
         // prompt prefix instead.

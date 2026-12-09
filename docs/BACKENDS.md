@@ -30,17 +30,17 @@ worked example of that verdict).
 
 ## What a backend is
 
-One unit struct implementing `AgentBackend` (`src/backend/mod.rs`), selected by the `agent:` value in
-`rlt.yaml`. It is always a **subprocess**: rlt builds a `Command`, the OS sandbox or container wraps
+One unit struct implementing `AgentBackend` (`src/backend/mod.rs`), selected by a role's `agent:` value in
+a workflow file. It is always a **subprocess**: rlt builds a `Command`, the OS sandbox or container wraps
 it, rlt spawns it in its own process group, reads its stdout line by line, and supervises it with a
 heartbeat and a watchdog (`src/backend/worker.rs`). The backend decides *what* to run and *how to
 read* what comes back; rlt owns process management, git, isolation and verifying.
 
 It is used in two roles, possibly by two different backends in one run:
 
-- **the worker** (`defaults.agent`, `steps.<s>.agent`): one fresh agentic session per loop step,
+- **the worker** (the role `worker`, or the role a step names): one fresh agentic session per loop step,
   `session_command` + the per-line parsers;
-- **the ruler** (`verifier.agent`): non-agentic, read-only `one_shot` calls for `.md` (LLM) verifiers and the
+- **the ruler** (the role `ruler`): non-agentic, read-only `one_shot` calls for `.md` (LLM) verifiers and the
   summarizer.
 
 ## The contract, method by method
@@ -49,11 +49,11 @@ All in `trait AgentBackend` (`src/backend/mod.rs`). "Called by" says where rlt u
 
 | method | must do | called by |
 |---|---|---|
-| `name()` | the `rlt.yaml` `agent:` value; must equal the `KNOWN` entry | everywhere (banner, report, per-agent usage) |
+| `name()` | a role's `agent:` value; must equal the `KNOWN` entry | everywhere (banner, report, per-agent usage) |
 | `bin()` | the CLI binary, resolved via `PATH` so tests can shim a fake | `session_command`, doctor |
 | `capabilities()` | the honest `Capabilities` (next section) | `capability::assess` at startup, `rlt doctor --json` |
-| `default_model()` / `default_summary_model()` | the worker / ruler model when `rlt.yaml` names none. `""` = pass no model flag (Codex: a named model can be a hard 400) | config resolution at use time, `rlt init` |
-| `default_effort()` | the effort when `rlt.yaml` names none; `""` = pass none | config resolution, `rlt init` |
+| `default_model()` / `default_summary_model()` | the worker / ruler model when the role names none. `""` = pass no model flag (Codex: a named model can be a hard 400) | config resolution at use time, `rlt init` |
+| `default_effort()` | the effort when the role names none; `""` = pass none | config resolution, `rlt init` |
 | `session_command(&SessionSpec)` | build the whole worker `Command`: auto-approval, the event-stream flag, model, effort, `extra_args` (operator `worker_args`, placed **before** the prompt), the prompt, `cwd`, **stdin `/dev/null`**, stdout+stderr piped. Returns a whole `Command` so a backend can reshape argv (Codex resume is a subcommand) | `worker::run_session` |
 | `parse_event(line)` | one stream line → a display `stream::Event` (💬 think, 🔧 tool, ↳ tool result, ✅ result, ▶ init) or `None` | worker reader thread → log, TUI, summarizer |
 | `parse_usage(line)` | the tokens on **this line**, as an increment | worker reader (summed), `tally_one_shot` |
@@ -292,15 +292,15 @@ is what caught Copilot's `auto` + `effort` conflict, which no unit test could.
       every agent); the "known agents" assertion in `scripts/e2e.sh` §13; the colour accents in
       `src/ui/dashboard/fmt.rs` and `src/web/src/lib/format.js` (optional; unknown agents get a default).
 - [ ] Docs: the agent table in `docs/GUIDE.md` ("Choosing an agent"), the `agent:` values in
-      `docs/CONFIG.md`, `AGENTS.md`, the README, and a CHANGELOG entry.
+      `docs/WORKFLOW_FILES.md`, `AGENTS.md`, the README, and a CHANGELOG entry.
 - [ ] Gate: `cargo build` with 0 warnings, `cargo test`, `cargo clippy --all-targets -- -D warnings`,
       `scripts/e2e.sh`, and one real `rlt run` against the new CLI.
 
 ## Command agents and the experimental presets
 
 A CLI that needs no parser of its own is described in YAML and driven by the **command harness**
-(`src/backend/command.rs`): `agents: { <name>: { command, output, fields, capabilities, ... } }` in `rlt.yaml`, or `rlt: {
-agents }` in a process file; `agent: <name>` then picks it like a shipped one. It is honest by construction: it sets only
+(`src/backend/command.rs`): `agents: { <name>: { command, output, fields, capabilities, ... } }` at the top level of a loop or a process file; a role's
+`agent: <name>` then picks it like a shipped one. It is honest by construction: it sets only
 the capability flags it is told, shows each output line, and the exit code decides success. `fields` says where
 `json_lines` output holds the text, tokens, cost and session (JSON pointers, `type=/pointer` to look only at lines of that
 `type`). It makes no one-shot call, so it is no ruler, and `worker_args` follow its command.

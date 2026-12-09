@@ -78,10 +78,10 @@ fn project(tier: &str, context: &str) -> (tempfile::TempDir, tempfile::TempDir, 
     let context = context.replace("{KB}", &kb.display().to_string());
     write(
         d,
-        "rlt/rlt.yaml",
+        "rlt/loop.yaml",
         &format!(
-            "project: \"ctx\"\n\
-             defaults: {{ model: \"fake\", isolation: \"{tier}\" }}\n\
+            "\
+             roles: {{ worker: {{ agent: claude, model: \"fake\" }} }}\ndefaults: {{ isolation: \"{tier}\" }}\n\
              steps:\n  worker: {{}}\n\
              sequence:\n  steps: [\"worker\"]\n  done_if: \"read_kb\"\n\
              summary: {{ enabled: false }}\n{context}"
@@ -103,7 +103,7 @@ fn rlt(dir: &Path, path: &str, args: &[&str]) -> std::process::Output {
 }
 
 fn check_problems(dir: &Path, path: &str) -> Vec<(String, String)> {
-    let out = rlt(dir, path, &["check", "--json"]);
+    let out = rlt(dir, path, &["check", "rlt/loop.yaml", "--json"]);
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("check --json prints JSON");
     v["problems"]
         .as_array()
@@ -122,7 +122,7 @@ fn a_context_with_an_unconfined_step_is_refused() {
     let p = check_problems(tmp.path(), &path);
     assert!(p.iter().any(|(at, m)| at == "defaults.isolation" && m.contains("context")), "{p:#?}");
     // …and `rlt run` refuses it before any session.
-    let out = rlt(tmp.path(), &path, &["run", "--max-sessions", "1"]);
+    let out = rlt(tmp.path(), &path, &["run", "rlt/loop.yaml", "--max-sessions", "1"]);
     assert_eq!(out.status.code(), Some(1), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(!tmp.path().join("brief.txt").exists(), "no worker ran");
 }
@@ -169,7 +169,7 @@ fn under_the_sandbox_a_context_is_listed_readable_and_never_writable() {
     let (tmp, kb_parent, path) = project("sandbox", KB);
     let d = tmp.path();
     let kb = fs::canonicalize(kb_parent.path().join("kb")).unwrap();
-    let out = rlt(d, &path, &["run", "--max-sessions", "1"]);
+    let out = rlt(d, &path, &["run", "rlt/loop.yaml", "--max-sessions", "1"]);
     let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_eq!(out.status.code(), Some(0), "the verifier read the context, so the run is done:\n{log}");
 

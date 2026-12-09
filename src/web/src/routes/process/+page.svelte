@@ -6,7 +6,7 @@
   import Projects from '$lib/components/process/Projects.svelte';
   import RunControls from '$lib/components/process/RunControls.svelte';
 
-  // A process run (rlt process): the projects of `rlt serve --projects` and the new-project form; for one project where
+  // A process run (rlt run <process file>): the projects of `rlt serve --projects` and the new-project form; for one project where
   // the run is (map), what waits for a human (checkpoints), the controls and where the time went (profile).
   let map = $state(null);
   let profile = $state(null);

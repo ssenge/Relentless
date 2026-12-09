@@ -77,7 +77,7 @@ mod tests {
     use crate::core::model::VerifierKind;
 
     fn process(verifiers: &str) -> Process {
-        Process::parse(&format!("version: 1\nverifiers:\n{verifiers}phases: []\n")).unwrap()
+        Process::parse(&format!("verifiers:\n{verifiers}phases: []\n")).unwrap()
     }
 
     /// Each kind of declaration becomes its verifier, with its timeout.
@@ -107,7 +107,7 @@ mod tests {
         assert!(problems(&both, Path::new("/p"))[0].contains("is that and nothing else"));
     }
 
-    /// The shape problems of `rlt.yaml`'s declarations hold here too, and an empty declaration is one.
+    /// The shape problems of a loop file's declarations hold here too, and an empty declaration is one.
     #[test]
     fn a_declarations_shape_problems_are_listed_at_their_keys() {
         let p = process("  a: { command: x, max: 1 }\n  b: {}\n  c: { metric: { id: a.b } }\n");

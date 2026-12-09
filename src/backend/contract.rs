@@ -125,7 +125,7 @@ pub struct SessionSpec<'a> {
     pub user_settings: bool,
     /// text added to the worker's system prompt (only where the backend supports it).
     pub system_prompt: Option<&'a str>,
-    /// operator-supplied extra flags (rlt.yaml `worker_args`), passed through verbatim.
+    /// operator-supplied extra flags (the loop file's `worker_args`), passed through verbatim.
     pub extra_args: &'a [String],
     /// the project directory the worker runs in.
     pub cwd: &'a Path,

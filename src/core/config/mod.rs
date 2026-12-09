@@ -1,12 +1,12 @@
-//! Configuration loading: `rlt.yaml` (harness + steps + sequence). One file now — `goals.yaml`
-//! is DELETED (§7.1): a verifier IS a goal, resolved by name from disk.
+//! Configuration loading: a LOOP FILE (harness + roles + steps + sequence), any name and place. One file —
+//! `goals.yaml` is DELETED (§7.1): a verifier IS a goal, resolved by name from disk.
 //!
 //! `#[serde(deny_unknown_fields)]` is on EVERY struct here (§4.1): without it a stale top-level
 //! `budget:` after the config move is silently ignored — an autonomous loop whose spend ceiling is
 //! a decorative key. That guard is also what makes "any other key in a step body (esp `verifier_*`) is
 //! a HARD ERROR" true.
 //!
-//! This module is the SERDE SHAPE: every `rlt.yaml` struct, its `Default`, and the `default_*`
+//! This module is the SERDE SHAPE: every loop-file struct, its `Default`, and the `default_*`
 //! helper fns (which must live beside the structs that name them in `#[serde(default = "…")]`),
 //! plus [`ResolvedStep`]. The `impl RelentlessConfig` behaviour (backends, step resolution, load + env
 //! overrides) lives in the `methods` submodule.
@@ -20,11 +20,20 @@ use std::sync::Arc;
 
 mod methods;
 
-/// Harness configuration (`rlt.yaml`).
+/// Harness configuration (a loop file).
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RelentlessConfig {
+    /// The project's name — its folder's, set at load ([`Self::load`]); not a key of the file. Branch names, the run
+    /// ledger and the dashboard are keyed on it.
+    #[serde(skip)]
     pub project: String,
+
+    /// The roles the steps and the ruler run as, by name: inline (`worker: { agent, model, effort }`) or `{ file, names }`
+    /// from the project. A step names its `role:` (default `worker`); the ruler (rubric verifiers, the summarizer) is
+    /// the role `ruler`. A role left out keeps rlt's default (claude; the ruler on its cheap model).
+    #[serde(default)]
+    pub roles: Option<crate::workflow::RolesSpec>,
 
     /// Inherited by EVERY step; a step may override any of these (§4).
     #[serde(default)]
@@ -47,8 +56,8 @@ pub struct RelentlessConfig {
     #[serde(default)]
     pub steps: BTreeMap<String, StepBody>,
 
-    /// The repeating list of steps + the run-level ceilings/DoD. `#[serde(default)]` because an
-    /// `rlt.yaml` may legitimately declare no flow at all — that is a Rust-DRIVER project, whose
+    /// The repeating list of steps + the run-level ceilings/DoD. `#[serde(default)]` because a
+    /// loop file may legitimately declare no flow at all — that is a Rust-DRIVER project, whose
     /// steps are `rlt.step(&s)` calls (BUILD.md §3.6).
     #[serde(default)]
     pub sequence: Sequence,
@@ -161,14 +170,14 @@ pub enum ContextMode {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Defaults {
-    /// the WORKER default agent.
-    #[serde(default = "default_agent")]
+    /// the WORKER default agent: the role `worker`'s, filled at load — not a key of the file.
+    #[serde(skip, default = "default_agent")]
     pub agent: String,
-    /// worker model; `None` = the step's backend default, resolved at USE time.
-    #[serde(default)]
+    /// worker model (the role `worker`'s); `None` = the step's backend default, resolved at USE time.
+    #[serde(skip)]
     pub model: Option<String>,
-    /// thinking effort; `None` = the backend default; `Some("")` = pass none.
-    #[serde(default)]
+    /// thinking effort (the role `worker`'s); `None` = the backend default; `Some("")` = pass none.
+    #[serde(skip)]
     pub effort: Option<String>,
     /// the sandbox constraint — inheritable, so an operator sets it once (§4.1).
     #[serde(default)]
@@ -238,10 +247,11 @@ impl Default for Defaults {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VerifierCfg {
-    #[serde(default = "default_agent")]
+    /// the ruler's agent: the role `ruler`'s, filled at load — not a key of the file.
+    #[serde(skip, default = "default_agent")]
     pub agent: String,
-    /// `None` = the ruler's own cheap-model default, resolved at USE time.
-    #[serde(default)]
+    /// the role `ruler`'s model; `None` = the ruler's own cheap-model default, resolved at USE time.
+    #[serde(skip)]
     pub model: Option<String>,
     /// EVERY verifier's timeout, script and LLM alike (seconds).
     #[serde(default = "default_verifier_timeout")]
@@ -378,7 +388,7 @@ pub struct TemplateSel {
 /// per-step isolation lists. The COMPLETE legal key list is:
 ///
 /// ```text
-/// agent · model · effort · worker_args · state · role_prompt · role_prompt_file · prompt
+/// role · worker_args · state · retry · timeout · role_prompt · role_prompt_file · prompt
 /// prompt_file · skip_verifiers · isolation · image · readonly · writable · write_deny
 /// ```
 ///
@@ -387,11 +397,17 @@ pub struct TemplateSel {
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StepBody {
+    /// the role this step's worker runs as (a name under `roles:`); `None` = `worker`.
     #[serde(default)]
+    pub role: Option<String>,
+    /// the step's role's agent, filled at load when the role is not `worker` — not a key of the file.
+    #[serde(skip)]
     pub agent: Option<String>,
-    #[serde(default)]
+    /// the step's role's model, filled at load.
+    #[serde(skip)]
     pub model: Option<String>,
-    #[serde(default)]
+    /// the step's role's effort, filled at load.
+    #[serde(skip)]
     pub effort: Option<String>,
     #[serde(default)]
     pub worker_args: Option<Vec<String>>,
@@ -603,17 +619,18 @@ impl Default for Sequence {
     }
 }
 
-/// The DRIVER's starting config — every key at exactly the value an `rlt.yaml` that mentioned
+/// The DRIVER's starting config — every key at exactly the value a loop file that mentioned
 /// nothing would deserialize to, with an EMPTY `sequence.steps` (which is what marks a project as
 /// driver-driven, BUILD.md §3.6) and an empty `project` for the caller to name.
 ///
 /// The YAML path never reaches this: it always deserializes a real file. It exists because
 /// `Relentless::open` must produce a config the builder chain can fill, and `RelentlessConfig::load` is the one
-/// thing the driver path must NOT do — a stray `rlt.yaml` in a driver project is IGNORED.
+/// thing the driver path must NOT do — a stray loop file in a driver project is IGNORED.
 impl Default for RelentlessConfig {
     fn default() -> Self {
         RelentlessConfig {
             project: String::new(),
+            roles: None,
             defaults: Defaults::default(),
             verifier: VerifierCfg::default(),
             verifiers: BTreeMap::new(),
@@ -728,7 +745,7 @@ impl Default for Watchdog {
 ///
 /// ONE struct, shared by both entry points: the YAML path reads it out of `sequence.limits:`, and a
 /// Rust driver hands the same value to `Relentless::limits(..)`. That is why [`Limits::wall_hours`] is a
-/// valid `rlt.yaml` key even though only the driver path enforces it — a second, driver-only limits
+/// valid loop-file key even though only the driver path enforces it — a second, driver-only limits
 /// struct would have to be kept in sync with this one forever, for no gain.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

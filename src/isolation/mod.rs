@@ -96,7 +96,7 @@ pub(crate) struct NetRule {
 
 /// The per-step blast-radius isolation tier. `none` = direct subprocess (today); `sandbox` =
 /// kernel-enforced FS confinement; `container` = the command runs inside a container.
-/// Deserialized from the lowercase tier name in rlt.yaml.
+/// Deserialized from the lowercase tier name in a loop file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Isolation {
@@ -357,7 +357,7 @@ pub fn denied_paths(readonly: &[String], writable: &[String]) -> Vec<String> {
 /// for what lives there and why.
 ///
 /// DERIVED FROM `cwd` rather than passed in, deliberately. `wrap` confines three different spawn
-/// surfaces (worker, script verifier, `rlt.yaml` hook) and every one of them is reachable by a worker
+/// surfaces (worker, script verifier, loop file hook) and every one of them is reachable by a worker
 /// that edits files in its own cwd. A parameter is a thing a future call site can forget; deriving
 /// it here means adding a fourth surface cannot silently reopen the hole.
 ///

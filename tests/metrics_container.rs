@@ -110,10 +110,10 @@ impl Ctr {
         write(&d, ".gitignore", "rlt/state/\nrlt/private/\n");
         write(
             &d,
-            "rlt/rlt.yaml",
+            "rlt/loop.yaml",
             &format!(
-                "project: \"mctr\"\n\
-                 defaults: {{ model: \"fake\", isolation: \"container\", image: \"{worker}\" }}\n\
+                "\
+                 roles: {{ worker: {{ agent: claude, model: \"fake\" }} }}\ndefaults: {{ isolation: \"container\", image: \"{worker}\" }}\n\
                  verifier: {{ image: \"{verifiers}\" }}\n\
                  verifiers:\n  \
                    sessions: {{ metric: {{ id: \"work.sessions\" }}, min: 2 }}\n  \
@@ -169,7 +169,7 @@ fn metric_and_score_verifiers_measure_in_the_verifiers_image_never_on_the_host()
         return;
     };
     let p = Ctr::new("run", worker, verifiers);
-    let (code, out) = p.rlt(&["run", "--max-sessions", "3"]);
+    let (code, out) = p.rlt(&["run", "rlt/loop.yaml", "--max-sessions", "3"]);
     assert_eq!(code, Some(0), "two sessions meet `sessions AND quality`:\n{out}");
     assert!(!p.host_called(), "swe-metrics ran on the HOST:\n{out}");
 
@@ -210,7 +210,7 @@ fn metric_and_score_verifiers_measure_in_the_verifiers_image_never_on_the_host()
     assert!(ev.join("2/sessions/swe-metrics/target/report.json").is_file(), "the report is kept as evidence: {}", ev.display());
 
     // `rlt verifier` on a container run measures in the image too — the host need not have swe-metrics
-    let (code, out) = p.rlt(&["verify", "sessions"]);
+    let (code, out) = p.rlt(&["verify", "rlt/loop.yaml", "sessions"]);
     assert!(code == Some(0) && out.contains("work.sessions"), "{out}");
     assert!(!p.host_called(), "`rlt verifier` ran swe-metrics on the host:\n{out}");
 }
@@ -223,21 +223,21 @@ fn startup_refuses_a_verifiers_image_without_swe_metrics_and_doctor_reports_it()
     };
     // the worker's image has no swe-metrics: refused at the key that chose the verifiers' image, once
     let bad = Ctr::new("refuse", worker, worker);
-    let (code, json, out) = bad.rlt_split(&["check", "--json"]);
+    let (code, json, out) = bad.rlt_split(&["check", "rlt/loop.yaml", "--json"]);
     assert_eq!(code, Some(1), "{out}");
     let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_else(|e| panic!("{e}\n{out}"));
     let missing: Vec<&serde_json::Value> =
         v["problems"].as_array().unwrap().iter().filter(|p| p["message"].as_str().unwrap_or("").contains("has no `swe-metrics` on PATH")).collect();
     assert_eq!(missing.len(), 1, "listed exactly once: {v:#}");
     assert_eq!(missing[0]["path"], "verifier.image", "{v:#}");
-    let (code, out) = bad.rlt(&["run", "--max-sessions", "1"]);
+    let (code, out) = bad.rlt(&["run", "rlt/loop.yaml", "--max-sessions", "1"]);
     assert_ne!(code, Some(0), "the run must not start:\n{out}");
     assert!(out.contains("has no `swe-metrics` on PATH"), "{out}");
     assert!(!bad.host_called(), "the probe asked the HOST:\n{out}");
 
     // the image that has it passes, and doctor says so under container_images
     let good = Ctr::new("doctor", worker, verifiers);
-    let (_, json, out) = good.rlt_split(&["doctor", "--json"]);
+    let (_, json, out) = good.rlt_split(&["doctor", "rlt/loop.yaml", "--json"]);
     let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_else(|e| panic!("{e}\n{out}"));
     let img = v["container_images"].as_array().unwrap().iter().find(|i| i["image"] == verifiers).unwrap_or_else(|| panic!("{v:#}"));
     assert_eq!(img["clis"]["swe-metrics"], "fake-swe-metrics 1.0.0", "{v:#}");

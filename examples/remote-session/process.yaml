@@ -1,11 +1,9 @@
 # One session on another machine: a one-item `each` with `parallel: { max: 1, target }`. Everything else is a process like any other.
-# Check it:   rlt process examples/remote-session/process.yaml --check      (it needs a host to run: see README.md)
-version: 1
-rlt:
-  agents:
-    sleeper:
-      command: [sh, "{workdir}/agents/worker.sh", "{brief_file}"]
-      output: text
+# Check it:   rlt check examples/remote-session/process.yaml      (it needs a host to run: see README.md)
+agents:
+  sleeper:
+    command: [sh, "{workdir}/agents/worker.sh", "{brief_file}"]
+    output: text
 roles: { file: tools.yaml }
 phases:
 - id: build

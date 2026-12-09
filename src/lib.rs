@@ -64,6 +64,7 @@ pub mod usage;
 pub mod util;
 pub mod wiki;
 pub mod workflow;
+pub mod workflow_file;
 
 /// Everything a Rust driver needs from one `use relentless::prelude::*;`.
 ///

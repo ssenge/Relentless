@@ -82,7 +82,7 @@ fn relative_root(agent: &str) -> &'static str {
 /// shell. `None` when we are not inside any of them (a plain terminal).
 ///
 /// # Why this exists
-/// `rlt skills install` is run at SETUP time — before `rlt.yaml` exists. Falling back to
+/// `rlt skills install` is run at SETUP time — before a loop file exists. Falling back to
 /// `RelentlessConfig::agent_name`, which returns `claude` for a missing file, meant a Codex user running
 /// the documented first step got the skills written to `.claude/skills/` — a directory Codex never
 /// reads. They then saw no skill, with no error, and nothing to tell them why.
@@ -264,7 +264,7 @@ mod tests {
         assert!(new.contains("Relentless"), "rlt-new must be the real skill");
         assert!(
             new.contains("agent: \"<claude|codex|copilot>\""),
-            "rlt-new must carry the capability-aware rlt.yaml template — that is the whole point"
+            "rlt-new must carry the capability-aware loop file template — that is the whole point"
         );
         assert_eq!(SKILLS.len(), 3);
     }

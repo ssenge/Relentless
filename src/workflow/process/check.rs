@@ -1,6 +1,6 @@
-//! `rlt process <file> --check` (A-37 §3): everything about a process file that can be told without running it,
+//! `rlt check <process file>` (A-37 §3): everything about a process file that can be told without running it,
 //! listed at once, each with where it is: unknown ids, keys a step's kind doesn't take, files that aren't there,
-//! `{{ names }}` nobody fills in, steps the file refers to that it doesn't have. `rlt process` refuses to run on
+//! `{{ names }}` nobody fills in, steps the file refers to that it doesn't have. `rlt run` refuses to run on
 //! any finding.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,7 +22,7 @@ pub fn check(file: &Path) -> Vec<String> {
         Err(e) => return vec![format!("{}: {e}", file.display())],
     };
     let list = number(&process);
-    for (name, spec) in &process.rlt.agents {
+    for (name, spec) in &process.agents {
         if let Err(e) = crate::backend::register_command(name, spec.clone()) {
             return vec![format!("{}: {e}", file.display())];
         }
@@ -373,8 +373,8 @@ impl Ctx<'_> {
 
     fn top_level(&mut self, _list: &[Numbered]) {
         let p = self.process;
-        if !matches!(p.rlt.on_regression.as_str(), "annotate" | "rollback") {
-            self.out.push(format!("rlt.on_regression: `{}` is `annotate` or `rollback`", p.rlt.on_regression));
+        if !matches!(p.on_regression.as_str(), "annotate" | "rollback") {
+            self.out.push(format!("on_regression: `{}` is `annotate` or `rollback`", p.on_regression));
         }
         for id in p.settings.skip.iter().flatten() {
             if !self.ids.contains(id) {
@@ -603,7 +603,7 @@ mod tests {
         dir
     }
 
-    const GOOD: &str = "version: 1\nvars: { legacy: legacy }\nroles: { file: tools.yaml }\ndeny: { inputs: [task.md] }\n\
+    const GOOD: &str = "vars: { legacy: legacy }\nroles: { file: tools.yaml }\ndeny: { inputs: [task.md] }\n\
         task_force: { prompt: prompts/tf.md, checks: [scripts/fix.sh], trust: [{ failed_in: verify, reenter: build }] }\n\
         phases:\n- id: verify\n  name: Verify\n  steps:\n\
         \x20 - { id: build, name: Build, kind: agent, review: true, deny: [inputs, \"{{ legacy }}/**\"], checks: [scripts/check.sh] }\n\
@@ -643,7 +643,7 @@ mod tests {
     /// badly shaped declaration and a hooks entry for a verifier nobody declared are each listed at where they are.
     #[test]
     fn declared_verifiers_are_held_to_their_declarations() {
-        let declared = GOOD.replace("version: 1\n", "version: 1\nverifiers: { tests: { command: pytest -q }, parse: { metric: { id: syntax.parse_errors }, max: 0 } }\n")
+        let declared = GOOD.replace("vars:", "verifiers: { tests: { command: pytest -q }, parse: { metric: { id: syntax.parse_errors }, max: 0 } }\nvars:")
             .replace("checks: [scripts/check.sh]", "checks: [scripts/check.sh, { verifier: tests }, { verifier: parse, when: last }]")
             .replace("phases:", "run: { hooks: { process: hooks.yaml } }\nphases:");
         let mut f = files();
@@ -679,7 +679,7 @@ mod tests {
                        "uses `{{ step.typo }}`", "uses `{{ nope }}`"] {
             assert!(problems.contains(expect), "missing {expect:?} in:\n{problems}");
         }
-        let dir = home(&[], "version: 1\nphases: []\n");
+        let dir = home(&[], "phases: []\n");
         assert_eq!(check(&dir.path().join("process.yaml")), ["phases: none"]);
         let reads = GOOD.replace("kind: agent, review: true,", "kind: agent, settings: { inputs: [task.md] }, review: true,");
         let dir = home(&files(), &reads);

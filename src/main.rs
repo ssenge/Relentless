@@ -9,7 +9,7 @@
 use relentless::core::{config, engine, verifier};
 use relentless::os::{detach, spawns};
 use relentless::ui::{dashboard, status};
-use relentless::{bus, doctor, init, loop_, project, skills, state};
+use relentless::{bus, doctor, init, loop_, project, skills, state, workflow_file};
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -30,9 +30,6 @@ struct Cli {
     /// name the project they drive from another process (`rlt stop --project <dir>`).
     #[arg(long, global = true, visible_alias = "project")]
     dir: Option<PathBuf>,
-    /// path to harness config (default: <dir>/rlt/rlt.yaml)
-    #[arg(long, global = true)]
-    config: Option<PathBuf>,
 
     #[command(subcommand)]
     cmd: Cmd,
@@ -40,7 +37,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Scaffold a starter rlt.yaml + RLT.md + state/STATE.md + a verifier in this dir.
+    /// Scaffold a starter loop (`rlt/loop.yaml`) + RLT.md + state/STATE.md + a verifier in this dir.
     Init {
         /// which agent the scaffold should target (default: the agent whose shell you are in,
         /// else claude). The template differs: codex omits `model:`, and only claude may set `cost:`.
@@ -50,9 +47,11 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
-    /// Diagnose your setup (the agent is on PATH and can do what your config asks, config
-    /// parses, conditions valid, skills installed).
+    /// Diagnose your setup: without a file the host alone (agent CLIs, isolation tiers, skills); with a
+    /// workflow file also what it asks (it parses, its agents are on PATH and can do what it asks).
     Doctor {
+        /// a workflow file (a loop or a process) to check against this host
+        file: Option<PathBuf>,
         /// only the container side: the engine and which reference images are built (`rlt images build`).
         #[arg(long)]
         containers: bool,
@@ -61,20 +60,39 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Evaluate every verifier once and print the starting scoreboard (a dry run — RE-RUNS verifiers).
-    Plan,
-    /// Print the JSON Schema of rlt.yaml, generated from the config types rlt parses into; `rlt schema process` prints the
-    /// schema of a process file.
-    Schema {
-        /// `process`: the schema of a process file (`rlt process`), instead of rlt.yaml's
-        which: Option<String>,
+    /// Evaluate every verifier of a loop file once and print the starting scoreboard (a dry run —
+    /// RE-RUNS verifiers).
+    Plan {
+        /// the loop file
+        file: PathBuf,
     },
-    /// Validate rlt.yaml and its verifiers exactly as `rlt run` does at startup, listing EVERY
-    /// problem at once. Runs no verifier and no agent. Exits 1 if there is any problem.
+    /// Print the JSON Schema of a workflow file, generated from the types rlt parses it into.
+    Schema {
+        /// which type of workflow file
+        #[arg(value_parser = ["loop", "process"])]
+        which: String,
+    },
+    /// Validate a workflow file (a loop or a process) exactly as `rlt run` does at startup, listing
+    /// EVERY problem at once. Runs no verifier and no agent. Exits 1 if there is any problem.
     Check {
-        /// emit `{schema_version, ok, config, problems: [{path, message}], warnings}` as JSON.
+        /// the workflow file
+        file: PathBuf,
+        /// emit `{schema_version, ok, config, problems: [{path, message}], warnings}` as JSON (a loop file;
+        /// a process file's check always ends with its verdict JSON).
         #[arg(long)]
         json: bool,
+    },
+    /// Show a process file, read-only: its numbered steps, its overview, a step's brief, a run's report
+    ///
+    /// rlt show <file> --list
+    /// rlt show <file> --overview [--columns <key>,…] [--only-with <key>]
+    /// rlt show <file> --brief <step> <project>
+    /// rlt show <file> --report map|timeline|profile <project> [--json] [--since <epoch>] [--current <step>] [--stopped] [--log <file>]
+    #[command(verbatim_doc_comment)]
+    Show {
+        /// the process file, the view's flags, and the project for `--brief` and `--report`
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 1..)]
+        args: Vec<String>,
     },
     /// Print the running loop's latest scoreboard from its published snapshot (cheap — does NOT
     /// re-run verifiers; reads rlt/private/state.json, same as the /rlt:status skill).
@@ -91,42 +109,20 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Run the loop until the stop condition is met (or halt fires).
-    Run {
-        /// stop after this many sessions regardless (0 = unlimited)
-        #[arg(long, default_value_t = 0)]
-        max_sessions: u32,
-        /// run in the background: detach, write rlt/private/run.pid, log to rlt/private/run.log.
-        #[arg(long, short = 'd')]
-        detach: bool,
-        /// headless: send every log line to rlt/private/run.log and print ONLY the run report
-        /// (rlt/private/report.json) on stdout when the run ends.
-        #[arg(long, conflicts_with = "detach")]
-        report_json: bool,
-        /// the branch the run bases its sessions on and merges into; overrides
-        /// `session_isolation.base_branch`. Must name an existing commit.
-        #[arg(long)]
-        base_branch: Option<String>,
-        /// continue the project's last interrupted run: same run id, session counter, ratchet state
-        /// and call ledger (sound back to its last kept gate). The interrupted session's work is on
-        /// `refs/rlt/partial/<run>/<session>`, not verified.
-        #[arg(long)]
-        resume: bool,
-    },
-    /// Run ONE verifier once (resolved by NAME from disk) and print its raw verdict JSON + a human
-    /// line — for authoring or debugging a single verifier without running the whole `plan`.
+    /// Run a workflow file: a loop (until `done_if`, or `abort_if` fires) or a process (its phases of
+    /// steps). A file whose top level has `phases:` is a process, any other a loop; a flag of the other
+    /// type is an error.
+    Run(RunArgs),
+    /// Run ONE verifier of a loop file once (resolved by NAME next to the file, then the project's
+    /// rlt/verifiers/, then ~/.rlt/verifiers/) and print its raw verdict JSON + a human line — for
+    /// authoring or debugging a single verifier without running the whole `plan`.
     Verify {
-        /// the verifier name to resolve (rlt/verifiers/<name>.{sh,md} → ~/.rlt/verifiers/<name>.*)
+        /// the loop file
+        file: PathBuf,
+        /// the verifier name to resolve
         name: String,
     },
-    /// Run a process file: phases of standard steps (scripts, agents verified by checks and a critic, approvals,
-    /// loops over a list, exams) from YAML. `rlt process <file> <project> [--from <step> …]`, `--check`, `--list`.
-    Process {
-        /// the file, the project and the run's flags (`--from`, `--note`, `--until`, `--resume`, …)
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
-        args: Vec<String>,
-    },
-    /// A check through the verifier cache: `rlt cached [--ignore <path>]... -- <command>...` (what `rlt process` wraps its
+    /// A check through the verifier cache: `rlt cached [--ignore <path>]... -- <command>...` (what a process run wraps its
     /// script checks in).
     #[command(hide = true)]
     Cached {
@@ -152,13 +148,13 @@ enum Cmd {
         spec: PathBuf,
     },
     /// What a stop-guarded Claude Code session runs when the agent tries to stop: `rlt guard --spec <file>` prints the block
-    /// decision when a guard verifier is not met (`docs/CONFIG.md`, "Stop guards").
+    /// decision when a guard verifier is not met (`docs/WORKFLOW_FILES.md`, "Stop guards").
     #[command(hide = true)]
     Guard {
         #[arg(long)]
         spec: PathBuf,
     },
-    /// A scripted coding agent for `rlt process --scenario` (installed as `claude` and `codex`).
+    /// A scripted coding agent for `rlt run <process file> --scenario` (installed as `claude` and `codex`).
     #[command(hide = true)]
     ScriptedAgent {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
@@ -255,6 +251,108 @@ enum Cmd {
     Wiki(WikiCmd),
 }
 
+/// `rlt run <file> [<project>]` and its flags: a loop's, a process's, and `--resume` for both.
+#[derive(clap::Args)]
+struct RunArgs {
+    /// the workflow file: a loop, or a process (a top-level `phases:`)
+    file: PathBuf,
+    /// the project (default: `--dir`, else the current folder)
+    project: Option<PathBuf>,
+    /// continue the project's last interrupted run of this file: same run id, session counter,
+    /// ratchet state and call ledger (sound back to its last kept gate). The interrupted session's
+    /// work is on `refs/rlt/partial/<run>/<session>`, not verified. Another file is refused.
+    #[arg(long)]
+    resume: bool,
+
+    /// a loop: stop after this many sessions regardless (0 = unlimited)
+    #[arg(long, help_heading = "Loop")]
+    max_sessions: Option<u32>,
+    /// a loop: run in the background — detach, write rlt/private/run.pid, log to rlt/private/run.log.
+    #[arg(long, short = 'd', help_heading = "Loop")]
+    detach: bool,
+    /// a loop, headless: send every log line to rlt/private/run.log and print ONLY the run report
+    /// (rlt/private/report.json) on stdout when the run ends.
+    #[arg(long, conflicts_with = "detach", help_heading = "Loop")]
+    report_json: bool,
+    /// a loop: the branch the run bases its sessions on and merges into; overrides
+    /// `session_isolation.base_branch`. Must name an existing commit.
+    #[arg(long, help_heading = "Loop")]
+    base_branch: Option<String>,
+
+    /// a process: start at this step (its id, number or checkpoint name)
+    #[arg(long, help_heading = "Process")]
+    from: Option<String>,
+    /// a process: end after this step
+    #[arg(long, help_heading = "Process")]
+    until: Option<String>,
+    /// a process: the note the step `--from` starts with
+    #[arg(long, help_heading = "Process")]
+    note: Option<String>,
+    /// a process: the note, read from a file (no shell quoting)
+    #[arg(long, conflicts_with = "note", help_heading = "Process")]
+    note_file: Option<PathBuf>,
+    /// a process: the note is the humans' decision (it doesn't count against the task force's limit)
+    #[arg(long, help_heading = "Process")]
+    decided: bool,
+    /// a process: take back what the steps from `--from` on changed before starting there
+    #[arg(long, help_heading = "Process")]
+    reset: bool,
+    /// a process: the task force's re-entries so far (set by a re-entry's restart)
+    #[arg(long, help_heading = "Process")]
+    reentries: Option<u32>,
+    /// a process: play these scenarios with scripted agents instead of running on a project
+    #[arg(long, num_args = 1.., help_heading = "Process")]
+    scenario: Vec<PathBuf>,
+    /// a process with `--scenario`: the folder of the projects the scenarios copy
+    #[arg(long, help_heading = "Process")]
+    projects: Option<PathBuf>,
+    /// a process with `--scenario`: keep each scenario's folder
+    #[arg(long, help_heading = "Process")]
+    keep: bool,
+}
+
+impl RunArgs {
+    /// Every type-specific flag: its name, the type it belongs to, and whether it was given.
+    fn typed_flags(&self) -> Vec<(&'static str, workflow_file::Type, bool)> {
+        use workflow_file::Type::{Loop, Process};
+        vec![
+            ("--max-sessions", Loop, self.max_sessions.is_some()),
+            ("--detach", Loop, self.detach),
+            ("--report-json", Loop, self.report_json),
+            ("--base-branch", Loop, self.base_branch.is_some()),
+            ("--from", Process, self.from.is_some()),
+            ("--until", Process, self.until.is_some()),
+            ("--note", Process, self.note.is_some()),
+            ("--note-file", Process, self.note_file.is_some()),
+            ("--decided", Process, self.decided),
+            ("--reset", Process, self.reset),
+            ("--reentries", Process, self.reentries.is_some()),
+            ("--scenario", Process, !self.scenario.is_empty()),
+            ("--projects", Process, self.projects.is_some()),
+            ("--keep", Process, self.keep),
+        ]
+    }
+
+    /// A process run's arguments as the interpreter reads them: the file, the project, then the flags.
+    fn process_args(&self, project: &std::path::Path) -> Vec<String> {
+        let mut args = vec![self.file.display().to_string(), project.display().to_string()];
+        let valued = [("--from", self.from.clone()), ("--until", self.until.clone()), ("--note", self.note.clone()),
+                      ("--note-file", self.note_file.as_ref().map(|f| f.display().to_string())),
+                      ("--reentries", self.reentries.map(|n| n.to_string()))];
+        for (flag, value) in valued {
+            if let Some(v) = value {
+                args.extend([flag.to_string(), v]);
+            }
+        }
+        for (flag, on) in [("--decided", self.decided), ("--reset", self.reset), ("--resume", self.resume)] {
+            if on {
+                args.push(flag.to_string());
+            }
+        }
+        args
+    }
+}
+
 /// The worker's knowledge wiki (`rlt/state/wiki/`, an Open Knowledge Format bundle).
 #[derive(Subcommand)]
 enum WikiCmd {
@@ -280,9 +378,9 @@ enum SkillsCmd {
     /// claude reads `.claude/skills/`; codex and copilot read `.agents/skills/`. Claude and Copilot
     /// invoke them as slash commands (`/rlt-new`); codex uses a DOLLAR prefix (`$rlt-new`).
     Install {
-        /// which agent to install for. Default: the `agent:` key in rlt.yaml if it exists, else
-        /// the agent whose shell you are running in. Installing for the wrong agent puts the files
-        /// where it will never look, so rlt asks rather than guess.
+        /// which agent to install for. Default: the agent whose shell you are running in.
+        /// Installing for the wrong agent puts the files where it will never look, so rlt asks
+        /// rather than guess.
         #[arg(long)]
         agent: Option<String>,
         /// install for your whole user account (under $HOME) instead of just this project
@@ -346,22 +444,28 @@ enum HilCmd {
     Input { question: String },
 }
 
+/// A loop file and the project it runs on.
 struct Paths {
     /// project root (cwd for verifiers + worker; runtime state lives in `<dir>/rlt/{state,private}/`).
     dir: PathBuf,
-    /// where user inputs live: `<dir>/rlt/`. The state file, project verifiers, and rubric verifier rubric
-    /// files resolve against this base.
+    /// the loop file's own folder: its prompt files, verifiers, rubrics and metric definitions resolve
+    /// here first (then the project's `rlt/verifiers/`, then `~/.rlt/verifiers/`).
     config_base: PathBuf,
+    /// the loop file.
     config: PathBuf,
 }
 
+impl Paths {
+    /// The loop file `config` on the project `dir`.
+    fn of(dir: &std::path::Path, config: &std::path::Path) -> Paths {
+        Paths { dir: dir.to_path_buf(), config_base: relentless::paths::inputs_base(config), config: config.to_path_buf() }
+    }
+}
+
 impl Cli {
-    fn paths(&self) -> Paths {
-        let dir = self.dir.clone().unwrap_or_else(|| PathBuf::from("."));
-        let config_base = relentless::paths::config_base(&dir);
-        // An explicit --config wins; otherwise resolve inside the mandatory `rlt/` folder.
-        let config = self.config.clone().unwrap_or_else(|| config_base.join("rlt.yaml"));
-        Paths { dir, config_base, config }
+    /// The project: `--dir`, else the current folder.
+    fn dir(&self) -> PathBuf {
+        self.dir.clone().unwrap_or_else(|| PathBuf::from("."))
     }
 }
 
@@ -381,28 +485,33 @@ fn main() -> ExitCode {
 /// branch on the result; every other subcommand exits 0 on success (errors bubble up as 1).
 fn run_cli() -> Result<ExitCode> {
     let cli = Cli::parse();
-    let p = cli.paths();
+    let dir = cli.dir();
 
     match &cli.cmd {
-        Cmd::Init { agent, force } => init::run(&p.dir, *force, agent.as_deref()),
+        Cmd::Init { agent, force } => init::run(&dir, *force, agent.as_deref()),
         Cmd::Doctor { containers: true, .. } => {
             print!("{}", relentless::images::report());
             return Ok(ExitCode::SUCCESS);
         }
-        Cmd::Doctor { json: false, .. } => doctor::run(&p.dir, &p.config_base, &p.config),
-        Cmd::Doctor { json: true, .. } => {
-            let ok = doctor::run_json(&p.config_base, &p.config)?;
+        Cmd::Doctor { file, json: false, .. } => doctor::run(&dir, file.as_deref()),
+        Cmd::Doctor { file, json: true, .. } => {
+            let ok = doctor::run_json(&dir, file.as_deref())?;
             return Ok(if ok { ExitCode::SUCCESS } else { ExitCode::from(1) });
         }
-        Cmd::Check { json } => {
-            let ok = relentless::check::run(&p.config_base, &p.config, *json)?;
+        Cmd::Check { file, json } => {
+            // a file that can't be read goes the loop's way, whose report names the one root problem
+            if workflow_file::type_of(file).ok() == Some(workflow_file::Type::Process) {
+                return Ok(relentless::workflow::process::check_command(file));
+            }
+            let p = Paths::of(&dir, file);
+            let ok = relentless::check::run(&p.config_base, &p.config, &p.dir, *json)?;
             return Ok(if ok { ExitCode::SUCCESS } else { ExitCode::from(1) });
         }
+        Cmd::Show { args } => return relentless::workflow::process::show(args),
         Cmd::Wiki(WikiCmd::Lint { path, json }) => {
-            let ok = relentless::wiki::run(&p.dir, path.as_deref(), *json)?;
+            let ok = relentless::wiki::run(&dir, path.as_deref(), *json)?;
             return Ok(if ok { ExitCode::SUCCESS } else { ExitCode::from(1) });
         }
-        Cmd::Process { args } => return relentless::workflow::process::command(args),
         Cmd::Cached { args } => return Ok(relentless::workflow::process::cache::command(args)),
         Cmd::InstallRemote { args } => return Ok(relentless::images::install_remote(args)),
         Cmd::Images { args } => {
@@ -430,19 +539,19 @@ fn run_cli() -> Result<ExitCode> {
         #[cfg(not(unix))]
         Cmd::ScriptedAgent { .. } => anyhow::bail!("rlt scripted-agent needs Unix"),
         Cmd::Schema { which } => {
-            let schema = match which.as_deref() {
-                None | Some("rlt") => relentless::schema::config_schema(),
-                Some("process") => relentless::workflow::process::schema(),
-                Some(other) => anyhow::bail!("rlt schema: `{other}` is not a schema (rlt, process)"),
+            let schema = match which.as_str() {
+                "process" => relentless::workflow::process::schema(),
+                _ => relentless::schema::config_schema(),
             };
             println!("{}", serde_json::to_string_pretty(&schema)?);
             Ok(())
         }
-        Cmd::Plan => {
-            no_config_hint(&p.config)?;
-            let cfg = config::RelentlessConfig::load(&p.config)?;
+        Cmd::Plan { file } => {
+            let p = Paths::of(&dir, file);
+            workflow_file::require(&p.config, workflow_file::Type::Loop, "rlt plan")?;
+            let cfg = config::RelentlessConfig::load(&p.config, &p.dir)?;
             // build the run-set engine exactly as the loop does (resolves verifiers by name).
-            let asm = loop_::assemble(&cfg, &p.config_base)?;
+            let asm = loop_::assemble(&cfg, &p.config_base, &p.dir)?;
             // `plan` RE-RUNS the verifiers, so an rubric verifier would make a real model call — refuse a
             // config the chosen agent(s) cannot honour first.
             relentless::capability::check(&cfg, &asm.engine.verifiers, &p.dir)?;
@@ -472,21 +581,21 @@ fn run_cli() -> Result<ExitCode> {
                 println!("\n✔ done_if already satisfied — nothing to run.");
             } else {
                 let (met, total) = eng.tally();
-                println!("\n→ {met}/{total} met; loop would continue. Run `rlt run` to start.");
+                println!("\n→ {met}/{total} met; loop would continue. Run `rlt run {}` to start.", p.config.display());
             }
             Ok(())
         }
         // Cheap read of the published snapshot — never re-runs verifiers (that's `plan`).
         Cmd::Status { json } => {
             if *json {
-                println!("{}", status::render_json(&p.dir)?);
+                println!("{}", status::render_json(&dir)?);
             } else {
-                print!("{}", status::render(&p.dir));
+                print!("{}", status::render(&dir));
             }
             Ok(())
         }
         Cmd::Observed { json } => {
-            let tallies = relentless::observed::tally(&p.dir);
+            let tallies = relentless::observed::tally(&dir);
             if *json {
                 println!("{}", serde_json::to_string_pretty(&tallies)?);
             } else {
@@ -495,7 +604,7 @@ fn run_cli() -> Result<ExitCode> {
             Ok(())
         }
         Cmd::History { json } => {
-            let proj = project::Project::load(&p.dir);
+            let proj = project::Project::load(&dir);
             if *json {
                 println!("{}", serde_json::to_string_pretty(&proj)?);
             } else {
@@ -503,20 +612,23 @@ fn run_cli() -> Result<ExitCode> {
             }
             Ok(())
         }
-        Cmd::Verify { name } => {
+        Cmd::Verify { file, name } => {
+            let p = Paths::of(&dir, file);
+            workflow_file::require(&p.config, workflow_file::Type::Loop, "rlt verify")?;
             // resolve the verifier by NAME from disk (§5.1) — no goals.yaml. Ensure the standard
             // library exists so a library verifier name resolves.
             let _ = relentless::core::verifiers::ensure_library();
-            let cfg = config::RelentlessConfig::load(&p.config).ok();
+            let cfg = config::RelentlessConfig::load(&p.config, &p.dir).ok();
             // a verifier DECLARED in `verifiers:` (a `metric:`/`score:` block) first, else a file.
-            let kind = match cfg.as_ref().map(|c| relentless::metrics::declare::declare(c, std::slice::from_ref(name), &p.config_base, true)) {
+            let declared = cfg.as_ref().map(|c| relentless::metrics::declare::declare(c, std::slice::from_ref(name), &p.config_base, &p.dir, true));
+            let kind = match declared {
                 Some(d) if d.kinds.contains_key(name) => {
                     if !d.problems.is_empty() {
                         anyhow::bail!("{}", relentless::problem::render(&d.problems));
                     }
                     d.kinds[name].clone()
                 }
-                _ => relentless::core::verifiers::resolve(name, &p.config_base)?,
+                _ => relentless::core::verifiers::resolve(name, &p.config_base, &p.dir)?,
             };
             // a full disk fails a verifier in the wrong place; say so first, as a run would
             let floor = cfg.as_ref().map(|c| c.min_free_disk).unwrap_or_default();
@@ -564,20 +676,11 @@ fn run_cli() -> Result<ExitCode> {
             );
             Ok(())
         }
-        Cmd::Run { max_sessions, detach, report_json, base_branch, resume } => {
-            if *detach {
-                // validated in the FOREGROUND — a typo fails loudly here, not inside a detached child
-                // the user can't see.
-                prepare_run(&p, base_branch.as_deref())?;
-                return detach::spawn_detached(&p.dir).map(|_| ExitCode::SUCCESS);
-            }
-            let opts = loop_::RunOpts { max_sessions: *max_sessions, resume: *resume };
-            return Ok(ExitCode::from(run_reported(&p, opts, *report_json, base_branch.as_deref())));
-        }
+        Cmd::Run(run) => return run_file(run, run.project.clone().unwrap_or(dir)),
         Cmd::Serve { port, cors_origin, token, projects, process } => {
             let absolute = |p: &Option<PathBuf>| p.as_ref().map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone()));
             relentless::ui::serve::run(relentless::ui::serve::ServeConfig {
-                dir: p.dir.clone(),
+                dir: dir.clone(),
                 port: *port,
                 cors_origin: cors_origin.clone(),
                 token: token.clone(),
@@ -589,14 +692,14 @@ fn run_cli() -> Result<ExitCode> {
         Cmd::Dashboard { once } => {
             if *once {
                 // headless one-shot: the same snapshot the TUI renders, to stdout, then exit.
-                print!("{}", status::render(&p.dir));
+                print!("{}", status::render(&dir));
                 Ok(())
             } else {
-                dashboard::run(&p.dir)
+                dashboard::run(&dir)
             }
         }
-        Cmd::Stop { reason } => send_to_bus(&p.dir, bus::Command::Stop { reason: reason.clone() }),
-        Cmd::Spawn { name, reason, cmd } => spawn_task(&p.dir, name, reason, cmd),
+        Cmd::Stop { reason } => send_to_bus(&dir, bus::Command::Stop { reason: reason.clone() }),
+        Cmd::Spawn { name, reason, cmd } => spawn_task(&dir, name, reason, cmd),
         Cmd::Send(send) => {
             let cmd = match send {
                 SendCmd::Inject { text } => bus::Command::InjectInstruction { text: text.clone() },
@@ -607,34 +710,30 @@ fn run_cli() -> Result<ExitCode> {
                 SendCmd::Stop { reason } => bus::Command::Stop { reason: reason.clone() },
                 SendCmd::Note { text } => bus::Command::Note { text: text.clone() },
             };
-            send_to_bus(&p.dir, cmd)
+            send_to_bus(&dir, cmd)
         }
-        Cmd::Answer { id, value, by, json: false } => answer_ask(&p.dir, id, value, by),
+        Cmd::Answer { id, value, by, json: false } => answer_ask(&dir, id, value, by),
         Cmd::Answer { id, value, by, json: true } => {
-            let accepted = answer_ask_json(&p.dir, id, value, by)?;
+            let accepted = answer_ask_json(&dir, id, value, by)?;
             return Ok(if accepted { ExitCode::SUCCESS } else { ExitCode::from(1) });
         }
-        Cmd::Hil(hil) => worker_ask(&p.dir, hil),
+        Cmd::Hil(hil) => worker_ask(&dir, hil),
         Cmd::Skills(SkillsCmd::Install { agent, user }) => {
             // Resolving the agent is the whole correctness of this command: install for the wrong
             // one and the files land in a directory that agent never reads, so the user sees no
-            // skill and NO ERROR. This runs at SETUP time, so rlt.yaml usually does not exist yet —
-            // and `RelentlessConfig::agent_name` answers `claude` for a missing file. Silently trusting it
-            // sent every Codex user's skills to `.claude/skills/`. So: config first (explicit
-            // intent), then the agent we are actually RUNNING inside, and only then give up.
+            // skill and NO ERROR. So: the flag (explicit intent), then the agent we are actually
+            // RUNNING inside, and only then give up — never a silent `claude`.
             let agent = match agent.clone() {
                 Some(a) => a,
-                None if p.config.exists() => config::RelentlessConfig::agent_name(&p.config),
                 None => skills::host_agent()
                     .map(str::to_string)
                     .context(
-                        "cannot tell which agent to install the skills for.\n  \
-                         There is no rlt.yaml yet (so no `agent:` key), and this shell is not \
+                        "cannot tell which agent to install the skills for: this shell is not \
                          inside a known agent.\n  Name it explicitly:\n    \
                          rlt skills install --agent claude|codex|copilot",
                     )?,
             };
-            let root = skills::install(&agent, &p.dir, *user)?;
+            let root = skills::install(&agent, &dir, *user)?;
             eprintln!("installed the /rlt:* skills for `{agent}` → {}", root.display());
             for (name, _) in skills::SKILLS {
                 eprintln!("  ✔ {name}");
@@ -669,10 +768,62 @@ fn run_cli() -> Result<ExitCode> {
     .map(|()| ExitCode::SUCCESS)
 }
 
+/// `rlt run <file> [<project>]`: the file's type decides what runs; a flag of the other type is refused.
+fn run_file(run: &RunArgs, dir: PathBuf) -> Result<ExitCode> {
+    // a file that can't be read goes the loop's way, whose report says why (also on stdout with `--report-json`)
+    let ty = workflow_file::type_of(&run.file).unwrap_or(workflow_file::Type::Loop);
+    workflow_file::refuse_foreign_flags(&run.file, ty, &run.typed_flags())?;
+    if ty == workflow_file::Type::Process {
+        return run_process(run, &dir);
+    }
+    let p = Paths::of(&dir, &run.file);
+    if run.detach {
+        // validated in the FOREGROUND — a typo fails loudly here, not inside a detached child
+        // the user can't see.
+        prepare_run(&p, run.base_branch.as_deref(), run.resume)?;
+        return detach::spawn_detached(&p.dir, &detached_args(run, &p)?).map(|_| ExitCode::SUCCESS);
+    }
+    let opts = loop_::RunOpts { max_sessions: run.max_sessions.unwrap_or(0), resume: run.resume };
+    Ok(ExitCode::from(run_reported(&p, opts, run.report_json, run.base_branch.as_deref())))
+}
+
+/// The detached child's command: this run's without `--detach`, the file and the project absolute (it runs in the
+/// project folder).
+fn detached_args(run: &RunArgs, p: &Paths) -> Result<Vec<String>> {
+    let absolute = |f: &std::path::Path| std::path::absolute(f).map(|f| f.display().to_string());
+    let mut args = vec!["run".to_string(), absolute(&p.config)?, absolute(&p.dir)?];
+    if let Some(n) = run.max_sessions {
+        args.extend(["--max-sessions".to_string(), n.to_string()]);
+    }
+    if let Some(b) = &run.base_branch {
+        args.extend(["--base-branch".to_string(), b.clone()]);
+    }
+    if run.resume {
+        args.push("--resume".into());
+    }
+    Ok(args)
+}
+
+/// A process run: its scenarios (scripted agents, no project), else the process on the project — a fresh start noting its
+/// file, a `--resume` refused for another file.
+fn run_process(run: &RunArgs, dir: &std::path::Path) -> Result<ExitCode> {
+    if !run.scenario.is_empty() {
+        return relentless::workflow::process::scenarios(&run.file, &run.scenario, run.projects.as_deref(), run.keep);
+    }
+    if run.resume {
+        workflow_file::resume_check(dir, &run.file)?;
+    } else if dir.is_dir() && detach::live_pid(dir).is_none() {
+        workflow_file::record(dir, &run.file, workflow_file::Type::Process)?;
+    }
+    Ok(relentless::workflow::process::run::start(run.file.clone(), dir.to_path_buf(), run.process_args(dir)))
+}
+
 /// Load, override, assemble and preflight a run — everything that can refuse it before it starts.
-fn prepare_run(p: &Paths, base_branch: Option<&str>) -> Result<(config::RelentlessConfig, loop_::Assembly)> {
-    no_config_hint(&p.config)?;
-    let mut rlt_cfg = config::RelentlessConfig::load(&p.config)?;
+fn prepare_run(p: &Paths, base_branch: Option<&str>, resume: bool) -> Result<(config::RelentlessConfig, loop_::Assembly)> {
+    if resume {
+        workflow_file::resume_check(&p.dir, &p.config)?;
+    }
+    let mut rlt_cfg = config::RelentlessConfig::load(&p.config, &p.dir)?;
     if let Some(b) = base_branch {
         // refused here rather than at the first `git checkout -b`, which would fail every session.
         if relentless::git::rev_parse(&p.dir, b).is_none() {
@@ -682,7 +833,7 @@ fn prepare_run(p: &Paths, base_branch: Option<&str>) -> Result<(config::Relentle
     }
     // build the run-set engine + parse the sequence (validates step names / verifier files / the
     // not-all-skip rule).
-    let asm = loop_::assemble(&rlt_cfg, &p.config_base)?;
+    let asm = loop_::assemble(&rlt_cfg, &p.config_base, &p.dir)?;
     // …then REFUSE anything the config asks for that the chosen agent(s) cannot do.
     relentless::capability::check(&rlt_cfg, &asm.engine.verifiers, &p.dir)?;
     // EVERY agent that runs on the host must be on PATH (§7.3), before launching the loop — a
@@ -697,8 +848,9 @@ fn prepare_run(p: &Paths, base_branch: Option<&str>) -> Result<(config::Relentle
 /// a panic inside rlt — it ends with `rlt/private/report.json` and the exit code that report states.
 fn run_reported(p: &Paths, opts: loop_::RunOpts, report_json: bool, base_branch: Option<&str>) -> u8 {
     use relentless::report::headless::{conclude, Headless};
-    // only once `rlt/` exists: a directory that is not a project has nowhere to put a log.
-    let headless = if report_json && p.config_base.is_dir() {
+    // only with a loop file and a project folder: without them there is no run and nowhere to put a log.
+    let is_run = p.config.is_file() && p.dir.is_dir();
+    let headless = if report_json && is_run {
         match Headless::redirect(&p.dir) {
             Ok(h) => Some(h),
             Err(e) => {
@@ -711,14 +863,16 @@ fn run_reported(p: &Paths, opts: loop_::RunOpts, report_json: bool, base_branch:
     };
     // Another live run owns the report file, so a refused second start must not touch it; and a
     // directory that is not a project gets no `rlt/private/` scaffolded into it.
-    let may_write =
-        p.config_base.is_dir() && detach::live_pid(&p.dir).is_none_or(|pid| pid == std::process::id());
+    let may_write = is_run && detach::live_pid(&p.dir).is_none_or(|pid| pid == std::process::id());
     if may_write {
         relentless::report::clear(&p.dir);
     }
     let mut project = String::new();
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let (cfg, asm) = prepare_run(p, base_branch)?;
+        if may_write && !opts.resume {
+            workflow_file::record(&p.dir, &p.config, workflow_file::Type::Loop)?;
+        }
+        let (cfg, asm) = prepare_run(p, base_branch, opts.resume)?;
         project = cfg.project.clone();
         loop_::run(cfg, asm, &p.dir, &p.config_base, opts)
     }))
@@ -731,8 +885,8 @@ fn run_reported(p: &Paths, opts: loop_::RunOpts, report_json: bool, base_branch:
     conclude(&p.dir, &project, res, may_write, headless.as_ref().or(printer.as_ref()))
 }
 
-/// The RULER — the backend that runs rubric verifiers — for a command that may have a missing/broken
-/// rlt.yaml (`verifier` resolves the ruler even without a full parse). Reads `verifier.agent`.
+/// The RULER — the backend that runs rubric verifiers — for a command that may have a broken loop
+/// file (`verify` resolves the ruler even without a full parse). Reads the inline role `ruler`.
 fn ruler_for(config: &std::path::Path) -> Result<&'static dyn relentless::backend::AgentBackend> {
     relentless::backend::for_name(&config::RelentlessConfig::ruler_name(config))
 }
@@ -903,18 +1057,3 @@ fn spawn_task(dir: &std::path::Path, name: &str, reason: &str, cmd: &[String]) -
     );
     Ok(())
 }
-
-/// If the required config file is missing, exit with an actionable hint instead of
-/// a cryptic "No such file" — point the user at `rlt init` / `/rlt:new`.
-fn no_config_hint(path: &std::path::Path) -> Result<()> {
-    if !path.exists() {
-        anyhow::bail!(
-            "no {} here — this directory isn't set up yet.\n  \
-             • run `rlt init` to scaffold a starter project, or\n  \
-             • in Claude Code, run `/rlt:new` to generate config from your existing plans.",
-            path.file_name().and_then(|n| n.to_str()).unwrap_or("config")
-        );
-    }
-    Ok(())
-}
-

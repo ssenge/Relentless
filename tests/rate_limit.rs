@@ -87,9 +87,9 @@ printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"result":"
 
     let steps: String = seq.iter().map(|s| format!("  {s}: {{}}\n")).collect();
     write(
-        &dir.join("rlt/rlt.yaml"),
+        &dir.join("rlt/loop.yaml"),
         &format!(
-            "project: rl\ndefaults: {{ model: fake }}\nsteps:\n{steps}sequence:\n  steps: [{}]\n  done_if: \"finished\"\nsummary: {{ enabled: false }}\n{extra_cfg}",
+            "roles: {{ worker: {{ agent: claude, model: fake }} }}\nsteps:\n{steps}sequence:\n  steps: [{}]\n  done_if: \"finished\"\nsummary: {{ enabled: false }}\n{extra_cfg}",
             seq.join(", ")
         ),
     );
@@ -126,7 +126,7 @@ impl Project {
     fn spawn_run(&self, extra: &[&str]) -> Child {
         let log = fs::File::create(self.bin.join(format!("run{}.log", extra.len()))).unwrap();
         self.rlt()
-            .arg("run")
+            .args(["run", "rlt/loop.yaml"])
             .args(extra)
             .stdout(Stdio::null())
             .stderr(Stdio::from(log))
@@ -266,7 +266,7 @@ fn sigint_during_the_wait_exits_5_and_resume_continues_with_the_next_session() {
     assert_eq!(git(&p.dir, &["show", &format!("{r}:wip.txt")]), "half done", "the partial work is on {r}");
     assert_eq!(git(&p.dir, &["show", &format!("{r}:tracked.txt")]), "base\nedited");
 
-    let out = p.rlt().args(["run", "--resume"]).output_bounded().unwrap();
+    let out = p.rlt().args(["run", "rlt/loop.yaml", "--resume"]).output_bounded().unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "the resumed run finishes:\n{err}");
     assert!(err.contains("session #3") && err.contains("step `second`"), "session n+1, same step:\n{err}");
@@ -296,7 +296,7 @@ fn sigint_during_a_session_saves_its_work_to_a_partial_ref() {
 #[test]
 fn resume_without_a_previous_run_is_refused() {
     let p = project(&["worker"], &["finish"], "");
-    let out = p.rlt().args(["run", "--resume"]).output_bounded().unwrap();
+    let out = p.rlt().args(["run", "rlt/loop.yaml", "--resume"]).output_bounded().unwrap();
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("no previous run"), "{}", String::from_utf8_lossy(&out.stderr));
 }
