@@ -2,7 +2,7 @@
 
 Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; the entries below 0.1.0 keep the old names). Newest first; each entry names the config keys and interfaces it touches.
 
-## 0.8.1 (unreleased)
+## 0.8.1 (2026-12-09)
 
 From the first field test of OpenCode as a worker (OpenCode 2.1.4: the loop completed, with the preset overridden), and one
 workflow format for loops and processes.
