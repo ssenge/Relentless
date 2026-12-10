@@ -198,7 +198,8 @@ pub fn run_session(
 
     // ---- the three helper threads ----
     let stdout = child.stdout.take().expect("piped stdout");
-    let reader_rx = spawn_reader(sh.clone(), stdout, live.clone(), agent.clone());
+    let recorder = crate::activity::Recorder::new(dir, agent.name());
+    let reader_rx = spawn_reader(sh.clone(), stdout, live.clone(), agent.clone(), recorder, session);
     let heartbeat = spawn_heartbeat(sh.clone(), live.clone(), session, cfg.heartbeat_secs, start);
     let watchdog = spawn_watchdog(sh.clone(), pid, cfg.watchdog.idle_secs, cfg.watchdog.cpu_grace);
     let timer = timeout_secs.map(|secs| spawn_timeout(sh.clone(), pid, secs));
@@ -348,6 +349,8 @@ fn spawn_reader(
     stdout: std::process::ChildStdout,
     live: LiveState,
     agent: backend::BackendRef,
+    recorder: crate::activity::Recorder,
+    session: u32,
 ) -> std::sync::mpsc::Receiver<(Vec<String>, Option<String>)> {
     let (tx, rx) = std::sync::mpsc::channel::<(Vec<String>, Option<String>)>();
     // Throttle disk writes of the live stream so we don't rewrite state.json on every token. The
@@ -360,6 +363,10 @@ fn spawn_reader(
         let mut tracker = ActivityTracker::default();
         let mut session_id: Option<String> = None;
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            // What the agent did on this line goes to the activity record (`rlt/private/activity.jsonl`), asked of the backend too.
+            for raw in agent.parse_activity(&line) {
+                recorder.record(&raw, &live.current_step(), &session.to_string(), now_millis());
+            }
             // Two questions per line, both answered BY THE BACKEND — this thread knows nothing
             // about any agent's wire format. (It used to parse each line up to FIVE times with
             // serde_json to ask five separate questions of it.)
@@ -545,6 +552,11 @@ fn spawn_timeout(sh: Arc<Shared>, pid: u32, secs: u64) -> std::thread::JoinHandl
 }
 
 // ---------------- small platform helpers ----------------
+
+/// Milliseconds since the epoch.
+fn now_millis() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
 
 fn hhmmss() -> String {
     // local HH:MM:SS via the cached libc offset (no chrono dependency) so the

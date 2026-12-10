@@ -2864,6 +2864,8 @@ been quiet), the session's activity and the critics' last verdicts, and the map 
 | `POST /api/run {action}` | `start`: `rlt run <file> <project>` in the background (output in `rlt/private/run.log`); `resume`: the same with `--resume`; `stop`: SIGTERM to the run (its session is interrupted, `resume` continues). 409 when a run is alive (start, resume) or none is (stop). |
 | `GET /api/checkpoint` | while a run is alive: each open ask whose question names a checkpoint's decisions file, with `step`, `doc`, `document`, `decisions_file`, `decisions`, `open_points_file`, `open_points` |
 | `POST /api/answer {id, value, decisions?}` | the decisions, one list item per line, are appended to the checkpoint's decisions file, then the ask is answered |
+| `GET /api/activity?after=<byte>` | what the workers did since that byte of `rlt/private/activity.jsonl`: `{events, next, reset}` (`reset` when the file is shorter than `after`: a new run); a half-written last line waits for the next call |
+| `GET /api/map` | the process's `ui.map` as two graphs and the trace between them: `{configured, peek, before, after, trace}`, each side `{building, graph}` with `graph` `{engine, nodes, edges}` (`engine` is `graphify`, or `tree` where Graphify is not on the PATH); 404 where the process declares no `ui.map` |
 | `GET /api/reviews` | the critics' last eight verdicts (`<step>-review` in `rlt/private/verdicts.jsonl`), with `step`, `verifier`, `met`, `rationale`, `ts` |
 | `GET /api/projects`, `GET /api/ui`, `POST /api/projects {name, <fields>}` | the projects; the form; a new project made by the form's command, then its run started |
 
@@ -2877,11 +2879,29 @@ ui:
     - { name: task, label: The task, hint: what the run should build, required: true, kind: textarea }
     - { name: size, label: Size, kind: select, options: [small, large] }   # kind: text (default), textarea, select
   overlay: scripts/overlay.sh         # run in the project with <project> <kind>, the report's JSON on stdin
+  map:                                # the live map page: the code the run reads, the code it writes
+    before: [legacy]                  # folders of the project (a `{{ name }}` is filled in as everywhere in the file)
+    after: ["{{ modernized }}"]       # the right graph, which starts empty and grows
+    trace: scripts/trace.sh           # optional: prints [{"before": "<path>", "after": "<path>"}] (what each file of `after` replaces)
+    peek: true                        # show the code an agent reads and writes (default); false: only that it did
 ```
 
 The overlay prints `{"steps": {<step id>: {<key>: <value>}}, "run": {<key>: <value>}}`; rlt merges each step's facts into its
 `extra` (the map's and the profile's) and the run's into the report's `extra`, and the page shows them as key and value rows.
-A failing overlay leaves the report as rlt made it, with `overlay_error`. Not part of it: what the facts mean (a proposals
+A failing overlay leaves the report as rlt made it, with `overlay_error`.
+
+**The map's data.** Every worker session writes what it does to `rlt/private/activity.jsonl`, one JSON line per tool call or
+message: `{ts_ms, session, step, agent, kind, paths, lines?, label, text?, snippet?, tokens?}`. `kind` is `read`, `edit`,
+`write`, `run`, `search`, `tool`, `think` (the agent's own words, never its thinking) or `result`. `paths` are
+project-relative: a path outside the project is dropped, and a shell command is credited with the project files it names
+(a leading `cd` is followed; nothing is run). `snippet` is the new text of an edit or a write (at most 4 KB). A value that
+looks like a credential (`token=…`, `password: …`, `Authorization: …`, `Bearer …`) is masked before it is written. The
+file is private: a worker can't write it. Only a Claude worker records today; an agent whose stream names no tool calls
+records nothing and the run is unaffected.
+The graphs are built by Graphify (`graphify update`, AST only: no model, and no key for one is passed on) from a COPY of
+each side's files in `rlt/state/map/<side>/src/`, in a thread of its own, at most every 20 s; without `graphify` on the
+PATH a graph of the file tree stands in. Hidden folders, `node_modules`, `target`, `bin`, `obj`, `dist`, `build` and files
+over 512 KB are left out. Not part of it: what the facts mean (a proposals
 estimate, waived gates, the roles a step ran with) is the process's own.
 
 `--resume` continues the run that was started last, with its arguments (`rlt/private/started.json`): also one a re-entry

@@ -4,6 +4,12 @@ Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; t
 
 ## 0.8.2 (unreleased)
 
+### Added
+- **The activity record.** Every Claude worker session writes what it did (reads, edits, writes, shell commands with the
+  project files they name, its own words, its result) to `rlt/private/activity.jsonl`, with credentials masked.
+- **`GET /api/activity` and `GET /api/map`** in `rlt serve`, and `ui.map` in a process file: two graphs of the code a run
+  reads and writes (Graphify, AST only, from copies; a file-tree graph without it) and the trace between them.
+
 ### Removed
 
 - **Windows and Intel Mac.** rlt runs on macOS (Apple Silicon) and Linux (x86_64); a release builds those two binaries

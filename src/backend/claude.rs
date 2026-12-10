@@ -122,6 +122,10 @@ impl AgentBackend for Claude {
         stream::format_event(line)
     }
 
+    fn parse_activity(&self, line: &str) -> Vec<super::claude_activity::RawActivity> {
+        super::claude_activity::parse(line)
+    }
+
     /// Claude reports usage ONCE, on its terminal `result` event — so this fires exactly once per
     /// session and the accumulated total equals the reported total. (Contrast Copilot, which
     /// reports per-message; the worker sums either shape identically.)

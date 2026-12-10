@@ -10,6 +10,7 @@
 
 pub mod dashboard;
 pub mod localtime;
+pub mod map;
 pub mod runs;
 pub mod serve;
 pub mod status;

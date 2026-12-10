@@ -11,6 +11,8 @@
 //!   GET  /api/health   → { running: bool, pid: number|null }
 //!   GET  /api/process  → ?report=map|timeline|profile: the run report of a process run (A-38), with the process's
 //!                        `ui.overlay` facts merged in (A-39)
+//!   GET  /api/activity → ?after=<byte>: what the workers did since, `{events, next, reset}`; GET /api/map → the
+//!                        process's `ui.map` as two graphs and a trace (`src/ui/map.rs`)
 //!   POST /api/send     → { cmd: "pause"|"resume"|"wake"|"stop"|"inject"|"budget", ... } → the bus
 //!                        (409 if no loop is running here)
 //!   POST /api/answer   → { id, value, decisions? }: answer an open ask; a checkpoint's decisions are written first
@@ -58,7 +60,7 @@ pub fn run(cfg: ServeConfig) -> Result<()> {
         .map_err(|e| anyhow::anyhow!("could not bind rlt serve on 127.0.0.1:{}: {e}", cfg.port))?;
     eprintln!(
         "rlt serve → http://127.0.0.1:{}  (project: {})\n  \
-         endpoints: /api/state  /api/history  /api/health  /api/process  /api/checkpoint  /api/projects  /api/ui\n  \
+         endpoints: /api/state  /api/history  /api/health  /api/process  /api/activity  /api/map  /api/checkpoint  /api/projects  /api/ui\n  \
          POST /api/send  /api/answer  /api/run  /api/projects\n  \
          CORS origin: {}{}\n  Ctrl-C to stop.",
         cfg.port,
@@ -102,6 +104,11 @@ pub fn run(cfg: ServeConfig) -> Result<()> {
             (Method::Get, "/api/checkpoint") => {
                 json_resp(200, &runs::waiting(&dir, site.process_of(&dir).as_deref()).to_string(), &origin)
             }
+            (Method::Get, "/api/activity") => {
+                let after = runs::query(&url, "after").and_then(|a| a.parse().ok()).unwrap_or(0);
+                json_resp(200, &crate::ui::map::activity(&dir, after).to_string(), &origin)
+            }
+            (Method::Get, "/api/map") => handle_map(&site, &dir, &origin),
             (Method::Get, "/api/reviews") => json_resp(200, &runs::reviews(&dir, 8).to_string(), &origin),
             (Method::Get, "/api/projects") => json_resp(200, &site.projects().to_string(), &origin),
             (Method::Get, "/api/ui") => json_resp(200, &site.ui().to_string(), &origin),
@@ -132,6 +139,16 @@ fn handle_history(dir: &Path, origin: &str) -> Response<std::io::Cursor<Vec<u8>>
     match serde_json::to_string(&proj) {
         Ok(body) => json_resp(200, &body, origin),
         Err(e) => json_resp(500, &err_json(&e.to_string()), origin),
+    }
+}
+
+/// `GET /api/map` — the two graphs of the process's `ui.map` and the trace between them; 404 where it declares none.
+fn handle_map(site: &Site, dir: &Path, origin: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    let Some(file) = site.process_of(dir) else { return json_resp(404, &err_json("no process file"), origin) };
+    match crate::ui::map::resolve(&file, dir) {
+        Ok(Some(spec)) => json_resp(200, &crate::ui::map::map(dir, &spec).to_string(), origin),
+        Ok(None) => json_resp(404, &err_json("the process declares no ui.map"), origin),
+        Err(e) => json_resp(500, &err_json(&e), origin),
     }
 }
 

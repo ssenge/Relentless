@@ -84,6 +84,34 @@ pub struct UiSpec {
     /// rlt merges into each step's `extra` and the report's `extra`
     #[serde(default)]
     pub overlay: Option<String>,
+    /// the live map: the code the run reads and the code it writes, as two graphs lit by what the agents touch
+    #[serde(default)]
+    pub map: Option<MapSpec>,
+}
+
+/// The map page's two sides, as folders of the project (a `{{ name }}` is filled in as everywhere in the file).
+#[derive(Debug, Clone, Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MapSpec {
+    /// the folders of the code the run reads: the left graph
+    #[serde(default)]
+    pub before: Vec<String>,
+    /// the folders of the code the run writes: the right graph, which starts empty
+    #[serde(default)]
+    pub after: Vec<String>,
+    /// a command run in the project with its path as the argument; it prints `[{"before": "<path>", "after": "<path>"}]`,
+    /// the files of the left that each file of the right replaces
+    #[serde(default)]
+    pub trace: Option<String>,
+    /// show the code an agent reads and writes beside the graphs (default); `false` shows only that it did
+    #[serde(default = "MapSpec::peek_default")]
+    pub peek: bool,
+}
+
+impl MapSpec {
+    fn peek_default() -> bool {
+        true
+    }
 }
 
 /// The new-project form: its fields, and the command that makes the project from them before rlt starts its run.

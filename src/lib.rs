@@ -30,6 +30,7 @@ pub mod core;
 pub mod os;
 pub mod ui;
 
+pub mod activity;
 pub mod assembly;
 pub mod bus;
 pub mod capability;

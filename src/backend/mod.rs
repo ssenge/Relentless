@@ -80,6 +80,7 @@
 //! `rlt run --sandbox` (ROADMAP P2) wraps what [`AgentBackend::session_command`] returns.
 
 pub mod claude;
+pub mod claude_activity;
 pub mod codex;
 pub mod command;
 pub mod presets;
@@ -153,6 +154,13 @@ pub trait AgentBackend: Send + Sync {
     /// Parse one line of the agent's event stream into a displayable event, or `None` for a line
     /// that carries nothing to show.
     fn parse_event(&self, line: &str) -> Option<stream::Event>;
+
+    /// What THIS line says the agent did, for the activity record (`rlt/private/activity.jsonl`): zero or more
+    /// tool calls and messages in the agent's own terms, before rlt makes the paths project-relative. Default none:
+    /// an agent whose stream names no tool calls records nothing, and the run is unaffected.
+    fn parse_activity(&self, _line: &str) -> Vec<claude_activity::RawActivity> {
+        vec![]
+    }
 
     /// Tokens observed on THIS line, to be **added** to the session's running total — split into
     /// uncached input, output, cache writes and cache reads, each `None` where the agent does not

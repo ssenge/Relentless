@@ -40,6 +40,11 @@ impl LiveState {
         }
     }
 
+    /// The step the snapshot names as running now (empty off-cycle), read without publishing.
+    pub fn current_step(&self) -> String {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).step.clone()
+    }
+
     /// Mutate the snapshot under lock, then publish (bump seq, refresh time, write).
     pub fn update<F: FnOnce(&mut DashboardState)>(&self, f: F) {
         {

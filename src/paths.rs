@@ -117,6 +117,13 @@ pub fn state_json(dir: &Path) -> PathBuf {
     private_dir(dir).join("state.json")
 }
 
+/// Append-only ACTIVITY record: `rlt/private/activity.jsonl` — what each worker did, one line per tool call or message
+/// (`crate::activity`). Private: it feeds the map page and a replay, and a worker able to write it could paint
+/// activity that never happened.
+pub fn activity_jsonl(dir: &Path) -> PathBuf {
+    private_dir(dir).join("activity.jsonl")
+}
+
 /// Persistent run-history ledger: `rlt/private/project.json` (lifetime sessions/tokens).
 pub fn project_json(dir: &Path) -> PathBuf {
     private_dir(dir).join("project.json")
@@ -310,6 +317,7 @@ mod tests {
         // RLT-OWNED — the worker writing any of these could change when the loop ends, what it may
         // spend, or what rlt believes happened.
         assert_eq!(verdicts_jsonl(d), Path::new("/proj/rlt/private/verdicts.jsonl"));
+        assert_eq!(activity_jsonl(d), Path::new("/proj/rlt/private/activity.jsonl"));
         // a ledger HIT skips work and returns a recorded verdict — a worker able to append here
         // could make rlt fabricate both. Strictly stronger than the verdicts.jsonl case.
         assert_eq!(calls_jsonl(d), Path::new("/proj/rlt/private/calls.jsonl"));
