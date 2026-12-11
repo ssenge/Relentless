@@ -80,7 +80,7 @@
 
   function reduceNode(id, shown) {
     const a = { ...shown, ...g.getNodeAttributes(id) };   // sigma hands over its display data; the node's own come from the graph
-    if (hidden(a)) return { ...shown, hidden: true };
+    if (hidden(a)) return { ...shown, visibility: 'hidden' };
     const t = frame.touches.get(id);
     const h = t ? heat(t.t, frame.now) : 0;
     let color = a.base;
@@ -93,7 +93,7 @@
 
   function reduceEdge(e, a) {
     const [s, t] = g.extremities(e);
-    if (hidden(g.getNodeAttributes(s)) || hidden(g.getNodeAttributes(t))) return { ...a, hidden: true };
+    if (hidden(g.getNodeAttributes(s)) || hidden(g.getNodeAttributes(t))) return { ...a, visibility: 'hidden' };
     const hs = frame.touches.get(s);
     const ht = frame.touches.get(t);
     const h = Math.max(hs ? heat(hs.t, frame.now) : 0, ht ? heat(ht.t, frame.now) : 0);

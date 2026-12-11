@@ -191,6 +191,9 @@
     <Graph bind:this={after} graph={feed?.map?.after?.graph} title="after" hideUntilWritten={true} />
     <TraceLayer bind:this={trace} />
     {#if feed?.error}<div class="err">{feed.error}</div>{/if}
+    {#if replay && feed?.loaded && feed.events.length === 0}
+      <div class="banner idle"><b>No activity recorded</b><span>This run ran before rlt recorded what its agents do (0.8.2 and later). A new run lights this map up and can be replayed here.</span></div>
+    {/if}
     {#if ask}<div class="banner"><b>A human decides</b><span>{ask.question}</span></div>{/if}
   </div>
   <div class="now">
@@ -199,7 +202,7 @@
     {#if feed?.map?.peek !== false}<div class="col wide"><CodePeek event={peekEvent} {query} /></div>{/if}
     <div class="col goal"><GoalChecks live={feed?.live} /></div>
   </div>
-  {#if replay}<Scrubber bind:t total={tl.total} bind:playing bind:speed marks={stepMarks} />{/if}
+  {#if replay && tl.total > 0}<Scrubber bind:t total={tl.total} bind:playing bind:speed marks={stepMarks} />{/if}
   <StatsBar items={statItems} />
 </div>
 
@@ -215,6 +218,9 @@
   .frozen .stage { filter: saturate(0.3) brightness(0.55); }
   .banner { position: absolute; z-index: 5; left: 50%; top: 18px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 4px; max-width: 70%; padding: 12px 22px;
             background: #1b1406; border: 1px solid var(--warning); border-radius: 8px; box-shadow: var(--shadow); }
+  .banner.idle { background: #0d141c; border-color: var(--border-strong); top: auto; bottom: 18px; }
+  .banner.idle b { color: var(--ink-2); }
+  .banner.idle span { font-size: 15px; color: var(--ink-2); }
   .banner b { font-size: 13px; letter-spacing: 0.22em; text-transform: uppercase; color: var(--warning); }
   .banner span { font-size: 20px; color: var(--ink); }
   .err { position: absolute; z-index: 5; bottom: 12px; left: 50%; transform: translateX(-50%); padding: 8px 16px; background: #2a1210; color: var(--critical); border-radius: 6px; font-size: 16px; }

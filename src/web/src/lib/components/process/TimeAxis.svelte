@@ -20,6 +20,7 @@
   const axis = $derived(ticks(d.wall));
   const hasSubs = (s) => (s.parts ?? []).length > 0;
   const allOpen = () => shown.filter(hasSubs).some((s) => !open[s.i]);
+  const fmtStop = (s) => (s >= 172800 ? `${Math.round(s / 86400)} days` : s >= 7200 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 60)} min`);
   const left = (t) => (100 * (t - d.start)) / d.wall;
 
   function key(e) {
@@ -68,6 +69,7 @@
           </div>
           <div class="track">
             {#each grid as x (x)}<div class="grid" style="left:{x}%"></div>{/each}
+            {#each d.stops as x (x.at)}<div class="stop" style="left:{left(x.at)}%" title="the run was stopped here for {fmtStop(x.len)}, not counted"></div>{/each}
             <div class="bar" style="left:{left(s.start)}%;width:{(100 * s.secs) / d.wall}%">
               {#each [...(s.segments ?? [])].sort((a, b) => a.start - b.start) as g, gi (gi)}
                 <div style="width:{(100 * (g.end - g.start)) / Math.max(s.secs, 1)}%;background:var(--cat-{g.cat})"></div>
@@ -138,6 +140,7 @@
   .tw { color: var(--ink-3); font-size: 11px; opacity: 0.8; }
   .save { color: var(--good); font-size: 11px; }
   .track { position: relative; height: 14px; }
+  .stop { position: absolute; top: -5px; bottom: -5px; width: 0; border-left: 2px dashed var(--warning); }
   .grid { position: absolute; top: -5px; bottom: -5px; width: 1px; background: var(--border); }
   .bar { position: absolute; top: 0; height: 14px; display: flex; border-radius: 3px; overflow: hidden; min-width: 2px; }
   .bar > div { height: 100%; }

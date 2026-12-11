@@ -51,8 +51,9 @@
   const mapSteps = $derived((map?.phases ?? []).flatMap((p) => p.steps));
   const mapStep = $derived(mapSteps.find((s) => s.n === selected) ?? null);
   const step = $derived(d.steps.findLast((s) => split(s.name)[0] === selected) ?? null);
+  const stopLen = (s) => (s >= 172800 ? `${Math.round(s / 86400)} days` : s >= 7200 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 60)} min`);
   const project = $derived(query ? decodeURIComponent(query.slice(3)) : profile?.project);
-  const when = $derived(profile ? `${new Date(profile.start * 1000).toLocaleString()} – ${new Date(profile.end * 1000).toLocaleTimeString()} · ${d.steps.length} step results · ${Object.keys(d.phases).length} phases` : '');
+  const when = $derived(profile ? `${new Date(profile.start * 1000).toLocaleString()} – ${new Date(profile.end * 1000).toLocaleTimeString()} · ${d.steps.length} step results · ${Object.keys(d.phases).length} phases${d.stops.length ? ` · stopped ${d.stops.length}× for ${stopLen(d.stopped)} (not counted)` : ''}` : '');
 
   async function loadProjects() {
     const [list, ui] = await Promise.all([get('/api/projects'), get('/api/ui')]);

@@ -55,16 +55,52 @@ export function typeOf(s) {
   return s.agent || (s.segments ?? []).some((g) => g.cat === 'agent' || g.cat === 'repair') ? 'ai' : 'script';
 }
 
+/** A pause longer than this between two stretches of work is a stop of the run (it was ended and started again), not work. */
+export const STOP_SECS = 15 * 60;
+
+/** The stops of a run: the gaps longer than `STOP_SECS` between stretches where something ran (a session, a check, a
+ *  human's wait, a script), as `[{at, len}]`. The driver's own long waits and a step that spans a whole stop are not work. */
+export function stopsOf(steps) {
+  const spans = steps.flatMap((s) => ((s.segments ?? []).length ? s.segments : s.end - s.start < 6 * 3600 ? [s] : []))
+    .filter((g) => !(g.cat === 'driver' && g.end - g.start > STOP_SECS))
+    .map((g) => [g.start, g.end]).sort((a, b) => a[0] - b[0]);
+  const out = [];
+  let until = spans.length ? spans[0][1] : 0;
+  for (const [a, b] of spans) {
+    if (a - until > STOP_SECS) out.push({ at: until, len: a - until });
+    until = Math.max(until, b);
+  }
+  return out;
+}
+
+const TIME = new Set(['start', 'end', 'repaired_at', 'at']);
+
+/** The profile on the run's own clock: every time with the stops before it taken out, so a run that was stopped for
+ *  days and resumed reads as the work it was. Returns the profile and the stops (their `at` on the new clock). */
+export function compress(profile) {
+  const stops = stopsOf(profile?.steps ?? []);
+  if (!stops.length) return { profile, stops };
+  const pos = (t) => t - stops.reduce((a, x) => a + Math.min(Math.max(0, t - x.at), x.len), 0);
+  const walk = (v) => (Array.isArray(v) ? v.map(walk) : v && typeof v === 'object'
+    ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, TIME.has(k) && typeof x === 'number' ? pos(x) : walk(x)])) : v);
+  return {
+    profile: { ...profile, start: pos(profile.start), end: pos(profile.end), steps: walk(profile.steps) },
+    stops: stops.map((x) => ({ at: pos(x.at), len: x.len }))
+  };
+}
+
 /** The profile with its totals: steps with their seconds and kinds of work, the phases in order, the names of the phases. */
-export function derive(profile) {
+export function derive(raw) {
+  const { profile, stops } = compress(raw);
   const steps = (profile?.steps ?? []).map((s, i) => ({ ...s, i, secs: s.end - s.start, cats: byCat(s.segments), tools: s.tools ?? [], hooks: s.hooks ?? [] }));
+  const stopped = stops.reduce((a, x) => a + x.len, 0);
   const wall = Math.max(1, (profile?.end ?? 0) - (profile?.start ?? 0));
   const all = byCat(steps.flatMap((s) => s.segments ?? []));
   const sessions = steps.flatMap((s) => s.segments ?? []).filter((g) => g.cat === 'agent' || g.cat === 'repair').length;
   const phases = {};
   for (const s of steps) (phases[s.phase] ||= []).push(s);
   const names = Object.fromEntries((profile?.map?.phases ?? []).map((p) => [String(p.n), p.name]));
-  return { steps, wall, all, sessions, phases, names, start: profile?.start ?? 0, tokens: profile?.tokens ?? 0, cost: profile?.cost ?? 0, taskForce: profile?.task_force ?? 0 };
+  return { steps, wall, stops, stopped, all, sessions, phases, names, start: profile?.start ?? 0, tokens: profile?.tokens ?? 0, cost: profile?.cost ?? 0, taskForce: profile?.task_force ?? 0 };
 }
 
 export const phaseName = (d, p) => (p === 'end' ? 'Run end' : `${p} ${d.names[p] ?? ''}`.trim());

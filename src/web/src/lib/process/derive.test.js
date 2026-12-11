@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { byCat, toolSecs, toolShare, typeOf, derive, kpis, checks, notes, savedOf, ticks, split, hotSpots, attemptsOf, phaseTotals } from './derive.js';
+import { stopsOf, byCat, toolSecs, toolShare, typeOf, derive, kpis, checks, notes, savedOf, ticks, split, hotSpots, attemptsOf, phaseTotals } from './derive.js';
 import { mdHtml } from './md.js';
 
 const seg = (cat, start, end, extra = {}) => ({ cat, start, end, ...extra });
@@ -118,5 +118,30 @@ describe('markdown', () => {
   it('is empty for no text', () => {
     expect(mdHtml('')).toBe('');
     expect(mdHtml(undefined)).toBe('');
+  });
+});
+
+describe('stops', () => {
+  const work = (name, a, b) => step(name, a, b, { segments: [seg('agent', a, b)] });
+  it('a gap of days between two stretches of work is a stop, not run time', () => {
+    const profile = { start: 0, end: 5_000_000, steps: [work('1.1 A', 0, 600), work('1.2 B', 4_000_000, 4_000_900)] };
+    const d = derive(profile);
+    expect(d.stops).toEqual([{ at: 600, len: 3_999_400 }]);
+    expect(d.wall).toBe(1_000_600);
+    expect(d.steps[1].start).toBe(600);
+    expect(d.stops[0].at).toBe(600);
+    expect(d.stopped).toBe(3_999_400);
+  });
+  it('a driver wait that spans the gap is no work, and the totals lose it', () => {
+    const driver = step('start', 0, 4_000_900, { segments: [seg('driver', 0, 4_000_900)] });
+    const d = derive({ start: 0, end: 4_000_900, steps: [driver, work('1.1 A', 0, 600), work('1.2 B', 4_000_000, 4_000_900)] });
+    expect(d.wall).toBe(1_500);
+    expect(d.all.driver).toBe(1_500);   // the driver's wait now spans only the work, not the days
+  });
+  it('a short pause or a step with no segments inside the run is no stop; a step spanning the gap is no work', () => {
+    const quiet = { name: '1.3 C', start: 900, end: 1000, segments: [] };
+    expect(stopsOf([work('1.1 A', 0, 600), work('1.2 B', 700, 900), quiet])).toEqual([]);
+    const spanning = { name: 'start', start: 0, end: 9_000_000, segments: [] };
+    expect(stopsOf([spanning, work('1.1 A', 0, 600), work('1.2 B', 4_000_000, 4_000_900)]).length).toBe(1);
   });
 });
