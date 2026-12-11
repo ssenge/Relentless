@@ -87,6 +87,34 @@ pub struct UiSpec {
     /// the live map: the code the run reads and the code it writes, as two graphs lit by what the agents touch
     #[serde(default)]
     pub map: Option<MapSpec>,
+    /// the process's own look, kept in a file of its own: the name, accent colour and logo the pages wear
+    #[serde(default)]
+    pub brand: Option<BrandRef>,
+}
+
+/// Where the process's look is: a file beside the process file (`brand.yaml`, a [`BrandSpec`]).
+#[derive(Debug, Clone, Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrandRef {
+    /// the brand file, relative to the process file
+    pub file: String,
+}
+
+/// The content of a brand file: how the pages of a process look. rlt's own look is the default; a process that belongs
+/// to someone wears theirs.
+#[derive(Debug, Clone, Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrandSpec {
+    /// the name beside the logo, and the page's title
+    pub name: String,
+    /// the accent colour of links, buttons and highlights, as `#rrggbb`
+    pub accent: String,
+    /// the darker accent behind a primary button, as `#rrggbb`; the accent itself when left out
+    #[serde(default)]
+    pub accent_dim: Option<String>,
+    /// an image file (png, svg, jpg, webp), relative to the brand file, at most 512 KB
+    #[serde(default)]
+    pub logo: Option<String>,
 }
 
 /// The map page's two sides, as folders of the project (a `{{ name }}` is filled in as everywhere in the file).

@@ -2866,6 +2866,7 @@ been quiet), the session's activity and the critics' last verdicts, and the map 
 | `POST /api/answer {id, value, decisions?}` | the decisions, one list item per line, are appended to the checkpoint's decisions file, then the ask is answered |
 | `GET /api/activity?after=<byte>` | what the workers did since that byte of `rlt/private/activity.jsonl`: `{events, next, reset}` (`reset` when the file is shorter than `after`: a new run); a half-written last line waits for the next call |
 | `GET /api/map` | the process's `ui.map` as two graphs and the trace between them: `{configured, peek, before, after, trace}`, each side `{building, graph}` with `graph` `{engine, nodes, edges}` (`engine` is `graphify`, or `tree` where Graphify is not on the PATH); 404 where the process declares no `ui.map` |
+| `GET /api/file?path=&from=&to=` | up to 80 lines of a file of the map's folders, `{path, from, lines}`: for the page's code view; 404 for any other file (a link out of the folders included), 403 where `ui.map.peek` is `false` |
 | `GET /api/reviews` | the critics' last eight verdicts (`<step>-review` in `rlt/private/verdicts.jsonl`), with `step`, `verifier`, `met`, `rationale`, `ts` |
 | `GET /api/projects`, `GET /api/ui`, `POST /api/projects {name, <fields>}` | the projects; the form; a new project made by the form's command, then its run started |
 
@@ -2884,10 +2885,32 @@ ui:
     after: ["{{ modernized }}"]       # the right graph, which starts empty and grows
     trace: scripts/trace.sh           # optional: prints [{"before": "<path>", "after": "<path>"}] (what each file of `after` replaces)
     peek: true                        # show the code an agent reads and writes (default); false: only that it did
+  brand: { file: ui/brand.yaml }      # the look of the pages, in a file of its own (rlt's own look without it)
 ```
+
+The brand file (`ui.brand.file`, relative to the process file) holds the look: what a process says about its work stays out of it.
+
+```yaml
+name: Acme                # beside the logo
+accent: "#a100ff"         # links, buttons, highlights (#rgb or #rrggbb, nothing else)
+accent_dim: "#7500c0"     # behind a primary button; the accent when left out
+logo: brand.svg           # png, svg, jpg or webp beside the brand file, at most 512 KB
+```
+
+`rlt check` reads it: a colour that is no hex colour, a logo that is no image or is missing is a problem.
 
 The overlay prints `{"steps": {<step id>: {<key>: <value>}}, "run": {<key>: <value>}}`; rlt merges each step's facts into its
 `extra` (the map's and the profile's) and the run's into the report's `extra`, and the page shows them as key and value rows.
+A few keys the page draws in its own way; rlt knows nothing of what they mean:
+
+| where | key | the page shows it as |
+| --- | --- | --- |
+| a step | `does`, `done` | the step's "What it does" and "Done when" |
+| a step | `warnings` (a list of texts) | a ⚠ on the step in the map, its text under the map, and in the step's details |
+| the run | `kpis` (`[{label, value, unit?}]`) | figures after the generic ones |
+| the run | `notes` (a list of texts) | lines under "Where the time goes" |
+| the run | `whatif` (`{title?, sub?, goal_s?, options: [{id, title, why?, saves: {<step name>: seconds}}]}`) | a panel of options the reader ticks; the projected run time, the time saved hatched on the time axis, and the options in each step's details |
+
 A failing overlay leaves the report as rlt made it, with `overlay_error`.
 
 **The map's data.** Every worker session writes what it does to `rlt/private/activity.jsonl`, one JSON line per tool call or

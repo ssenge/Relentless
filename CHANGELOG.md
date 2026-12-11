@@ -2,13 +2,20 @@
 
 Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; the entries below 0.1.0 keep the old names). Newest first; each entry names the config keys and interfaces it touches.
 
-## 0.8.2 (unreleased)
+## 0.8.2 (2026-12-11)
 
 ### Added
+- **`ui.brand: { file: <brand file> }`** in the process file: the name, accent colour and logo the web pages wear, kept in a file of their own (`/api/ui` carries it, `/api/brand/logo` the image). Without it the pages keep rlt's own look; rlt knows nothing of whose look it is. `rlt check` reads the file and refuses a colour that is no `#rrggbb` and a logo that is no image or is missing. The live map is also a section of the process page when the process declares `ui.map`.
 - **The activity record.** Every Claude worker session writes what it did (reads, edits, writes, shell commands with the
   project files they name, its own words, its result) to `rlt/private/activity.jsonl`, with credentials masked.
 - **`GET /api/activity` and `GET /api/map`** in `rlt serve`, and `ui.map` in a process file: two graphs of the code a run
   reads and writes (Graphify, AST only, from copies; a file-tree graph without it) and the trace between them.
+
+- **The process page shows the whole run again** (`/process?p=<project>`): the phase map with each step's substeps, the
+  figures, where the time goes by kind of work and phase, a what-if panel, the steps on the run's time axis (as run or
+  slowest first, short ones hidden, substeps and tool calls under each row), a step's details (checks, models, repair
+  rounds, files, tool calls), hot spots, checkpoint documents as Markdown, and a light/dark switch. A process adds its own
+  facts through `ui.overlay` (`does`, `done`, `warnings`, `kpis`, `notes`, `whatif`; see WORKFLOW_FILES.md).
 
 ### Removed
 

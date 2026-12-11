@@ -1,5 +1,6 @@
 <script>
   import { phaseStatus, fmtDur, fmtTokens } from '$lib/format.js';
+  import { brand } from '$lib/brand.svelte.js';
   let { state, health } = $props();
 
   const dotColor = $derived(
@@ -13,8 +14,8 @@
 <header class="hdr card">
   <div class="left">
     <div class="brand">
-      <img class="logo" src="/logo.png" alt="Relentless" width="28" height="28" />
-      <span class="name">Relentless</span>
+      {#if brand.logo}<img class="logo" src={brand.logo} alt={brand.name} width="28" height="28" />{/if}
+      <span class="name">{brand.name}</span>
     </div>
     {#if state && !state.waiting}
       <div class="proj mono">{state.project}</div>

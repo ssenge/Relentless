@@ -69,3 +69,13 @@ export async function rltPost(path, payload) {
     return { status: 0, body: { error: `rlt serve unreachable: ${e?.message ?? e}` } };
   }
 }
+
+/** GET an rlt endpoint's raw bytes (an image), returning { status, type, bytes }. */
+export async function rltBytes(path) {
+  try {
+    const res = await fetch(`${BASE}${path}`, { headers: headers() });
+    return { status: res.status, type: res.headers.get('content-type') ?? '', bytes: new Uint8Array(await res.arrayBuffer()) };
+  } catch {
+    return { status: 0, type: '', bytes: new Uint8Array() };
+  }
+}

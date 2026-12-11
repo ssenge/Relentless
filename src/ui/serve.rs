@@ -12,13 +12,14 @@
 //!   GET  /api/process  → ?report=map|timeline|profile: the run report of a process run (A-38), with the process's
 //!                        `ui.overlay` facts merged in (A-39)
 //!   GET  /api/activity → ?after=<byte>: what the workers did since, `{events, next, reset}`; GET /api/map → the
-//!                        process's `ui.map` as two graphs and a trace (`src/ui/map.rs`)
+//!                        process's `ui.map` as two graphs and a trace (`src/ui/map.rs`); GET /api/file → lines of a file
+//!                        on the map
 //!   POST /api/send     → { cmd: "pause"|"resume"|"wake"|"stop"|"inject"|"budget", ... } → the bus
 //!                        (409 if no loop is running here)
 //!   POST /api/answer   → { id, value, decisions? }: answer an open ask; a checkpoint's decisions are written first
 //!   POST /api/run      → { action: "start"|"resume"|"stop" }: a process run (A-39)
 //!   GET  /api/checkpoint → the checkpoints waiting for a human, with their documents (A-39)
-//!   GET  /api/projects, GET /api/ui, POST /api/projects → the projects folder and the new-project form (A-39)
+//!   GET  /api/projects, GET /api/ui, GET /api/brand/logo, POST /api/projects → the projects folder and the new-project form (A-39)
 //!
 //! With `--projects <folder>` every endpoint takes `?p=<project>`, a folder of it; `--process <file>` is the process a
 //! project that ran none yet starts with (`src/ui/runs.rs`).
@@ -60,7 +61,7 @@ pub fn run(cfg: ServeConfig) -> Result<()> {
         .map_err(|e| anyhow::anyhow!("could not bind rlt serve on 127.0.0.1:{}: {e}", cfg.port))?;
     eprintln!(
         "rlt serve → http://127.0.0.1:{}  (project: {})\n  \
-         endpoints: /api/state  /api/history  /api/health  /api/process  /api/activity  /api/map  /api/checkpoint  /api/projects  /api/ui\n  \
+         endpoints: /api/state  /api/history  /api/health  /api/process  /api/activity  /api/map  /api/file  /api/checkpoint  /api/projects  /api/ui  /api/brand/logo\n  \
          POST /api/send  /api/answer  /api/run  /api/projects\n  \
          CORS origin: {}{}\n  Ctrl-C to stop.",
         cfg.port,
@@ -109,9 +110,11 @@ pub fn run(cfg: ServeConfig) -> Result<()> {
                 json_resp(200, &crate::ui::map::activity(&dir, after).to_string(), &origin)
             }
             (Method::Get, "/api/map") => handle_map(&site, &dir, &origin),
+            (Method::Get, "/api/file") => handle_file(&site, &dir, &url, &origin),
             (Method::Get, "/api/reviews") => json_resp(200, &runs::reviews(&dir, 8).to_string(), &origin),
             (Method::Get, "/api/projects") => json_resp(200, &site.projects().to_string(), &origin),
             (Method::Get, "/api/ui") => json_resp(200, &site.ui().to_string(), &origin),
+            (Method::Get, "/api/brand/logo") => handle_logo(&site, &dir, &origin),
             (Method::Post, "/api/run") => handle_run(&mut req, &site, &dir, &origin),
             (Method::Post, "/api/projects") => handle_create(&mut req, &site, &origin),
             _ => json_resp(404, r#"{"error":"not found"}"#, &origin),
@@ -150,6 +153,37 @@ fn handle_map(site: &Site, dir: &Path, origin: &str) -> Response<std::io::Cursor
         Ok(None) => json_resp(404, &err_json("the process declares no ui.map"), origin),
         Err(e) => json_resp(500, &err_json(&e), origin),
     }
+}
+
+/// `GET /api/file?path=<project-relative>&from=<line>&to=<line>` — lines of a file of the map's folders, for the page's code view.
+fn handle_file(site: &Site, dir: &Path, url: &str, origin: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    let Some(file) = site.process_of(dir) else { return json_resp(404, &err_json("no process file"), origin) };
+    let num = |k: &str, d: usize| runs::query(url, k).and_then(|v| v.parse().ok()).unwrap_or(d);
+    let path = runs::query(url, "path").unwrap_or_default();
+    match crate::ui::map::resolve(&file, dir) {
+        Ok(Some(spec)) => match crate::ui::map::file(dir, &spec, &path, num("from", 1), num("to", 80)) {
+            Ok(v) => json_resp(200, &v.to_string(), origin),
+            Err((code, e)) => json_resp(code, &err_json(&e), origin),
+        },
+        Ok(None) => json_resp(404, &err_json("the process declares no ui.map"), origin),
+        Err(e) => json_resp(500, &err_json(&e), origin),
+    }
+}
+
+/// `GET /api/brand/logo` — the image of the process's `ui.brand.logo`; 404 when it has none.
+fn handle_logo(site: &Site, dir: &Path, origin: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    let found = site.process_of(dir).and_then(|f| {
+        let brand = crate::workflow::process::format::Process::parse(&std::fs::read_to_string(&f).ok()?).ok()?.ui?.brand?;
+        crate::ui::brand::logo(f.parent()?, &brand)
+    });
+    let Some((bytes, kind)) = found else { return json_resp(404, &err_json("the process has no brand logo"), origin) };
+    let mut r = Response::from_data(bytes);
+    r.add_header(Header::from_bytes(&b"Content-Type"[..], kind.as_bytes()).unwrap());
+    r.add_header(Header::from_bytes(&b"Cache-Control"[..], &b"max-age=300"[..]).unwrap());
+    for h in cors_headers(origin) {
+        r.add_header(h);
+    }
+    r
 }
 
 /// `GET /api/process?report=map|timeline|profile` — the run report of the process the project runs (A-38); 404

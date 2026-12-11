@@ -66,7 +66,7 @@ impl Ctx<'_> {
         }
         self.top_level(list);
         if let Some(ui) = &self.process.ui {
-            self.out.extend(ui_problems(ui));
+            self.out.extend(ui_problems(ui, &self.home));
         }
     }
 
@@ -566,8 +566,9 @@ fn collect(steps: &[Step], f: &mut dyn FnMut(&Step)) {
 }
 
 /// What's wrong with the `ui:` section: a form field whose name isn't letters, digits and `_` (it becomes an environment
-/// variable), is `name` (the project's own) or used twice, an unknown kind, a `select` without options.
-fn ui_problems(ui: &super::format::UiSpec) -> Vec<String> {
+/// variable), is `name` (the project's own) or used twice, an unknown kind, a `select` without options; a brand with a
+/// colour that is none or a logo that is no image.
+fn ui_problems(ui: &super::format::UiSpec, home: &Path) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
     for f in ui.new_project.iter().flat_map(|n| n.fields.iter()) {
@@ -585,6 +586,7 @@ fn ui_problems(ui: &super::format::UiSpec) -> Vec<String> {
             Some(other) => out.push(format!("{at}: kind `{other}` is none of text, textarea, select")),
         }
     }
+    out.extend(ui.brand.iter().flat_map(|b| crate::ui::brand::problems(home, b)));
     out
 }
 
@@ -696,10 +698,10 @@ mod tests {
             "new_project:\n  command: x.sh\n  fields:\n  - { name: task, label: T }\n  - { name: task, label: T }\n\
              \x20 - { name: name, label: N }\n  - { name: a-b, label: A }\n  - { name: s, label: S, kind: select }\n\
              \x20 - { name: k, label: K, kind: radio }\n").unwrap();
-        let found = super::ui_problems(&ui).join("\n");
+        let found = super::ui_problems(&ui, Path::new(".")).join("\n");
         for want in ["`task`: used twice", "`name`: a field name", "`a-b`: a field name", "`s`: a `select` needs", "kind `radio`"] {
             assert!(found.contains(want), "{want} not in:\n{found}");
         }
-        assert!(super::ui_problems(&Default::default()).is_empty());
+        assert!(super::ui_problems(&Default::default(), Path::new(".")).is_empty());
     }
 }

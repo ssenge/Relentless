@@ -1,6 +1,7 @@
 <!-- The checkpoints waiting for a human: the document to read, the reviewers' open points, the decisions so far, and the
      answer — the humans' decisions are written into the decisions file before the yes or no. -->
 <script>
+  import { mdHtml } from '$lib/process/md.js';
   let { checkpoints, query, onchange } = $props();
 
   let decisions = $state({});   // per ask
@@ -24,23 +25,23 @@
 </script>
 
 {#each checkpoints as c (c.ask)}
-  <section class="card checkpoint">
+  <section class="card checkpoint" id="cp-{c.step}">
     <h2>Waiting for you · {c.step}</h2>
     <p class="question">{c.question}</p>
     <details open>
       <summary>{c.doc}</summary>
-      <pre>{c.document || '(the document is empty)'}</pre>
+      <div class="doc">{@html mdHtml(c.document) || '<p>(the document is empty)</p>'}</div>
     </details>
     {#if c.open_points?.trim()}
       <details open>
         <summary>Open points · {c.open_points_file}</summary>
-        <pre>{c.open_points}</pre>
+        <div class="doc">{@html mdHtml(c.open_points)}</div>
       </details>
     {/if}
     {#if c.decisions?.trim()}
       <details>
         <summary>Decisions so far · {c.decisions_file}</summary>
-        <pre>{c.decisions}</pre>
+        <div class="doc">{@html mdHtml(c.decisions)}</div>
       </details>
     {/if}
     <label for="d-{c.ask}">Your decisions <span>one per line; added to {c.decisions_file} before the answer</span></label>
@@ -58,8 +59,10 @@
   .question { margin: 0 0 8px; color: var(--ink-2); }
   details { margin: 6px 0; }
   summary { cursor: pointer; color: var(--ink-3); font-size: 0.85rem; }
-  pre { white-space: pre-wrap; word-break: break-word; font: 0.82rem/1.5 var(--font-mono); background: var(--surface-2);
-    padding: 10px 12px; border-radius: var(--radius-sm); max-height: 60vh; overflow: auto; }
+  .doc { font-size: 13.5px; max-height: 60vh; overflow: auto; }
+  .doc :global(table) { border-collapse: collapse; margin: 6px 0; }
+  .doc :global(td) { border: 1px solid var(--border); padding: 3px 7px; vertical-align: top; }
+  .doc :global(code) { font: 12px var(--font-mono); background: var(--surface-2); padding: 1px 4px; border-radius: 4px; }
   label { display: block; margin-top: 10px; font-size: 0.85rem; }
   label span { color: var(--ink-3); margin-left: 4px; }
   textarea { width: 100%; min-height: 80px; box-sizing: border-box; font: inherit; padding: 8px; margin-top: 4px;

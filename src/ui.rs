@@ -8,6 +8,7 @@
 //! The one exception to "read-only" is `serve`'s `POST /api/send`, which does not touch the loop
 //! either — it queues a command onto the same bus `rlt send` writes to.
 
+pub mod brand;
 pub mod dashboard;
 pub mod localtime;
 pub mod map;

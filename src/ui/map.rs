@@ -73,6 +73,28 @@ pub fn activity(project: &Path, after: u64) -> Value {
     json!({"events": events, "next": next, "reset": reset})
 }
 
+// ---- the code beside the graphs ----
+
+/// The most lines `file` returns.
+const PEEK_LINES: usize = 80;
+
+/// Lines `from`..=`to` (1-based; at most 80) of `path`, which must be a file of a side's folders and may not be a link
+/// out of them: `{path, from, lines}`. Refused where the process hides the code (`peek: false`).
+pub fn file(project: &Path, spec: &Resolved, path: &str, from: usize, to: usize) -> Result<Value, (u16, String)> {
+    if !spec.peek {
+        return Err((403, "the process shows no code (ui.map.peek is false)".into()));
+    }
+    let real = project.join(path).canonicalize().map_err(|_| (404, format!("no file {path}")))?;
+    let inside = spec.before.iter().chain(&spec.after).filter_map(|f| project.join(f).canonicalize().ok()).any(|f| real.starts_with(f));
+    if path.contains("..") || !inside || !real.is_file() {
+        return Err((404, format!("no file {path} on the map")));
+    }
+    let text = std::fs::read(&real).map_err(|e| (500, e.to_string()))?;
+    let from = from.max(1);
+    let lines: Vec<String> = String::from_utf8_lossy(&text).lines().skip(from - 1).take(to.saturating_sub(from).saturating_add(1).min(PEEK_LINES)).map(str::to_string).collect();
+    Ok(json!({"path": path, "from": from, "lines": lines}))
+}
+
 // ---- graphs ----
 
 /// One side's files: project-relative path, size, modification time.
@@ -370,6 +392,25 @@ mod tests {
         assert!(resolve(&file, d.path()).unwrap().is_none());
         std::fs::write(&file, "ui:\n  map: { before: [\"{{ nope }}\"] }\nphases:\n- { id: one, name: One, steps: [{ id: a, name: A, kind: outside }] }\n").unwrap();
         assert!(resolve(&file, d.path()).unwrap_err().contains("nope"));
+    }
+
+    #[test]
+    fn a_file_is_read_by_lines_only_from_the_maps_folders() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        std::fs::create_dir_all(p.join("legacy")).unwrap();
+        std::fs::create_dir_all(p.join("secret")).unwrap();
+        std::fs::write(p.join("legacy/a.vb"), "one\ntwo\nthree\nfour\n").unwrap();
+        std::fs::write(p.join("secret/k.txt"), "x").unwrap();
+        std::os::unix::fs::symlink(p.join("secret/k.txt"), p.join("legacy/link.vb")).unwrap();
+        let spec = Resolved { before: vec!["legacy".into()], after: vec![], trace: None, peek: true, home: p.to_path_buf() };
+        let got = file(p, &spec, "legacy/a.vb", 2, 3).unwrap();
+        assert_eq!((got["from"].clone(), got["lines"].clone()), (json!(2), json!(["two", "three"])));
+        assert_eq!(file(p, &spec, "legacy/a.vb", 0, 1000).unwrap()["lines"].as_array().unwrap().len(), 4, "from 1, to the end");
+        for bad in ["secret/k.txt", "legacy/link.vb", "legacy/../secret/k.txt", "legacy", "nope.vb"] {
+            assert_eq!(file(p, &spec, bad, 1, 5).unwrap_err().0, 404, "{bad}");
+        }
+        assert_eq!(file(p, &Resolved { peek: false, ..spec }, "legacy/a.vb", 1, 5).unwrap_err().0, 403);
     }
 
     #[test]

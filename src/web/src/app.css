@@ -37,25 +37,67 @@
 
 @media (prefers-color-scheme: light) {
   :root {
-    --bg: #f6f8fa;
-    --surface: #ffffff;
-    --surface-2: #f0f3f6;
-    --border: #d8dee4;
-    --border-strong: #c2cad2;
-    --ink: #1c2128;
-    --ink-2: #4a535e;
-    --ink-3: #6e7681;
-    --accent: #1a9aa3;
-    --accent-dim: #147880;
-    --good: #0ca30c;
-    --warning: #b8860b;
-    --serious: #ec835a;
-    --critical: #d03b3b;
-    --muted: #8b949e;
-    --progress: #c99414;
-    --progress-track: #e6e9ee;
-    --shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 6px 20px rgba(0, 0, 0, 0.08);
+  --bg: #f6f8fa;
+  --surface: #ffffff;
+  --surface-2: #f0f3f6;
+  --border: #d8dee4;
+  --border-strong: #c2cad2;
+  --ink: #1c2128;
+  --ink-2: #4a535e;
+  --ink-3: #6e7681;
+  --accent: #1a9aa3;
+  --accent-dim: #147880;
+  --good: #0ca30c;
+  --warning: #b8860b;
+  --serious: #ec835a;
+  --critical: #d03b3b;
+  --muted: #8b949e;
+  --progress: #c99414;
+  --progress-track: #e6e9ee;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 6px 20px rgba(0, 0, 0, 0.08);
   }
+}
+
+/* the reader's choice (the process page's theme toggle) wins over the system's */
+:root[data-theme='dark'] {
+  --bg: #0d1117;
+  --surface: #161b22;
+  --surface-2: #1c2230;
+  --border: #2a313c;
+  --border-strong: #3a4250;
+  --ink: #e6edf3;
+  --ink-2: #adb7c2;
+  --ink-3: #7d8894;
+  --accent: #39c5cf;
+  --accent-dim: #2b8f96;
+  --good: #3fb950;      /* met (brightened for the dark surface) */
+  --warning: #d29922;   /* in-progress */
+  --serious: #ec835a;   /* backoff / rate-limited */
+  --critical: #f0645a;  /* regressed / halt */
+  --muted: #6e7681;     /* pending */
+  --progress: #d29922;
+  --progress-track: #262c36;
+  --shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+:root[data-theme='light'] {
+  --bg: #f6f8fa;
+  --surface: #ffffff;
+  --surface-2: #f0f3f6;
+  --border: #d8dee4;
+  --border-strong: #c2cad2;
+  --ink: #1c2128;
+  --ink-2: #4a535e;
+  --ink-3: #6e7681;
+  --accent: #1a9aa3;
+  --accent-dim: #147880;
+  --good: #0ca30c;
+  --warning: #b8860b;
+  --serious: #ec835a;
+  --critical: #d03b3b;
+  --muted: #8b949e;
+  --progress: #c99414;
+  --progress-track: #e6e9ee;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 6px 20px rgba(0, 0, 0, 0.08);
 }
 
 * { box-sizing: border-box; }

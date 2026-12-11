@@ -103,7 +103,9 @@ impl Site {
     pub fn ui(&self) -> Value {
         let ui = self.process.as_deref().and_then(|f| spec(f).ok()).and_then(|p| p.ui).unwrap_or_default();
         let form = ui.new_project.filter(|_| self.projects.is_some()).map(|n| json!({"fields": n.fields}));
-        json!({"new_project": form, "overlay": ui.overlay.is_some()})
+        let home = self.process.as_deref().and_then(Path::parent);
+        let brand = ui.brand.as_ref().zip(home).and_then(|(b, h)| crate::ui::brand::page(h, b));
+        json!({"new_project": form, "overlay": ui.overlay.is_some(), "map": ui.map.is_some(), "brand": brand})
     }
 }
 
