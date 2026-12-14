@@ -31,7 +31,7 @@ fn fill(text: &str, vars: &BTreeMap<String, String>) -> String {
     out
 }
 
-fn find<'a>(steps: &'a [Step], id: &str) -> Option<&'a Step> {
+pub(super) fn find<'a>(steps: &'a [Step], id: &str) -> Option<&'a Step> {
     steps.iter().find_map(|s| if s.id == id { Some(s) } else { find(&s.steps, id) })
 }
 
@@ -94,25 +94,34 @@ fn section(home: &Path, s: &super::format::Section, vars: &BTreeMap<String, Stri
     }
 }
 
-/// Prints the brief of `target` (a step's id, number or instance key, or `task-force`).
-pub fn command(file: &Path, project: &Path, target: &str) -> Result<ExitCode> {
+/// The headed parts of the brief of `target` (a step's id, number or instance key, or `task-force`).
+pub fn shown(file: &Path, project: &Path, target: &str) -> Result<Vec<(String, String)>> {
     let spec = Process::parse(&std::fs::read_to_string(file).map_err(|e| anyhow!("{}: {e}", file.display()))?).map_err(|e| anyhow!("{}: {e}", file.display()))?;
     let list = number(&spec);
     let home = file.parent().map(Path::to_path_buf).unwrap_or_default();
     let vars = template::variables(&spec, &list, &home, &project.display().to_string()).map_err(|e| anyhow!("{e}"))?;
-    let shown: Vec<(String, String)> = if target == "task-force" {
+    if target == "task-force" {
         let Some(tf) = &spec.task_force else { bail!("the process has no task force") };
-        vec![("the task force's prompt".into(), fill(&standing::text(tf.prompt.as_ref(), standing::TASK_FORCE, &home)?, &vars))]
-    } else {
-        let key = resolve(&list, target).map_err(|e| anyhow!("--brief {e}"))?;
-        let num = list.iter().find(|n| key == n.id || key.starts_with(&format!("{}-", n.id))).ok_or_else(|| anyhow!("--brief: `{target}` names no step"))?;
-        let step = spec.phases.iter().find_map(|p| find(&p.steps, &num.id)).ok_or_else(|| anyhow!("--brief: no step {}", num.id))?;
-        if !matches!(step.kind, Kind::Agent) {
-            bail!("--brief: `{}` is a {:?} step: only an agent step has a worker's brief", step.id, step.kind);
-        }
-        parts(&spec, &home, project, step, num, &vars)?
-    };
-    for (heading, text) in shown {
+        return Ok(vec![("the task force's prompt".into(), fill(&standing::text(tf.prompt.as_ref(), standing::TASK_FORCE, &home)?, &vars))]);
+    }
+    let key = resolve(&list, target).map_err(|e| anyhow!("--brief {e}"))?;
+    let num = list.iter().find(|n| key == n.id || key.starts_with(&format!("{}-", n.id))).ok_or_else(|| anyhow!("--brief: `{target}` names no step"))?;
+    let step = spec.phases.iter().find_map(|p| find(&p.steps, &num.id)).ok_or_else(|| anyhow!("--brief: no step {}", num.id))?;
+    if !matches!(step.kind, Kind::Agent) {
+        bail!("--brief: `{}` is a {:?} step: only an agent step has a worker's brief", step.id, step.kind);
+    }
+    parts(&spec, &home, project, step, num, &vars)
+}
+
+/// The brief of `target` as JSON for the web UI: `{step, parts: [{heading, text}]}`.
+pub fn json(file: &Path, project: &Path, target: &str) -> Result<serde_json::Value> {
+    let parts: Vec<_> = shown(file, project, target)?.into_iter().map(|(h, t)| serde_json::json!({"heading": h, "text": t.trim_end()})).collect();
+    Ok(serde_json::json!({"step": target, "parts": parts}))
+}
+
+/// Prints the brief of `target` (a step's id, number or instance key, or `task-force`).
+pub fn command(file: &Path, project: &Path, target: &str) -> Result<ExitCode> {
+    for (heading, text) in shown(file, project, target)? {
         println!("===== {heading} =====\n{}\n", text.trim_end());
     }
     Ok(ExitCode::SUCCESS)

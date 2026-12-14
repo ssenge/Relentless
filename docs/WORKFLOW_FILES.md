@@ -2883,6 +2883,8 @@ ui:
   map:                                # the live map page: the code the run reads, the code it writes
     before: [legacy]                  # folders of the project (a `{{ name }}` is filled in as everywhere in the file)
     after: ["{{ modernized }}"]       # the right graph, which starts empty and grows
+    before_name: Legacy               # optional: what the two graphs are called on the page (default: before, after)
+    after_name: Modernized
     trace: scripts/trace.sh           # optional: prints [{"before": "<path>", "after": "<path>"}] (what each file of `after` replaces)
     peek: true                        # show the code an agent reads and writes (default); false: only that it did
   brand: { file: ui/brand.yaml }      # the look of the pages, in a file of its own (rlt's own look without it)

@@ -34,6 +34,8 @@ const SKIP: [&str; 10] = [".git", "node_modules", "target", "bin", "obj", "dist"
 pub struct Resolved {
     pub before: Vec<String>,
     pub after: Vec<String>,
+    pub before_name: Option<String>,
+    pub after_name: Option<String>,
     pub trace: Option<String>,
     pub peek: bool,
     pub home: PathBuf,
@@ -47,7 +49,7 @@ pub fn resolve(file: &Path, project: &Path) -> Result<Option<Resolved>, String> 
     let home = file.parent().unwrap_or(Path::new(".")).to_path_buf();
     let vars = template::variables(&process, &number(&process), &home, &project.display().to_string())?;
     let fill = |l: &[String]| l.iter().map(|s| template::render(s, &vars)).collect::<Result<Vec<_>, _>>();
-    Ok(Some(Resolved { before: fill(&map.before)?, after: fill(&map.after)?, trace: map.trace, peek: map.peek, home }))
+    Ok(Some(Resolved { before: fill(&map.before)?, after: fill(&map.after)?, before_name: map.before_name, after_name: map.after_name, trace: map.trace, peek: map.peek, home }))
 }
 
 // ---- activity ----
@@ -118,9 +120,9 @@ fn slots() -> &'static Mutex<HashMap<String, Slot>> {
     SLOTS.get_or_init(Default::default)
 }
 
-/// `{configured, peek, before, after, trace, trace_error?}`: each side `{building, graph}`.
+/// `{configured, peek, names, before, after, trace, trace_error?}`: each side `{building, graph}`.
 pub fn map(project: &Path, spec: &Resolved) -> Value {
-    let mut out = json!({"configured": true, "peek": spec.peek});
+    let mut out = json!({"configured": true, "peek": spec.peek, "names": {"before": spec.before_name, "after": spec.after_name}});
     for (side, folders) in [("before", &spec.before), ("after", &spec.after)] {
         out[side] = side_graph(project, side, folders);
     }
@@ -403,7 +405,7 @@ mod tests {
         std::fs::write(p.join("legacy/a.vb"), "one\ntwo\nthree\nfour\n").unwrap();
         std::fs::write(p.join("secret/k.txt"), "x").unwrap();
         std::os::unix::fs::symlink(p.join("secret/k.txt"), p.join("legacy/link.vb")).unwrap();
-        let spec = Resolved { before: vec!["legacy".into()], after: vec![], trace: None, peek: true, home: p.to_path_buf() };
+        let spec = Resolved { before: vec!["legacy".into()], after: vec![], before_name: None, after_name: None, trace: None, peek: true, home: p.to_path_buf() };
         let got = file(p, &spec, "legacy/a.vb", 2, 3).unwrap();
         assert_eq!((got["from"].clone(), got["lines"].clone()), (json!(2), json!(["two", "three"])));
         assert_eq!(file(p, &spec, "legacy/a.vb", 0, 1000).unwrap()["lines"].as_array().unwrap().len(), 4, "from 1, to the end");

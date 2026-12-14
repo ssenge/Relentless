@@ -173,7 +173,7 @@
       {#if whatif}<WhatIf {whatif} {d} bind:chosen bind:showSaved onselect={(n) => (selected = n)} />{/if}
       <div class="prof">
         <TimeAxis {d} {selected} onselect={(n) => (selected = n)} options={whatif?.options ?? []} {chosen} {showSaved} />
-        <StepDetail {step} {mapStep} {d} options={whatif?.options ?? []} {chosen} />
+        <StepDetail {step} {mapStep} {d} folder={profile?.folder ?? ''} briefUrl={(id) => join('/api/process', `report=brief&step=${encodeURIComponent(id)}`)} options={whatif?.options ?? []} {chosen} />
       </div>
       <HotSpots {d} onselect={(n) => (selected = n)} />
       {#if Object.keys(facts).length}<section class="card"><h2>The process's own facts</h2><Facts {facts} /></section>{/if}

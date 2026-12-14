@@ -17,6 +17,7 @@
   import Subtitles from '$lib/components/map/Subtitles.svelte';
   import GoalChecks from '$lib/components/map/GoalChecks.svelte';
   import StatsBar from '$lib/components/map/StatsBar.svelte';
+  import Legend from '$lib/components/map/Legend.svelte';
   import Scrubber from '$lib/components/map/Scrubber.svelte';
 
   let { embedded = false, replay: replayAsked = null } = $props();
@@ -34,6 +35,7 @@
   // what has played so far
   let applied = 0;
   let touches = { before: new Map(), after: new Map() };
+  let seen = { before: new Map(), after: new Map() };   // per node: how often it was read and written, and when last
   let reveal = new Set();
   let wrote = new Map();           // file -> run time of its last write
   let tally = S.empty();
@@ -89,20 +91,29 @@
   function reset() {
     applied = 0;
     touches = { before: new Map(), after: new Map() };
+    seen = { before: new Map(), after: new Map() };
     reveal = new Set(); wrote = new Map(); tally = S.empty(); lanes = {}; ticker = []; steps = [];
     peekEvent = null; said = { text: '', agent: '' };
   }
 
   const kindOf = (k) => (k === 'edit' || k === 'write' ? 'write' : 'read');
 
+  /** Node `id`'s tally of reads and writes, for its panel. */
+  function count(side, id, k, e) {
+    const s = seen[side].get(id) ?? { reads: 0, writes: 0 };
+    s[k === 'write' ? 'writes' : 'reads']++;
+    Object.assign(s, { last: e.ts_ms, step: e.step });
+    seen[side].set(id, s);
+  }
+
   /** Fold one recorded event into everything the page shows. */
   function apply(e) {
     S.add(tally, e);
     const k = kindOf(e.kind);
-    const hit = (side, idx) => idsFor(idx, e).map((id) => (touches[side].set(id, { t: e.ts_ms, kind: k }), id));
+    const hit = (side, idx) => idsFor(idx, e).map((id) => (touches[side].set(id, { t: e.ts_ms, kind: k }), count(side, id, k, e), id));
     followIds = { before: hit('before', idxBefore), after: hit('after', idxAfter) };
     if (k === 'write') for (const p of e.paths ?? []) { reveal.add(p); wrote.set(p, e.ts_ms); }
-    if (e.step && steps[steps.length - 1] !== e.step) steps = [...steps, e.step];
+    if (e.step && !steps.includes(e.step)) steps = [...steps, e.step];
     if (e.kind !== 'think' && e.kind !== 'result') ticker = [e, ...ticker].slice(0, 12);
     if (e.kind === 'think') said = { text: e.text, agent: e.agent };
     if (['read', 'edit', 'write'].includes(e.kind) && e.paths?.length) peekEvent = e;
@@ -160,15 +171,15 @@
       if (a && b && be && ae && origin) pairs.push({ a: { x: a.x + be.left - origin.x, y: a.y + be.top - origin.y }, b: { x: b.x + ae.left - origin.x, y: b.y + ae.top - origin.y }, t: wrote.get(p.after) });
     }
     const active = sweeps.filter((s) => s.until > performance.now());
-    before?.render({ now: nowMs, touches: touches.before, reveal: null, carried, sweeps: active });
-    after?.render({ now: nowMs, touches: touches.after, reveal, carried: null, sweeps: active });
+    before?.render({ now: nowMs, touches: touches.before, seen: seen.before, reveal: null, carried, sweeps: active });
+    after?.render({ now: nowMs, touches: touches.after, seen: seen.after, reveal, carried: null, sweeps: active });
     trace?.draw({ pairs, now: nowMs });
     if (frame++ % 6 === 0) refreshTexts(events, n);
   }
 
   function refreshTexts(events, n) {
     const first = events[0]?.ts_ms ?? nowMs;
-    const goals = feed.live ? `${feed.live.goals_met}/${feed.live.goals_total}` : '—';
+    const goals = feed.live?.goals_total ? `${feed.live.goals_met}/${feed.live.goals_total}` : '—';
     laneList = Object.values(lanes).filter((l) => !l.done && nowMs - l.last < 120_000).slice(-4);
     step = events[Math.max(0, n - 1)]?.step ?? '';
     statItems = [
@@ -187,9 +198,10 @@
 <div class="map" class:frozen={!!ask} class:embedded>
   <ProcessRail {steps} current={step} />
   <div class="stage">
-    <Graph bind:this={before} graph={feed?.map?.before?.graph} title="before" />
-    <Graph bind:this={after} graph={feed?.map?.after?.graph} title="after" hideUntilWritten={true} />
+    <Graph bind:this={before} graph={feed?.map?.before?.graph} title={feed?.map?.names?.before ?? 'before'} side="before" trace={feed?.map?.trace ?? []} {query} peek={feed?.map?.peek !== false} />
+    <Graph bind:this={after} graph={feed?.map?.after?.graph} title={feed?.map?.names?.after ?? 'after'} side="after" hideUntilWritten={true} trace={feed?.map?.trace ?? []} {query} peek={feed?.map?.peek !== false} />
     <TraceLayer bind:this={trace} />
+    <Legend />
     {#if feed?.error}<div class="err">{feed.error}</div>{/if}
     {#if replay && feed?.loaded && feed.events.length === 0}
       <div class="banner idle"><b>No activity recorded</b><span>This run ran before rlt recorded what its agents do (0.8.2 and later). A new run lights this map up and can be replayed here.</span></div>

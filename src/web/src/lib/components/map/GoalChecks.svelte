@@ -4,7 +4,7 @@
 </script>
 
 <div class="goal">
-  {#if live}
+  {#if live && live.goals_total > 0}
     <div class="h">{live.step || 'between steps'}</div>
     <div class="m"><b>{live.goals_met}</b> / {live.goals_total} goals met</div>
     <ul>
@@ -13,7 +13,7 @@
       {/each}
     </ul>
   {:else}
-    <div class="m dim">no live run: the recorded activity plays back</div>
+    <div class="m dim">the run has no goals to check: the recorded activity plays back</div>
   {/if}
 </div>
 

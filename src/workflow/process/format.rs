@@ -127,6 +127,11 @@ pub struct MapSpec {
     /// the folders of the code the run writes: the right graph, which starts empty
     #[serde(default)]
     pub after: Vec<String>,
+    /// what the two graphs are called on the page (default: "before" and "after")
+    #[serde(default)]
+    pub before_name: Option<String>,
+    #[serde(default)]
+    pub after_name: Option<String>,
     /// a command run in the project with its path as the argument; it prints `[{"before": "<path>", "after": "<path>"}]`,
     /// the files of the left that each file of the right replaces
     #[serde(default)]

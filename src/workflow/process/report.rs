@@ -24,6 +24,8 @@ pub const NOT_RESULTS: [&str; 2] = ["hook", "repair"];
 /// A process run on a project: everything a report reads.
 pub struct Run {
     pub project: PathBuf,
+    /// the process file's folder: where its prompts and rubrics are
+    pub home: PathBuf,
     pub list: Vec<Numbered>,
     pub spec: Process,
     pub record: Vec<Value>,
@@ -57,7 +59,7 @@ impl Run {
         let history = spec.run.history.clone().unwrap_or_else(|| crate::workflow::history::DEFAULT.into());
         let record = lines(&project.join(history));
         let (current, ended) = live(&project);
-        let mut run = Run { off: vec![], units: BTreeMap::new(), project, list, spec, record, current, ended };
+        let mut run = Run { off: vec![], units: BTreeMap::new(), project, home: home.clone(), list, spec, record, current, ended };
         run.units = run.items(&vars);
         run.off = run.switched_off(&home, &vars)?;
         Ok(run)
@@ -213,7 +215,8 @@ fn kind_of(run: &Run, kind: &str) -> Option<Value> {
     match kind {
         "map" => Some(run.map()),
         "timeline" => Some(run.timeline()),
-        "profile" => Some(super::profile::profile(run)),
+        // the tool calls of the sessions are in the driver's log, which a run started by `rlt serve` or `--detach` keeps here
+        "profile" => Some(super::profile::profile_with(run, Some(&crate::paths::run_log(&run.project)).filter(|l| l.exists()).map(|l| l.as_path()))),
         _ => None,
     }
 }

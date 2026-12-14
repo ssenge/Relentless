@@ -10,7 +10,7 @@
 //!   GET  /api/history  → the Project run-history ledger
 //!   GET  /api/health   → { running: bool, pid: number|null }
 //!   GET  /api/process  → ?report=map|timeline|profile: the run report of a process run (A-38), with the process's
-//!                        `ui.overlay` facts merged in (A-39)
+//!                        `ui.overlay` facts merged in (A-39); ?report=brief&step=<id>: a step's brief as parts
 //!   GET  /api/activity → ?after=<byte>: what the workers did since, `{events, next, reset}`; GET /api/map → the
 //!                        process's `ui.map` as two graphs and a trace (`src/ui/map.rs`); GET /api/file → lines of a file
 //!                        on the map
@@ -191,9 +191,22 @@ fn handle_logo(site: &Site, dir: &Path, origin: &str) -> Response<std::io::Curso
 fn handle_process(site: &Site, dir: &Path, url: &str, origin: &str) -> Response<std::io::Cursor<Vec<u8>>> {
     let kind = runs::query(url, "report").unwrap_or_else(|| "map".into());
     let file = site.process_of(dir);
+    if kind == "brief" {
+        return handle_brief(file.as_deref(), dir, runs::query(url, "step").unwrap_or_default(), origin);
+    }
     match file.as_deref().and_then(|f| crate::workflow::process::report::of_file(f, dir, &kind)) {
         Some(report) => json_resp(200, &runs::overlaid(report, dir, file.as_deref(), &kind).to_string(), origin),
         None => json_resp(404, &err_json("the project has no process run, or the report is none of map, timeline, profile"), origin),
+    }
+}
+
+/// `GET /api/process?report=brief&step=<id>` — what the worker of a step gets, as headed parts (`rlt show --brief`): 404
+/// when the project has no process, 400 when the step has no brief (not an agent step, or no such step).
+fn handle_brief(file: Option<&Path>, dir: &Path, step: String, origin: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    let Some(file) = file else { return json_resp(404, &err_json("the project has no process"), origin) };
+    match crate::workflow::process::brief::json(file, dir, &step) {
+        Ok(v) => json_resp(200, &v.to_string(), origin),
+        Err(e) => json_resp(400, &err_json(&e.to_string()), origin),
     }
 }
 

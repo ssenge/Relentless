@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { timeline, cursor, runTime, marks, GAP_PLAY } from './clock.js';
 import { heat, lit, parse, HALF_LIFE } from './heat.js';
-import { indexByFile, idsFor, belongs } from './nodes.js';
+import { indexByFile, idsFor, belongs, linkGroups, phrase } from './nodes.js';
+import { classOf, edgeType, EDGES } from './kinds.js';
 import { empty, add, active, rate, duration } from './stats.js';
 
 const ev = (ts_ms, extra = {}) => ({ ts_ms, kind: 'read', paths: [], ...extra });
@@ -122,5 +123,33 @@ describe('layout', () => {
     expect(communityColor(3)).toMatch(/^#[0-9a-f]{6}$/);
     expect(communityColor(null)).toMatch(/^#[0-9a-f]{6}$/);
     expect(hsl(0, 1, 0.5)).toBe('#ff0000');
+  });
+});
+
+describe('a node\'s links', () => {
+  it('are grouped by direction and relation, the commonest first, and named in words', () => {
+    const g = linkGroups([
+      { dir: 'out', relation: 'calls', id: 'a' }, { dir: 'in', relation: 'calls', id: 'b' },
+      { dir: 'out', relation: 'calls', id: 'c' }, { dir: 'out', relation: 'weird', id: 'd' }
+    ]);
+    expect(g.map((x) => [x.dir, x.relation, x.ids])).toEqual([['out', 'calls', ['a', 'c']], ['in', 'calls', ['b']], ['out', 'weird', ['d']]]);
+    expect(g.map(phrase)).toEqual(['calls', 'called by', 'weird']);
+    expect(phrase({ dir: 'in', relation: 'weird' })).toBe('weird (from)');
+  });
+});
+
+describe('the classes of node and the types of edge', () => {
+  it('give a node its class from Graphify\'s kind, else from its label', () => {
+    expect(['class', 'method', 'field', 'file', 'external_event'].map((k) => classOf(k, 'x'))).toEqual(['type', 'callable', 'data', 'file', 'external']);
+    expect(classOf('symbol', 'run()')).toBe('callable');
+    expect(classOf('symbol', 'app-stack.ts')).toBe('file');
+    expect(classOf('symbol', 'constructs@10.8.1')).toBe('external');
+    expect(classOf('symbol', 'AppStack')).toBe('type');
+  });
+  it('colour an edge by its strongest relation, and an unknown one as structure', () => {
+    expect(edgeType(['contains', 'calls']).id).toBe('calls');
+    expect(edgeType(['contains', 'inherits']).id).toBe('inherits');
+    expect(edgeType(['unheard-of']).id).toBe(EDGES[EDGES.length - 1].id);
+    expect(edgeType().id).toBe('contains');
   });
 });

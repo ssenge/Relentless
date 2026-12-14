@@ -45,12 +45,15 @@ pub fn profile_with(run: &Run, log: Option<&Path>) -> Value {
     mark_waits(p, &mut result);
     models(p, &mut result);
     add_files(p, &mut result);
+    add_reads(p, &mut result);
+    add_prompts(run, &mut result);
     add_tools(&mut result, &log.map(|l| tool_calls(l, start, p.file_name().and_then(|n| n.to_str()).unwrap_or_default())).unwrap_or_default());
     for s in &mut result {
         s["parts"] = json!(parts(s["segments"].as_array().map(Vec::as_slice).unwrap_or_default()));
     }
     let force = record.iter().filter(|r| r["kind"] == "task-force").count();
-    json!({"project": p.file_name().and_then(|n| n.to_str()).unwrap_or_default(), "start": start,
+    json!({"project": p.file_name().and_then(|n| n.to_str()).unwrap_or_default(),
+           "folder": p.canonicalize().unwrap_or_else(|_| p.to_path_buf()).display().to_string(), "start": start,
            "end": result.last().map_or(start, |s| num(s, "end")), "steps": result,
            "tokens": spans.iter().map(|s| num(s, "tokens")).sum::<f64>() as u64,
            "cost": (spans.iter().map(|s| num(s, "cost")).sum::<f64>() * 100.0).round() / 100.0,
@@ -286,22 +289,88 @@ fn models(project: &Path, result: &mut [Value]) {
     }
 }
 
-/// Gives each step the files its commit changed since the result before it (the first since its own before-ref).
+/// Gives each step the files its commit changed since the result before it (the first since its own before-ref). The
+/// `git diff` calls are independent and each takes a process start, so they run side by side.
 fn add_files(project: &Path, result: &mut [Value]) {
     let mut before: Option<String> = None;
-    for s in result.iter_mut() {
+    let mut jobs: Vec<(String, String)> = vec![];
+    for s in result.iter() {
         let key = s["id"].as_str().unwrap_or_default().to_string();
         let since = before.clone().unwrap_or_else(|| format!("refs/rlt/before/{key}"));
-        let outputs: Vec<String> = match s["commit"].as_str().filter(|c| !c.is_empty()) {
-            Some(commit) => std::process::Command::new("git").args(["-C", &project.display().to_string(), "diff", "--name-only", &since, commit])
-                .output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).lines().map(String::from).collect()).unwrap_or_default(),
-            None => vec![],
-        };
-        s["files"] = json!({"outputs": {"files": outputs.iter().take(SHOWN).collect::<Vec<_>>(), "more": outputs.len().saturating_sub(SHOWN)}});
-        if let Some(c) = s["commit"].as_str().filter(|c| !c.is_empty()) {
-            before = Some(c.to_string());
+        let commit = s["commit"].as_str().filter(|c| !c.is_empty()).map(String::from);
+        jobs.push((since, commit.clone().unwrap_or_default()));
+        if commit.is_some() {
+            before = commit;
         }
     }
+    let changed = diffs(project, &jobs);
+    for (s, outputs) in result.iter_mut().zip(changed) {
+        s["files"] = json!({"outputs": {"files": outputs.iter().take(SHOWN).collect::<Vec<_>>(), "more": outputs.len().saturating_sub(SHOWN)}});
+    }
+}
+
+/// Gives each step the files its agents read, from the recorded activity (`rlt/private/activity.jsonl`): the first read
+/// of a file counts, in the order of the reads. A step run again shows what its agents read in all its runs.
+fn add_reads(project: &Path, result: &mut [Value]) {
+    let mut by: std::collections::HashMap<String, Vec<String>> = Default::default();
+    for e in lines(&crate::paths::activity_jsonl(project)).iter().filter(|e| e["kind"] == "read") {
+        let step = e["step"].as_str().unwrap_or_default().to_string();
+        let seen = by.entry(step).or_default();
+        for path in e["paths"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            if !seen.iter().any(|p| p == path) {
+                seen.push(path.to_string());
+            }
+        }
+    }
+    for s in result.iter_mut() {
+        let name = s["name"].as_str().unwrap_or_default().trim_end_matches(" (again)").to_string();
+        let read = by.get(&name).map(Vec::as_slice).unwrap_or_default();
+        if !read.is_empty() {
+            s["files"]["inputs"] = json!({"files": read.iter().take(SHOWN).collect::<Vec<_>>(), "more": read.len().saturating_sub(SHOWN)});
+        }
+    }
+}
+
+/// Gives each agent step the files that make up what its worker and critic get: its prompt and its review rubric (absolute
+/// paths, where they exist), and `brief: true` when the assembled brief can be shown (`/api/process?report=brief`).
+fn add_prompts(run: &Run, result: &mut [Value]) {
+    use super::format::{Kind, Review};
+    for s in result.iter_mut() {
+        let key = s["id"].as_str().unwrap_or_default().to_string();
+        let Some(num) = run.list.iter().filter(|n| key == n.id || key.starts_with(&format!("{}-", n.id))).max_by_key(|n| n.id.len()) else { continue };
+        let Some(step) = run.spec.phases.iter().find_map(|p| super::brief::find(&p.steps, &num.id)) else { continue };
+        let dirs = &run.spec.dirs;
+        let prompt = step.prompt.clone().unwrap_or_else(|| format!("{}/{}.md", dirs.prompts, step.id));
+        let rubric = match &step.review {
+            Some(Review::File(f)) => Some(f.clone()),
+            Some(Review::On(true)) => Some(format!("{}/{}-review.md", dirs.reviews, step.id)),
+            _ => None,
+        };
+        let there = |rel: &str| Some(run.home.join(rel)).filter(|f| f.is_file()).map(|f| f.display().to_string());
+        if step.kind == Kind::Agent {
+            s["prompts"] = json!({"prompt": there(&prompt), "rubric": rubric.as_deref().and_then(there), "brief": true});
+        }
+    }
+}
+
+/// The files each `(since, commit)` pair changed, in the order of the pairs; none for a pair without a commit.
+fn diffs(project: &Path, jobs: &[(String, String)]) -> Vec<Vec<String>> {
+    const SIDE_BY_SIDE: usize = 32;
+    let one = |(since, commit): &(String, String)| -> Vec<String> {
+        if commit.is_empty() {
+            return vec![];
+        }
+        std::process::Command::new("git").args(["-C", &project.display().to_string(), "diff", "--name-only", since, commit])
+            .output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).lines().map(String::from).collect()).unwrap_or_default()
+    };
+    let mut out = Vec::with_capacity(jobs.len());
+    for chunk in jobs.chunks(SIDE_BY_SIDE) {
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = chunk.iter().map(|job| scope.spawn(move || one(job))).collect();
+            out.extend(handles.into_iter().map(|h| h.join().unwrap_or_default()));
+        });
+    }
+    out
 }
 
 /// The tool a call ran: the agent's own (read, write, edit, …), or a shell command's program ("mvn" of "$ cd app && mvn
@@ -315,10 +384,15 @@ fn tool_of(text: &str) -> String {
     if !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_.-".contains(c)) { name.into() } else { "shell".into() }
 }
 
-/// A call as shown: a shell command as logged, another tool's argument alone; paths into the project folder `name` relative.
-fn call_label(text: &str, name: &str) -> String {
+/// The pattern that cuts the project folder `name`'s path off a path in a call.
+fn folder_cut(name: &str) -> Option<regex::Regex> {
+    regex::Regex::new(&format!(r"(?:/[^\s/]+)*/{}/", regex::escape(name))).ok()
+}
+
+/// A call as shown: a shell command as logged, another tool's argument alone; paths into the project folder relative.
+fn call_label(text: &str, cut: Option<&regex::Regex>) -> String {
     let shown = if text.starts_with("$ ") { text } else { text.split_once(' ').map_or("", |(_, rest)| rest) };
-    let cut = regex::Regex::new(&format!(r"(?:/[^\s/]+)*/{}/", regex::escape(name))).map_or_else(|_| shown.to_string(), |re| re.replace_all(shown, "").to_string());
+    let cut = cut.map_or_else(|| shown.to_string(), |re| re.replace_all(shown, "").to_string());
     cut.chars().take(200).collect()
 }
 
@@ -337,10 +411,11 @@ fn tool_calls(log: &Path, start: f64, name: &str) -> Vec<Value> {
         let secs = day.at(h, m, s, 0).to_zoned(zone.clone()).map_or(start, |z| z.timestamp().as_second() as f64);
         if secs < start - 3600.0 { secs + 86400.0 } else { secs }
     };
+    let cut = folder_cut(name);
     let (mut out, mut waiting): (Vec<Value>, Vec<usize>) = (vec![], vec![]);
     for line in std::fs::read_to_string(log).unwrap_or_default().lines() {
         if let Some(c) = call.captures(line) {
-            out.push(json!({"tool": tool_of(&c[2]), "label": call_label(&c[2], name), "start": at(&c[1]), "end": null}));
+            out.push(json!({"tool": tool_of(&c[2]), "label": call_label(&c[2], cut.as_ref()), "start": at(&c[1]), "end": null}));
             waiting.push(out.len() - 1);
         } else if let (Some(r), false) = (result.captures(line), waiting.is_empty()) {
             let i = waiting.remove(0);
@@ -489,7 +564,7 @@ mod tests {
         assert_eq!(tool_of("$ cd app && mvn -q test"), "mvn");
         assert_eq!(tool_of("$ Run the tests"), "shell");
         assert_eq!(tool_of("read src/a.rs"), "read");
-        assert_eq!(call_label("read /x/proj/src/a.rs", "proj"), "src/a.rs");
+        assert_eq!(call_label("read /x/proj/src/a.rs", folder_cut("proj").as_ref()), "src/a.rs");
         let log = std::env::temp_dir().join(format!("rlt-toolcalls-{}.log", std::process::id()));
         std::fs::write(&log, "12:00:01 | 🔧 read a.rs\n12:00:03 |    ↳ 10 lines\n12:00:05 | 🔧 $ mvn test\n12:00:09 | ✅ RESULT\n").unwrap();
         let start = jiff::civil::date(2026, 1, 1).at(12, 0, 0, 0).to_zoned(jiff::tz::TimeZone::system()).unwrap().timestamp().as_second() as f64;
@@ -498,6 +573,41 @@ mod tests {
         assert_eq!(calls.len(), 2);
         assert_eq!(num(&calls[0], "end") - num(&calls[0], "start"), 2.0);
         assert_eq!(calls[1]["end"], calls[1]["start"], "a call a session ended without a result takes no time");
+    }
+
+    /// What a step's agents read comes from the recorded activity, a step run again included.
+    #[test]
+    fn the_files_a_step_read_come_from_the_activity() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(crate::paths::private_dir(d.path())).unwrap();
+        std::fs::write(crate::paths::activity_jsonl(d.path()),
+            "{\"step\":\"1.1 a\",\"kind\":\"read\",\"paths\":[\"x.vb\"]}\n{\"step\":\"1.1 a\",\"kind\":\"read\",\"paths\":[\"x.vb\",\"y.vb\"]}\n{\"step\":\"1.1 a\",\"kind\":\"write\",\"paths\":[\"z.vb\"]}\n").unwrap();
+        let mut r = vec![json!({"name": "1.1 a", "files": {}}), json!({"name": "1.1 a (again)", "files": {}}), json!({"name": "1.2 b", "files": {}})];
+        add_reads(d.path(), &mut r);
+        assert_eq!(r[0]["files"]["inputs"]["files"], json!(["x.vb", "y.vb"]));
+        assert_eq!(r[1]["files"]["inputs"]["files"], json!(["x.vb", "y.vb"]));
+        assert!(r[2]["files"]["inputs"].is_null());
+    }
+
+    /// An agent step gets its prompt, its rubric (where the files are) and the brief; a script step gets nothing.
+    #[test]
+    fn an_agent_step_names_its_prompt_and_rubric() {
+        let d = tempfile::tempdir().unwrap();
+        let (home, project) = (d.path().join("home"), d.path().join("project"));
+        for dir in ["prompts", "verifiers"] {
+            std::fs::create_dir_all(home.join(dir)).unwrap();
+        }
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(home.join("prompts/work.md"), "do it").unwrap();
+        std::fs::write(home.join("verifiers/work-review.md"), "judge it").unwrap();
+        std::fs::write(home.join("process.yaml"), "phases:\n- id: a\n  name: A\n  steps:\n  - { id: work, name: Work, kind: agent, review: true }\n  - { id: tool, name: Tool, kind: script, run: x.sh }\n  - { id: bare, name: Bare, kind: agent }\n").unwrap();
+        let run = Run::open(&home.join("process.yaml"), &project).unwrap();
+        let mut r = vec![json!({"id": "work"}), json!({"id": "tool"}), json!({"id": "bare"})];
+        add_prompts(&run, &mut r);
+        let at = |f: &str| run.home.join(f).display().to_string();
+        assert_eq!(r[0]["prompts"], json!({"prompt": at("prompts/work.md"), "rubric": at("verifiers/work-review.md"), "brief": true}));
+        assert!(r[1]["prompts"].is_null());
+        assert_eq!(r[2]["prompts"], json!({"prompt": null, "rubric": null, "brief": true}));
     }
 
     /// A step run again after the task force sent the run back is marked, and an idle tool step is inactive.

@@ -1,11 +1,14 @@
 <script>
   // The steps in the order the run reached them; the one working now pulses.
   let { steps = [], current = '' } = $props();
+  let rail;
+  // the newest steps stay in view: a long run's rail is wider than the page
+  $effect(() => { steps.length; if (rail) rail.scrollLeft = rail.scrollWidth; });
 </script>
 
-<div class="rail">
+<div class="rail" bind:this={rail}>
   {#each steps as s, i (s + i)}
-    <span class="chip" class:now={s === current && i === steps.length - 1}>{s}</span>
+    <span class="chip" class:now={s === current}>{s}</span>
   {/each}
 </div>
 

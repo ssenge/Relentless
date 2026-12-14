@@ -4,7 +4,7 @@
   import Facts from './Facts.svelte';
   import Stack from './Stack.svelte';
   import { CATS, KIND, STATE, checks, dur, min, pct, phaseName, short, split, toolSecs, toolShare, typeOf } from '$lib/process/derive.js';
-  let { step, mapStep, d, options = [], chosen = new Set() } = $props();
+  let { step, mapStep, d, folder = '', briefUrl = null, options = [], chosen = new Set() } = $props();
 
   const own = $derived({ ...(mapStep?.extra ?? {}), ...(step?.extra ?? {}) });
   const rest = $derived(Object.fromEntries(Object.entries(own).filter(([k]) => !['does', 'done', 'warnings'].includes(k))));
@@ -21,6 +21,25 @@
   });
   const span = $derived(Math.max(step?.secs ?? 1, 1));
   const files = $derived(step?.files ?? {});
+  /** A file of the project opens in VS Code (its absolute path is the project's folder and the file's own). */
+  const open = (f) => (folder ? 'vscode://file' + encodeURI(`${folder}/${f}`) : null);
+  /** A file outside the project (the process's own prompt or rubric) is already an absolute path. */
+  const openAbs = (f) => 'vscode://file' + encodeURI(f);
+  const tail = (f) => f.split('/').slice(-2).join('/');
+  const prompts = $derived(step?.prompts ?? null);
+
+  // The brief a worker gets is assembled by rlt from the standing texts and the step's own: fetched when it is asked for.
+  let brief = $state(null);   // {parts: [{heading, text}]} or {error}
+  let busy = $state(false);
+  $effect(() => { step?.id; brief = null; });
+  async function showBrief() {
+    if (brief) { brief = null; return; }
+    busy = true;
+    const r = await fetch(briefUrl(step.id));
+    const body = await r.json().catch(() => null);
+    brief = r.ok ? body : { error: body?.error ?? `HTTP ${r.status}` };
+    busy = false;
+  }
 </script>
 
 <aside class="card detail">
@@ -58,6 +77,20 @@
         {/each}
       </ul>
     {/if}
+    {#if prompts}
+      <h4>Prompts</h4>
+      <ul class="files">
+        {#if prompts.prompt}<li><span class="what">worker</span><a href={openAbs(prompts.prompt)} title="opens {prompts.prompt} in VS Code">{tail(prompts.prompt)}</a></li>{/if}
+        {#if prompts.rubric}<li><span class="what">critic</span><a href={openAbs(prompts.rubric)} title="opens {prompts.rubric} in VS Code">{tail(prompts.rubric)}</a></li>{/if}
+      </ul>
+      {#if prompts.brief && briefUrl}
+        <button class="link" onclick={showBrief} disabled={busy}>{brief ? 'Hide the brief' : busy ? 'Loading…' : 'Show the brief the worker gets'}</button>
+        {#if brief?.error}<p class="warn">{brief.error}</p>{/if}
+        {#each brief?.parts ?? [] as part (part.heading)}
+          <details class="part"><summary>{part.heading}</summary><pre>{part.text}</pre></details>
+        {/each}
+      {/if}
+    {/if}
     <h4>Entry checks</h4>
     {@render checkList(c.entry)}
     <h4>Exit checks</h4>
@@ -72,10 +105,10 @@
         {#each hits as o (o.id)}<li><span class="mark ok">{chosen.has(o.id) ? '✓' : '·'}</span><div>{o.id} {o.title}<span class="kind">would save {min(o.saves[step.name])} min</span></div></li>{/each}
       </ul>
     {/if}
-    {#each [['Read (declared inputs)', files.inputs], ['Written (changed by its commits)', files.outputs]] as [label, list] (label)}
+    {#each [['Read (by its agents)', files.inputs], ['Written (changed by its commits)', files.outputs]] as [label, list] (label)}
       {#if list?.files?.length}
         <h4>{label}</h4>
-        <ul class="files">{#each list.files as f (f)}<li>{f}</li>{/each}</ul>
+        <ul class="files">{#each list.files as f (f)}<li>{#if open(f)}<a href={open(f)} title="opens {folder}/{f} in VS Code">{f}</a>{:else}{f}{/if}</li>{/each}</ul>
         {#if list.more}<div class="empty">and {list.more} more</div>{/if}
       {/if}
     {/each}
@@ -145,6 +178,14 @@
   .repairs li { margin-bottom: 6px; }
   .files { list-style: none; margin: 0 0 4px; padding: 0; font-size: 12px; font-family: var(--font-mono); }
   .files li { padding: 1px 0; overflow-wrap: anywhere; }
+  .files a { color: var(--accent); text-decoration: none; }
+  .files a:hover { text-decoration: underline; }
+  .files .what { display: inline-block; width: 52px; color: var(--ink-3); font-family: var(--font-sans, inherit); }
+  .link { background: none; border: 0; padding: 0; color: var(--accent); font-size: 12.5px; cursor: pointer; }
+  .link:hover { text-decoration: underline; }
+  .part { margin-top: 6px; font-size: 12.5px; }
+  .part summary { cursor: pointer; color: var(--ink); }
+  .part pre { margin: 4px 0 0; padding: 8px; max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; border: 1px solid var(--border); border-radius: 6px; background: var(--progress-track); }
   .parts { font-size: 12.5px; margin-top: 6px; }
   .parts div { display: grid; grid-template-columns: 14px 1fr auto; gap: 6px; align-items: center; padding: 2px 0; }
   .parts i { width: 10px; height: 10px; border-radius: 3px; }
