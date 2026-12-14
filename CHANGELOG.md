@@ -2,6 +2,26 @@
 
 Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; the entries below 0.1.0 keep the old names). Newest first; each entry names the config keys and interfaces it touches.
 
+## 0.8.3 (2026-12-14)
+
+### Added
+- **The map's nodes and edges tell what they are.** A node's shape is its class (square: class, type, module; circle: method,
+  function; triangle: field, property; bar: file; diamond: external), an edge's colour its type (inherits, calls, references,
+  imports, contains), and a legend on the map says so, with a sheet that explains what the nodes and edges are and when they light up.
+- **Click a node:** a panel shows what it is, how often the run read and wrote it, what it links to (grouped, in words), the
+  file it is in with an excerpt of its code, and the file it replaces or is replaced by where the trace pairs them. Hover shows
+  its name and class.
+- **`ui.map.before_name` and `ui.map.after_name`:** what the two graphs are called on the page (default: before, after).
+- **A step's box on the process page links its files and its prompts.** The files its agents read (from the activity record) and
+  those its commits wrote open in VS Code; so do its prompt and its critic's rubric, and "Show the brief the worker gets" shows
+  what rlt assembles for the step. `GET /api/process?report=brief&step=<id>` returns the brief as `{step, parts: [{heading, text}]}`;
+  the profile carries `folder`, and each agent step `prompts: {prompt, rubric, brief}`.
+- **The profile counts the agents' tool calls** from the driver's log, and builds faster (the `git diff` calls of a run's steps run side by side).
+
+### Changed
+- The right graph starts empty, a run's stops are not run time, a replay without activity says so, the goals panel says when a
+  run has none, and the rail of steps keeps the newest in view.
+
 ## 0.8.2 (2026-12-11)
 
 ### Added
