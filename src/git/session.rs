@@ -60,7 +60,7 @@ pub enum SessionResolution {
 /// and (only consulted when we merge) whether the merge succeeded, decide the outcome.
 ///
 /// `merge_ok` is a thunk so the (side-effecting) merge is only attempted when the earlier
-/// gates pass — keeping this function itself pure/total over its inputs.
+/// attempts pass — keeping this function itself pure/total over its inputs.
 pub fn decide_session(vetoed: bool, on_base: bool, merge_ok: impl FnOnce() -> bool) -> SessionResolution {
     if !on_base {
         SessionResolution::CheckoutFailed
@@ -77,8 +77,8 @@ pub fn decide_session(vetoed: bool, on_base: bool, merge_ok: impl FnOnce() -> bo
 /// return the resolution (for logging). `base`/`branch` are the base + session branch names;
 /// `red_file` is the worker's veto marker. Drives `checkout`/`merge_no_ff`/`delete_branch`.
 ///
-/// This is the EAGER-COMMIT path (no rollback gate): a clean merge is committed immediately. Used
-/// when `rollback_on_regression` is off. For the gated path see `stage_session` + `finalize_session`.
+/// This is the EAGER-COMMIT path (no rollback attempt): a clean merge is committed immediately. Used
+/// when `rollback_on_regression` is off. For the attempted path see `stage_session` + `finalize_session`.
 pub fn resolve_session(
     dir: &Path,
     base: &str,
@@ -125,11 +125,11 @@ pub enum StagedSession {
     Vetoed,
     /// Merge couldn't apply — already aborted, branch kept for inspection, base unchanged.
     Conflict,
-    /// The worker committed nothing (no commits beyond base) — there is nothing to stage, verifier,
+    /// The worker committed nothing (no commits beyond base) — there is nothing to stage, evaluator,
     /// or commit. The branch is discarded and base is left exactly as-is. Treated like `Vetoed`:
     /// no merge, no rollback, no `finalize_session` call.
     NoChanges,
-    /// Merge applied and is STAGED (uncommitted). The loop must verifier the merged tree, then call
+    /// Merge applied and is STAGED (uncommitted). The loop must evaluate the merged tree, then call
     /// `finalize_session` to commit (keep) or roll back. `branch` carried for the keep/discard.
     Staged,
 }

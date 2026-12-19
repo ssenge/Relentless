@@ -47,7 +47,7 @@ pub fn refuse_foreign_flags(file: &Path, ty: Type, given: &[(&str, Type, bool)])
     }
 }
 
-/// Refuses a file of `want`'s type for a command that takes only that type (`rlt plan`, `rlt verify`, `rlt show`).
+/// Refuses a file of `want`'s type for a command that takes only that type (`rlt plan`, `rlt evaluate`, `rlt show`).
 pub fn require(file: &Path, want: Type, command: &str) -> Result<()> {
     let ty = type_of(file)?;
     if ty != want {

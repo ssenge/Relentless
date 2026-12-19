@@ -1,11 +1,11 @@
-//! The finalize feature group — the on-session-end tail: the post-verifier memory refinement fold (`RefineFold`) and the run-stop decision (`CheckRunStop`).
+//! The finalize feature group — the on-session-end tail: the post-evaluator memory refinement fold (`RefineFold`) and the run-stop decision (`CheckRunStop`).
 
 use anyhow::Result;
 
 use crate::loop_::{RLTScratch, RLTState, Flow, Handler, LifecycleEvent, LoopState, RunOutcome};
 
-/// Institutional memory: the post-verifier refinement fold. Gated on the floor fold (`scratch.mem_folded`)
-/// and reads `scratch.rolled_back` + the summary — exactly the old post-verifier fold.
+/// Institutional memory: the post-evaluator refinement fold. Attempted on the floor fold (`scratch.mem_folded`)
+/// and reads `scratch.rolled_back` + the summary — exactly the old post-evaluator fold.
 pub struct RefineFold;
 impl Handler for RefineFold {
     fn run(&self, ctx: &mut LoopState) -> Result<Flow> {
@@ -63,12 +63,12 @@ impl Handler for RefineFold {
 
 /// The run-stop decision — the LAST on_session_end handler (R2): the winning/aborting session has
 /// ALREADY run the session-end shell hook + summary + refine fold above. Emits `Finished` itself,
-/// then `Flow::Stop`. `Continue` means the loop goes round again (the old `GateDecision::Loop`).
+/// then `Flow::Stop`. `Continue` means the loop goes round again (the old `AttemptDecision::Loop`).
 pub struct CheckRunStop;
 impl Handler for CheckRunStop {
     fn run(&self, ctx: &mut LoopState) -> Result<Flow> {
         use crate::report::Outcome;
-        let res = ctx.scratch.get::<RLTScratch>().res.take().expect("an on_verify handler set scratch.res");
+        let res = ctx.scratch.get::<RLTScratch>().res.take().expect("an on_evaluate handler set scratch.res");
         // Everything that holds at this session end, decided by ONE rule (`report::decide`): a stop
         // beats done beats aborted. A signal or a queued `rlt stop` that arrived mid-session is
         // honoured HERE rather than a session later — or a run its operator stopped could still be
@@ -110,14 +110,14 @@ impl Handler for CheckRunStop {
     }
 }
 
-/// THE UNGATED-SPAN WARNING (BUILD.md §3.10): the run is over with work still staged and never
-/// gated, so the base branch does not have it.
+/// THE UNATTEMPTED-SPAN WARNING (BUILD.md §3.10): the run is over with work still staged and never
+/// attempted, so the base branch does not have it.
 ///
 /// Pure, and separate from [`report_stranded_span`], for two reasons: the driver's `Drop for Relentless`
 /// needs the same sentence the YAML path's abort prints, and a test must be able to assert the exact
 /// text against the state a real run ended in rather than one it reconstructed.
 ///
-/// ⛔ **rlt never auto-merges** — landing work the operator never gated is a call rlt was not given
+/// ⛔ **rlt never auto-merges** — landing work the operator never attempted is a call rlt was not given
 /// — and **never auto-rolls-back**: discarding an overnight run over a late regression is far worse
 /// than keeping it. So the only honest action is to say precisely where the work is and how to land
 /// it, naming the TIP (which descends from every other branch in the span, so one merge takes all of
@@ -128,7 +128,7 @@ pub fn stranded_span_message(span_branches: &[String], span_tip: Option<&str>, b
         return None;
     }
     Some(format!(
-        "⚠ {} session(s) staged on {tip}, never gated — {base} is unchanged.\n  \
+        "⚠ {} session(s) staged on {tip}, never attempted — {base} is unchanged.\n  \
          Merge with: git merge {tip}",
         span_branches.len()
     ))

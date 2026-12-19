@@ -1,16 +1,16 @@
-//! `rlt check <loop file>` — validate a loop file and the verifiers it names exactly as `rlt run` does at startup,
-//! and report EVERY problem at once, each at its dotted config path. Runs no verifier and no agent
+//! `rlt check <loop file>` — validate a loop file and the evaluators it names exactly as `rlt run` does at startup,
+//! and report EVERY problem at once, each at its dotted config path. Runs no evaluator and no agent
 //! (the only subprocess is each agent CLI's `--version`, the same probe startup makes).
 //!
 //! Startup refuses at the first error of each stage; that is right for a run and wrong for a
 //! config somebody (or something) GENERATED, which wants the whole list in one pass. So every
 //! stage here collects: the parse (all unknown keys via the schema, then the rest), the assembly
-//! (steps, verifiers, expressions), the capability check, and the agent preflight. A stage still
+//! (steps, evaluators, expressions), the capability check, and the agent preflight. A stage still
 //! runs when an earlier one found problems, as long as there is a config to run it on.
 
 use crate::assembly::{self, Assembly};
 use crate::core::config::RelentlessConfig;
-use crate::core::model::Verifier;
+use crate::core::model::Evaluator;
 use crate::problem::{self, Problem};
 use serde::Serialize;
 use serde_yaml::Value as Yaml;
@@ -64,19 +64,19 @@ pub fn validate(config_base: &Path, config: &Path, project: &Path) -> Validation
     let Some(mut cfg) = parse(config, &mut v.problems) else { return v };
     v.problems.extend(cfg.finish_load(project));
 
-    let verifiers: Vec<Verifier> = match assembly::build(&cfg, config_base, project) {
+    let evaluators: Vec<Evaluator> = match assembly::build(&cfg, config_base, project) {
         Ok(asm) => {
-            let j = asm.engine.verifiers.clone();
+            let j = asm.engine.evaluators.clone();
             v.assembly = Some(asm);
             j
         }
         Err(r) => {
             v.problems.extend(r.problems);
-            r.verifiers
+            r.evaluators
         }
     };
 
-    let a = crate::capability::assess(&cfg, &verifiers, project);
+    let a = crate::capability::assess(&cfg, &evaluators, project);
     v.problems.extend(a.unknown_agents);
     // the swe-metrics probe (assembly) and the image probe (here) both report an image without it.
     for p in a.problems {
@@ -87,7 +87,7 @@ pub fn validate(config_base: &Path, config: &Path, project: &Path) -> Validation
 
     // `rlt run`'s last startup check: every agent that runs on the HOST is on PATH (a container
     // step's agent is checked in its image, by the probe above).
-    for (path, name) in crate::capability::host_agents(&cfg, &verifiers) {
+    for (path, name) in crate::capability::host_agents(&cfg, &evaluators) {
         if let Ok(b) = crate::backend::for_name(&name) {
             if let Err(e) = b.preflight() {
                 problem::push_unique(&mut v.problems, Problem::new(path, format!("{e:#}")));
@@ -103,7 +103,7 @@ pub fn validate(config_base: &Path, config: &Path, project: &Path) -> Validation
 pub fn agent_sites(cfg: &RelentlessConfig) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = vec![
         ("roles.worker.agent".into(), cfg.defaults.agent.clone()),
-        ("roles.ruler.agent".into(), cfg.verifier.agent.clone()),
+        ("roles.ruler.agent".into(), cfg.evaluator.agent.clone()),
     ];
     for body in cfg.steps.values() {
         if let (Some(a), Some(role)) = (&body.agent, &body.role) {
@@ -239,7 +239,7 @@ pub fn run(config_base: &Path, config: &Path, project: &Path, json: bool) -> any
         eprintln!("  ✗ {p}");
     }
     match (&v.assembly, r.ok) {
-        (Some(a), true) => eprintln!("✔ valid — {} verifier(s) resolve; nothing was run.", a.engine.verifiers.len()),
+        (Some(a), true) => eprintln!("✔ valid — {} evaluator(s) resolve; nothing was run.", a.engine.evaluators.len()),
         _ => eprintln!("✗ {} problem(s) — `rlt run` would refuse to start.", r.problems.len()),
     }
     Ok(r.ok)

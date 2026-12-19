@@ -1,5 +1,5 @@
 //! What the lanes of one run share: one instance of the engine runs in each lane, and these are the things that must be
-//! the run's, not the lane's: the stop flag, the gate a rate limit closes, the run's spend and the ceilings on it, and
+//! the run's, not the lane's: the stop flag, the barrier a rate limit closes, the run's spend and the ceilings on it, and
 //! what the views show of each lane.
 //!
 //! An engine instance holds an `Option<Arc<Shared>>`: `None` is an ordinary run, and every call site keeps its own code then.
@@ -58,7 +58,7 @@ pub struct Limits {
 /// The thread-safe implementation, shared by the scheduler and every lane.
 pub struct Shared {
     stop: Mutex<Option<String>>,
-    gate: Mutex<HashMap<String, u64>>,
+    barrier: Mutex<HashMap<String, u64>>,
     opened: Condvar,
     spent: Mutex<(u64, u64)>,
     limits: Limits,
@@ -83,7 +83,7 @@ impl Shared {
     pub fn new(limits: Limits) -> Arc<Shared> {
         Arc::new(Shared {
             stop: Mutex::new(None),
-            gate: Mutex::new(HashMap::new()),
+            barrier: Mutex::new(HashMap::new()),
             opened: Condvar::new(),
             spent: Mutex::new((0, 0)),
             limits,
@@ -146,9 +146,9 @@ impl Shared {
         self.views.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect()
     }
 
-    /// The latest reset of a closed gate (epoch seconds), if any is closed at `now`.
-    pub fn gate_until(&self, now: u64) -> Option<u64> {
-        self.gate.lock().unwrap_or_else(|e| e.into_inner()).values().copied().filter(|u| *u > now).max()
+    /// The latest reset of a closed barrier (epoch seconds), if any is closed at `now`.
+    pub fn barrier_until(&self, now: u64) -> Option<u64> {
+        self.barrier.lock().unwrap_or_else(|e| e.into_inner()).values().copied().filter(|u| *u > now).max()
     }
 }
 
@@ -158,25 +158,25 @@ impl Shared {
         self.stop_reason().is_some()
     }
 
-    /// Blocks while the gate of `agent` is closed (a lane met its rate limit); returns when it opens or a stop is asked.
+    /// Blocks while the barrier of `agent` is closed (a lane met its rate limit); returns when it opens or a stop is asked.
     pub fn wait_rate(&self, agent: &str) {
-        let mut gate = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+        let mut barrier = self.barrier.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            let until = gate.get(agent).copied().unwrap_or(0);
+            let until = barrier.get(agent).copied().unwrap_or(0);
             let now = crate::util::now_epoch();
             if until <= now || self.stop_requested() {
                 return;
             }
-            // woken when the gate moves or a stop comes, else at the reset (a second at most: a stop may not notify)
+            // woken when the barrier moves or a stop comes, else at the reset (a second at most: a stop may not notify)
             let wait = Duration::from_secs((until - now).min(1));
-            gate = self.opened.wait_timeout(gate, wait).unwrap_or_else(|e| e.into_inner()).0;
+            barrier = self.opened.wait_timeout(barrier, wait).unwrap_or_else(|e| e.into_inner()).0;
         }
     }
 
     /// A lane met `agent`'s rate limit, reset at `until` (epoch seconds): no lane launches a session of it before.
     pub fn rate_hit(&self, agent: &str, until: u64) {
-        let mut gate = self.gate.lock().unwrap_or_else(|e| e.into_inner());
-        let held = gate.entry(agent.to_string()).or_insert(0);
+        let mut barrier = self.barrier.lock().unwrap_or_else(|e| e.into_inner());
+        let held = barrier.entry(agent.to_string()).or_insert(0);
         *held = (*held).max(until);
         self.opened.notify_all();
     }
@@ -367,15 +367,15 @@ mod tests {
         assert!((cost - 8.0 * 500.0 * 0.001).abs() < 1e-9);
     }
 
-    /// A closed gate holds a second waiter until the reset; another agent's gate is open; a stop ends the wait.
+    /// A closed barrier holds a second waiter until the reset; another agent's barrier is open; a stop ends the wait.
     #[test]
-    fn a_rate_gate_holds_a_second_waiter_until_the_reset_and_a_stop_ends_it() {
+    fn a_rate_barrier_holds_a_second_waiter_until_the_reset_and_a_stop_ends_it() {
         let s = Shared::new(Limits::default());
         let now = crate::util::now_epoch();
         s.rate_hit("claude", now + 2);
         let started = std::time::Instant::now();
         s.wait_rate("codex");
-        assert!(started.elapsed() < Duration::from_millis(500), "another agent's gate is open");
+        assert!(started.elapsed() < Duration::from_millis(500), "another agent's barrier is open");
         let waited = AtomicUsize::new(0);
         std::thread::scope(|sc| {
             sc.spawn(|| {
@@ -383,7 +383,7 @@ mod tests {
                 waited.fetch_add(1, Ordering::SeqCst);
             });
             std::thread::sleep(Duration::from_millis(300));
-            assert_eq!(waited.load(Ordering::SeqCst), 0, "still waiting at the gate");
+            assert_eq!(waited.load(Ordering::SeqCst), 0, "still waiting at the barrier");
         });
         assert!(started.elapsed() >= Duration::from_millis(800), "the waiter went through only at the reset");
         s.rate_hit("claude", crate::util::now_epoch() + 60);
@@ -395,7 +395,7 @@ mod tests {
             });
             s.wait_rate("claude");
         });
-        assert!(t.elapsed() < Duration::from_secs(5), "a stop ends the wait at a closed gate");
+        assert!(t.elapsed() < Duration::from_secs(5), "a stop ends the wait at a closed barrier");
     }
 
     /// What the forks drained reaches the run without a pause that a resume ended; a pause still in force is handed on.

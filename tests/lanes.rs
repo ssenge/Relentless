@@ -140,16 +140,16 @@ fn a_conflict_fails_the_each_and_names_the_lane_and_the_files() {
     assert_eq!(fs::read_to_string(f.project.join("shared.txt")).unwrap().trim(), "a");
 }
 
-/// What `--check` refuses: a checkpoint inside a parallel each, `max: 0`.
+/// What `--check` refuses: a gate inside a parallel each, `max: 0`.
 #[test]
-fn a_parallel_each_refuses_a_checkpoint_and_no_room() {
+fn a_parallel_each_refuses_a_gate_and_no_room() {
     let with_cp = fixture(
-        &[("      verifiers: [verifiers/made.sh]    # runs in the lane, with RLT_ITEM set\n",
-           "      verifiers: [verifiers/made.sh]\n    - { id: cp-unit, name: Approve, kind: checkpoint, doc: summary.txt, question: \"ok?\" }\n")],
+        &[("      evaluators: [evaluators/made.sh]    # runs in the lane, with RLT_ITEM set\n",
+           "      evaluators: [evaluators/made.sh]\n    - { id: cp-unit, name: Approve, kind: gate, doc: summary.txt, question: \"ok?\" }\n")],
         &[], None);
     let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("check").arg(&with_cp.process).output_bounded().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success() && said.contains("a checkpoint inside a parallel `each`"), "{said}");
+    assert!(!out.status.success() && said.contains("a gate inside a parallel `each`"), "{said}");
     let none = fixture(&[("max: 4", "max: 0")], &[], None);
     let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("check").arg(&none.process).output_bounded().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);

@@ -5,7 +5,7 @@
 //! two constructors" claim.
 
 use crate::backend::AgentBackend;
-use crate::core::model::Verdict;
+use crate::core::model::Evaluation;
 use crate::plugin::RunOutcome;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -135,12 +135,12 @@ impl std::error::Error for Fatal {
 // ---------------------------------------------------------------------------------------------
 
 /// Where a step's work ENDED UP. Not a bool, because the driver's next `if` usually has to tell
-/// "staged on the span, waiting for a gate" from "nothing happened at all".
+/// "staged on the span, waiting for an attempt" from "nothing happened at all".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Landing {
     /// merged into the base branch.
     Base,
-    /// committed on the session branch and STAGED on the open span — it lands when `gate()` says so.
+    /// committed on the session branch and STAGED on the open span — it lands when `attempt()` says so.
     /// On the driver path this is the normal case: `step()` always stages.
     Span,
     /// the work was produced and then discarded by policy.
@@ -159,18 +159,18 @@ pub enum Landing {
 /// fast-forward — `session`, `tokens` and `cost` are what stop a resume from laundering the
 /// ceilings, so they are carried AS OF THIS STEP, not recomputed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StepOutcome {
+pub struct AtomOutcome {
     /// the step's name, as the driver spelled it.
     pub step: String,
     /// the run's session number after this step.
     pub session: u32,
     pub landed: Landing,
-    /// the RUN-SET verdicts (the ceiling detectors), in order.
+    /// the RUN-SET evaluations (the ceiling detectors), in order.
     ///
     /// ⚠ **Empty on the driver path**, and that is correct rather than a gap: nothing is declared to
-    /// rlt here (no `abort_if`/`notify_if`/`invariants`), so there is no run-set to run. The verifiers
-    /// a driver asks for are LAZY — they live in `rlt.verifier(..)`'s per-step cache, not here.
-    pub verdicts: Vec<(String, Verdict)>,
+    /// rlt here (no `abort_if`/`notify_if`/`invariants`), so there is no run-set to run. The evaluators
+    /// a driver asks for are LAZY — they live in `rlt.evaluator(..)`'s per-step cache, not here.
+    pub evaluations: Vec<(String, Evaluation)>,
     /// cumulative output tokens spent by the run as of this step.
     pub tokens: u64,
     /// cumulative dollars spent by the run as of this step.
@@ -180,7 +180,7 @@ pub struct StepOutcome {
     /// the agent process's exit code.
     pub exit: i32,
     /// the agent's own session this step ran in, if the agent reported one — the handle a later
-    /// step hands to [`crate::driver::Step::resume`] or [`crate::driver::Step::fork`] (A-33).
+    /// step hands to [`crate::driver::Atom::resume`] or [`crate::driver::Atom::fork`] (A-33).
     #[serde(default)]
     pub agent_session: Option<AgentSession>,
     /// tries made in all, the first included ([`crate::retry`]): a worker session that failed for no fault of the work is
@@ -198,7 +198,7 @@ fn is_one_try(n: &u32) -> bool {
 }
 
 /// An agent's own session: which agent ran it and the id that agent gave it. A step can continue
-/// it ([`crate::driver::Step::resume`]) or branch off it ([`crate::driver::Step::fork`]); only the
+/// it ([`crate::driver::Atom::resume`]) or branch off it ([`crate::driver::Atom::fork`]); only the
 /// same agent can, so the agent is part of the handle.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentSession {
@@ -207,14 +207,14 @@ pub struct AgentSession {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Gate results
+// Attempt results
 // ---------------------------------------------------------------------------------------------
 
-/// What `rlt.gate()` did with the open span.
+/// What `rlt.attempt()` did with the open span.
 ///
-/// ⚠ Not `#[must_use]`, for the same reason as [`StepOutcome`].
+/// ⚠ Not `#[must_use]`, for the same reason as [`AtomOutcome`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum GateOutcome {
+pub enum AttemptOutcome {
     /// the span merged into base.
     Kept,
     /// the span was discarded by the [`OnRegression`] policy; base is unchanged.
@@ -223,19 +223,19 @@ pub enum GateOutcome {
     /// improved either. Base is unchanged, and it is NOT a rollback — it never counts for
     /// `rollbacks` / `consecutive_rollbacks`.
     NoImprovement,
-    /// there was nothing to gate — no open span, or a span with no commits. No ref was touched.
+    /// there was nothing to attempt — no open span, or a span with no commits. No ref was touched.
     Nothing,
-    /// git could not stage the span. **Distinct from [`GateOutcome::RolledBack`]**: a merge conflict
+    /// git could not stage the span. **Distinct from [`AttemptOutcome::RolledBack`]**: a merge conflict
     /// is not a policy decision and not a discard, and in the cases that keep the span tip the
-    /// driver (or the operator) can gate again after fixing it.
-    Failed(GateFailure),
+    /// driver (or the operator) can attempt again after fixing it.
+    Failed(AttemptFailure),
 }
 
-/// Why a gate could not complete. Each variant maps 1:1 to a `git::stage_session` result.
+/// Why an attempt could not complete. Each variant maps 1:1 to a `git::stage_session` result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum GateFailure {
+pub enum AttemptFailure {
     /// the merge conflicted and was aborted. The span tip is **KEPT** and base is untouched, so the
-    /// span is still gateable once the operator resolves it.
+    /// span is still attemptable once the operator resolves it.
     Conflict,
     /// the base branch could not be checked out. Nothing was staged; the span tip is KEPT.
     CheckoutFailed,
@@ -247,11 +247,11 @@ pub enum GateFailure {
 // Run configuration
 // ---------------------------------------------------------------------------------------------
 
-/// What a regression across a span MEANS to this project — the policy `gate()` applies.
+/// What a regression across a span MEANS to this project — the policy `attempt()` applies.
 ///
-/// A regression is "a verifier that was met as of the last gate is now unmet, and did not error"
-/// (BUILD.md §3.5). That rule is only sound because **a verifier's `met` means GOOD** on this path; an
-/// inverted detector must be inverted before it is used as a driver verifier.
+/// A regression is "an evaluator that was met as of the last attempt is now unmet, and did not error"
+/// (BUILD.md §3.5). That rule is only sound because **an evaluator's `met` means GOOD** on this path; an
+/// inverted detector must be inverted before it is used as a driver evaluator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OnRegression {
     /// land the span anyway and record the regression. Choose this for exploratory work, where
@@ -290,7 +290,7 @@ pub enum Agent {
     Copilot,
     /// A backend the driver implements itself.
     ///
-    /// ⚠ This is **the documented exception** to "`Step` ≅ `ResolvedStep`, one struct with two
+    /// ⚠ This is **the documented exception** to "`Atom` ≅ `ResolvedStep`, one struct with two
     /// constructors": a step carrying an `Arc<dyn AgentBackend>` cannot be `Deserialize`, so YAML
     /// can never express it. The Rust builder is a superset of the YAML shape, not a mirror of it.
     ///

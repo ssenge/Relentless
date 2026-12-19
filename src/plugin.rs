@@ -43,10 +43,10 @@ impl RunOutcome {
 pub enum LifecycleEvent {
     Inject,
     Run,
-    Verify,
-    Gate,
+    Evaluate,
+    Attempt,
     Backoff,
-    /// a `skip_verifiers` step whose work is being STAGED onto the span (§7.4).
+    /// a `stage_only` step whose work is being STAGED onto the span (§7.4).
     Staging,
     Finished { reason: String, ledger_tag: String },
 }
@@ -56,8 +56,8 @@ impl LifecycleEvent {
         match self {
             LifecycleEvent::Inject => Phase::Inject,
             LifecycleEvent::Run => Phase::Run,
-            LifecycleEvent::Verify => Phase::Verify,
-            LifecycleEvent::Gate => Phase::Gate,
+            LifecycleEvent::Evaluate => Phase::Evaluate,
+            LifecycleEvent::Attempt => Phase::Attempt,
             LifecycleEvent::Backoff => Phase::Backoff,
             LifecycleEvent::Staging => Phase::Staging,
             LifecycleEvent::Finished { .. } => Phase::Done,
@@ -105,7 +105,7 @@ impl Extensions {
 
 pub trait Handler: Send + Sync {
     fn run(&self, ctx: &mut LoopState) -> Result<Flow>;
-    /// Whether this handler runs on a `skip_verifiers` step. Default yes; the verified-merge handlers
+    /// Whether this handler runs on a `stage_only` step. Default yes; the verified-merge handlers
     /// override to `false` so a skip step bypasses them (mirrors the old `if !skip`).
     fn runs_on_skip(&self) -> bool {
         true

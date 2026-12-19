@@ -1,8 +1,8 @@
 <script>
   import Activity from '$lib/components/Activity.svelte';
   // What a running process does now: its step and agent, the current activity line and how long it has been quiet,
-  // the session's recent activity, and the critics' last verdicts (they review outside the session's activity).
-  let { state, reviews = [], waiting = '' } = $props();   // `waiting`: the checkpoint the run waits at
+  // the session's recent activity, and the critics' last evaluations (they review outside the session's activity).
+  let { state, reviews = [], waiting = '' } = $props();   // `waiting`: the gate the run waits at
   const idle = $derived(state?.idle_secs ?? 0);
   const time = (ts) => new Date(ts * 1000).toLocaleTimeString();
 </script>
@@ -17,7 +17,7 @@
 </section>
 <Activity {state} />
 <section class="card reviews">
-  <h2>The critics' last verdicts</h2>
+  <h2>The critics' last evaluations</h2>
   {#if reviews.length === 0}
     <p class="empty">No review yet.</p>
   {:else}

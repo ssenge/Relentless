@@ -10,7 +10,7 @@ use crate::workflow::{before, Run};
 pub enum Rerun {
     /// Re-entered at it with a later step's note.
     Fix(String),
-    /// Re-entered at it with what the humans decided at a checkpoint.
+    /// Re-entered at it with what the humans decided at a gate.
     Decided(String),
     /// Refreshed: what it reads changed since its accepted result, which stands on this commit.
     Refresh(String),
@@ -32,7 +32,7 @@ pub fn context(why: &Rerun, step: &str, outputs: &[String], inputs: &[String]) -
     let (title, asked, said) = match why {
         Rerun::Fix(note) => ("fixes", "A later step found the problem below; this run fixes only that".to_string(),
                              note.as_str()),
-        Rerun::Decided(note) => ("carries a decision into", "At a checkpoint the humans decided what follows; this \
+        Rerun::Decided(note) => ("carries a decision into", "At a gate the humans decided what follows; this \
                                   run carries only that into the result".to_string(), note.as_str()),
         Rerun::Refresh(commit) => ("adjusts", format!("Since then, what it reads changed (`git diff {commit}{}`); \
                                    this run adjusts the result only where those changes require it", paths(inputs)), ""),

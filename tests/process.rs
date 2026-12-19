@@ -15,8 +15,8 @@ static ENV: LazyLock<(PathBuf, PathBuf)> = LazyLock::new(|| {
     let (bin, home) = (root.join("bin"), root.join("home"));
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::create_dir_all(&home).unwrap();
-    // The worker: one line in work.log per session, unless the project says it is idle; a task force session writes
-    // its proposal to the file its brief names (from the project's task-force.answer).
+    // The worker: one line in work.log per session, unless the project says it is idle; a repair session writes
+    // its proposal to the file its brief names (from the project's repair.answer).
     write_exe(&bin.join("claude"), r#"#!/bin/sh
 worker=
 for a in "$@"; do
@@ -26,9 +26,9 @@ for a in "$@"; do
   esac
 done
 if [ -n "$worker" ]; then cat rlt/private/INSTRUCTIONS.md >> .git/rlt-worker.args; fi
-answer=$(grep -o '/[^ ]*task-force\.yaml' rlt/private/INSTRUCTIONS.md 2>/dev/null | tail -1)
-if [ -n "$answer" ] && [ -f task-force.answer ]; then cp task-force.answer "$answer"; [ -f .git/rlt-keep-answer ] || rm task-force.answer; fi
-# a task force session repairs the cause (the workers are no longer idle) unless the project says it is stubborn
+answer=$(grep -o '/[^ ]*repair\.yaml' rlt/private/INSTRUCTIONS.md 2>/dev/null | tail -1)
+if [ -n "$answer" ] && [ -f repair.answer ]; then cp repair.answer "$answer"; [ -f .git/rlt-keep-answer ] || rm repair.answer; fi
+# a repair session repairs the cause (the workers are no longer idle) unless the project says it is stubborn
 if grep -q '^## The failure' rlt/private/INSTRUCTIONS.md 2>/dev/null && [ ! -f .git/rlt-stubborn ]; then rm -f .git/rlt-idle; fi
 # an exam's repairer disputes a finding when the project says so
 dispute=$(grep -o 'The disputes file: `[^`]*`' rlt/private/INSTRUCTIONS.md 2>/dev/null | tail -1 | cut -d'`' -f2)
@@ -68,7 +68,7 @@ fn process_file() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/process/process.yaml")
 }
 
-/// A project: a git repo on `main` with its roles, its task, the project's settings (the checkpoints approved by the
+/// A project: a git repo on `main` with its roles, its task, the project's settings (the gates approved by the
 /// run itself) and a critic that is met.
 fn project(settings: &str) -> tempfile::TempDir {
     LazyLock::force(&ENV);
@@ -126,7 +126,7 @@ fn steps(dir: &Path) -> Vec<(String, String)> {
 const AUTO: &str = "auto_approve: [cp-survey, cp-build]\n";
 
 /// The process runs in file order, its steps numbered from position: scripts, an agent verified by checks and a critic,
-/// checkpoints approved by the project's setting, an `each` over the plan's units with its last-item check, a step whose
+/// gates approved by the project's setting, an `each` over the plan's units with its last-item check, a step whose
 /// condition is unmet and one the settings skip; the phase hooks run around the phase.
 #[test]
 fn a_process_runs_in_file_order_with_numbers_from_position() {
@@ -135,9 +135,9 @@ fn a_process_runs_in_file_order_with_numbers_from_position() {
     let out = run(d, &[]);
     assert!(out.status.success(), "{}", said(&out));
     let order: Vec<String> = steps(d).into_iter().map(|(s, k)| format!("{s}|{k}")).collect();
-    let want = ["1.2 Sources|tool", "1.3 Survey|done", "1.4 CP1 Survey approved document|tool", "1.4 CP1 Survey approved|auto-approval",
+    let want = ["1.2 Sources|tool", "1.3 Survey|done", "1.4 G1 Survey approved document|tool", "1.4 G1 Survey approved|auto-approval",
                 "2.1-U1 Construct|done", "2.2-U1 Accept|tool", "2.1-U2 Construct|done", "2.2-U2 Accept|tool",
-                "2.3 Lint|skipped", "2.4 CP2 Build approved|auto-approval",
+                "2.3 Lint|skipped", "2.4 G2 Build approved|auto-approval",
                 "3.1 Package|done"];
     let at = |label: &str| order.iter().position(|e| e.starts_with(label)).unwrap_or_else(|| panic!("{label} not in {order:#?}"));
     for pair in want.windows(2) {
@@ -149,16 +149,16 @@ fn a_process_runs_in_file_order_with_numbers_from_position() {
     assert!(ids.contains(&("2.1-U2 Construct".into(), "construct-U2".into())), "an instance's id: {ids:?}");
     assert!(ids.contains(&("1.3 Survey".into(), "survey".into())));
     assert_eq!(std::fs::read_to_string(d.join("accepted.log")).unwrap(), "U1\nU2\n");
-    let doc = read(d, "checkpoints/build.md");
+    let doc = read(d, "gates/build.md");
     assert!(doc.contains("U1 since refs/rlt/before/construct-U1") && doc.contains("U2 since refs/rlt/before/construct-U2"),
             "a sibling step's ref is `{{{{ before.<id> }}}}`: {doc}");
-    assert!(!steps(d).iter().any(|(s, _)| s == "2.4 CP2 Build approved document"), "a checkpoint without `prepare` has no document step");
+    assert!(!steps(d).iter().any(|(s, _)| s == "2.4 G2 Build approved document"), "a gate without `prepare` has no document step");
     let phases = std::fs::read_to_string(d.join(".git/phase-hooks.log")).unwrap();
     assert!(phases.lines().next().unwrap().ends_with("before") && phases.lines().last().unwrap().ends_with("after"), "{phases}");
     assert!(!std::fs::read_to_string(d.join(".git/step-hooks.log")).unwrap().is_empty(), "the step hook ran");
     let declared: Vec<String> = history(d).iter().filter(|e| e["kind"] == "hook" && e["step"] == "1.3 Survey")
         .map(|e| e["rationale"].as_str().unwrap_or_default().to_string()).filter(|r| r.contains("worked")).collect();
-    assert_eq!(declared.len(), 1, "a declared verifier named in the hooks file ran after the step: {:?}", history(d));
+    assert_eq!(declared.len(), 1, "a declared evaluator named in the hooks file ran after the step: {:?}", history(d));
     assert!(declared[0].starts_with("after worked"), "{declared:?}");
 }
 
@@ -181,7 +181,7 @@ fn from_and_until_take_an_id_a_number_or_an_instance_key() {
     let d = tmp.path();
     let out = run(d, &["--until", "survey"]);
     assert!(out.status.success(), "{}", said(&out));
-    assert!(labels(d).contains(&"1.3 Survey".to_string()) && !labels(d).iter().any(|l| l.contains("CP1")), "{:?}", labels(d));
+    assert!(labels(d).contains(&"1.3 Survey".to_string()) && !labels(d).iter().any(|l| l.contains("G1")), "{:?}", labels(d));
     // U1 by its key's end, then U2 by its instance number: only that unit's steps run each time
     let out = run(d, &["--from", "2.1-U1", "--until", "accept-U1"]);
     assert!(out.status.success(), "{}", said(&out));
@@ -214,77 +214,77 @@ fn skips_come_from_the_run_configuration_and_the_settings_and_a_condition_decide
     assert!(steps(d).contains(&("2.1-U1 Construct".to_string(), "done".to_string())));
 }
 
-/// A checkpoint asks a human; the decision they write in the yes goes back to the step that wrote the document, which
+/// A gate asks a human; the decision they write in the yes goes back to the step that wrote the document, which
 /// carries it; the approval then stands, the document being the same.
 #[test]
-fn a_checkpoint_asks_a_human_and_a_decision_in_the_yes_goes_back_to_its_owner() {
+fn a_gate_asks_a_human_and_a_decision_in_the_yes_goes_back_to_its_owner() {
     let tmp = project("");
     let d = tmp.path();
     let dir = d.to_path_buf();
     let human = std::thread::spawn(move || {
         let a = common::wait_open_ask(&dir);
-        std::fs::create_dir_all(dir.join("checkpoints")).unwrap();
-        std::fs::write(dir.join("checkpoints/cp-survey-decisions.md"), "- keep the survey short\n").unwrap();
+        std::fs::create_dir_all(dir.join("gates")).unwrap();
+        std::fs::write(dir.join("gates/cp-survey-decisions.md"), "- keep the survey short\n").unwrap();
         relentless::core::asks::answer(&dir, &a.id, "yes", "test", relentless::util::now_epoch()).unwrap();
         a.question
     });
     let out = run(d, &["--until", "cp-survey"]);
     let question = human.join().unwrap_or_else(|_| panic!("no ask appeared; the run said:\n{}", said(&out)));
     assert!(out.status.success(), "{}", said(&out));
-    assert!(question.starts_with("CP1: approve 1.3 Survey?"), "{question}");
+    assert!(question.starts_with("G1: approve 1.3 Survey?"), "{question}");
     let h = history(d);
     assert!(h.iter().any(|e| e["kind"] == "reentry" && e["step"] == "1.3 Survey"
         && e["rationale"].as_str().unwrap().contains("keep the survey short")), "{h:#?}");
     let briefs = read(d, ".git/rlt-worker.args");
     assert!(briefs.contains("## Since your last result") && briefs.contains("+- keep the survey short"),
             "the survey's refresh shows the decision in what it reads: {briefs}");
-    assert_eq!(h.iter().filter(|e| e["kind"] == "approval" && e["step"] == "1.4 CP1 Survey approved").count(), 2,
+    assert_eq!(h.iter().filter(|e| e["kind"] == "approval" && e["step"] == "1.4 G1 Survey approved").count(), 2,
                "asked once, then standing: {h:#?}");
 }
 
-/// A failed step goes to the task force, which repairs the cause in place; the step is verified again and met, and the
-/// task force's brief names the step's rubric.
+/// A failed step goes to the repair, which repairs the cause in place; the step is verified again and met, and the
+/// repair's brief names the step's rubric.
 #[test]
-fn the_task_force_repairs_a_failed_step_in_place() {
+fn a_repair_fixes_a_failed_step_in_place() {
     let tmp = project(AUTO);
     let d = tmp.path();
     touch(d, ".git/rlt-idle");
-    std::fs::write(d.join("task-force.answer"), "outcome: fixed\ncause: the workers were idle\nnote: woke them\n").unwrap();
+    std::fs::write(d.join("repair.answer"), "outcome: fixed\ncause: the workers were idle\nnote: woke them\n").unwrap();
     let out = run(d, &["--until", "survey"]);
     assert!(out.status.success(), "{}", said(&out));
     let h = history(d);
-    let fixed = h.iter().find(|e| e["kind"] == "task-force" && e["met"] == true).unwrap_or_else(|| panic!("{h:#?}"));
+    let fixed = h.iter().find(|e| e["kind"] == "repair" && e["met"] == true).unwrap_or_else(|| panic!("{h:#?}"));
     assert!(fixed["rationale"].as_str().unwrap().starts_with("fixed in place"), "{fixed}");
     assert_eq!(fixed["id"], "survey");
     let briefs = read(d, ".git/rlt-worker.args");
-    assert!(briefs.contains("## What step 1.3 Survey must keep to") && briefs.contains("verifiers/survey-review.md"), "the rubric is in the task force's brief");
+    assert!(briefs.contains("## What step 1.3 Survey must keep to") && briefs.contains("evaluators/survey-review.md"), "the rubric is in the repair's brief");
     assert!(briefs.contains("the app lives in `app/`"), "the process's own section is in it");
     assert!(steps(d).contains(&("1.3 Survey".to_string(), "done".to_string())));
 }
 
-/// A repair in place must also pass `task_force.checks`: the first repair is rejected (its attempt counts, the verdict is
+/// A repair in place must also pass `repair.checks`: the first repair is rejected (its attempt counts, the evaluation is
 /// in the next brief), the second is accepted, and the checks were told the step and the commit before the first repair.
 #[test]
-fn a_repair_in_place_must_pass_the_task_forces_checks() {
+fn a_repair_in_place_must_pass_the_repairs_checks() {
     let tmp = project(AUTO);
     let d = tmp.path();
     touch(d, ".git/rlt-idle");
     touch(d, ".git/rlt-fix-reject");
     touch(d, ".git/rlt-keep-answer");
-    std::fs::write(d.join("task-force.answer"), "outcome: fixed\ncause: the workers were idle\nnote: woke them\n").unwrap();
+    std::fs::write(d.join("repair.answer"), "outcome: fixed\ncause: the workers were idle\nnote: woke them\n").unwrap();
     let out = run(d, &["--until", "survey"]);
     assert!(out.status.success(), "{}", said(&out));
     let h = history(d);
-    let verdicts: Vec<bool> = h.iter().filter(|e| e["kind"] == "hook" && e["rationale"].as_str().unwrap().starts_with("task force check"))
+    let evaluations: Vec<bool> = h.iter().filter(|e| e["kind"] == "hook" && e["rationale"].as_str().unwrap().starts_with("repair check"))
         .map(|e| e["met"].as_bool().unwrap()).collect();
-    assert_eq!(verdicts, [false, true], "{h:#?}");
-    let force: Vec<&serde_json::Value> = h.iter().filter(|e| e["kind"] == "task-force").collect();
+    assert_eq!(evaluations, [false, true], "{h:#?}");
+    let force: Vec<&serde_json::Value> = h.iter().filter(|e| e["kind"] == "repair").collect();
     assert_eq!(force.len(), 2, "{h:#?}");
-    assert!(force[0]["rationale"].as_str().unwrap().contains("not accepted: fix-fix-check: the repair broke a gate in survey"), "{}", force[0]);
+    assert!(force[0]["rationale"].as_str().unwrap().contains("not accepted: fix-fix-check: the repair broke an attempt in survey"), "{}", force[0]);
     assert_eq!((force[1]["met"].as_bool(), force[1]["id"].as_str()), (Some(true), Some("survey")));
     let briefs = read(d, ".git/rlt-worker.args");
-    assert!(briefs.contains("the task force's repair in place was not accepted: fix-fix-check: the repair broke a gate in survey"),
-            "the verdict is in the next attempt's brief");
+    assert!(briefs.contains("the repair in place was not accepted: fix-fix-check: the repair broke an attempt in survey"),
+            "the evaluation is in the next attempt's brief");
     let told = read(d, ".git/fix-check.log");
     let told: Vec<(&str, &str)> = told.lines().filter_map(|l| l.split_once(' ')).collect();
     assert_eq!(told.len(), 2);
@@ -318,7 +318,7 @@ fn a_step_is_told_of_the_work_a_stopped_session_left() {
     assert!(!d.join("session-2.txt").exists(), "rlt did not merge it");
 }
 
-/// A failure the task force can't mend uses up its repairs for that step, and the run exits 6: a supervisor can't take it
+/// A failure the repair can't mend uses up its repairs for that step, and the run exits 6: a supervisor can't take it
 /// for a halt a restart mends.
 #[test]
 fn a_spent_limit_exits_6() {
@@ -327,17 +327,17 @@ fn a_spent_limit_exits_6() {
     touch(d, ".git/rlt-idle");
     touch(d, ".git/rlt-stubborn");
     touch(d, ".git/rlt-keep-answer");
-    std::fs::write(d.join("task-force.answer"), "outcome: fixed\ncause: guessed\nnote: changed x\n").unwrap();
+    std::fs::write(d.join("repair.answer"), "outcome: fixed\ncause: guessed\nnote: changed x\n").unwrap();
     let out = run(d, &["--until", "survey"]);
     assert_eq!(out.status.code(), Some(6), "{}", said(&out));
     let h = history(d);
-    let spent = h.iter().rfind(|e| e["kind"] == "task-force" && e["met"] == false).unwrap();
+    let spent = h.iter().rfind(|e| e["kind"] == "repair" && e["met"] == false).unwrap();
     assert!(spent["rationale"].as_str().unwrap().starts_with("spent:"), "{spent}");
     assert!(said(&out).contains("are spent"), "{}", said(&out));
 }
 
-/// A proposal the process trusts (`task_force.trust`: a failure in a phase sent back to a step) goes ahead without a
-/// human; the process starts again at that step with the note, and the task force's brief carries the unit's constraints.
+/// A proposal the process trusts (`repair.trust`: a failure in a phase sent back to a step) goes ahead without a
+/// human; the process starts again at that step with the note, and the repair's brief carries the unit's constraints.
 #[test]
 fn a_trusted_proposal_re_enters_without_asking() {
     let tmp = project(AUTO);
@@ -345,16 +345,16 @@ fn a_trusted_proposal_re_enters_without_asking() {
     std::fs::write(d.join("accepted.log"), "x\nx\nx\n").unwrap();
     git(d, &["add", "-A"]);
     git(d, &["commit", "-qm", "three units accepted already"]);
-    std::fs::write(d.join("task-force.answer"), "reenter: survey\ncause: the survey missed a unit\nnote: list every unit\n").unwrap();
+    std::fs::write(d.join("repair.answer"), "reenter: survey\ncause: the survey missed a unit\nnote: list every unit\n").unwrap();
     let out = run(d, &["--until", "accept-U1"]);
     assert!(out.status.success(), "{}", said(&out));
     let h = history(d);
-    let tf = h.iter().find(|e| e["kind"] == "task-force" && e["met"] == true).unwrap_or_else(|| panic!("{h:#?}"));
+    let tf = h.iter().find(|e| e["kind"] == "repair" && e["met"] == true).unwrap_or_else(|| panic!("{h:#?}"));
     assert!(tf["rationale"].as_str().unwrap().contains("a proposal the driver trusts, no ask"), "{tf}");
     assert_eq!(tf["id"], "construct-U1");
     let briefs = read(d, ".git/rlt-worker.args");
     assert!(briefs.contains("## Note from a later step") && briefs.contains("list every unit"), "the survey got the note");
-    assert!(briefs.contains("Only files matching app/a/**"), "the failed unit's constraints are in the task force's brief");
+    assert!(briefs.contains("Only files matching app/a/**"), "the failed unit's constraints are in the repair's brief");
     assert!(steps(d).contains(&("2.2-U1 Accept".to_string(), "tool".to_string())), "the run went on after the re-entry");
 }
 
@@ -403,10 +403,10 @@ fn an_exam_passes_after_a_repair_and_fails_on_a_stall() {
     };
     let (tmp, out) = exam(2);
     assert!(out.status.success(), "{}", said(&out));
-    assert_eq!(kinds_in(tmp.path(), "3.2 Docs exam"), ["repair", "done"], "{}", said(&out));
+    assert_eq!(kinds_in(tmp.path(), "3.2 Docs exam"), ["retry", "done"], "{}", said(&out));
     let (tmp, out) = exam(0);
     assert!(!out.status.success() && said(&out).contains("the repair didn't get past this (round 2)"), "{}", said(&out));
-    assert!(kinds_in(tmp.path(), "3.2 Docs exam").contains(&"repair".to_string()));
+    assert!(kinds_in(tmp.path(), "3.2 Docs exam").contains(&"retry".to_string()));
 }
 
 fn kinds_in(dir: &Path, label: &str) -> Vec<String> {
@@ -443,7 +443,7 @@ fn on_fail_runs_when_the_step_ends_the_run_unmet() {
     assert!(said(&out).contains("on_fail: cleaned up after package"), "{}", said(&out));
 }
 
-/// `rlt check` prints a verdict JSON and exits 1 on a problem; a process with a problem isn't run; `rlt show --list` prints
+/// `rlt check` prints an evaluation JSON and exits 1 on a problem; a process with a problem isn't run; `rlt show --list` prints
 /// the numbered steps.
 #[test]
 fn check_and_list_read_only_the_file_and_a_bad_process_is_not_run() {
@@ -454,15 +454,15 @@ fn check_and_list_read_only_the_file_and_a_bad_process_is_not_run() {
     let rlt = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_rlt")).args(args).current_dir(d).output_bounded().unwrap();
     let checked = rlt(&["check", bad.path().join("process.yaml").to_str().unwrap()]);
     assert_eq!(checked.status.code(), Some(1));
-    let verdict: serde_json::Value = serde_json::from_str(String::from_utf8_lossy(&checked.stdout).lines().last().unwrap()).unwrap();
-    assert_eq!(verdict["met"], false);
-    assert!(verdict["rationale"].as_str().unwrap().contains("nowhere/x.sh"), "{verdict}");
+    let evaluation: serde_json::Value = serde_json::from_str(String::from_utf8_lossy(&checked.stdout).lines().last().unwrap()).unwrap();
+    assert_eq!(evaluation["met"], false);
+    assert!(evaluation["rationale"].as_str().unwrap().contains("nowhere/x.sh"), "{evaluation}");
     let ran = rlt(&["run", bad.path().join("process.yaml").to_str().unwrap(), d.to_str().unwrap()]);
     assert!(!ran.status.success() && said(&ran).contains("1 problem(s)"), "{}", said(&ran));
     let listed = rlt(&["show", process_file().to_str().unwrap(), "--list"]);
     let list: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
     let labels: Vec<&str> = list.as_array().unwrap().iter().filter_map(|e| e["label"].as_str()).collect();
-    assert!(labels.contains(&"1.4 CP1 Survey approved") && labels.contains(&"2.4 CP2 Build approved") && labels.contains(&"3.4 Handover"), "{labels:?}");
+    assert!(labels.contains(&"1.4 G1 Survey approved") && labels.contains(&"2.4 G2 Build approved") && labels.contains(&"3.4 Handover"), "{labels:?}");
     let ok = rlt(&["check", process_file().to_str().unwrap()]);
     assert!(ok.status.success(), "{}", said(&ok));
     let table = rlt(&["show", process_file().to_str().unwrap(), "--overview", "--columns", "desc,done"]);
@@ -473,7 +473,7 @@ fn check_and_list_read_only_the_file_and_a_bad_process_is_not_run() {
 
 // ---- A-38: what every process run needs -----------------------------------------------------------------------
 
-/// A process home with a script-only process and its scripts (a script step prints a verdict JSON, as a verifier does): `write` makes `out/result.txt` (and a script under
+/// A process home with a script-only process and its scripts (a script step prints an evaluation JSON, as an evaluator does): `write` makes `out/result.txt` (and a script under
 /// `scripts-out/` when the project has `.bad-script`, or no output when it has `.no-output`), `drop` removes the
 /// result when the project has `.drop`, `read` reads it.
 fn mini_home() -> tempfile::TempDir {
@@ -588,10 +588,10 @@ fn play(dir: &Path, files: &[&str]) -> Output {
 }
 
 /// A scenario plays the example's first steps on a copy of a project with scripted agents: the worker writes what its rule
-/// says, the critic's verifiers are met by default, and the record and the calls are checked against what it expects.
+/// says, the critic's evaluators are met by default, and the record and the calls are checked against what it expects.
 const PASSES: &str = "project: app\nargs: [--until, survey]\nagents:\n  - { when: 'Survey', write: { work.log: \"session\\n\", survey.md: surveyed } }\n\
-    expect:\n  record: ['^survey done met']\n  sessions: ['^claude worker', '^codex verifier']\n  never: ['task-force']\n  files: { survey.md: 'surveyed' }\n  exit: 0\n";
-/// The same run, expected to show what it doesn't, and a checkpoint's ask nobody foresaw.
+    expect:\n  record: ['^survey done met']\n  sessions: ['^claude worker', '^codex evaluator']\n  never: ['repair']\n  files: { survey.md: 'surveyed' }\n  exit: 0\n";
+/// The same run, expected to show what it doesn't, and a gate's ask nobody foresaw.
 const FAILS: &str = "project: app\nargs: [--until, cp-survey]\nagents:\n  - { when: 'Survey', write: { work.log: \"session\\n\" } }\n\
     expect:\n  record: ['^survey done met', '^never-happens']\n  exit: 0\n";
 
@@ -628,7 +628,7 @@ fn report(dir: &Path, kind: &str) -> serde_json::Value {
 }
 
 /// The report of a finished run: the map has each step in its phase with a state (an `each`'s steps once per item, a
-/// skipped step skipped, a checkpoint answered `auto`), the timeline a row per result with its totals, the profile
+/// skipped step skipped, a gate answered `auto`), the timeline a row per result with its totals, the profile
 /// the steps with their substeps; `rlt serve`'s endpoint isn't needed to read them.
 #[test]
 fn the_run_report_has_a_map_a_timeline_and_a_profile() {
@@ -647,11 +647,11 @@ fn the_run_report_has_a_map_a_timeline_and_a_profile() {
     assert_eq!(map["ended"], true);
     let timeline = report(d, "timeline");
     assert!(timeline["steps"].as_array().unwrap().iter().any(|r| r["step"] == "1.3 Survey"), "{timeline}");
-    assert_eq!(timeline["checkpoints_asked"], 0, "an auto-approval is no human's answer");
+    assert_eq!(timeline["gates_asked"], 0, "an auto-approval is no human's answer");
     let profile = report(d, "profile");
     assert!(profile["steps"].as_array().unwrap().len() > 5 && profile["map"]["phases"].is_array(), "{profile}");
     let text = show(d, &["--report", "timeline"]);
-    assert!(said(&text).contains("wall ") && said(&text).contains("repairs 0"), "{}", said(&text));
+    assert!(said(&text).contains("wall ") && said(&text).contains("retries 0"), "{}", said(&text));
     assert!(!show(d, &["--report", "nonsense"]).status.success());
     // what `rlt serve` and `rlt status` read: the project noted its process file
     assert_eq!(relentless::workflow::process::report::of(d, "map").unwrap()["ended"], true);
@@ -663,7 +663,7 @@ fn the_run_report_has_a_map_a_timeline_and_a_profile() {
 
 /// `--brief <step>` prints the process's parts of a worker's brief without running anything: rlt's standing texts
 /// (the system prompt, the shared machine, the notes with the project's file), the step's prompt, and the critic's scope
-/// with the file's own text after rlt's; `--brief task-force` the task force's prompt (rlt's, then the file's).
+/// with the file's own text after rlt's; `--brief repair` the repair's prompt (rlt's, then the file's).
 #[test]
 fn a_brief_shows_the_standing_texts_and_the_files_that_follow_them() {
     let tmp = project(AUTO);
@@ -676,7 +676,7 @@ fn a_brief_shows_the_standing_texts_and_the_files_that_follow_them() {
     assert!(at("the worker's prompt") < at("## Working on a shared machine"), "{brief}");
     assert!(brief.contains("`notes.md` holds what earlier steps learned") && brief.contains("## survey"), "{brief}");
     assert!(at("## What you review, and what you never raise") < at("the critic's rubric"), "rlt's scope, then the file's: {brief}");
-    let force = said(&show(d, &["--brief", "task-force"]));
+    let force = said(&show(d, &["--brief", "repair"]));
     assert!(force.find("## Goal").unwrap() < force.find("A step failed. Find its cause").unwrap(), "rlt's text, then the file's: {force}");
     assert!(force.contains("**`fixed`**"), "{force}");
     let script = show(d, &["--brief", "sources"]);
@@ -736,11 +736,11 @@ fn wait_for(secs: u64, what: &str, mut ok: impl FnMut() -> bool) {
     panic!("{what}: not within {secs} s");
 }
 
-/// From the page's API: a run is started and waits at its checkpoint, whose document, decisions file and ask the page
+/// From the page's API: a run is started and waits at its gate, whose document, decisions file and ask the page
 /// reads; a second start is refused while it runs; the answer writes the humans' decision first, which goes back to its
 /// owner; the run is stopped.
 #[test]
-fn the_web_api_starts_a_run_and_answers_its_checkpoint_with_a_decision() {
+fn the_web_api_starts_a_run_and_answers_its_gate_with_a_decision() {
     let root = tempfile::tempdir().unwrap();
     project_in(&root.path().join("one"), "");
     let web = Served::start(root.path());
@@ -748,12 +748,12 @@ fn the_web_api_starts_a_run_and_answers_its_checkpoint_with_a_decision() {
     assert_eq!(web.call("GET", "/api/state?p=nope", "").0, 404);
     assert_eq!(web.call("POST", "/api/run?p=one", r#"{"action":"start"}"#).0, 200);
     let mut waiting = serde_json::Value::Null;
-    wait_for(120, "the first checkpoint waits", || {
-        waiting = web.call("GET", "/api/checkpoint?p=one", "").1["checkpoints"][0].clone();
+    wait_for(120, "the first gate waits", || {
+        waiting = web.call("GET", "/api/gate?p=one", "").1["gates"][0].clone();
         waiting.is_object()
     });
     assert_eq!(waiting["step"], "cp-survey");
-    assert_eq!(waiting["decisions_file"], "checkpoints/cp-survey-decisions.md");
+    assert_eq!(waiting["decisions_file"], "gates/cp-survey-decisions.md");
     assert!(waiting["document"].as_str().unwrap().starts_with("# survey of"), "{waiting}");
     let listed = web.call("GET", "/api/projects", "").1;
     assert_eq!((listed["projects"][0]["name"].clone(), listed["projects"][0]["asks"].clone()), ("one".into(), 1.into()), "{listed}");
@@ -763,8 +763,8 @@ fn the_web_api_starts_a_run_and_answers_its_checkpoint_with_a_decision() {
     let answer = format!(r#"{{"id":"{ask}","value":"yes","decisions":"keep the survey short"}}"#);
     assert_eq!(web.call("POST", "/api/answer?p=one", &answer).0, 200);
     let d = root.path().join("one");
-    assert_eq!(std::fs::read_to_string(d.join("checkpoints/cp-survey-decisions.md")).unwrap(), "- keep the survey short\n");
-    wait_for(120, "the next checkpoint waits", || web.call("GET", "/api/checkpoint?p=one", "").1["checkpoints"][0]["step"] == "cp-build");
+    assert_eq!(std::fs::read_to_string(d.join("gates/cp-survey-decisions.md")).unwrap(), "- keep the survey short\n");
+    wait_for(120, "the next gate waits", || web.call("GET", "/api/gate?p=one", "").1["gates"][0]["step"] == "cp-build");
     assert!(history(&d).iter().any(|e| e["kind"] == "reentry" && e["step"] == "1.3 Survey"), "the decision reached its owner");
     assert_eq!(web.call("POST", "/api/run?p=one", r#"{"action":"stop"}"#).0, 200);
     wait_for(60, "the run stops", || web.call("GET", "/api/health?p=one", "").1["running"] == false);
@@ -772,7 +772,7 @@ fn the_web_api_starts_a_run_and_answers_its_checkpoint_with_a_decision() {
     // resumed after the decision's re-entry, the run continues the re-entered run: it asks at cp-build again
     assert_eq!(web.call("POST", "/api/run?p=one", r#"{"action":"resume"}"#).0, 200);
     wait_for(120, "the resumed run asks at cp-build again", || {
-        web.call("GET", "/api/checkpoint?p=one", "").1["checkpoints"][0]["step"] == "cp-build"
+        web.call("GET", "/api/gate?p=one", "").1["gates"][0]["step"] == "cp-build"
     });
     web.call("POST", "/api/run?p=one", r#"{"action":"stop"}"#);
     wait_for(60, "the resumed run stops", || web.call("GET", "/api/health?p=one", "").1["running"] == false);
@@ -792,7 +792,7 @@ fn the_web_api_makes_a_project_from_the_form_overlays_the_report_stops_and_resum
     assert_eq!(made, (200, serde_json::json!({"ok": true, "project": "two"})));
     assert_eq!(std::fs::read_to_string(root.path().join("two/task.md")).unwrap(), "Build the thing.\n");
     assert_eq!(web.call("POST", "/api/projects", r#"{"name":"two","task":"again"}"#).0, 409);
-    wait_for(120, "the new project's checkpoint waits", || web.call("GET", "/api/checkpoint?p=two", "").1["checkpoints"][0]["step"] == "cp-survey");
+    wait_for(120, "the new project's gate waits", || web.call("GET", "/api/gate?p=two", "").1["gates"][0]["step"] == "cp-survey");
     let map = web.call("GET", "/api/process?p=two&report=map", "").1;
     let survey = map["phases"].as_array().unwrap().iter().flat_map(|p| p["steps"].as_array().unwrap().iter())
         .find(|s| s["id"] == "survey").unwrap().clone();
@@ -800,12 +800,12 @@ fn the_web_api_makes_a_project_from_the_form_overlays_the_report_stops_and_resum
     assert_eq!(map["extra"]["kind"], "map");
     let profile = web.call("GET", "/api/process?p=two&report=profile", "").1;
     assert_eq!(profile["extra"]["kind"], "profile", "{profile}");
-    // stopped at the checkpoint and resumed, the run asks again
+    // stopped at the gate and resumed, the run asks again
     assert_eq!(web.call("POST", "/api/run?p=two", r#"{"action":"stop"}"#).0, 200);
     wait_for(60, "the new project's run stops", || web.call("GET", "/api/health?p=two", "").1["running"] == false);
-    assert_eq!(web.call("GET", "/api/checkpoint?p=two", "").1["checkpoints"], serde_json::json!([]), "no run: nobody waits");
+    assert_eq!(web.call("GET", "/api/gate?p=two", "").1["gates"], serde_json::json!([]), "no run: nobody waits");
     assert_eq!(web.call("POST", "/api/run?p=two", r#"{"action":"resume"}"#).0, 200);
-    wait_for(120, "the resumed run asks again", || web.call("GET", "/api/checkpoint?p=two", "").1["checkpoints"][0]["step"] == "cp-survey");
+    wait_for(120, "the resumed run asks again", || web.call("GET", "/api/gate?p=two", "").1["gates"][0]["step"] == "cp-survey");
     web.call("POST", "/api/run?p=two", r#"{"action":"stop"}"#);
     wait_for(60, "the resumed run stops", || web.call("GET", "/api/health?p=two", "").1["running"] == false);
 }
@@ -827,7 +827,7 @@ impl Hosted {
         let copy = Command::new("cp").arg("-R").arg(process_file().parent().unwrap()).arg(&home).status().unwrap();
         assert!(copy.success());
         let file = std::fs::read_to_string(home.join("process.yaml")).unwrap();
-        std::fs::write(home.join("process.yaml"), file.replace("verifier: { timeout: 60 }", &format!("verifier: {{ timeout: 60 }}\n{extra}"))).unwrap();
+        std::fs::write(home.join("process.yaml"), file.replace("evaluator: { timeout: 60 }", &format!("evaluator: {{ timeout: 60 }}\n{extra}"))).unwrap();
         std::fs::create_dir_all(&shims).unwrap();
         std::fs::create_dir_all(&config).unwrap();
         std::fs::write(config.join("settings.json"),

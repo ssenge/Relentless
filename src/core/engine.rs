@@ -1,13 +1,13 @@
-//! The step engine: run the run-set verifiers, fold verdicts into the verifiers, evaluate done/abort.
+//! The step engine: run the run-set evaluators, fold evaluations into the evaluators, evaluate done/abort.
 //!
-//! This is the verifier logic the loop calls once per STEP (after a worker session exits). `rlt plan`
-//! exercises it for a single dry-run step. There is NO recheck caching — every run-set verifier runs
-//! every step (§5.5's ponytail note); `skip_verifiers` is the only lever, and the caching upgrade path
-//! is ROADMAP #8, landing INSIDE [`Engine::run_verifiers`] and nowhere else.
+//! This is the evaluator logic the loop calls once per STEP (after a worker session exits). `rlt plan`
+//! exercises it for a single dry-run step. There is NO recheck caching — every run-set evaluator runs
+//! every step (§5.5's ponytail note); `stage_only` is the only lever, and the caching upgrade path
+//! is ROADMAP #8, landing INSIDE [`Engine::run_evaluators`] and nowhere else.
 
 use crate::backend::AgentBackend;
-use crate::core::verifier;
-use crate::core::model::{Verifier, Lifecycle, Verdict};
+use crate::core::evaluator;
+use crate::core::model::{Evaluator, Lifecycle, Evaluation};
 use crate::core::stop::{self, StopContext};
 use anyhow::Result;
 use std::path::Path;
@@ -70,19 +70,19 @@ pub struct CycleResult {
     pub halt_reason: Option<String>,
     /// the NON-TERMINAL signal (STUCK_NOTIFY §8.2): `Some(reason)` = `notify_if` is true THIS step.
     /// It never sets `stop`/`halt` — a stuck loop keeps running; a human is a side-channel, not a
-    /// gate. `reason` is the one-line `{{reason}}` string (see [`Engine::notify_reason`]).
+    /// attempt. `reason` is the one-line `{{reason}}` string (see [`Engine::notify_reason`]).
     pub notify: Option<String>,
-    /// per-verifier changes this step (feeds the LLM summarizer).
+    /// per-evaluator changes this step (feeds the LLM summarizer).
     pub deltas: Vec<GoalDelta>,
-    /// the verdicts a verifier actually PRODUCED this step (name + verdict), in verifier order. The GATE
-    /// stamps and appends these to `verdicts.jsonl` (§5.8); a `skip_verifiers` step produces none.
-    pub fresh_verdicts: Vec<(String, Verdict)>,
-    /// what each ruler call the rubric verifiers made this step reported (§5.6) — charged by the loop to
-    /// the run ceilings and the usage record. Script and native verifiers make no call.
-    pub verifier_usage: Vec<crate::usage::Usage>,
+    /// the evaluations an evaluator actually PRODUCED this step (name + evaluation), in evaluator order. The ATTEMPT
+    /// stamps and appends these to `evaluations.jsonl` (§5.8); a `stage_only` step produces none.
+    pub fresh_evaluations: Vec<(String, Evaluation)>,
+    /// what each ruler call the rubric evaluators made this step reported (§5.6) — charged by the loop to
+    /// the run ceilings and the usage record. Script and native evaluators make no call.
+    pub evaluator_usage: Vec<crate::usage::Usage>,
 }
 
-/// What changed for one verifier across a step. The summarizer turns these into prose.
+/// What changed for one evaluator across a step. The summarizer turns these into prose.
 #[derive(Debug, Clone)]
 pub struct GoalDelta {
     pub id: String,
@@ -127,9 +127,9 @@ pub struct RunState {
 }
 
 pub struct Engine {
-    /// the RUN-SET: every verifier that can execute this run (done_if ∪ abort_if ∪ invariants ∪ every
+    /// the RUN-SET: every evaluator that can execute this run (done_if ∪ abort_if ∪ invariants ∪ every
     /// if-condition, §5.3). Each carries its `in_dod`/`invariant` membership.
-    pub verifiers: Vec<Verifier>,
+    pub evaluators: Vec<Evaluator>,
     /// the Definition of Done (success stop).
     ///
     /// `None` = **there is no DoD** — the Rust driver path, where flow lives in the driver's own
@@ -141,44 +141,44 @@ pub struct Engine {
     pub abort_if: Option<String>,
     /// the non-terminal notify guard (STUCK_NOTIFY §3). Same grammar, no effect on stop/halt.
     pub notify_if: Option<String>,
-    /// the gate's ratchet config + history — the in-memory state behind `rollbacks`,
-    /// `consecutive_rollbacks`, `oscillating`, `ratchet_regressed` and `<verifier>.ref`.
-    pub gate: crate::core::ratchet::Gate,
-    /// the verifier groups (`sequence.groups`) the conditions' `(<group>)` subsets resolve against, and
-    /// which of them the gate verifiers as a unit ([`crate::core::groups`]).
+    /// the attempt's ratchet config + history — the in-memory state behind `rollbacks`,
+    /// `consecutive_rollbacks`, `oscillating`, `ratchet_regressed` and `<evaluator>.ref`.
+    pub attempt: crate::core::ratchet::Attempt,
+    /// the evaluator groups (`sequence.groups`) the conditions' `(<group>)` subsets resolve against, and
+    /// which of them the attempt evaluators as a unit ([`crate::core::groups`]).
     pub groups: crate::core::groups::Groups,
-    /// the base branch the verifiers grade against — what a `scope: changed` metric verifier measures
-    /// since, and a native verifier's diff is taken against. Set once the run resolved it; `None`
-    /// (`rlt plan`, `rlt verifier`) = `HEAD`.
+    /// the base branch the evaluators grade against — what a `scope: changed` metric evaluator measures
+    /// since, and a native evaluator's diff is taken against. Set once the run resolved it; `None`
+    /// (`rlt plan`, `rlt evaluator`) = `HEAD`.
     pub base: Option<String>,
 }
 
-/// The YAML path's verdict store for a native verifier's [`crate::core::model::VerifierCtx`]: this step's
+/// The YAML path's evaluation store for a native evaluator's [`crate::core::model::EvaluatorCtx`]: this step's
 /// run-set state, read by name.
 ///
-/// ponytail: it does NOT run an unconsulted verifier on demand the way the facade's cache does. It
-/// cannot be reached: `verifiers::resolve` decides a verifier's kind by FILE EXTENSION and has no way to
-/// produce a `Native` one, so no YAML run has a native verifier to build a ctx for. CEILING: if that
-/// ever changes, a native verifier asking about a verifier that has not run this step gets a `failed`
-/// verdict rather than a fresh run. UPGRADE PATH: give `Engine` the same lazy cache the facade has,
-/// once there is a second producer of `VerifierKind::Native`.
-struct LastVerdicts<'a>(&'a [Verifier]);
+/// ponytail: it does NOT run an unconsulted evaluator on demand the way the facade's cache does. It
+/// cannot be reached: `evaluators::resolve` decides an evaluator's kind by FILE EXTENSION and has no way to
+/// produce a `Native` one, so no YAML run has a native evaluator to build a ctx for. CEILING: if that
+/// ever changes, a native evaluator asking about an evaluator that has not run this step gets a `failed`
+/// evaluation rather than a fresh run. UPGRADE PATH: give `Engine` the same lazy cache the facade has,
+/// once there is a second producer of `EvaluatorKind::Native`.
+struct LastEvaluations<'a>(&'a [Evaluator]);
 
-impl crate::core::model::VerifierSource for LastVerdicts<'_> {
-    fn verdict_for(&self, j: &Verifier) -> Verdict {
+impl crate::core::model::EvaluatorSource for LastEvaluations<'_> {
+    fn evaluation_for(&self, j: &Evaluator) -> Evaluation {
         self.0
             .iter()
             .find(|g| g.name == j.name)
-            .and_then(|g| g.last_verdict.clone())
-            .unwrap_or_else(|| Verdict::failed(format!("verifier `{}` was not consulted this step", j.name)))
+            .and_then(|g| g.last_evaluation.clone())
+            .unwrap_or_else(|| Evaluation::failed(format!("evaluator `{}` was not consulted this step", j.name)))
     }
 }
 
-/// A snapshot of one verifier's per-step runtime state (see [`Engine::snapshot_goal_state`]).
+/// A snapshot of one evaluator's per-step runtime state (see [`Engine::snapshot_goal_state`]).
 #[derive(Debug, Clone)]
 pub struct GoalRuntime {
     pub state: Lifecycle,
-    pub last_verdict: Option<Verdict>,
+    pub last_evaluation: Option<Evaluation>,
     pub ever_met: bool,
 }
 
@@ -186,58 +186,58 @@ impl Engine {
     /// Build from a resolved run-set + the DoD expressions. Validates the expressions up front so a
     /// typo fails at load, not 3 sessions into a run.
     pub fn new(
-        verifiers: Vec<Verifier>,
+        evaluators: Vec<Evaluator>,
         done_if: Option<String>,
         abort_if: Option<String>,
         notify_if: Option<String>,
     ) -> Result<Self> {
         let groups = crate::core::groups::Groups::default();
-        Self::with_gate(verifiers, done_if, abort_if, notify_if, crate::core::ratchet::Gate::default(), groups)
+        Self::with_attempt(evaluators, done_if, abort_if, notify_if, crate::core::ratchet::Attempt::default(), groups)
     }
 
-    /// [`Engine::new`] with a ratchet and verifier groups configured — the expressions are validated
-    /// against both, so a `<verifier>.ref` on an unratcheted verifier or an unknown group fails at load.
-    pub fn with_gate(
-        verifiers: Vec<Verifier>,
+    /// [`Engine::new`] with a ratchet and evaluator groups configured — the expressions are validated
+    /// against both, so a `<evaluator>.ref` on an unratcheted evaluator or an unknown group fails at load.
+    pub fn with_attempt(
+        evaluators: Vec<Evaluator>,
         done_if: Option<String>,
         abort_if: Option<String>,
         notify_if: Option<String>,
-        gate: crate::core::ratchet::Gate,
+        attempt: crate::core::ratchet::Attempt,
         groups: crate::core::groups::Groups,
     ) -> Result<Self> {
         for expr in [&done_if, &abort_if, &notify_if].into_iter().flatten() {
-            stop::validate_with(expr, &verifiers, Some(&gate), &groups)?;
+            stop::validate_with(expr, &evaluators, Some(&attempt), &groups)?;
         }
-        Ok(Engine { verifiers, done_if, abort_if, notify_if, gate, groups, base: None })
+        Ok(Engine { evaluators, done_if, abort_if, notify_if, attempt, groups, base: None })
     }
 
     /// The one-line `{{reason}}` for a `notify_if` that just fired (STUCK_NOTIFY §5 / §12.3): the
-    /// rationale of ONE verifier named in the expression — verifiers reporting `met` are preferred over
+    /// rationale of ONE evaluator named in the expression — evaluators reporting `met` are preferred over
     /// the rest, and the highest `value` wins inside that group — so a compound
     /// `stuck.value >= 85 OR blocked` reports the detector that is actually shouting rather than the
-    /// one with the bigger scale. Falls back to the expression text when no named verifier has a usable
-    /// rationale: every named verifier's rationale is empty, or the expression names only run-scalars
+    /// one with the bigger scale. Falls back to the expression text when no named evaluator has a usable
+    /// rationale: every named evaluator's rationale is empty, or the expression names only run-scalars
     /// (`over_iterations`, `wall_hours`).
     pub fn notify_reason(&self, expr: &str) -> String {
-        let named = stop::verifier_names(expr).unwrap_or_default();
-        // MET FIRST, then value. Ranking on raw `value` alone is meaningless across verifiers: a
+        let named = stop::evaluator_names(expr).unwrap_or_default();
+        // MET FIRST, then value. Ranking on raw `value` alone is meaningless across evaluators: a
         // rubric scores 0–100 and a script scores 0–1, so a quiet `stuck` at 10/100 outranks a
         // FIRING `blocked` at 1/1 and the human is paged with the rationale of the detector that is
-        // not complaining. `met` is the verifier's own verdict, not proof it made the expression true
+        // not complaining. `met` is the evaluator's own evaluation, not proof it made the expression true
         // (`stuck.value >= 50` can fire while the rubric's own `met` threshold of 85 is unmet), so
-        // it is a heuristic — but it is the right one: among the verifiers an expression names, the
-        // ones reporting trouble are the ones with something to say. The all-verifiers pass is the
+        // it is a heuristic — but it is the right one: among the evaluators an expression names, the
+        // ones reporting trouble are the ones with something to say. The all-evaluators pass is the
         // fallback for exactly that threshold-mismatch case.
         //
         // `reduce` with a strict `>`, not `max_by`: `Iterator::max_by` returns the LAST of equal
         // maxima, and §12.3 pins ties to the FIRST in run-set order (the order the expression names
         // them). Both are deterministic; matching the spec is free and one less thing to debug.
         let pick = |met_only: bool| {
-            self.verifiers
+            self.evaluators
                 .iter()
                 .filter(|g| named.iter().any(|n| n == &g.name))
                 .filter(|g| !met_only || g.met())
-                .filter_map(|g| g.last_verdict.as_ref().map(|v| (v.value.unwrap_or(0.0), v.rationale.trim())))
+                .filter_map(|g| g.last_evaluation.as_ref().map(|v| (v.value.unwrap_or(0.0), v.rationale.trim())))
                 .filter(|(_, r)| !r.is_empty())
                 .reduce(|best, cur| if cur.0 > best.0 { cur } else { best })
         };
@@ -248,135 +248,135 @@ impl Engine {
         sanitize_reason(text, expr)
     }
 
-    /// Run every run-set verifier (unless `skip_verifiers`), fold verdicts in, and evaluate done/abort
+    /// Run every run-set evaluator (unless `stage_only`), fold evaluations in, and evaluate done/abort
     /// against the current run-state.
     ///
-    /// On a `skip_verifiers` step NO verifier runs (§5.5): verifier state is untouched, `fresh_verdicts` and
-    /// `verifier_errors` are empty, so `any_verifier_error` is honestly false and the DoD terms read their
+    /// On a `stage_only` step NO evaluator runs (§5.5): evaluator state is untouched, `fresh_evaluations` and
+    /// `evaluator_errors` are empty, so `any_evaluator_error` is honestly false and the DoD terms read their
     /// prior (non-firing) values — only the run-state ceilings can newly trip. `cwd` is the project
-    /// root; `ruler`/`verifier_model`/`timeout` are the run-level `verifier:` block; `session`/`step`
-    /// populate the verifier env contract.
+    /// root; `ruler`/`evaluator_model`/`timeout` are the run-level `evaluator:` block; `session`/`step`
+    /// populate the evaluator env contract.
     #[allow(clippy::too_many_arguments)]
     pub fn run_step(
         &mut self,
         cwd: &Path,
         run: &RunState,
         ruler: &dyn AgentBackend,
-        verifier_model: &str,
+        evaluator_model: &str,
         timeout: u64,
         step: &str,
         session: Option<u32>,
-        skip_verifiers: bool,
+        stage_only: bool,
         isolation: crate::isolation::Isolation,
     ) -> CycleResult {
         let before: Vec<(f64, Lifecycle)> = self
-            .verifiers
+            .evaluators
             .iter()
-            .map(|g| (g.last_verdict.as_ref().and_then(|v| v.value).unwrap_or(0.0), g.state))
+            .map(|g| (g.last_evaluation.as_ref().and_then(|v| v.value).unwrap_or(0.0), g.state))
             .collect();
 
-        let mut verifier_errors: Vec<String> = Vec::new();
-        let mut fresh: Vec<(String, Verdict)> = Vec::new();
-        let mut verifier_usage = Vec::new();
-        if !skip_verifiers {
-            let verdicts = self.run_verifiers(cwd, ruler, verifier_model, timeout, session, step, isolation);
-            for (verifier, (v, usage)) in self.verifiers.iter_mut().zip(verdicts) {
-                verifier_usage.extend(usage);
+        let mut evaluator_errors: Vec<String> = Vec::new();
+        let mut fresh: Vec<(String, Evaluation)> = Vec::new();
+        let mut evaluator_usage = Vec::new();
+        if !stage_only {
+            let evaluations = self.run_evaluators(cwd, ruler, evaluator_model, timeout, session, step, isolation);
+            for (evaluator, (v, usage)) in self.evaluators.iter_mut().zip(evaluations) {
+                evaluator_usage.extend(usage);
                 if v.error.is_some() {
-                    verifier_errors.push(verifier.name.clone());
+                    evaluator_errors.push(evaluator.name.clone());
                 }
-                fresh.push((verifier.name.clone(), v.clone()));
-                verifier.apply(v);
+                fresh.push((evaluator.name.clone(), v.clone()));
+                evaluator.apply(v);
             }
         }
 
         let deltas: Vec<GoalDelta> = self
-            .verifiers
+            .evaluators
             .iter()
             .zip(before)
             .map(|(g, (bv, bs))| GoalDelta {
                 id: g.name.clone(),
                 before_value: bv,
-                after_value: g.last_verdict.as_ref().and_then(|v| v.value).unwrap_or(0.0),
+                after_value: g.last_evaluation.as_ref().and_then(|v| v.value).unwrap_or(0.0),
                 before_state: bs,
                 after_state: g.state,
-                rationale: g.last_verdict.as_ref().map(|v| v.rationale.clone()).unwrap_or_default(),
+                rationale: g.last_evaluation.as_ref().map(|v| v.rationale.clone()).unwrap_or_default(),
             })
             .collect();
 
-        let mut result = self.conditions_with_deltas(run, deltas, &verifier_errors);
-        result.fresh_verdicts = fresh;
-        result.verifier_usage = verifier_usage;
+        let mut result = self.conditions_with_deltas(run, deltas, &evaluator_errors);
+        result.fresh_evaluations = fresh;
+        result.evaluator_usage = evaluator_usage;
         result
     }
 
-    /// Run every run-set verifier and return their verdicts POSITIONALLY (`verdicts[i]` belongs to
-    /// `verifiers[i]`).
+    /// Run every run-set evaluator and return their evaluations POSITIONALLY (`evaluations[i]` belongs to
+    /// `evaluators[i]`).
     ///
     /// # seam
-    /// The single choke point through which every verifier in a step runs: ROADMAP #8 (verifier
+    /// The single choke point through which every evaluator in a step runs: ROADMAP #8 (evaluator
     /// parallelism + result caching) lands INSIDE this function and nowhere else. `&self` (not
-    /// `&mut`) because verifying is a pure read of verifier state — the mutation stays in the caller,
+    /// `&mut`) because verifying is a pure read of evaluator state — the mutation stays in the caller,
     /// sequential and in order. Today it is a plain sequential map; the seam is the deliverable.
     #[allow(clippy::too_many_arguments)]
-    fn run_verifiers(
+    fn run_evaluators(
         &self,
         cwd: &Path,
         ruler: &dyn AgentBackend,
-        verifier_model: &str,
+        evaluator_model: &str,
         timeout: u64,
         session: Option<u32>,
         step: &str,
         isolation: crate::isolation::Isolation,
-    ) -> Vec<(Verdict, Option<crate::usage::Usage>)> {
-        let src = LastVerdicts(&self.verifiers);
-        self.verifiers
+    ) -> Vec<(Evaluation, Option<crate::usage::Usage>)> {
+        let src = LastEvaluations(&self.evaluators);
+        self.evaluators
             .iter()
             .map(|g| {
-                // `g.timeout` is the `verifiers:` block's per-verifier override; `timeout` is the
-                // run-level `verifier.timeout`. Without this the override would parse and do nothing.
+                // `g.timeout` is the `evaluators:` block's per-evaluator override; `timeout` is the
+                // run-level `evaluator.timeout`. Without this the override would parse and do nothing.
                 let secs = g.timeout.unwrap_or(timeout);
-                let (verdict, usage) =
-                    verifier::run(&g.kind, &g.name, cwd, ruler, verifier_model, "", secs, session, step, isolation, &src, self.base.as_deref());
-                (verifier::counted(g, verdict), usage)
+                let (evaluation, usage) =
+                    evaluator::run(&g.kind, &g.name, cwd, ruler, evaluator_model, "", secs, session, step, isolation, &src, self.base.as_deref());
+                (evaluator::counted(g, evaluation), usage)
             })
             .collect()
     }
 
-    /// Snapshot every verifier's per-step RUNTIME state (everything `apply` mutates). Paired with
-    /// [`restore_goal_state`] to undo a step's verifying when the rollback gate discards a staged merge
+    /// Snapshot every evaluator's per-step RUNTIME state (everything `apply` mutates). Paired with
+    /// [`restore_goal_state`] to undo a step's verifying when the rollback attempt discards a staged merge
     /// (§5.7 / W5) — so the engine never reports success on discarded work.
     pub fn snapshot_goal_state(&self) -> Vec<GoalRuntime> {
-        self.verifiers
+        self.evaluators
             .iter()
-            .map(|g| GoalRuntime { state: g.state, last_verdict: g.last_verdict.clone(), ever_met: g.ever_met })
+            .map(|g| GoalRuntime { state: g.state, last_evaluation: g.last_evaluation.clone(), ever_met: g.ever_met })
             .collect()
     }
 
     /// Restore a snapshot taken by [`snapshot_goal_state`]. No-op if the shape doesn't match.
     pub fn restore_goal_state(&mut self, snap: &[GoalRuntime]) {
-        if snap.len() != self.verifiers.len() {
+        if snap.len() != self.evaluators.len() {
             return;
         }
-        for (g, s) in self.verifiers.iter_mut().zip(snap) {
+        for (g, s) in self.evaluators.iter_mut().zip(snap) {
             g.state = s.state;
-            g.last_verdict = s.last_verdict.clone();
+            g.last_evaluation = s.last_evaluation.clone();
             g.ever_met = s.ever_met;
         }
     }
 
-    /// Re-evaluate done/abort against the CURRENT verifier state without running any verifiers (no LLM
-    /// cost). Used after a rollback restores base truth. No verifier ran ⇒ `any_verifier_error` is false.
+    /// Re-evaluate done/abort against the CURRENT evaluator state without running any evaluators (no LLM
+    /// cost). Used after a rollback restores base truth. No evaluator ran ⇒ `any_evaluator_error` is false.
     pub fn conditions_only(&self, run: &RunState) -> CycleResult {
         self.conditions_with_deltas(run, Vec::new(), &[])
     }
 
-    /// Re-evaluate done/abort/notify for a cycle whose verifiers already ran, after the GATE moved its
-    /// own state (`rollbacks`, `oscillating`, the ratchet). The verifiers that errored are re-derived
-    /// from the cycle's fresh verdicts, so `any_verifier_error` reads exactly as it did.
+    /// Re-evaluate done/abort/notify for a cycle whose evaluators already ran, after the ATTEMPT moved its
+    /// own state (`rollbacks`, `oscillating`, the ratchet). The evaluators that errored are re-derived
+    /// from the cycle's fresh evaluations, so `any_evaluator_error` reads exactly as it did.
     pub fn reevaluate(&self, run: &RunState, res: &mut CycleResult) {
         let errors: Vec<String> =
-            res.fresh_verdicts.iter().filter(|(_, v)| v.error.is_some()).map(|(n, _)| n.clone()).collect();
+            res.fresh_evaluations.iter().filter(|(_, v)| v.error.is_some()).map(|(n, _)| n.clone()).collect();
         let now = self.conditions_with_deltas(run, Vec::new(), &errors);
         res.stop = now.stop;
         res.halt = now.halt;
@@ -388,11 +388,11 @@ impl Engine {
         &self,
         run: &RunState,
         deltas: Vec<GoalDelta>,
-        verifier_errors: &[String],
+        evaluator_errors: &[String],
     ) -> CycleResult {
         let ctx = StopContext {
-            verifiers: &self.verifiers,
-            verifier_errors,
+            evaluators: &self.evaluators,
+            evaluator_errors,
             tokens_spent: run.tokens_spent,
             budget_total: run.budget_total,
             cost_spent: run.cost_spent,
@@ -402,7 +402,7 @@ impl Engine {
             wall_secs: run.wall_secs,
             human_wait_secs: run.human_wait_secs,
             rate_limit_wait_secs: run.rate_limit_wait_secs,
-            gate: Some(&self.gate),
+            attempt: Some(&self.attempt),
             groups: &self.groups,
         };
         // No `done_if` ⇒ never a DoD stop. That is the driver path: rlt is not told what "done"
@@ -415,7 +415,7 @@ impl Engine {
             }
             None => (false, None),
         };
-        // Evaluated on the SAME verifier snapshot as done/abort so a cycle cannot report an
+        // Evaluated on the SAME evaluator snapshot as done/abort so a cycle cannot report an
         // inconsistent trio. NON-TERMINAL by construction: `notify` is a separate field, and no
         // branch below folds it into `stop`/`halt`.
         let notify = match &self.notify_if {
@@ -428,16 +428,16 @@ impl Engine {
             halt_reason,
             notify,
             deltas,
-            fresh_verdicts: Vec::new(),
-            verifier_usage: Vec::new(),
+            fresh_evaluations: Vec::new(),
+            evaluator_usage: Vec::new(),
         }
     }
 
-    /// Counts for the scoreboard header: (met, total) over the DoD-set — a run-set-only verifier like
+    /// Counts for the scoreboard header: (met, total) over the DoD-set — a run-set-only evaluator like
     /// `stalled` is machinery, not a goal, so it is not counted.
     pub fn tally(&self) -> (usize, usize) {
-        let met = self.verifiers.iter().filter(|g| g.in_dod && g.met()).count();
-        let total = self.verifiers.iter().filter(|g| g.in_dod).count();
+        let met = self.evaluators.iter().filter(|g| g.in_dod && g.met()).count();
+        let total = self.evaluators.iter().filter(|g| g.in_dod).count();
         (met, total)
     }
 
@@ -448,10 +448,10 @@ impl Engine {
             Some(d) => format!("Goals: {met}/{total}   done_if: {d}\n"),
             None => format!("Goals: {met}/{total}\n"),
         };
-        for g in &self.verifiers {
+        for g in &self.evaluators {
             out.push_str("  ");
             out.push_str(&g.scoreboard_line());
-            if let Some(v) = &g.last_verdict {
+            if let Some(v) = &g.last_evaluation {
                 if !v.rationale.is_empty() {
                     out.push_str(&format!("   — {}", v.rationale));
                 }
@@ -465,33 +465,33 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::model::{Verifier, VerifierKind, Lifecycle, Verdict};
+    use crate::core::model::{Evaluator, EvaluatorKind, Lifecycle, Evaluation};
 
-    /// A verifier that has never been graded — the state `Engine::new` validates against, and the
+    /// An evaluator that has never been graded — the state `Engine::new` validates against, and the
     /// state every detector is in on the baseline pass.
-    fn unverified(name: &str, in_dod: bool) -> Verifier {
-        Verifier {
+    fn unverified(name: &str, in_dod: bool) -> Evaluator {
+        Evaluator {
             name: name.into(),
-            kind: VerifierKind::Script { path: "true".into() },
+            kind: EvaluatorKind::Script { path: "true".into() },
             invariant: false,
             in_dod,
             timeout: None,
             ruler: None,
             state: Lifecycle::Pending,
-            last_verdict: None,
+            last_evaluation: None,
             ever_met: false,
             observe: false,
             yield_after: None,
-            guard: None,
+            inline: None,
         }
     }
 
     /// A graded DoD-set goal. Passing `met: false` is what keeps the non-terminality assertions
     /// honest: a vacuously-satisfied `done_if` would set `stop` for reasons that have nothing to do
     /// with notify, and the test would pass while proving nothing.
-    fn goal(name: &str, met: bool) -> Verifier {
+    fn goal(name: &str, met: bool) -> Evaluator {
         let mut j = unverified(name, true);
-        j.apply(Verdict {
+        j.apply(Evaluation {
             met,
             value: Some(if met { 1.0 } else { 0.0 }),
             max: Some(1.0),
@@ -506,9 +506,9 @@ mod tests {
 
     /// A stuck-detector: run-set only (`in_dod: false` — machinery, never a goal, §12.1), carrying
     /// the `value` the expression compares and the `rationale` that becomes `{{reason}}`.
-    fn detector(name: &str, value: f64, rationale: &str) -> Verifier {
+    fn detector(name: &str, value: f64, rationale: &str) -> Evaluator {
         let mut j = unverified(name, false);
-        j.apply(Verdict {
+        j.apply(Evaluation {
             met: value > 0.0,
             value: Some(value),
             max: Some(100.0),
@@ -523,13 +523,13 @@ mod tests {
 
     /// The engine under test: an unmet DoD plus a guard that cannot trip on a default `RunState`,
     /// so `stop`/`halt` are false unless the thing under test moves them.
-    fn engine(verifiers: Vec<Verifier>, notify_if: Option<&str>) -> Engine {
-        Engine::new(verifiers, Some("all_goals".into()), Some("over_iterations".into()), notify_if.map(String::from))
+    fn engine(evaluators: Vec<Evaluator>, notify_if: Option<&str>) -> Engine {
+        Engine::new(evaluators, Some("all_goals".into()), Some("over_iterations".into()), notify_if.map(String::from))
             .expect("the test engine's expressions must validate")
     }
 
-    /// One cycle's verdict without running a single verifier (no subprocess, no ruler) — the same
-    /// entry point the rollback gate uses to re-derive a cycle from kept verifier state.
+    /// One cycle's evaluation without running a single evaluator (no subprocess, no ruler) — the same
+    /// entry point the rollback attempt uses to re-derive a cycle from kept evaluator state.
     fn cycle(eng: &Engine) -> CycleResult {
         eng.conditions_only(&RunState::default())
     }
@@ -540,11 +540,11 @@ mod tests {
     #[test]
     fn a_fired_notify_if_is_non_terminal_the_loop_keeps_running() {
         let eng = engine(
-            vec![goal("feature", false), detector("stuck", 92.0, "no verifier moved in 5 sessions")],
+            vec![goal("feature", false), detector("stuck", 92.0, "no evaluator moved in 5 sessions")],
             Some("stuck.value >= 85"),
         );
         let res = cycle(&eng);
-        assert_eq!(res.notify.as_deref(), Some("no verifier moved in 5 sessions"), "the detector's rationale is the reason");
+        assert_eq!(res.notify.as_deref(), Some("no evaluator moved in 5 sessions"), "the detector's rationale is the reason");
         assert!(!res.stop, "notify is not success — it must never satisfy the Definition of Done");
         assert!(!res.halt, "notify is not abort — the loop KEEPS RUNNING while a human is pinged");
         assert!(res.halt_reason.is_none(), "nothing halted, so there is no halt reason to report");
@@ -558,10 +558,10 @@ mod tests {
     }
 
     /// §5/§12.3: under a compound guard, `{{reason}}` is the rationale of whichever NAMED detector
-    /// is shouting loudest — highest `value`. Not the first one listed, and not the loudest verifier
+    /// is shouting loudest — highest `value`. Not the first one listed, and not the loudest evaluator
     /// in the run-set, or a `stuck.value >= 85 OR blocked` ladder would report the wrong stage.
     #[test]
-    fn the_reason_comes_from_the_highest_value_verifier_named_in_the_expression() {
+    fn the_reason_comes_from_the_highest_value_evaluator_named_in_the_expression() {
         let expr = "stuck.value >= 85 OR blocked";
 
         // `stuck` (92) outranks `blocked` (1) even though `blocked` comes first in the run-set…
@@ -570,7 +570,7 @@ mod tests {
                 goal("feature", false),
                 detector("blocked", 1.0, "waiting on a prod credential"),
                 detector("stuck", 92.0, "values flat for 5 sessions"),
-                // …and a LOUDER verifier the expression does not name must not supply the reason.
+                // …and a LOUDER evaluator the expression does not name must not supply the reason.
                 detector("coverage", 100.0, "coverage is fine"),
             ],
             Some(expr),
@@ -591,17 +591,17 @@ mod tests {
 
     /// §12.3 step 4 — the reason is never empty, so a detector with nothing to say falls back to
     /// the expression text: "why did I get paged" must always be answerable. Two shapes reach it —
-    /// a verifier that ran and said nothing, and a verifier that has not run yet (the baseline pass).
+    /// an evaluator that ran and said nothing, and an evaluator that has not run yet (the baseline pass).
     #[test]
-    fn a_verifier_with_no_usable_rationale_falls_back_to_the_expression_text() {
+    fn an_evaluator_with_no_usable_rationale_falls_back_to_the_expression_text() {
         let silent = engine(
             vec![goal("feature", false), detector("stuck", 92.0, "   ")],
             Some("stuck.value >= 85"),
         );
         assert_eq!(cycle(&silent).notify.as_deref(), Some("stuck.value >= 85"), "whitespace is not a rationale");
 
-        // never graded: `NOT stuck` still fires (an unverified verifier is not met) and there is no
-        // verdict to read a rationale from.
+        // never graded: `NOT stuck` still fires (an unverified evaluator is not met) and there is no
+        // evaluation to read a rationale from.
         let fresh = engine(vec![goal("feature", false), unverified("stuck", false)], Some("NOT stuck"));
         assert_eq!(cycle(&fresh).notify.as_deref(), Some("NOT stuck"));
     }
@@ -619,12 +619,12 @@ mod tests {
         assert_eq!(reason, "goal values flat since session 3. The diff churns over the same two files.");
     }
 
-    /// §8.1/§12.1: a `notify_if` naming a verifier outside the run-set is a STARTUP error, not a
+    /// §8.1/§12.1: a `notify_if` naming an evaluator outside the run-set is a STARTUP error, not a
     /// surprise three sessions into an overnight run — the exact treatment `abort_if` already gets.
-    /// (In production `assemble` puts `notify_if`'s verifiers INTO the run-set; this is the guard for
+    /// (In production `assemble` puts `notify_if`'s evaluators INTO the run-set; this is the guard for
     /// when a name still fails to resolve.)
     #[test]
-    fn engine_new_refuses_a_notify_if_naming_a_verifier_outside_the_run_set() {
+    fn engine_new_refuses_a_notify_if_naming_an_evaluator_outside_the_run_set() {
         let run_set = || vec![goal("feature", false)];
 
         // `.map(|_| ())` only so the failure path is printable — `Engine` is not `Debug`.
@@ -634,7 +634,7 @@ mod tests {
                 .map(|_| ())
                 .expect_err("an unresolvable notify_if must not build an Engine")
         );
-        assert!(err.contains("unknown verifier `stuck`"), "the error must name the verifier that is missing: {err}");
+        assert!(err.contains("unknown evaluator `stuck`"), "the error must name the evaluator that is missing: {err}");
         assert!(err.contains("stuck.value >= 85"), "…and quote the offending expression back: {err}");
 
         // identical treatment for the terminal twin — this is a mirror, not a new policy.
@@ -674,7 +674,7 @@ mod tests {
     /// Run-set order is the order the expression names them, so this is the tie-break a reader of
     /// `blocked OR escalated` would predict.
     #[test]
-    fn a_tie_on_value_goes_to_the_first_verifier_in_run_set_order() {
+    fn a_tie_on_value_goes_to_the_first_evaluator_in_run_set_order() {
         let eng = engine(
             vec![
                 goal("feature", false),
@@ -697,9 +697,9 @@ mod tests {
         assert_eq!(cycle(&flipped).notify.as_deref(), Some("second — should lose the tie"));
     }
 
-    /// §12.10b — the halt ping enriches the bare `abort_if` expression with the winning verifier's
+    /// §12.10b — the halt ping enriches the bare `abort_if` expression with the winning evaluator's
     /// rationale, so "stop + notify" delivers the blocker rather than a config line. A ceiling-only
-    /// expression names no verifier and must come back UNCHANGED (that is §8.5's contract, and the e2e
+    /// expression names no evaluator and must come back UNCHANGED (that is §8.5's contract, and the e2e
     /// asserts the exact `over_iterations` line).
     #[test]
     fn the_halt_reason_carries_the_blocker_but_a_ceiling_stays_bare() {
@@ -710,16 +710,16 @@ mod tests {
         assert_eq!(
             eng.notify_reason("blocked OR over_iterations"),
             "BLOCKED: need the prod deploy key",
-            "a named verifier with a rationale supplies the detail the handler appends"
+            "a named evaluator with a rationale supplies the detail the handler appends"
         );
         assert_eq!(
             eng.notify_reason("over_budget OR wall_hours >= 8"),
             "over_budget OR wall_hours >= 8",
-            "a ceiling-only expression names no verifier — echo it back so the handler leaves it bare"
+            "a ceiling-only expression names no evaluator — echo it back so the handler leaves it bare"
         );
     }
 
-    /// §12.3 — MET FIRST, and only then by value. Verifier `value`s are on scales the verifiers choose
+    /// §12.3 — MET FIRST, and only then by value. Evaluator `value`s are on scales the evaluators choose
     /// (a rubric grades 0–100, a script answers 0–1), so ranking on the raw number alone pages the
     /// human with the rationale of the detector that is NOT complaining. This is the exact shape of
     /// the docs' flagship expression, and the reason the whole feature delivered the opposite of the
@@ -737,13 +737,13 @@ mod tests {
         assert_eq!(
             cycle(&eng).notify.as_deref(),
             Some("MISSING CREDENTIAL: I need the prod deploy key"),
-            "the 1/1 verifier that MADE the expression true must win over a 10/100 verifier that did not"
+            "the 1/1 evaluator that MADE the expression true must win over a 10/100 evaluator that did not"
         );
 
-        // The all-verifiers fallback still has to answer "why was I paged". `met` is the verifier's own
+        // The all-evaluators fallback still has to answer "why was I paged". `met` is the evaluator's own
         // rubric, not proof it made the expression true — `stuck.value >= 50` fires while a rubric
-        // whose `met` bar is 85 stays unmet — so an expression that names NO met verifier must still
-        // produce that verifier's rationale rather than falling through to the bare expression text.
+        // whose `met` bar is 85 stays unmet — so an expression that names NO met evaluator must still
+        // produce that evaluator's rationale rather than falling through to the bare expression text.
         let threshold_mismatch = engine(
             vec![goal("feature", false), detector_unmet("stuck", 60.0, "values drifting, nothing landed")],
             Some("stuck.value >= 50"),
@@ -779,36 +779,36 @@ mod tests {
         assert_eq!(cycle(&blank).notify.as_deref(), Some("stuck.value >= 85"));
     }
 
-    /// The GATE moves its own state after the verifiers ran, so a cycle's verdict is re-read against
-    /// it: `rollbacks` in `abort_if` fires on the gate that made it true, not one cycle later — and
-    /// `any_verifier_error` survives the re-read, because it is re-derived from the fresh verdicts.
+    /// The ATTEMPT moves its own state after the evaluators ran, so a cycle's evaluation is re-read against
+    /// it: `rollbacks` in `abort_if` fires on the attempt that made it true, not one cycle later — and
+    /// `any_evaluator_error` survives the re-read, because it is re-derived from the fresh evaluations.
     #[test]
-    fn reevaluate_reads_the_gate_state_the_gate_just_moved() {
-        use crate::core::ratchet::GateDecision;
+    fn reevaluate_reads_the_attempt_state_the_attempt_just_moved() {
+        use crate::core::ratchet::AttemptDecision;
         let mut eng = Engine::new(vec![goal("feature", false)], Some("all_goals".into()), Some("rollbacks >= 2".into()), None)
-            .expect("the gate terms validate");
+            .expect("the attempt terms validate");
         let mut res = cycle(&eng);
-        res.fresh_verdicts = vec![("feature".into(), Verdict::failed("boom"))];
-        eng.gate.record(GateDecision::RolledBack, &res.fresh_verdicts, &[], vec!["feature".into()]);
+        res.fresh_evaluations = vec![("feature".into(), Evaluation::failed("boom"))];
+        eng.attempt.record(AttemptDecision::RolledBack, &res.fresh_evaluations, &[], vec!["feature".into()]);
         eng.reevaluate(&RunState::default(), &mut res);
         assert!(!res.halt, "one rollback is under the guard");
-        eng.gate.record(GateDecision::RolledBack, &res.fresh_verdicts, &[], vec!["feature".into()]);
+        eng.attempt.record(AttemptDecision::RolledBack, &res.fresh_evaluations, &[], vec!["feature".into()]);
         eng.reevaluate(&RunState::default(), &mut res);
         assert!(res.halt, "the second rollback trips `rollbacks >= 2`");
         assert_eq!(res.halt_reason.as_deref(), Some("rollbacks >= 2"));
 
-        let errs = Engine::new(vec![goal("feature", false)], Some("all_goals".into()), Some("any_verifier_error".into()), None).unwrap();
+        let errs = Engine::new(vec![goal("feature", false)], Some("all_goals".into()), Some("any_evaluator_error".into()), None).unwrap();
         errs.reevaluate(&RunState::default(), &mut res);
-        assert!(res.halt, "the errored fresh verdict still reads as `any_verifier_error`");
+        assert!(res.halt, "the errored fresh evaluation still reads as `any_evaluator_error`");
     }
 
     /// A detector that is LOUD but NOT firing — `met: false` with a non-zero `value`. `detector()`
     /// cannot express this (it derives `met` from `value > 0.0`), which is exactly why the raw-value
-    /// ranking bug survived a six-test module: every named verifier in those tests is met, so the
+    /// ranking bug survived a six-test module: every named evaluator in those tests is met, so the
     /// met-first pass and the value-only pass agree and the difference is invisible.
-    fn detector_unmet(name: &str, value: f64, rationale: &str) -> Verifier {
+    fn detector_unmet(name: &str, value: f64, rationale: &str) -> Evaluator {
         let mut j = unverified(name, false);
-        j.apply(Verdict {
+        j.apply(Evaluation {
             met: false,
             value: Some(value),
             max: Some(100.0),

@@ -23,7 +23,7 @@ use super::number::{number, Numbered};
 pub struct Rule {
     /// a regex over the prompt and the brief file it names
     pub when: String,
-    /// `worker` (the default) or `verifier`
+    /// `worker` (the default) or `evaluator`
     pub kind: Option<String>,
     /// `claude` or `codex`: only calls of that agent
     pub agent: Option<String>,
@@ -412,10 +412,10 @@ mod tests {
     /// Everything a scenario can expect: record and sessions in order, `never`, `exit`, and the files.
     #[test]
     fn what_a_run_shows_is_held_to_what_the_scenario_expects() {
-        let expect: Expect = serde_yaml::from_str("record: ['^build done']\nsessions: ['claude worker']\nnever: [' task-force ']\nexit: 3\nfiles: { a.txt: 'x+' }\n").unwrap();
-        let (record, sessions) = (strings(&["build done met: fine", "ship task-force unmet: no"]), strings(&["claude worker: Step build"]));
+        let expect: Expect = serde_yaml::from_str("record: ['^build done']\nsessions: ['claude worker']\nnever: [' repair ']\nexit: 3\nfiles: { a.txt: 'x+' }\n").unwrap();
+        let (record, sessions) = (strings(&["build done met: fine", "ship repair unmet: no"]), strings(&["claude worker: Step build"]));
         let wrong = verified(&expect, &record, &sessions, 0).unwrap();
-        assert_eq!(wrong, ["never: ship task-force unmet: no", "exit: 0, expected 3"]);
+        assert_eq!(wrong, ["never: ship repair unmet: no", "exit: 0, expected 3"]);
         let tmp = tempfile::tempdir().unwrap();
         assert_eq!(kept(&expect, tmp.path()).unwrap(), ["files: a.txt doesn't match \"x+\""]);
         std::fs::write(tmp.path().join("a.txt"), "xx").unwrap();
@@ -424,7 +424,7 @@ mod tests {
 
     /// A record line is the step's key (else its label), the kind, met or unmet, and the rationale on one line.
     #[test]
-    fn a_record_line_names_the_key_the_kind_and_the_verdict() {
+    fn a_record_line_names_the_key_the_kind_and_the_evaluation() {
         let entry = serde_json::json!({"step": "1.3 Survey", "id": "survey", "kind": "done", "met": true, "rationale": "fine\n  and\tdone"});
         assert_eq!(record_line(&entry), "survey done met: fine and done");
         assert_eq!(record_line(&serde_json::json!({"step": "start", "kind": "start", "met": false})), "start start unmet: ");

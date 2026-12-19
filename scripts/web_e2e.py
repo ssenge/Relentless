@@ -106,7 +106,7 @@ with sync_playwright() as pw:
     # the loop is live: header must show a four-stage phase, not the retired vocabulary
     status = page.locator("header .status").inner_text().strip()
     check(
-        re.search(r"\b(inject|run|verify|gate|backoff)\b", status) is not None,
+        re.search(r"\b(inject|run|verify|attempt|backoff)\b", status) is not None,
         f"header shows a four-stage phase (got {status!r})",
     )
     check("verifying" not in status and status != "running", "header never shows the retired phase names")

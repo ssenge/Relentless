@@ -1,7 +1,7 @@
 # The rlt guide
 
 Everything past the [README](../README.md)'s two examples: installing, choosing an agent, writing
-verifiers, sequences, state and memory, the interfaces and the full CLI.
+evaluators, sequences, state and memory, the interfaces and the full CLI.
 
 > Workflow files → [WORKFLOW_FILES.md](WORKFLOW_FILES.md) · Rust driver API → [RUST_API.md](RUST_API.md)
 
@@ -88,23 +88,23 @@ way it turns *your* DoD into config. Point it at a spec you already have (a PRD,
 > `/rlt:new` — done = `python3 calc.py` prints `2` **and** `pytest -q` passes
 
 It reads that plus your code, shows the `rlt/loop.yaml` it proposes, and lets you edit before writing.
-Each verifier is a small file in `rlt/verifiers/` named for the check it makes — a verifier that passes IS a
+Each evaluator is a small file in `rlt/evaluators/` named for the check it makes — an evaluator that passes IS a
 met goal. The loop file the skill writes might look like:
 
 ```yaml
-# rlt/loop.yaml — a loop: roles / defaults / verifier / steps / sequence
+# rlt/loop.yaml — a loop: roles / defaults / evaluator / steps / sequence
 roles:
   worker:                          # the role every step runs on unless it names another
     agent: "claude"                # claude (default) · codex · copilot — see "Choosing an agent"
     model: "claude-opus-4-8[1m]"   # claude only. On codex: OMIT this line. On copilot: `auto`.
-  ruler:                           # THE RULER — runs rubric verifiers + the summarizer
+  ruler:                           # THE RULER — runs rubric evaluators + the summarizer
     agent: "claude"
     model: "claude-haiku-4-5-20251001"   # a cheap model grades; the worker stays on Opus
 
 defaults:
   state: "state/STATE.md"          # the worker's forward "what to do next" advice
 
-verifier:
+evaluator:
   timeout: 300
 
 steps:
@@ -113,7 +113,7 @@ steps:
 sequence:
   steps:
     - "worker"                     # run `worker`, forever, until done_if fires
-  done_if: "outputs_two AND tests_pass"        # your Definition of Done — a boolean over verifier names
+  done_if: "outputs_two AND tests_pass"        # your Definition of Done — a boolean over evaluator names
   abort_if: "over_iterations OR work_time >= 3600"   # a ceiling, not part of the DoD
 ```
 
@@ -123,22 +123,22 @@ and follow it"* — and `rlt` **composes that file anew at every `INJECT`** from
 (the stable scope/goals — "fix `calc.py` so `python3 calc.py` prints 2 and the tests pass") and
 `rlt/state/STATE.md`, the forward "what to do next" advice the agent rewrites each session to track
 progress (see [State and memory](#state-and-memory)).
-Note the `done_if: "outputs_two AND tests_pass"` line: it composes two verifiers with `AND`, and each
-name resolves to a file in `rlt/verifiers/`. The next step writes them.
+Note the `done_if: "outputs_two AND tests_pass"` line: it composes two evaluators with `AND`, and each
+name resolves to a file in `rlt/evaluators/`. The next step writes them.
 
-**3 — Have the agent write the verifiers.** A verifier is a **file named for the verifier** that prints a
-verdict as JSON — `outputs_two` → `rlt/verifiers/outputs_two.sh` (see [Building verifiers](#building-verifiers)).
+**3 — Have the agent write the evaluators.** An evaluator is a **file named for the evaluator** that prints a
+evaluation as JSON — `outputs_two` → `rlt/evaluators/outputs_two.sh` (see [Building evaluators](#building-evaluators)).
 You can write one by hand, but asking your agent is the easy way:
 
-> **Prompt:** Write the verifier `rlt/verifiers/outputs_two.sh`: run `python3 calc.py`, print `{"met":true}` if its
+> **Prompt:** Write the evaluator `rlt/evaluators/outputs_two.sh`: run `python3 calc.py`, print `{"met":true}` if its
 > output is exactly `2`, else `{"met":false,"rationale":"calc.py did not print 2"}`. Nothing else on
-> stdout. And `rlt/verifiers/tests_pass.sh`: `pytest -q` must exit 0.
+> stdout. And `rlt/evaluators/tests_pass.sh`: `pytest -q` must exit 0.
 
 The result might look like:
 
 ```bash
 #!/usr/bin/env bash
-# rlt/verifiers/outputs_two.sh — VERIFY. rlt runs this; the agent never does.
+# rlt/evaluators/outputs_two.sh — EVALUATE. rlt runs this; the agent never does.
 [ "$(python3 calc.py 2>/dev/null)" = "2" ] \
   && echo '{"met":true}' \
   || echo '{"met":false,"rationale":"calc.py did not print 2"}'
@@ -146,26 +146,26 @@ The result might look like:
 
 ```bash
 #!/usr/bin/env bash
-# rlt/verifiers/tests_pass.sh — the whole suite is green
+# rlt/evaluators/tests_pass.sh — the whole suite is green
 pytest -q >/dev/null 2>&1 && echo '{"met":true}' || echo '{"met":false}'
 ```
 
 The `done_if: "outputs_two AND tests_pass"` line requires **both**. Why chain them? Each catches
 what the other misses: `outputs_two` alone is gameable — the agent could just hardcode `print(2)` —
-but `tests_pass`, which checks `add(2, 3) == 5`, would still be red. That `AND` is verifier chaining:
-any boolean of verifier names (`AND` / `OR` / `NOT`, with parentheses) is a valid `done_if`. (Need a
+but `tests_pass`, which checks `add(2, 3) == 5`, would still be red. That `AND` is evaluator chaining:
+any boolean of evaluator names (`AND` / `OR` / `NOT`, with parentheses) is a valid `done_if`. (Need a
 numeric threshold? Use the accessor: `done_if: "tests_pass AND coverage.value >= 80"`.)
 
 **4 — Run it, and watch.**
 
 ```bash
-rlt plan rlt/loop.yaml           # dry run: one VERIFY pass, prints the scoreboard. No agent launched.
+rlt plan rlt/loop.yaml           # dry run: one EVALUATE pass, prints the scoreboard. No agent launched.
 rlt run rlt/loop.yaml --detach   # drive the loop until done_if is met; logs to rlt/private/run.log
 rlt dashboard                    # live TUI  (or: rlt serve + the web UI — see Interfaces)
 ```
 
-`VERIFY` rejects the broken `calc.py` → the agent fixes `a * b` → `a + b` → `VERIFY` re-runs both
-verifiers → `GATE` sees `done_if` met → the loop stops. This toy finishes in a **single iteration**,
+`EVALUATE` rejects the broken `calc.py` → the agent fixes `a * b` → `a + b` → `EVALUATE` re-runs both
+evaluators → `ATTEMPT` sees `done_if` met → the loop stops. This toy finishes in a **single iteration**,
 and there's no knob to force more — the loop stops the moment `done_if` is true. Real projects run
 as many iterations as it takes to satisfy every clause, sometimes hundreds, each a fresh session.
 
@@ -198,8 +198,8 @@ Supported features:
 | | Claude | Codex | Copilot |
 |---|---|---|---|
 | Runs the loop, edits files | ✅ | ✅ | ✅ |
-| Script verifiers (a `.sh` file) | ✅ | ✅ | ✅ |
-| **rubric verifiers** (a `.md` rubric file) | ✅ | ✅ | ✅ |
+| Script evaluators (a `.sh` file) | ✅ | ✅ | ✅ |
+| **rubric evaluators** (a `.md` rubric file) | ✅ | ✅ | ✅ |
 | **Progress summaries** (`summary.enabled`) | ✅ | ✅ | ✅ |
 | Token budget (`sequence.limits.tokens`, `over_budget`) | ✅ | ✅ | ✅ |
 | Thinking effort (`effort:`) | ✅ | ✅ | ⚠️ ¹ |
@@ -242,28 +242,28 @@ The high-level capabilities at a glance — deeper detail lives in the linked se
 [`docs/WORKFLOW_FILES.md`](WORKFLOW_FILES.md).
 
 **Correctness — the moat**
-- **Deterministic four-stage loop** — INJECT → RUN → VERIFY → GATE; only RUN is stochastic.
+- **Deterministic four-stage loop** — INJECT → RUN → EVALUATE → ATTEMPT; only RUN is stochastic.
 - **Fresh session every iteration** — no context degradation; git + memory carry state, not a long chat.
-- **Incorruptible verifiers** — rlt runs them, the agent never grades itself ([script or rubric verifier](#building-verifiers)).
-- **Verifiers-as-DoD** — compose verifier names with `AND` / `OR` / `NOT` (plus numeric accessors like `coverage.value >= 80`) into one `done_if` expression; resolved by name from disk, no registry.
+- **Incorruptible evaluators** — rlt runs them, the agent never grades itself ([script or rubric evaluator](#building-evaluators)).
+- **Evaluators-as-DoD** — compose evaluator names with `AND` / `OR` / `NOT` (plus numeric accessors like `coverage.value >= 80`) into one `done_if` expression; resolved by name from disk, no registry.
 - **Per-step agents + sequences** — a repeating list of steps, each on its own role (agent, model, effort), so a stall can step back on a *different vendor* ([Steps and sequences](#steps-and-sequences)). Making that step-back **conditional** ("only when stalled") is an `if` in a [workflow in Rust](#workflows-in-rust-the-driver-api) — a YAML loop has no `if:`.
-- **Post-merge rollback gate** — a session that regresses a previously-met verifier is reverted; the base never advances broken.
-- **Numeric ratchet** *(`sequence.ratchet`)* — a tracked number (complexity, coverage, latency) may not get worse than at the last kept gate beyond a tolerance, so the agent cannot trade one metric for another; seed the first reference or let the baseline pass measure it ([details](WORKFLOW_FILES.md#the-ratchet--numeric-no-regression)).
-- **Verifier groups, k of n** *(`sequence.groups`)* — name several verifiers that measure one thing (three static-analysis tools that disagree) and count over just them: `count_met(static_quality) >= 2`, `all_goals(security)`. At the gate a `done_if` group is verified net, so one tool flipping while another catches up is not a regression ([details](WORKFLOW_FILES.md#verifier-groups--k-of-n)).
-- **Verifiers built on swe-metrics** *(`verifiers.<name>.metric` / `.score`, optional)* — declare a verifier as one number of a [swe-metrics](https://github.com/ssenge/swe-metrics) report (cyclomatic complexity p95 from lizard, duplication %, critical+high vulnerabilities) or as its 0–100 quality score, with a `max:`/`min:` threshold — no script to write. Every such verifier of a session shares **one** measurement; a skipped or failed analyzer makes the verifier error, never pass; several tools are merged with `combine: strictest | all | majority`; `scope: changed` verifiers only new code (and is vacuously met when there is none); the score is computed against the incumbent's report. Works with the ratchet without a `direction:`. rlt works without swe-metrics; declaring such a verifier without it is refused at startup — checked where it will run: the host, or `verifier.image` on a container run, which needs no swe-metrics on the host (reference image `docker/swe-metrics`) ([details](WORKFLOW_FILES.md#verifiers-built-on-swe-metrics--metric-and-score)).
+- **Post-merge rollback attempt** — a session that regresses a previously-met evaluator is reverted; the base never advances broken.
+- **Numeric ratchet** *(`sequence.ratchet`)* — a tracked number (complexity, coverage, latency) may not get worse than at the last kept attempt beyond a tolerance, so the agent cannot trade one metric for another; seed the first reference or let the baseline pass measure it ([details](WORKFLOW_FILES.md#the-ratchet--numeric-no-regression)).
+- **Evaluator groups, k of n** *(`sequence.groups`)* — name several evaluators that measure one thing (three static-analysis tools that disagree) and count over just them: `count_met(static_quality) >= 2`, `all_goals(security)`. At the attempt a `done_if` group is verified net, so one tool flipping while another catches up is not a regression ([details](WORKFLOW_FILES.md#evaluator-groups--k-of-n)).
+- **Evaluators built on swe-metrics** *(`evaluators.<name>.metric` / `.score`, optional)* — declare an evaluator as one number of a [swe-metrics](https://github.com/ssenge/swe-metrics) report (cyclomatic complexity p95 from lizard, duplication %, critical+high vulnerabilities) or as its 0–100 quality score, with a `max:`/`min:` threshold — no script to write. Every such evaluator of a session shares **one** measurement; a skipped or failed analyzer makes the evaluator error, never pass; several tools are merged with `combine: strictest | all | majority`; `scope: changed` evaluators only new code (and is vacuously met when there is none); the score is computed against the incumbent's report. Works with the ratchet without a `direction:`. rlt works without swe-metrics; declaring such an evaluator without it is refused at startup — checked where it will run: the host, or `evaluator.image` on a container run, which needs no swe-metrics on the host (reference image `docker/swe-metrics`) ([details](WORKFLOW_FILES.md#evaluators-built-on-swe-metrics--metric-and-score)).
 - **Merge only on improvement** *(`sequence.merge_requires_improvement`, opt-in)* — a session that regressed nothing but improved nothing either (a reformat) is not merged and is recorded `no_improvement`; not a rollback, but it counts for `stalled` and `consecutive_no_improvements` ([details](WORKFLOW_FILES.md#merge-only-on-improvement--merge_requires_improvement)).
-- **Damage, oscillation and idle stops** — `rollbacks`, `consecutive_rollbacks`, `oscillating` (fix A, break B, fix B, break A) and `consecutive_no_changes` (the worker thinks it is done while a verifier is unmet, and changes nothing) are built-in condition terms computed by the gate itself, so they are unfakeable and safe in `abort_if` ([details](WORKFLOW_FILES.md#rollbacks-and-oscillation--the-gates-own-detectors)). A session that changes nothing is recorded `no_changes` and counts for `stalled` too ([details](WORKFLOW_FILES.md#a-session-that-changes-nothing--no_changes)).
-- **Workflows in Rust** — a workflow is a Rust program on the engine's calls (`rlt.step()` / `rlt.verifier()` / `rlt.gate()`) and the `relentless::workflow` blocks, with any control flow: branch on a verdict's number, step back only when stalled, best of N, forks, or short-circuit a 40-minute verifier behind three cheap ones with `&&`. A YAML loop and a YAML process are the two simple cases that need no program; same engine, same verifiers ([workflows in Rust](#workflows-in-rust-the-driver-api)).
-- **Crash-resumable driver runs** — every completed `rlt.*` call is recorded, so a driver that dies at hour six replays its finished work in seconds and spends nothing on it. Your loop is never serialized: it runs from the top and its own `if`/`for` walk it back. Fast-forward reaches back to the last gate that landed on base — never past it, because staged work lives on a branch the ledger cannot describe ([details](#workflows-in-rust-the-driver-api)).
+- **Damage, oscillation and idle stops** — `rollbacks`, `consecutive_rollbacks`, `oscillating` (fix A, break B, fix B, break A) and `consecutive_no_changes` (the worker thinks it is done while an evaluator is unmet, and changes nothing) are built-in condition terms computed by the attempt itself, so they are unfakeable and safe in `abort_if` ([details](WORKFLOW_FILES.md#rollbacks-and-oscillation--the-attempts-own-detectors)). A session that changes nothing is recorded `no_changes` and counts for `stalled` too ([details](WORKFLOW_FILES.md#a-session-that-changes-nothing--no_changes)).
+- **Workflows in Rust** — a workflow is a Rust program on the engine's calls (`rlt.step()` / `rlt.evaluator()` / `rlt.attempt()`) and the `relentless::workflow` blocks, with any control flow: branch on an evaluation's number, step back only when stalled, best of N, forks, or short-circuit a 40-minute evaluator behind three cheap ones with `&&`. A YAML loop and a YAML process are the two simple cases that need no program; same engine, same evaluators ([workflows in Rust](#workflows-in-rust-the-driver-api)).
+- **Crash-resumable driver runs** — every completed `rlt.*` call is recorded, so a driver that dies at hour six replays its finished work in seconds and spends nothing on it. Your loop is never serialized: it runs from the top and its own `if`/`for` walk it back. Fast-forward reaches back to the last attempt that landed on base — never past it, because staged work lives on a branch the ledger cannot describe ([details](#workflows-in-rust-the-driver-api)).
 
 **Guardrails for unattended runs**
-- **Blast-radius isolation** *(`isolation: sandbox | container`, per step)* — confines what an auto-mode worker (and its verifiers + hooks) can do to the **host** (`rm -rf ~`, read `~/.ssh`), orthogonal to session isolation. Two tiers: **`sandbox`** — an OS jail (`sandbox-exec` on macOS, `bwrap` on Linux) limiting **writes** to the project dir + tmp, reads and network open; **`container`** — re-hosts the worker inside a **Docker/Podman** image (`image:` key) with the project dir bind-mounted, the container boundary as the jail — the agent CLI itself runs in there (reference images in `docker/`, credentials passed by name, never baked in), and so do its verifiers. On both tiers `rlt/private/` is carved back **out** of the writable set, so a confined worker cannot forge the verdict ledger that decides when its own run ends. ⚠ **A VERIFIER is confined more tightly than the worker**: the project tree is **read-only** to it — a verifier able to write what it grades can edit its way to a pass — and its writes are *relocated* to `$RLT_VERIFIER_SCRATCH` plus a persistent toolchain cache (`CARGO_TARGET_DIR`, `PYTHONPYCACHEPREFIX`, …), so a well-behaved verifier needs no change ([details](WORKFLOW_FILES.md#-a-verifier-may-not-write-the-project-tree)). Refused at startup if the mechanism is missing, never a silent downgrade ([details](WORKFLOW_FILES.md#isolation--blast-radius-jail-a-different-axis-from-session-isolation)). *macOS verified; Linux experimental.*
+- **Blast-radius isolation** *(`isolation: sandbox | container`, per step)* — confines what an auto-mode worker (and its evaluators + hooks) can do to the **host** (`rm -rf ~`, read `~/.ssh`), orthogonal to session isolation. Two tiers: **`sandbox`** — an OS jail (`sandbox-exec` on macOS, `bwrap` on Linux) limiting **writes** to the project dir + tmp, reads and network open; **`container`** — re-hosts the worker inside a **Docker/Podman** image (`image:` key) with the project dir bind-mounted, the container boundary as the jail — the agent CLI itself runs in there (reference images in `docker/`, credentials passed by name, never baked in), and so do its evaluators. On both tiers `rlt/private/` is carved back **out** of the writable set, so a confined worker cannot forge the evaluation ledger that decides when its own run ends. ⚠ **A EVALUATOR is confined more tightly than the worker**: the project tree is **read-only** to it — an evaluator able to write what it grades can edit its way to a pass — and its writes are *relocated* to `$RLT_EVALUATOR_SCRATCH` plus a persistent toolchain cache (`CARGO_TARGET_DIR`, `PYTHONPYCACHEPREFIX`, …), so a well-behaved evaluator needs no change ([details](WORKFLOW_FILES.md#-a-evaluator-may-not-write-the-project-tree)). Refused at startup if the mechanism is missing, never a silent downgrade ([details](WORKFLOW_FILES.md#isolation--blast-radius-jail-a-different-axis-from-session-isolation)). *macOS verified; Linux experimental.*
 - **Read-only context** *(`context:`)* — directories from **outside** the project (a knowledge base, reference architectures) that every session reads and none may change: kernel-denied under `sandbox`, mounted `:ro` at `/context/<as>` under `container`, listed in the brief with a pointer to each `index.md` ([details](WORKFLOW_FILES.md#context-directories--context-read-only-material-from-outside-the-project)).
-- **Network egress allow-list** *(`isolation_policy.network: { allow: [...] }`)* — the worker and its verifiers reach only the listed hosts, through rlt's own proxy: an `--internal` network under `container` (the reference), Seatbelt under macOS `sandbox`; refused where it cannot be enforced, and refused when the agent's own endpoint is missing from the list ([platform matrix](WORKFLOW_FILES.md#network-egress--isolation_policynetwork)).
-- **Protected paths** *(`write_deny`, in `defaults` and per step)* — globs the worker may **read but never change**: oracles, golden files, rule files, gate config. An agent that cannot pass a test will edit the test; this is what stops it. Enforced on **every** tier, `none` included, by a content-hash check at the gate over every covered file — tracked, untracked and gitignored: a session that changed one is **rolled back**, the files are restored from rlt's own copies before any verifier runs, and a `protected_path_violation` row with the paths lands in `rlt/private/violations.jsonl`. Under `sandbox`/`container` the kernel also denies the write itself. A step's list is added to the default, never subtracted from. Tested against a fake agent that tries direct writes, symlinks, hard links, renames, `chmod`, `git checkout`, case variants and more ([details + platform matrix](WORKFLOW_FILES.md#protected-paths--write_deny-readonly-writable)).
+- **Network egress allow-list** *(`isolation_policy.network: { allow: [...] }`)* — the worker and its evaluators reach only the listed hosts, through rlt's own proxy: an `--internal` network under `container` (the reference), Seatbelt under macOS `sandbox`; refused where it cannot be enforced, and refused when the agent's own endpoint is missing from the list ([platform matrix](WORKFLOW_FILES.md#network-egress--isolation_policynetwork)).
+- **Protected paths** *(`write_deny`, in `defaults` and per step)* — globs the worker may **read but never change**: oracles, golden files, rule files, attempt config. An agent that cannot pass a test will edit the test; this is what stops it. Enforced on **every** tier, `none` included, by a content-hash check at the attempt over every covered file — tracked, untracked and gitignored: a session that changed one is **rolled back**, the files are restored from rlt's own copies before any evaluator runs, and a `protected_path_violation` row with the paths lands in `rlt/private/violations.jsonl`. Under `sandbox`/`container` the kernel also denies the write itself. A step's list is added to the default, never subtracted from. Tested against a fake agent that tries direct writes, symlinks, hard links, renames, `chmod`, `git checkout`, case variants and more ([details + platform matrix](WORKFLOW_FILES.md#protected-paths--write_deny-readonly-writable)).
 - **Rate-limit wait** *(Claude + Codex)* — detects a usage/429 limit, saves the incomplete session's work under `refs/rlt/partial/<run>/<session>` (never verified), waits for the reset and retries fresh. The wait shows in `rlt status` (`waiting: {reason, agent, until}`), `rlt send wake` ends it early, it never counts against `work_time`, and `rlt run <file> --resume` continues an interrupted run ([details](WORKFLOW_FILES.md#rate-limits--wait-wake-resume)).
 - **Stall watchdog** — kills a worker that's gone both idle *and* CPU-flat.
-- **Stuck detection + async human notification** *(`sequence.notify_if` + `notify`)* — the non-terminal twin of `abort_if`: when a detector fires, `rlt` runs your `notify.cmd` (a push, a webhook, a log line) and **the loop keeps running**. Detectors are just verifiers — the shipped `stalled`, or a `stuck` rubric you write over the verdict history — so there's no new machinery, and a human stays a *side-channel*, never a gate. Debounced by `notify.cooldown_sessions` ([details](WORKFLOW_FILES.md#stuck-detection-and-notification)).
+- **Stuck detection + async human notification** *(`sequence.notify_if` + `notify`)* — the non-terminal twin of `abort_if`: when a detector fires, `rlt` runs your `notify.cmd` (a push, a webhook, a log line) and **the loop keeps running**. Detectors are just evaluators — the shipped `stalled`, or a `stuck` rubric you write over the evaluation history — so there's no new machinery, and a human stays a *side-channel*, never an attempt. Debounced by `notify.cooldown_sessions` ([details](WORKFLOW_FILES.md#stuck-detection-and-notification)).
 - **No orphaned compute** — process-group reaping sweeps stragglers when a session or the loop ends.
 - **Token ceilings on every agent, dollar ceilings on Claude** — `over_budget` / `over_iterations` / `wall_time`/`work_time` everywhere; `over_cost` only where the agent reports dollars. Asking for a guard your agent can't report is refused at startup, never silently ignored.
 - **Long-task tracking** — `rlt spawn` keeps a sim/build alive across sessions so the reaper spares it.
@@ -293,14 +293,14 @@ rlt send inject "focus on the auth module; it's the blocker"
 rlt send budget 8000000        # change the token ceiling mid-run
 rlt send pause                 # …and `rlt send resume`
 rlt send wake                  # end a rate-limit wait now (≥ 60 s after the limited attempt)
-rlt stop "done for today"      # graceful stop at the next GATE
+rlt stop "done for today"      # graceful stop at the next ATTEMPT
 ```
 
 A **rate-limit wait** is the one place a command acts between sessions: the waiting loop polls the
 bus every second, so `wake` (or `resume`) starts the next attempt and `stop` ends the run (exit 5) right
 away. If the agent is still limited, rlt notices and waits again. An interrupted run — Ctrl-C, `rlt
 stop`, a crash — continues with `rlt run <file> --resume`: same run id, the next session number, back to its
-last kept gate; the cut-off session's work waits on `refs/rlt/partial/<run>/<session>`, and the next session of the same step
+last kept attempt; the cut-off session's work waits on `refs/rlt/partial/<run>/<session>`, and the next session of the same step
 is told of it (a process's agent step: the section "Work a stopped session left", `docs/WORKFLOW_FILES.md`).
 
 ⚠ **Every `rlt send` needs a workflow running** — it is refused otherwise, naming the prerequisite.
@@ -322,7 +322,7 @@ deploy, a value only you have, a real-world action no agent can perform, a task 
 
 > **Off by default.** Declare no human call and the run is fully unattended, exactly as before this
 > existed. Only a Rust driver can make the loop *wait*, and only where its author wrote the call;
-> a loop file has no `hil` key. The worker's channel is opt-in per project and can never stop the loop.
+> a loop file has no `gate` key. The worker's channel is opt-in per project and can never stop the loop.
 
 **The worker asks and exits** — once you have turned that channel on by adding the paragraph from
 [Letting the worker ask](WORKFLOW_FILES.md#letting-the-worker-ask) to your `RLT.md`. It never waits (a session
@@ -330,16 +330,16 @@ is a paid subprocess holding a git branch), so the question is recorded, you are
 arrives at the top of its next brief:
 
 ```bash
-rlt hil bool   "Firewall piercing for :443 requested. Done?"
-rlt hil choose "Which store?" --option postgres --option sqlite
-rlt hil input  "Which instance is prod?"
+rlt gate bool   "Firewall piercing for :443 requested. Done?"
+rlt gate choose "Which store?" --option postgres --option sqlite
+rlt gate input  "Which instance is prod?"
 ```
 
 **A Rust driver may block**, because driver code runs *between* sessions. Only in Rust, at a call
-site a human wrote — a loop file has no `hil` key, so a YAML loop never blocks:
+site a human wrote — a loop file has no `gate` key, so a YAML loop never blocks:
 
 ```rust
-let ok = rlt.hil_bool("Deploy v2.3 to prod?")?;      // blocks until answered
+let ok = rlt.gate_bool("Deploy v2.3 to prod?")?;      // blocks until answered
 ```
 
 **Answering.** No workflow need be running — an ask outlives the run that raised it. Three channels,
@@ -367,17 +367,17 @@ rules keep that safe:
 - **`work_time` excludes waiting.** Ceilings keep firing while blocked, so bound a run with humans in
   it on `work_time` (effort), not just `wall_time` (a deadline) — otherwise an overnight question
   aborts a healthy run. Both are **seconds**.
-- **An answer unblocks the step; a verifier still owns the verdict.** Never let a human's "done" satisfy
+- **An answer unblocks the step; an evaluator still owns the evaluation.** Never let a human's "done" satisfy
   a goal — re-run the check that looks at the world.
 
 ⛔ **Never ask for a secret's value.** The question and answer are written to disk. Ask for the
-credential to be *placed* (env, keychain, `.env`) and confirm with `rlt hil bool`.
+credential to be *placed* (env, keychain, `.env`) and confirm with `rlt gate bool`.
 
-→ [Asking a human](WORKFLOW_FILES.md#asking-a-human-hil) · worked driver: [`examples/hil.rs`](../examples/hil.rs)
+→ [Asking a human](WORKFLOW_FILES.md#asking-a-human-gate) · worked driver: [`examples/gate.rs`](../examples/gate.rs)
 
-## Building verifiers
+## Building evaluators
 
-A verifier is any command that prints a **verdict** as JSON to stdout. Only `met` is required; the rest
+An evaluator is any command that prints an **evaluation** as JSON to stdout. Only `met` is required; the rest
 are optional:
 
 ```jsonc
@@ -387,55 +387,55 @@ are optional:
   "max":       <number>,       // optional — the denominator for value
   "target":    <number>,       // optional — the value that counts as "done"
   "rationale": "<one line>",   // optional — shown on the dashboard
-  "evidence":  ["<file>", ...] // optional — files the verdict cites; rlt keeps a copy
+  "evidence":  ["<file>", ...] // optional — files the evaluation cites; rlt keeps a copy
 }
 ```
 
-So a **binary** verifier can print just `{"met": true}`; a numeric one might print, as **one** example:
+So a **binary** evaluator can print just `{"met": true}`; a numeric one might print, as **one** example:
 
 ```json
 {"met": false, "value": 18, "max": 28, "target": 28, "rationale": "18/28 tests pass"}
 ```
 
-**Evidence survives the verifier.** A verifier writes its working files (a SARIF report, a benchmark, a
-diff) to `$RLT_VERIFIER_SCRATCH`, which is per session and transient. Name a file in `evidence` and rlt
-copies it to `rlt/private/evidence/<run_id>/<session>/<verifier>/` after verifying, records the copy on the
-verdict's ledger row, and lists it in the run report — so a pull request can show *why* a gate
+**Evidence survives the evaluator.** An evaluator writes its working files (a SARIF report, a benchmark, a
+diff) to `$RLT_EVALUATOR_SCRATCH`, which is per session and transient. Name a file in `evidence` and rlt
+copies it to `rlt/private/evidence/<run_id>/<session>/<evaluator>/` after verifying, records the copy on the
+evaluation's ledger row, and lists it in the run report — so a pull request can show *why* an attempt
 passed or failed. Only regular files inside the scratch or the project are kept; anything else is
-refused and recorded. One run copies at most `verifier.evidence_max_mb` (default 100)
+refused and recorded. One run copies at most `evaluator.evidence_max_mb` (default 100)
 ([details](WORKFLOW_FILES.md#evidence--what-rlt-keeps)).
 
-`rlt` uses the last JSON object on stdout, so a verifier can log freely and print its verdict last. There
-is no `type:` field — a verifier that emits a `value` shows partial progress; one that emits only `met`
+`rlt` uses the last JSON object on stdout, so an evaluator can log freely and print its evaluation last. There
+is no `type:` field — an evaluator that emits a `value` shows partial progress; one that emits only `met`
 is binary.
 
-**Two flavours, chosen by extension.** A verifier is a **file whose name is the verifier name**
-(`<name>.sh` or `<name>.md`), resolved in `verifiers/` next to the loop file first, then in the project's
-`rlt/verifiers/`, then in `~/.rlt/verifiers/`, the standard library rlt installs from its binary
+**Two flavours, chosen by extension.** An evaluator is a **file whose name is the evaluator name**
+(`<name>.sh` or `<name>.md`), resolved in `evaluators/` next to the loop file first, then in the project's
+`rlt/evaluators/`, then in `~/.rlt/evaluators/`, the standard library rlt installs from its binary
 ([where files are found](WORKFLOW_FILES.md#where-files-are-found)):
 
-- **`.sh` → a script verifier.** Its stdout is the verdict JSON. It runs from the project root with
-  `RLT_SESSION` / `RLT_STEP` / `RLT_VERIFIER` / `RLT_PROJECT_DIR` in the env (a script verifier can even
+- **`.sh` → a script evaluator.** Its stdout is the evaluation JSON. It runs from the project root with
+  `RLT_SESSION` / `RLT_STEP` / `RLT_EVALUATOR` / `RLT_PROJECT_DIR` in the env (a script evaluator can even
   shell out to `claude -p` itself).
-- **`.md` → an rubric verifier, and the file IS the rubric.** It declares the files it reads in its own YAML
+- **`.md` → an rubric evaluator, and the file IS the rubric.** It declares the files it reads in its own YAML
   **frontmatter** (`inputs: ["diff", "src/main.rs"]`) — one self-contained file, no `kind:` tag, no
   registry. `rlt` builds the prompt from your rubric plus those inputs (wrapped so the repo content is
-  fed as *untrusted data* the verifier is told never to obey), runs it **isolated** on the RULER (the
+  fed as *untrusted data* the evaluator is told never to obey), runs it **isolated** on the RULER (the
   role `ruler`) — `--setting-sources user` + `--strict-mcp-config`, no `--dangerously-skip-permissions`
-  — and extracts the verdict. The verifier model is the RULER's, set once for the whole run.
+  — and extracts the evaluation. The evaluator model is the RULER's, set once for the whole run.
 
-Ready-made **parameterless** verifiers ship inside the binary and install to `~/.rlt/verifiers/`
+Ready-made **parameterless** evaluators ship inside the binary and install to `~/.rlt/evaluators/`
 (`cargo_test`, `build_ok`, `lint_clean`, `git_clean`, `no_regression`, `stalled`, `cmd_exit`,
-`grep_count`) — name any of them in a condition and it just resolves. Copy one into `rlt/verifiers/` to
-shadow it by name. The source lives in [`plugin/verifiers/`](../plugin/verifiers/) + [`plugin/rubrics/`](../plugin/rubrics/).
+`grep_count`) — name any of them in a condition and it just resolves. Copy one into `rlt/evaluators/` to
+shadow it by name. The source lives in [`plugin/evaluators/`](../plugin/evaluators/) + [`plugin/rubrics/`](../plugin/rubrics/).
 
-**Compose verifiers into your DoD.** Each verifier checks **one clause**; `done_if` composes them into the
-whole of it — any boolean of verifier names (`a AND b`, `a OR b`, `NOT c`, with parentheses), plus numeric
+**Compose evaluators into your DoD.** Each evaluator checks **one clause**; `done_if` composes them into the
+whole of it — any boolean of evaluator names (`a AND b`, `a OR b`, `NOT c`, with parentheses), plus numeric
 accessors (`coverage.value >= 80`) and aggregates (`met_fraction >= 0.75`, `count_met >= 3`). So
 `done_if` *is* your DoD, as an expression.
 
 `abort_if` takes the same grammar but is **not** part of your DoD: it is a ceiling (budget, time,
-a regressed invariant, a verifier error) that aborts the run as a failure. Done is one thing; giving up
+a regressed invariant, an evaluator error) that aborts the run as a failure. Done is one thing; giving up
 is another:
 
 `notify_if` takes the same grammar again, and is the one clause that **doesn't end the run**: when it's
@@ -452,7 +452,7 @@ sequence:
     cmd: ["curl -s --max-time 10 -d {{reason}} ntfy.sh/my-topic"]   # bound it: delivery is FOREGROUND
 ```
 
-`{{reason}}` is the rationale of a verifier named in the expression (`met` first, then highest `value`) —
+`{{reason}}` is the rationale of an evaluator named in the expression (`met` first, then highest `value`) —
 a heuristic, not proof of which subterm fired. It, plus `{{project}}` / `{{session}}` / `{{step}}`, is
 substituted **shell-quoted by `rlt`** — so never wrap a placeholder in quotes of your own. Which clause
 a detector sits in *is* your human policy: none = pure autonomy, `notify_if` = tell me but keep going,
@@ -461,7 +461,7 @@ a detector sits in *is* your human policy: none = pure autonomy, `notify_if` = t
 tradeoff, and the copy-ready `stuck` / `blocked` detectors, are in [`docs/WORKFLOW_FILES.md`](WORKFLOW_FILES.md#the-three-stuck-detectors).
 
 **Numbers that may only get better: the ratchet.** An invariant keeps a `met` from flipping back; a
-ratchet keeps a *number* from sliding back. Name the verifier under `sequence.ratchet` with the direction
+ratchet keeps a *number* from sliding back. Name the evaluator under `sequence.ratchet` with the direction
 that is better and a tolerance for noise, and a session that makes it worse beyond that is rolled back
 like any other regression:
 
@@ -475,17 +475,17 @@ sequence:
 ```
 
 `consecutive_rollbacks` (damage: the agent keeps making things worse) and `oscillating` (it fixes A,
-breaks B, then fixes B and breaks A) are counted by the gate itself, in rlt's memory — not read from a
+breaks B, then fixes B and breaks A) are counted by the attempt itself, in rlt's memory — not read from a
 file the worker could touch — so unlike `stalled` they are safe in `abort_if` on every isolation tier.
 The full rules (references, drift warnings, which sessions count) are in
 [`docs/WORKFLOW_FILES.md`](WORKFLOW_FILES.md#the-ratchet--numeric-no-regression).
 
-**Measured verifiers without a script: swe-metrics.** Most quality gates measure software — complexity,
+**Measured evaluators without a script: swe-metrics.** Most quality gates measure software — complexity,
 duplication, vulnerabilities, secrets. With [swe-metrics](https://github.com/ssenge/swe-metrics) on
-`PATH`, declare such a verifier in `verifiers:` instead of writing a script that runs a tool and parses it:
+`PATH`, declare such an evaluator in `evaluators:` instead of writing a script that runs a tool and parses it:
 
 ```yaml
-verifiers:
+evaluators:
   cc_p95:  { metric: { id: "complexity.cyclomatic", stat: "p95", tool: "lizard" }, max: 10 }
   vulns:   { metric: { id: "dependencies.vulnerabilities", labels: { severity: ["critical", "high"] } }, max: 0 }
   quality: { score: { definition: "swe-default", version: "2" }, min: 80 }
@@ -495,13 +495,13 @@ sequence:
     cc_p95: { tolerance: 0.5 }   # `max:` already says lower is better
 ```
 
-All such verifiers of a session share ONE `swe-metrics measure` (and its SARIF is kept as evidence). A
-metric that was not measured — its analyzer skipped or failed — makes the verifier **error** with the
+All such evaluators of a session share ONE `swe-metrics measure` (and its SARIF is kept as evidence). A
+metric that was not measured — its analyzer skipped or failed — makes the evaluator **error** with the
 analyzer's reason; it is never met. The score is computed against the report of the last kept state,
 so a metric that got worse costs points. Selectors, `combine`, `scope: changed` and the score's
-comparability rules are in [`docs/WORKFLOW_FILES.md`](WORKFLOW_FILES.md#verifiers-built-on-swe-metrics--metric-and-score).
+comparability rules are in [`docs/WORKFLOW_FILES.md`](WORKFLOW_FILES.md#evaluators-built-on-swe-metrics--metric-and-score).
 
-On a `container` run swe-metrics runs where every verifier does — in `verifier.image`, on a read-only
+On a `container` run swe-metrics runs where every evaluator does — in `evaluator.image`, on a read-only
 project, with a fresh home per call — so it must be in that image, not on the host. The reference image
 holds it with all its pinned tools; it is built from your swe-metrics checkout, and trivy reads the
 host's vulnerability database read-only (seed it with `trivy image --download-db-only`):
@@ -510,7 +510,7 @@ host's vulnerability database read-only (seed it with `trivy image --download-db
 docker/swe-metrics/build.sh ~/src/swe-metrics      # → rlt-swe-metrics
 ```
 ```yaml
-verifier: { image: "rlt-swe-metrics" }                # add your script verifiers' toolchain to it
+evaluator: { image: "rlt-swe-metrics" }                # add your script evaluators' toolchain to it
 ```
 
 **Several tools for one question: groups.** When three tools measure the same thing and disagree, name
@@ -524,13 +524,13 @@ sequence:
   merge_requires_improvement: true                         # optional: merge only sessions that improved something
 ```
 
-A group named in `done_if` is part of your DoD, and the gate verifies it **net**: a session in which one
+A group named in `done_if` is part of your DoD, and the attempt verifies it **net**: a session in which one
 tool flips to unmet while another flips to met is not a regression; one that loses ground is rolled back.
 With `merge_requires_improvement`, a session that regressed nothing but also moved no goal and no ratchet
 (a pure reformat) is not merged — recorded `no_improvement`, which is not a rollback. Details in
-[`docs/WORKFLOW_FILES.md`](WORKFLOW_FILES.md#verifier-groups--k-of-n).
+[`docs/WORKFLOW_FILES.md`](WORKFLOW_FILES.md#evaluator-groups--k-of-n).
 
-The rule that makes it a moat: **`rlt` runs the verifiers, never the agent.** So make the verifiers check
+The rule that makes it a moat: **`rlt` runs the evaluators, never the agent.** So make the evaluators check
 the resulting artifacts — tests, a compiler, a proof checker — not the agent's claim about it — the agent will often enough hallucinate that a job is done.
 
 ## Steps and sequences
@@ -553,7 +553,7 @@ steps:
     prompt: >
       Assume the current approach is wrong. Name 2-3 fundamentally different approaches,
       pick one, and write the rejected ones and WHY into your scratch note.
-    skip_verifiers: true              # no DoD verifiers run → nothing merges; this step's work STAGES
+    stage_only: true              # no DoD evaluators run → nothing merges; this step's work STAGES
 
 sequence:
   steps:
@@ -579,7 +579,7 @@ conditional dispatch, and in a [workflow in Rust](RUST_API.md) it is an ordinary
 **`max:` is a contract, not a budget.** An entry that spends its whole bound with the condition still
 false has failed, and the run **aborts** naming the bound and the condition — it does not quietly
 advance. Exhaustion and convergence used to take the same branch, which meant a step burning four
-sessions against a verifier that was *timing out* looked exactly like a step that had succeeded. Pick
+sessions against an evaluator that was *timing out* looked exactly like a step that had succeeded. Pick
 these numbers as the point at which a human should be told, because that is what they now mean.
 
 **Why per-step *agents* is the headline, not a bonus.** The clearest finding in the reflection
@@ -595,34 +595,34 @@ sessions **costs nothing** — there is no conversation to hand over.
 the strong one only on the step-back. The repeated `worker` on a cheap agent, `reconsider` on the
 expensive one.
 
-The `stalled` builtin (a library verifier over the verdict history) is what BOUNDS the grunt repeat —
+The `stalled` builtin (a library evaluator over the evaluation history) is what BOUNDS the grunt repeat —
 it does not *trigger* the next entry, since every entry runs every lap; a
-`skip_verifiers: true` step **stages** its work rather than merging it, and the next verified step gates the
+`stage_only: true` step **stages** its work rather than merging it, and the next verified step attempts the
 whole span — so a red-team detour can never get the *next* session rolled back in its place. See
 [`examples/p-vs-np/`](../examples/p-vs-np/) for a full sequence, and [`docs/WORKFLOW_FILES.md`](WORKFLOW_FILES.md#a-loop)
 for the complete grammar.
 
 ## Workflows in Rust: the driver API
 
-Relentless is Rust. A workflow is a Rust program on the engine's calls (`step`, `verifier`, `gate`,
+Relentless is Rust. A workflow is a Rust program on the engine's calls (`step`, `evaluator`, `attempt`,
 `fork`, `merge`, `block`) and the `relentless::workflow` blocks, with any control flow: `if`, best of N,
 cycles, forks. YAML covers two simple cases that need no program: a **loop** (the section above: one job,
 repeated until verified, a list that laps with bounded repetition) and a **process** (phases of steps,
-checkpoints, lists, ladders; [WORKFLOW_FILES.md](WORKFLOW_FILES.md#a-process)). Four things a YAML loop
+gates, lists, ladders; [WORKFLOW_FILES.md](WORKFLOW_FILES.md#a-process)). Four things a YAML loop
 cannot do, each of which is an `if` or a `for` in Rust:
 
 | you want | YAML loop | Rust |
 |---|---|---|
-| skip a step based on a verdict | ✗ — a lap runs every entry | `if rlt.verifier(&x).met() { continue }` |
-| **not run** an expensive verifier unless cheap ones pass | ✗ — every run-set verifier runs after every verified step | `rlt.verifier(&cheap).met() && rlt.verifier(&slow).met()` |
+| skip a step based on an evaluation | ✗ — a lap runs every entry | `if rlt.evaluator(&x).met() { continue }` |
+| **not run** an expensive evaluator unless cheap ones pass | ✗ — every run-set evaluator runs after every verified step | `rlt.evaluator(&cheap).met() && rlt.evaluator(&slow).met()` |
 | a bound that changes with what the run learned | ✗ — `max:` is a literal | any expression |
-| state that changes *within* a cycle | ✗ — verdict rows land per gate | a local variable |
+| state that changes *within* a cycle | ✗ — evaluation rows land per attempt | a local variable |
 
 The second row is the one that costs money: a 40-minute load test in a YAML run-set executes after
 **every** verified step; in a driver, `&&` short-circuits and it runs only where it matters.
 
 It is the **same engine** — `rlt.step()` dispatches through the identical primitive the YAML walk
-does, so session isolation, the keep/rollback gate, memory, verifiers and the ledger all behave
+does, so session isolation, the keep/rollback attempt, memory, evaluators and the ledger all behave
 identically. A driver is a compiled program; a YAML file is data that `rlt check`, `rlt show` and
 scenarios can read.
 
@@ -638,24 +638,24 @@ for c in 1..=20 {
     rlt.check_limits()?;                       // ceilings are OPT-IN — they fire here
 
     rlt.step(&implement)?;                     // stages on a session branch; nothing merged yet
-    if !(rlt.verifier(&tests).met() && rlt.verifier(&load).met()) {
+    if !(rlt.evaluator(&tests).met() && rlt.evaluator(&load).met()) {
         continue;                              // `&&` IS the cost gate: `load` never runs when red
     }
-    rlt.gate()?;                               // land the whole span, or discard it per policy
+    rlt.attempt()?;                               // land the whole span, or discard it per policy
 }
 ```
 
-Protected paths work the same way on this path: `Step::template().write_deny(["tests/oracles/"])`
+Protected paths work the same way on this path: `Atom::template().write_deny(["tests/oracles/"])`
 accumulates down the template chain like `readonly`, but nothing — not `.writable()` — subtracts from
-it. A step that changed a protected path makes the next `gate()` return `RolledBack`, whatever the
-verifiers and `on_regression` say.
+it. A step that changed a protected path makes the next `attempt()` return `RolledBack`, whatever the
+evaluators and `on_regression` say.
 
-Eleven calls in total. **`step()` stages, `gate()` lands** — a driver that never gates loses nothing
-(every session is committed on its own branch) but never advances the base branch either. Verifiers are
+Eleven calls in total. **`step()` stages, `attempt()` lands** — a driver that never attempts loses nothing
+(every session is committed on its own branch) but never advances the base branch either. Evaluators are
 **lazy and memoized per step**, which is what makes `&&` a real cost gate rather than a style choice.
 
 A crashed run resumes with `Relentless::open_with(".", Opts { resume: true })`: completed calls are answered
-from `rlt/private/calls.jsonl` — no worker, no ruler, no tokens — back as far as the last gate that
+from `rlt/private/calls.jsonl` — no worker, no ruler, no tokens — back as far as the last attempt that
 landed. Your loop is never serialized; it runs from the top and its own control flow walks it back.
 
 Full surface, the resume rules, and the three things a driver author must design around:
@@ -667,7 +667,7 @@ of what it loses.
 ## State and memory
 
 `rlt` keeps **no state in a database or a long-running daemon**. Config lives under `<project>/rlt/`
-(committed: `loop.yaml`, `RLT.md`, verifiers); runtime state lives in **two** gitignored, auto-created
+(committed: `loop.yaml`, `RLT.md`, evaluators); runtime state lives in **two** gitignored, auto-created
 directories beside it — plus git itself. The loop is the single *writer* of the private half; every
 *reader* (the TUI, the web UI, `/rlt:supervise`, `rlt status`) reads the same files, so you can attach
 any number of views to a running loop without coupling any of them to it.
@@ -677,18 +677,18 @@ the loop ends, what it may spend, or what rlt believes happened, it is private:*
 
 ```text
 <project>/rlt/
-  loop.yaml · RLT.md · verifiers/    COMMITTED — your loop file, your graders
+  loop.yaml · RLT.md · evaluators/    COMMITTED — your loop file, your graders
   state/                          GITIGNORED — the WORKER writes it (rlt reads it as untrusted input)
     STATE.md  wiki/  sessions/  spawns.json  spawns/  BLOCKED.md
   private/                        GITIGNORED — RLT writes it; a CONFINED worker cannot
-    INSTRUCTIONS.md  LOG.md  state.json  project.json  verdicts.jsonl  bus/  run.pid  run.log
+    INSTRUCTIONS.md  LOG.md  state.json  project.json  evaluations.jsonl  bus/  run.pid  run.log
 ```
 
-- **`rlt/private/state.json`** — the live scoreboard snapshot (verifiers, the current step + its agent,
+- **`rlt/private/state.json`** — the live scoreboard snapshot (evaluators, the current step + its agent,
   tokens, phase, activity tail), written atomically after each change. The TUI, `rlt serve`, and the
   supervisor read this.
-- **`rlt/private/verdicts.jsonl`** — the append-only, safety-critical GATE record: one line per verdict,
-  stamped with its merge outcome. The gate's "was previously met" and `stalled` both read it.
+- **`rlt/private/evaluations.jsonl`** — the append-only, safety-critical ATTEMPT record: one line per evaluation,
+  stamped with its merge outcome. The attempt's "was previously met" and `stalled` both read it.
 - **`rlt/private/run.pid`** · **`rlt/private/run.log`** — the loop's liveness (double-run guard, `rlt stop`
   target) and its log when detached.
 - **`rlt/private/bus/`** — the steering queue: `rlt send …` writes a command here; the loop drains it at
@@ -707,7 +707,7 @@ the loop ends, what it may spend, or what rlt believes happened, it is private:*
   **rlt** (never the worker); its recent tail is injected into every session. The worker's own
   contribution arrives as a scratch note in `rlt/state/sessions/` that rlt sanitizes on the way in.
 - **git commits** — the actual *work* state. **rlt** commits each session's work on its own branch (the
-  worker never runs git) and gates it; the next **fresh** session resumes from the filesystem + `LOG.md`.
+  worker never runs git) and attempts it; the next **fresh** session resumes from the filesystem + `LOG.md`.
   Git *is* the memory between sessions.
 
 **The worker's wiki is an OKF bundle.** `rlt/state/wiki/` is the worker's durable knowledge base — one
@@ -720,8 +720,8 @@ see [the wiki](WORKFLOW_FILES.md#the-wiki-okf-v02-and-rlt-wiki-lint).
 **`rlt/private/` is carved out of the sandbox's writable set.** Under `isolation: sandbox` or
 `container`, the worker may write the project dir and its own `rlt/state/` but writes to `rlt/private/`
 are refused by the kernel — otherwise a confined worker could append forged `merged` rows to
-`verdicts.jsonl`, make `stalled` report met, and end its own run under `abort_if: "stalled"`. **Reads
-are untouched**: the worker still reads its brief and verifiers still read the ledger. Under the default
+`evaluations.jsonl`, make `stalled` report met, and end its own run under `abort_if: "stalled"`. **Reads
+are untouched**: the worker still reads its brief and evaluators still read the ledger. Under the default
 `isolation: none` the worker has your whole filesystem and no directory layout changes that — see
 [isolation](WORKFLOW_FILES.md#isolation--blast-radius-jail-a-different-axis-from-session-isolation).
 
@@ -758,7 +758,7 @@ Running an agent headlessly does impose real limits — worth knowing up front:
   to your agent** — so use that agent's own vocabulary (e.g. Claude's `--allowedTools Edit,Bash`,
   Copilot's `--max-ai-credits 50`).
 - **MCP servers that need interactive auth** (an OAuth login, say) may be unavailable in a headless run.
-- The **verifier & summarizer** sessions are deliberately **read-only**, so the agent can't steer the
+- The **evaluator & summarizer** sessions are deliberately **read-only**, so the agent can't steer the
   process that grades it. Same guarantee, three mechanisms: Claude `--strict-mcp-config` +
   `--setting-sources user`; Codex `--sandbox read-only`; Copilot by withholding `--allow-all-tools`.
 
@@ -793,31 +793,31 @@ default `.`; `--project <path>` is the same flag).
 
 | Command | What it does | Flags |
 |---|---|---|
-| `rlt init` | Scaffold a **placeholder** loop you must then edit — a blank-slate fallback. Prefer `/rlt:new`, which fills it in from your project. Writes `rlt/loop.yaml` + `rlt/RLT.md` + a starter verifier. | `--agent <a>` shape it for that agent · `--force` overwrite |
-| `rlt doctor [<file>]` | Diagnose the setup: **every agent the file names** is on PATH, the file parses, conditions valid, verifiers resolve, **the agents can do what the file asks**, skills installed | `--json` versioned report: every backend (installed, path, version, capability flags), the isolation tiers this host offers, every problem with its path in the file · `--containers` only the container side |
-| `rlt check <file>` | Validate a loop or a process file + its verifiers exactly as `rlt run` would at startup, listing **every** problem at once (each with a dotted path into the file). Runs no verifier, no agent. Exit 1 on any problem; a process file prints its verdict JSON | `--json` (loop file) |
+| `rlt init` | Scaffold a **placeholder** loop you must then edit — a blank-slate fallback. Prefer `/rlt:new`, which fills it in from your project. Writes `rlt/loop.yaml` + `rlt/RLT.md` + a starter evaluator. | `--agent <a>` shape it for that agent · `--force` overwrite |
+| `rlt doctor [<file>]` | Diagnose the setup: **every agent the file names** is on PATH, the file parses, conditions valid, evaluators resolve, **the agents can do what the file asks**, skills installed | `--json` versioned report: every backend (installed, path, version, capability flags), the isolation tiers this host offers, every problem with its path in the file · `--containers` only the container side |
+| `rlt check <file>` | Validate a loop or a process file + its evaluators exactly as `rlt run` would at startup, listing **every** problem at once (each with a dotted path into the file). Runs no evaluator, no agent. Exit 1 on any problem; a process file prints its evaluation JSON | `--json` (loop file) |
 | `rlt schema loop\|process` | Print the JSON Schema of a loop file or a process file, generated from the types rlt parses into | |
 | `rlt skills install` | Install the `rlt-*` skills where your agent looks (`.claude/skills/` for Claude, `.agents/skills/` for Codex + Copilot) | `--agent <a>` (default: the agent whose shell you are in) · `--user` install under `$HOME` |
-| `rlt plan <file>` | Run every run-set verifier of a loop once and print the starting scoreboard (a dry run) | |
-| `rlt run <file> [<project>]` | Run a workflow file on a project (default: the current directory). A loop runs until `done_if` is met (or a guard fires); a process runs its phases. Writes `rlt/private/report.json` on every ending. A flag of the other type is an error | both: `--resume` continues the last interrupted run (same run id, next session, back to its last kept gate; refused for a different file) · a loop: `--max-sessions <n>` (0 = unlimited) · `--detach` / `-d` · `--report-json` logs to `rlt/private/run.log`, prints only the report · `--base-branch <ref>` overrides `session_isolation.base_branch` · a process: `--from <step>` · `--until <step>` · `--note <text>` / `--note-file <f>` (`--decided`) · `--reset` · `--reentries <n>` · `--scenario <s.yaml>… --projects <dir>` ([details](WORKFLOW_FILES.md#a-process)) |
+| `rlt plan <file>` | Run every run-set evaluator of a loop once and print the starting scoreboard (a dry run) | |
+| `rlt run <file> [<project>]` | Run a workflow file on a project (default: the current directory). A loop runs until `done_if` is met (or a guard fires); a process runs its phases. Writes `rlt/private/report.json` on every ending. A flag of the other type is an error | both: `--resume` continues the last interrupted run (same run id, next session, back to its last kept attempt; refused for a different file) · a loop: `--max-sessions <n>` (0 = unlimited) · `--detach` / `-d` · `--report-json` logs to `rlt/private/run.log`, prints only the report · `--base-branch <ref>` overrides `session_isolation.base_branch` · a process: `--from <step>` · `--until <step>` · `--note <text>` / `--note-file <f>` (`--decided`) · `--reset` · `--reentries <n>` · `--scenario <s.yaml>… --projects <dir>` ([details](WORKFLOW_FILES.md#a-process)) |
 | `rlt show <file>` | A process's read-only views; runs nothing | `--list` the numbered steps as JSON · `--overview` a Markdown table per phase · `--brief <step> <project>` what a step's worker and critic get · `--report map\|timeline\|profile <project>` what a run left |
-| `rlt verify <file> <name>` | Resolve **one** verifier of a loop by name and print its raw verdict — for authoring verifiers | |
-| `rlt status` | The loop's latest scoreboard, from its snapshot (cheap; re-runs no verifiers) | `--json` the versioned live status (`docs/schemas/status.v2.json`) |
+| `rlt evaluate <file> <name>` | Resolve **one** evaluator of a loop by name and print its raw evaluation — for authoring evaluators | |
+| `rlt status` | The loop's latest scoreboard, from its snapshot (cheap; re-runs no evaluators) | `--json` the versioned live status (`docs/schemas/status.v3.json`) |
 | `rlt history` | This project's run history, newest first, plus lifetime totals | `--json` (each run with its usage totals) |
 | `rlt dashboard` | Live TUI | `--once` one-shot text snapshot |
-| `rlt serve` | JSON API for the web UI: `/api/state`, `/api/history`, `/api/health`, `/api/process`, `/api/checkpoint`, `/api/reviews`, `/api/projects`, `/api/ui`, `POST /api/send`, `POST /api/answer`, `POST /api/run`, `POST /api/projects` | `--port <n>` (7878) · `--cors-origin <url>` · `--token <t>` · `--projects <folder>` · `--process <file>` ([the web UI of a process](WORKFLOW_FILES.md#the-web-ui-of-a-process)) |
+| `rlt serve` | JSON API for the web UI: `/api/state`, `/api/history`, `/api/health`, `/api/process`, `/api/gate`, `/api/reviews`, `/api/projects`, `/api/ui`, `POST /api/send`, `POST /api/answer`, `POST /api/run`, `POST /api/projects` | `--port <n>` (7878) · `--cors-origin <url>` · `--token <t>` · `--projects <folder>` · `--process <file>` ([the web UI of a process](WORKFLOW_FILES.md#the-web-ui-of-a-process)) |
 | `rlt spawn` | *(used by the worker, not to start the loop)* track a long child task so the reaper spares it and the next session polls it | `--name <n>` · `--reason <why>` · `-- <cmd…>` |
 | `rlt stop [reason]` | Graceful stop at the next session boundary (the one top-level steering alias) | |
 | `rlt send <cmd>` | Steering for a **running** workflow, applied at the next session boundary. Refused if none is running | `inject <text>` · `budget [total]` · `pause` · `resume` · `wake` (end a rate-limit wait now) · `stop [reason]` · `note <text>` · `answer <id> <value>` · `approve <id>` · `deny <id>` |
 | `rlt answer <id> <value>` | Answer an open human ask. Needs NO running workflow — an ask outlives the run that raised it. A value off a `choose`/`bool` ask's options is refused (exit 1) | `--json` `{schema_version, accepted, reason, id, answer}` |
-| `rlt hil <kind>` | *(used by the worker, not the operator)* ask a human. **Records and exits — it never waits** | `bool <q>` · `choose <q> --option … --option …` · `input <q>` |
+| `rlt gate <kind>` | *(used by the worker, not the operator)* ask a human. **Records and exits — it never waits** | `bool <q>` · `choose <q> --option … --option …` · `input <q>` |
 | `rlt wiki lint [path]` | Check the worker's wiki (`rlt/state/wiki/`, or any `path`) against OKF v0.2: frontmatter with a non-empty `type` on every concept, a valid `index.md` and `log.md`. Read-only. Exit 1 on any violation | `--json` (`docs/schemas/wiki_lint.v1.json`) |
 
 `rlt run` exit codes, so automation can branch on the outcome: **0** `done_if` met · **1** hard
 error · **3** a guard fired (`abort_if`) · **4** hit `--max-sessions` · **5** an operator stopped it
 (`rlt stop`, SIGTERM, SIGINT) · **7** free disk fell below `min_free_disk` (the run is stopped, not failed: free space and
 `--resume`). The run report's `outcome` says the same thing and is authoritative — see [Embedding rlt](#embedding-rlt-stable-interfaces).
-A process run exits **0** done · **3** halted (an escalation, a human's no) · **6** a step's task-force limit is
+A process run exits **0** done · **3** halted (an escalation, a human's no) · **6** a step's repair limit is
 spent · **1** an error ([exit codes and the record](WORKFLOW_FILES.md#exit-codes-and-the-record)).
 
 > ⚠ **5 is new, and it changed.** An operator stop used to report **0**, sharing it with a met goal —
@@ -835,15 +835,15 @@ breaking change, so ignore unknown fields.
 
 | Interface | Contract |
 |---|---|
-| **`rlt/private/report.json`** | How the run ended: `outcome` (`done` · `aborted` · `stopped` · `error`), the reason, session counts, clock, every verifier's last and baseline verdict (with the paths of its kept evidence) and ratchet, the stop detectors, the result commit, open asks, how the sessions were set up (`session`: setting sources, the names of the settings `env` keys passed), and usage — per session (`session_log`: worker and ruler apart, the model each agent reported, `input`/`output`/`cache_write`/`cache_read` tokens, `cost_usd` + `cost_source`) and in total. Schema: [`docs/schemas/report.v4.json`](schemas/report.v4.json) (v1–v3 superseded). Field reference: [WORKFLOW_FILES.md](WORKFLOW_FILES.md#the-run-report-rltprivatereportjson). `rlt run <file> --report-json` prints it on stdout. |
+| **`rlt/private/report.json`** | How the run ended: `outcome` (`done` · `aborted` · `stopped` · `error`), the reason, session counts, clock, every evaluator's last and baseline evaluation (with the paths of its kept evidence) and ratchet, the stop detectors, the result commit, open asks, how the sessions were set up (`session`: setting sources, the names of the settings `env` keys passed), and usage — per session (`session_log`: worker and ruler apart, the model each agent reported, `input`/`output`/`cache_write`/`cache_read` tokens, `cost_usd` + `cost_source`) and in total. Schema: [`docs/schemas/report.v5.json`](schemas/report.v5.json) (earlier versions superseded). Field reference: [WORKFLOW_FILES.md](WORKFLOW_FILES.md#the-run-report-rltprivatereportjson). `rlt run <file> --report-json` prints it on stdout. |
 | **`rlt run` exit codes** | 0 done · 3 `abort_if` · 4 session cap · 5 stopped · 7 disk below the floor · 1 error. The report's `outcome` is authoritative. |
-| **`rlt status --json`** | Where a run stands now, from another process, without re-verifying: `running`, `phase`, `current_step`, `session`, `time`, `sessions`, each verifier's `last` verdict and `ratchet` reference, `detectors` (`stalled`, `oscillating`, `rollbacks`, `consecutive_rollbacks`, `ratchet_regressed`), `open_asks` with `options`, running `usage` totals, `waiting` (`{reason, agent, until}` during a rate-limit wait, else `null`). Field names match the report. Schema: [`docs/schemas/status.v2.json`](schemas/status.v2.json). Reference: [WORKFLOW_FILES.md](WORKFLOW_FILES.md#the-live-status-rlt-status---json). |
+| **`rlt status --json`** | Where a run stands now, from another process, without re-verifying: `running`, `phase`, `current_step`, `session`, `time`, `sessions`, each evaluator's `last` evaluation and `ratchet` reference, `detectors` (`stalled`, `oscillating`, `rollbacks`, `consecutive_rollbacks`, `ratchet_regressed`), `open_asks` with `options`, running `usage` totals, `waiting` (`{reason, agent, until}` during a rate-limit wait, else `null`). Field names match the report. Schema: [`docs/schemas/status.v3.json`](schemas/status.v3.json). Reference: [WORKFLOW_FILES.md](WORKFLOW_FILES.md#the-live-status-rlt-status---json). |
 | **`rlt answer <id> <value> --json`** | `{schema_version, accepted, reason, id, answer}`; exit 0 accepted · 1 refused (unknown id, already answered, a value off the options). The answer reaches the worker's next brief, or the driver waiting on it. Schema: [`docs/schemas/answer.v1.json`](schemas/answer.v1.json). |
 | `rlt check <loop file> --json` | `{schema_version, ok, config, problems: [{path, message}], warnings: [{path, message}]}`. `path` is dotted (`steps.worker.isolation`, `sequence.steps[1].until`; `""` = the whole file). Exit 0 valid · 1 any problem. Runs nothing. |
-| `rlt doctor --json` | `{schema_version, rlt_version, ok, config: {path, found, valid, verifiers}, backends: [{name, bin, used, installed, path, version, self_sandboxes, capabilities: {reports_output_tokens, reports_cost_usd, supports_resume, supports_effort, detects_rate_limits, supports_one_shot}}], isolation: {none, sandbox, container: {available, mechanism, requested}}, container_engine, container_images: [{image, clis: {<bin>: <version line> \| null}, invisible, error}], network: {mode: open\|allow, allow, sandbox, container}, problems, warnings}`. Exit 0 ok · 1 otherwise. |
+| `rlt doctor --json` | `{schema_version, rlt_version, ok, config: {path, found, valid, evaluators}, backends: [{name, bin, used, installed, path, version, self_sandboxes, capabilities: {reports_output_tokens, reports_cost_usd, supports_resume, supports_effort, detects_rate_limits, supports_one_shot}}], isolation: {none, sandbox, container: {available, mechanism, requested}}, container_engine, container_images: [{image, clis: {<bin>: <version line> \| null}, invisible, error}], network: {mode: open\|allow, allow, sandbox, container}, problems, warnings}`. Exit 0 ok · 1 otherwise. |
 | `rlt schema loop\|process` | The JSON Schema (draft 2020-12) of a loop file or a process file, generated from the parser's own types; `$comment` names the rlt version. |
 | `rlt wiki lint --json` | `{schema_version, ok, wiki, exists, files, concepts, problems: [{file, line, rule, message}], warnings}`. Exit 0 conformant · 1 a violation or a missing path. Schema: [`docs/schemas/wiki_lint.v1.json`](schemas/wiki_lint.v1.json). |
-| The verifier verdict JSON | One line on stdout: `{"met", "value", "max", "target", "rationale", "error"}` — see [Building verifiers](#building-verifiers). |
+| The evaluator evaluation JSON | One line on stdout: `{"met", "value", "max", "target", "rationale", "error"}` — see [Building evaluators](#building-evaluators). |
 
 ```bash
 rlt run svc/rlt/loop.yaml svc --report-json --base-branch release > report.json
@@ -867,18 +867,18 @@ rlt --project ./svc answer "$id" sqlite --json | jq .accepted
 ```
 
 **Not** interfaces — internals that change without notice: `state.json`, the rows of
-`verdicts.jsonl` and `calls.jsonl`, `project.json`, `gate.json`, the bus files, everything else under
+`evaluations.jsonl` and `calls.jsonl`, `project.json`, `attempt.json`, the bus files, everything else under
 `rlt/private/` and `rlt/state/`, and the human-readable text of every command. A report that is
 **missing** (SIGKILL, OOM, power loss) must be read as `outcome: error`.
 
 ## Configuration
 
-You don't normally write this by hand — `/rlt:new` generates `rlt/loop.yaml` (and the verifier files
-under `rlt/verifiers/`) for your project, and `rlt run rlt/loop.yaml` runs it. A workflow file can have
+You don't normally write this by hand — `/rlt:new` generates `rlt/loop.yaml` (and the evaluator files
+under `rlt/evaluators/`) for your project, and `rlt run rlt/loop.yaml` runs it. A workflow file can have
 any name and place; one holding `phases:` at the top level is a process instead of a loop. When you want
 to tune it: the `roles:` (see [Choosing an agent](#choosing-an-agent)), the `steps` / `sequence` model,
 token and dollar ceilings, the rolling summary, cross-session memory, mandatory per-session git
-isolation with a rollback gate, lifecycle hooks, watchdog thresholds, verifiers-by-name resolution, and
+isolation with a rollback attempt, lifecycle hooks, watchdog thresholds, evaluators-by-name resolution, and
 the `done_if` / `abort_if` / `notify_if` grammar are all documented in
 **[`docs/WORKFLOW_FILES.md`](WORKFLOW_FILES.md)**, the process's phases and step kinds too.
 
@@ -887,7 +887,7 @@ the `done_if` / `abort_if` / `notify_if` grammar are all documented in
 - **[`examples/hello-loop/`](../examples/hello-loop/)** — the smallest possible loop, runnable in a
   minute, plus a walkthrough that drives a project to "all tests pass".
 - **[`examples/p-vs-np/`](../examples/p-vs-np/)** — the showcase: every feature aimed at one famous
-  problem, with a Lean proof checker as the incorruptible verifier.
+  problem, with a Lean proof checker as the incorruptible evaluator.
 - **[`examples/mixed-agents/`](../examples/mixed-agents/)** — a process whose worker is a command agent (any CLI, described in YAML)
   and whose reviewer is Claude; plays without tokens.
 - **[`examples/parallel/`](../examples/parallel/)** — eight units at four lanes, joined in item order; plays without tokens.

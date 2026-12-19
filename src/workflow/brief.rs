@@ -4,10 +4,10 @@
 
 use anyhow::anyhow;
 
-use crate::driver::{Fatal, Step};
+use crate::driver::{Fatal, Atom};
 
 /// The step's own task with `section` added at its end.
-pub fn with_section(step: &Step, section: &str) -> Result<Step, Fatal> {
+pub fn with_section(step: &Atom, section: &str) -> Result<Atom, Fatal> {
     if section.trim().is_empty() {
         return Ok(step.clone());
     }
@@ -16,7 +16,7 @@ pub fn with_section(step: &Step, section: &str) -> Result<Step, Fatal> {
 
 /// The step's own task with `section` before it, and `section` as the step's news: a session that continues
 /// the step's own gets it in its opening message too.
-pub fn with_lead(step: &Step, section: &str) -> Result<Step, Fatal> {
+pub fn with_lead(step: &Atom, section: &str) -> Result<Atom, Fatal> {
     Ok(step.clone().prompt(format!("{section}\n\n{}\n", task(step)?)).news(section))
 }
 
@@ -40,7 +40,7 @@ pub fn stopped_section(dir: &std::path::Path, step: &str) -> String {
 }
 
 /// The step's brief as it stands: its prompt, or its prompt file read now.
-pub fn task(step: &Step) -> Result<String, Fatal> {
+pub fn task(step: &Atom) -> Result<String, Fatal> {
     match &step.prompt_file {
         Some(file) => {
             let text = std::fs::read_to_string(file).map_err(|e| anyhow!("reading {file}: {e}"))?;
@@ -60,7 +60,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("task.md");
         std::fs::write(&file, "Do it.").unwrap();
-        let step = Step::new("1 Do").prompt_file(file.display().to_string());
+        let step = Atom::new("1 Do").prompt_file(file.display().to_string());
         let both = with_lead(&with_section(&step, "## After").unwrap(), "## Before").unwrap();
         assert_eq!(both.prompt.as_deref(), Some("## Before\n\nDo it.\n\n## After\n\n"));
         assert_eq!(both.news.as_deref(), Some("## Before"), "what leads is what is new");

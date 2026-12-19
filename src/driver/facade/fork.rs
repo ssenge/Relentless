@@ -14,7 +14,7 @@
 //!
 //! What is the engine's and not Rust's: two agents in one folder overwrite each other's files and git branch, so every
 //! parallel piece of work gets a copy of the project of its own, and gets its result back through git. A fork shares the run's
-//! ceilings, its rate-limit gate and its stop.
+//! ceilings, its rate-limit barrier and its stop.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -136,11 +136,11 @@ fn clear_stale(root: &Path, project: &str) {
 
 impl Relentless {
     /// A new instance of the engine in a worktree of its own, on a branch of its own cut from what this one has kept. It has
-    /// this one's settings, shares the run's ceilings, its rate-limit gate and its stop, and is a full `Relentless`: it
-    /// steps, gates, verifies, and forks again. Run it on any thread; one thread works on it at a time.
+    /// this one's settings, shares the run's ceilings, its rate-limit barrier and its stop, and is a full `Relentless`: it
+    /// steps, attempts, verifies, and forks again. Run it on any thread; one thread works on it at a time.
     ///
     /// The worktree is made at the fork's first call, so forking many items and running a few at a time makes a few
-    /// worktrees at a time. This instance must have gated what it staged (a fork starts from what the run has kept), and the
+    /// worktrees at a time. This instance must have attempted what it staged (a fork starts from what the run has kept), and the
     /// project must be a git repository without uncommitted changes. A fork is named by the number its call has in the run's
     /// ledger, so a resumed run finds its forks again: `fork` and `merge` take `&mut self` so that they happen in the order
     /// the driver's code has.
@@ -148,8 +148,8 @@ impl Relentless {
         let _call = self.enter();
         let started = self.ready()?;
         self.operator_check(started)?;
-        if self.ungated_span().is_some() {
-            return Err(Fatal::from_message("fork: this instance has ungated work: call gate() first, a fork starts from what the run has kept".into()));
+        if self.unattempted_span().is_some() {
+            return Err(Fatal::from_message("fork: this instance has unattempted work: call attempt() first, a fork starts from what the run has kept".into()));
         }
         let (root, parent, project) = match &self.fork_of {
             Some(f) => (f.root.clone(), self.dir.clone(), f.root_project.clone()),
@@ -224,7 +224,7 @@ impl Relentless {
     }
 
     /// Merges `fork`'s branch into this instance's branch (`git merge --no-ff`, the subject `rlt: merge fork <name>`) and
-    /// returns the merge commit. Both this instance and the fork must have gated what they staged. A conflict is aborted and
+    /// returns the merge commit. Both this instance and the fork must have attempted what they staged. A conflict is aborted and
     /// comes back as [`Fatal::Conflict`]: this instance is as it was, and the fork's branch is kept for the operator. A fork
     /// that is dropped instead of merged is discarded.
     pub fn merge(&mut self, fork: Relentless) -> Result<String, Fatal> {
@@ -234,11 +234,11 @@ impl Relentless {
         let Some(of) = fork.fork_of.as_ref().filter(|f| f.parent_dir == self.dir) else {
             return Err(Fatal::from_message("merge takes a fork this instance made (`Relentless::fork`)".into()));
         };
-        if self.ungated_span().is_some() {
-            return Err(Fatal::from_message("merge: this instance has ungated work: call gate() first".into()));
+        if self.unattempted_span().is_some() {
+            return Err(Fatal::from_message("merge: this instance has unattempted work: call attempt() first".into()));
         }
-        if fork.ungated_span().is_some() {
-            return Err(Fatal::from_message(format!("merge: fork `{}` has ungated work: call gate() on it first", of.name)));
+        if fork.unattempted_span().is_some() {
+            return Err(Fatal::from_message(format!("merge: fork `{}` has unattempted work: call attempt() on it first", of.name)));
         }
         // a merge the earlier process made is on base: it is not made again
         if let Some(CallRecord::Merge { tip, .. }) = self.replayed(started, "merge")? {

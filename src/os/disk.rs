@@ -1,6 +1,6 @@
 //! Free disk space: the floor below which a run stops, and the measurement it is checked against.
 //!
-//! A full disk fails things in the wrong place (a verifier that can't write, a scanner that can't read its database)
+//! A full disk fails things in the wrong place (an evaluator that can't write, a scanner that can't read its database)
 //! and the cause is lost. The run stops instead, at a boundary, with the cause, and resumes when space is back.
 
 use std::path::Path;

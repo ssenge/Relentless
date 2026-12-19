@@ -6,7 +6,7 @@
 
 // The harness lives in the library crate (`rlt`); `main.rs` is the thin CLI over it. Only the
 // modules the CLI actually touches are imported here.
-use relentless::core::{config, engine, verifier};
+use relentless::core::{config, engine, evaluator};
 use relentless::os::{detach, spawns};
 use relentless::ui::{dashboard, status};
 use relentless::{bus, doctor, init, loop_, project, skills, state, workflow_file};
@@ -37,7 +37,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Scaffold a starter loop (`rlt/loop.yaml`) + RLT.md + state/STATE.md + a verifier in this dir.
+    /// Scaffold a starter loop (`rlt/loop.yaml`) + RLT.md + state/STATE.md + an evaluator in this dir.
     Init {
         /// which agent the scaffold should target (default: the agent whose shell you are in,
         /// else claude). The template differs: codex omits `model:`, and only claude may set `cost:`.
@@ -60,8 +60,8 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Evaluate every verifier of a loop file once and print the starting scoreboard (a dry run —
-    /// RE-RUNS verifiers).
+    /// Evaluate every evaluator of a loop file once and print the starting scoreboard (a dry run —
+    /// RE-RUNS evaluators).
     Plan {
         /// the loop file
         file: PathBuf,
@@ -73,12 +73,12 @@ enum Cmd {
         which: String,
     },
     /// Validate a workflow file (a loop or a process) exactly as `rlt run` does at startup, listing
-    /// EVERY problem at once. Runs no verifier and no agent. Exits 1 if there is any problem.
+    /// EVERY problem at once. Runs no evaluator and no agent. Exits 1 if there is any problem.
     Check {
         /// the workflow file
         file: PathBuf,
         /// emit `{schema_version, ok, config, problems: [{path, message}], warnings}` as JSON (a loop file;
-        /// a process file's check always ends with its verdict JSON).
+        /// a process file's check always ends with its evaluation JSON).
         #[arg(long)]
         json: bool,
     },
@@ -95,15 +95,15 @@ enum Cmd {
         args: Vec<String>,
     },
     /// Print the running loop's latest scoreboard from its published snapshot (cheap — does NOT
-    /// re-run verifiers; reads rlt/private/state.json, same as the /rlt:status skill).
+    /// re-run evaluators; reads rlt/private/state.json, same as the /rlt:status skill).
     Status {
-        /// emit the live status document (docs/schemas/status.v2.json) — the stable interface for a
+        /// emit the live status document (docs/schemas/status.v3.json) — the stable interface for a
         /// program watching a run.
         #[arg(long)]
         json: bool,
     },
-    /// What the observe-only verifiers (`observe: true`) said, run after run: how often each would have blocked, and why. Reads
-    /// `rlt/private/verdicts.jsonl`; runs nothing.
+    /// What the observe-only evaluators (`observe: true`) said, run after run: how often each would have blocked, and why. Reads
+    /// `rlt/private/evaluations.jsonl`; runs nothing.
     Observed {
         /// the tally as JSON
         #[arg(long)]
@@ -113,16 +113,16 @@ enum Cmd {
     /// steps). A file whose top level has `phases:` is a process, any other a loop; a flag of the other
     /// type is an error.
     Run(RunArgs),
-    /// Run ONE verifier of a loop file once (resolved by NAME next to the file, then the project's
-    /// rlt/verifiers/, then ~/.rlt/verifiers/) and print its raw verdict JSON + a human line — for
-    /// authoring or debugging a single verifier without running the whole `plan`.
-    Verify {
+    /// Run ONE evaluator of a loop file once (resolved by NAME next to the file, then the project's
+    /// rlt/evaluators/, then ~/.rlt/evaluators/) and print its raw evaluation JSON + a human line — for
+    /// authoring or debugging a single evaluator without running the whole `plan`.
+    Evaluate {
         /// the loop file
         file: PathBuf,
-        /// the verifier name to resolve
+        /// the evaluator name to resolve
         name: String,
     },
-    /// A check through the verifier cache: `rlt cached [--ignore <path>]... -- <command>...` (what a process run wraps its
+    /// A check through the evaluator cache: `rlt cached [--ignore <path>]... -- <command>...` (what a process run wraps its
     /// script checks in).
     #[command(hide = true)]
     Cached {
@@ -147,10 +147,10 @@ enum Cmd {
         #[arg(long)]
         spec: PathBuf,
     },
-    /// What a stop-guarded Claude Code session runs when the agent tries to stop: `rlt guard --spec <file>` prints the block
-    /// decision when a guard verifier is not met (`docs/WORKFLOW_FILES.md`, "Stop guards").
+    /// What an inline-evaluated Claude Code session runs when the agent tries to stop: `rlt inline-hook --spec <file>` prints the block
+    /// decision when an inline evaluator is not met (`docs/WORKFLOW_FILES.md`, "Inline evaluators").
     #[command(hide = true)]
-    Guard {
+    InlineHook {
         #[arg(long)]
         spec: PathBuf,
     },
@@ -242,7 +242,7 @@ enum Cmd {
     },
     /// Ask a human for something — for the WORKER to invoke. Records the ask and exits immediately.
     #[command(subcommand)]
-    Hil(HilCmd),
+    Gate(GateCmd),
     /// Install the `/rlt:*` setup skills where your agent will actually find them.
     #[command(subcommand)]
     Skills(SkillsCmd),
@@ -259,7 +259,7 @@ struct RunArgs {
     /// the project (default: `--dir`, else the current folder)
     project: Option<PathBuf>,
     /// continue the project's last interrupted run of this file: same run id, session counter,
-    /// ratchet state and call ledger (sound back to its last kept gate). The interrupted session's
+    /// ratchet state and call ledger (sound back to its last kept attempt). The interrupted session's
     /// work is on `refs/rlt/partial/<run>/<session>`, not verified. Another file is refused.
     #[arg(long)]
     resume: bool,
@@ -279,7 +279,7 @@ struct RunArgs {
     #[arg(long, help_heading = "Loop")]
     base_branch: Option<String>,
 
-    /// a process: start at this step (its id, number or checkpoint name)
+    /// a process: start at this step (its id, number or gate name)
     #[arg(long, help_heading = "Process")]
     from: Option<String>,
     /// a process: end after this step
@@ -291,13 +291,13 @@ struct RunArgs {
     /// a process: the note, read from a file (no shell quoting)
     #[arg(long, conflicts_with = "note", help_heading = "Process")]
     note_file: Option<PathBuf>,
-    /// a process: the note is the humans' decision (it doesn't count against the task force's limit)
+    /// a process: the note is the humans' decision (it doesn't count against the repair's limit)
     #[arg(long, help_heading = "Process")]
     decided: bool,
     /// a process: take back what the steps from `--from` on changed before starting there
     #[arg(long, help_heading = "Process")]
     reset: bool,
-    /// a process: the task force's re-entries so far (set by a re-entry's restart)
+    /// a process: the repair's re-entries so far (set by a re-entry's restart)
     #[arg(long, help_heading = "Process")]
     reentries: Option<u32>,
     /// a process: play these scenarios with scripted agents instead of running on a project
@@ -427,7 +427,7 @@ enum SendCmd {
 /// rlt exists to replace. Only a driver author — in Rust, at a call site they wrote — can make the
 /// loop block. Ask, end your session, and the answer arrives in the NEXT session's brief.
 #[derive(Subcommand)]
-enum HilCmd {
+enum GateCmd {
     /// Ask a yes/no question.
     Bool { question: String },
     /// Ask the human to pick one of `--option`.
@@ -440,16 +440,16 @@ enum HilCmd {
     ///
     /// ⛔ NEVER for a secret. The answer is written to the ask ledger and to the next session's
     /// brief, both files on disk. Ask the human to put the credential where credentials go and
-    /// confirm with `rlt hil bool` instead: an answer may NAME a secret, never CONTAIN one.
+    /// confirm with `rlt gate bool` instead: an answer may NAME a secret, never CONTAIN one.
     Input { question: String },
 }
 
 /// A loop file and the project it runs on.
 struct Paths {
-    /// project root (cwd for verifiers + worker; runtime state lives in `<dir>/rlt/{state,private}/`).
+    /// project root (cwd for evaluators + worker; runtime state lives in `<dir>/rlt/{state,private}/`).
     dir: PathBuf,
-    /// the loop file's own folder: its prompt files, verifiers, rubrics and metric definitions resolve
-    /// here first (then the project's `rlt/verifiers/`, then `~/.rlt/verifiers/`).
+    /// the loop file's own folder: its prompt files, evaluators, rubrics and metric definitions resolve
+    /// here first (then the project's `rlt/evaluators/`, then `~/.rlt/evaluators/`).
     config_base: PathBuf,
     /// the loop file.
     config: PathBuf,
@@ -528,10 +528,10 @@ fn run_cli() -> Result<ExitCode> {
             })
         }
         Cmd::Lane { spec } => return Ok(relentless::workflow::process::lane_main::command(spec)),
-        Cmd::Guard { spec } => {
+        Cmd::InlineHook { spec } => {
             // the hook's input (the stop event) is not needed, but is read so its writer never meets a closed pipe
             let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
-            print!("{}", relentless::guard::hook(spec));
+            print!("{}", relentless::inline::hook(spec));
             return Ok(ExitCode::SUCCESS);
         }
         Cmd::ScriptedAgent { args } => return Ok(relentless::workflow::process::scripted::command(args)),
@@ -547,27 +547,27 @@ fn run_cli() -> Result<ExitCode> {
             let p = Paths::of(&dir, file);
             workflow_file::require(&p.config, workflow_file::Type::Loop, "rlt plan")?;
             let cfg = config::RelentlessConfig::load(&p.config, &p.dir)?;
-            // build the run-set engine exactly as the loop does (resolves verifiers by name).
+            // build the run-set engine exactly as the loop does (resolves evaluators by name).
             let asm = loop_::assemble(&cfg, &p.config_base, &p.dir)?;
-            // `plan` RE-RUNS the verifiers, so an rubric verifier would make a real model call — refuse a
+            // `plan` RE-RUNS the evaluators, so an rubric evaluator would make a real model call — refuse a
             // config the chosen agent(s) cannot honour first.
-            relentless::capability::check(&cfg, &asm.engine.verifiers, &p.dir)?;
-            // the verifiers find the run's context dirs (`RLT_CONTEXT_*`) exactly as in a run.
+            relentless::capability::check(&cfg, &asm.engine.evaluators, &p.dir)?;
+            // the evaluators find the run's context dirs (`RLT_CONTEXT_*`) exactly as in a run.
             let _policy = relentless::isolation::run::register(&cfg, &p.dir)?;
             let ruler = cfg.ruler_backend()?;
-            let jm = cfg.verifier_model(ruler);
+            let jm = cfg.evaluator_model(ruler);
             let mut eng = asm.engine;
-            eprintln!("rlt: evaluating {} verifier(s) once (dry run)…", eng.verifiers.len());
+            eprintln!("rlt: evaluating {} evaluator(s) once (dry run)…", eng.evaluators.len());
             // ponytail: UNCONFINED, unlike the baseline pass (features/setup.rs) which now uses the
             // run-level tier. Two things make that safe here and not there: `plan` never writes
-            // `verdicts.jsonl`, so a tampered verifier has no ledger to forge; and it is
+            // `evaluations.jsonl`, so a tampered evaluator has no ledger to forge; and it is
             // OPERATOR-invoked, so running it is the same act of trust as running any script in a
-            // repo you are working on. The residual is that a verifier tampered with by an earlier
+            // repo you are working on. The residual is that an evaluator tampered with by an earlier
             // sandboxed run is arbitrary code on the operator's host. Upgrade path if that matters:
-            // pass `cfg.run_isolation()` here and in `rlt verifier` below, exactly as Baseline does.
-            let res = eng.run_step(&p.dir, &engine::RunState::default(), ruler, &jm, cfg.verifier.timeout, "plan", None, false, relentless::isolation::Isolation::None);
+            // pass `cfg.run_isolation()` here and in `rlt evaluator` below, exactly as Baseline does.
+            let res = eng.run_step(&p.dir, &engine::RunState::default(), ruler, &jm, cfg.evaluator.timeout, "plan", None, false, relentless::isolation::Isolation::None);
             print!("{}", eng.scoreboard());
-            // Non-terminal, so it is reported ALONGSIDE the verdict, not instead of it: knowing a
+            // Non-terminal, so it is reported ALONGSIDE the evaluation, not instead of it: knowing a
             // detector already fires is worth having before committing to an overnight run.
             if let Some(reason) = &res.notify {
                 println!("\n⚑ notify_if is already true: {reason}");
@@ -582,7 +582,7 @@ fn run_cli() -> Result<ExitCode> {
             }
             Ok(())
         }
-        // Cheap read of the published snapshot — never re-runs verifiers (that's `plan`).
+        // Cheap read of the published snapshot — never re-runs evaluators (that's `plan`).
         Cmd::Status { json } => {
             if *json {
                 println!("{}", status::render_json(&dir)?);
@@ -609,14 +609,14 @@ fn run_cli() -> Result<ExitCode> {
             }
             Ok(())
         }
-        Cmd::Verify { file, name } => {
+        Cmd::Evaluate { file, name } => {
             let p = Paths::of(&dir, file);
-            workflow_file::require(&p.config, workflow_file::Type::Loop, "rlt verify")?;
-            // resolve the verifier by NAME from disk (§5.1) — no goals.yaml. Ensure the standard
-            // library exists so a library verifier name resolves.
-            let _ = relentless::core::verifiers::ensure_library();
+            workflow_file::require(&p.config, workflow_file::Type::Loop, "rlt evaluate")?;
+            // resolve the evaluator by NAME from disk (§5.1) — no goals.yaml. Ensure the standard
+            // library exists so a library evaluator name resolves.
+            let _ = relentless::core::evaluators::ensure_library();
             let cfg = config::RelentlessConfig::load(&p.config, &p.dir).ok();
-            // a verifier DECLARED in `verifiers:` (a `metric:`/`score:` block) first, else a file.
+            // an evaluator DECLARED in `evaluators:` (a `metric:`/`score:` block) first, else a file.
             let declared = cfg.as_ref().map(|c| relentless::metrics::declare::declare(c, std::slice::from_ref(name), &p.config_base, &p.dir, true));
             let kind = match declared {
                 Some(d) if d.kinds.contains_key(name) => {
@@ -625,9 +625,9 @@ fn run_cli() -> Result<ExitCode> {
                     }
                     d.kinds[name].clone()
                 }
-                _ => relentless::core::verifiers::resolve(name, &p.config_base, &p.dir)?,
+                _ => relentless::core::evaluators::resolve(name, &p.config_base, &p.dir)?,
             };
-            // a full disk fails a verifier in the wrong place; say so first, as a run would
+            // a full disk fails an evaluator in the wrong place; say so first, as a run would
             let floor = cfg.as_ref().map(|c| c.min_free_disk).unwrap_or_default();
             if let Some(why) = relentless::os::disk::run_shortfall(floor, &p.dir) {
                 anyhow::bail!("{why}");
@@ -635,19 +635,19 @@ fn run_cli() -> Result<ExitCode> {
             // run it exactly as the loop would (scripts from the project root, rubric on the RULER).
             let ruler = ruler_for(&p.config)?;
             let (jm, timeout) = match &cfg {
-                Some(c) => (c.verifier_model(ruler), c.verifiers.get(name).and_then(|j| j.timeout).unwrap_or(c.verifier.timeout)),
+                Some(c) => (c.evaluator_model(ruler), c.evaluators.get(name).and_then(|j| j.timeout).unwrap_or(c.evaluator.timeout)),
                 None => (ruler.default_summary_model().to_string(), 300),
             };
-            // the verifier finds the run's context dirs (`RLT_CONTEXT_*`) exactly as in a run.
+            // the evaluator finds the run's context dirs (`RLT_CONTEXT_*`) exactly as in a run.
             let _policy = match &cfg {
                 Some(c) => Some(relentless::isolation::run::register(c, &p.dir)?),
                 None => None,
             };
-            // Manual `rlt verifier` — no worker ran this session, so no confinement is needed.
-            // No run-set here (this is one verifier, by hand), so a native verifier's ctx would have
-            // nothing to consult — and `rlt verifier` resolves by file extension, which cannot
+            // Manual `rlt evaluator` — no worker ran this session, so no confinement is needed.
+            // No run-set here (this is one evaluator, by hand), so a native evaluator's ctx would have
+            // nothing to consult — and `rlt evaluator` resolves by file extension, which cannot
             // produce one. `None` iso_base ⇒ `diff()` is the working tree against HEAD.
-            let (verdict, _spend) = verifier::run(
+            let (evaluation, _spend) = evaluator::run(
                 &kind,
                 name,
                 &p.dir,
@@ -656,20 +656,20 @@ fn run_cli() -> Result<ExitCode> {
                 "",
                 timeout,
                 None,
-                "verifier",
+                "evaluator",
                 relentless::isolation::Isolation::None,
-                &relentless::core::verifier::NoVerifiers,
+                &relentless::core::evaluator::NoEvaluators,
                 None,
             );
-            // raw verdict JSON (the verifier contract), then a one-line human summary.
-            println!("{}", serde_json::to_string(&verdict).unwrap_or_else(|_| "{}".into()));
-            let mark = if verdict.met { "✔ met" } else { "✖ not met" };
+            // raw evaluation JSON (the evaluator contract), then a one-line human summary.
+            println!("{}", serde_json::to_string(&evaluation).unwrap_or_else(|_| "{}".into()));
+            let mark = if evaluation.met { "✔ met" } else { "✖ not met" };
             eprintln!(
                 "  {mark} — {} (value {} / target {}{})",
-                if verdict.rationale.is_empty() { "(no rationale)" } else { &verdict.rationale },
-                verdict.value.map(|v| v.to_string()).unwrap_or_else(|| "—".into()),
-                verdict.target,
-                verdict.error.as_ref().map(|e| format!("; ERROR: {e}")).unwrap_or_default(),
+                if evaluation.rationale.is_empty() { "(no rationale)" } else { &evaluation.rationale },
+                evaluation.value.map(|v| v.to_string()).unwrap_or_else(|| "—".into()),
+                evaluation.target,
+                evaluation.error.as_ref().map(|e| format!("; ERROR: {e}")).unwrap_or_default(),
             );
             Ok(())
         }
@@ -714,7 +714,7 @@ fn run_cli() -> Result<ExitCode> {
             let accepted = answer_ask_json(&dir, id, value, by)?;
             return Ok(if accepted { ExitCode::SUCCESS } else { ExitCode::from(1) });
         }
-        Cmd::Hil(hil) => worker_ask(&dir, hil),
+        Cmd::Gate(gate) => worker_ask(&dir, gate),
         Cmd::Skills(SkillsCmd::Install { agent, user }) => {
             // Resolving the agent is the whole correctness of this command: install for the wrong
             // one and the files land in a directory that agent never reads, so the user sees no
@@ -828,14 +828,14 @@ fn prepare_run(p: &Paths, base_branch: Option<&str>, resume: bool) -> Result<(co
         }
         rlt_cfg.session_isolation.base_branch = b.to_string();
     }
-    // build the run-set engine + parse the sequence (validates step names / verifier files / the
+    // build the run-set engine + parse the sequence (validates step names / evaluator files / the
     // not-all-skip rule).
     let asm = loop_::assemble(&rlt_cfg, &p.config_base, &p.dir)?;
     // …then REFUSE anything the config asks for that the chosen agent(s) cannot do.
-    relentless::capability::check(&rlt_cfg, &asm.engine.verifiers, &p.dir)?;
+    relentless::capability::check(&rlt_cfg, &asm.engine.evaluators, &p.dir)?;
     // EVERY agent that runs on the host must be on PATH (§7.3), before launching the loop — a
     // container step's agent was checked in its image by `capability::check`.
-    for (_, name) in relentless::capability::host_agents(&rlt_cfg, &asm.engine.verifiers) {
+    for (_, name) in relentless::capability::host_agents(&rlt_cfg, &asm.engine.evaluators) {
         relentless::backend::for_name(&name)?.preflight()?;
     }
     Ok((rlt_cfg, asm))
@@ -882,8 +882,8 @@ fn run_reported(p: &Paths, opts: loop_::RunOpts, report_json: bool, base_branch:
     conclude(&p.dir, &project, res, may_write, headless.as_ref().or(printer.as_ref()))
 }
 
-/// The RULER — the backend that runs rubric verifiers — for a command that may have a broken loop
-/// file (`verify` resolves the ruler even without a full parse). Reads the inline role `ruler`.
+/// The RULER — the backend that runs rubric evaluators — for a command that may have a broken loop
+/// file (`evaluate` resolves the ruler even without a full parse). Reads the inline role `ruler`.
 fn ruler_for(config: &std::path::Path) -> Result<&'static dyn relentless::backend::AgentBackend> {
     relentless::backend::for_name(&config::RelentlessConfig::ruler_name(config))
 }
@@ -936,23 +936,23 @@ fn record_answer(dir: &std::path::Path, id: &str, value: &str, by: &str) -> Resu
     Ok(canonical)
 }
 
-/// `rlt hil …` — the worker's ask front-end. Writes a REQUEST and returns immediately.
+/// `rlt gate …` — the worker's ask front-end. Writes a REQUEST and returns immediately.
 ///
 /// The request lands in `rlt/state/asks/` (worker-writable, so it survives `isolation: sandbox`);
 /// rlt promotes it into the private ledger at the next session boundary and pages the human. The
 /// request is untrusted either way — only the answer's channel decides trust.
-fn worker_ask(dir: &std::path::Path, hil: &HilCmd) -> Result<()> {
+fn worker_ask(dir: &std::path::Path, gate: &GateCmd) -> Result<()> {
     use relentless::core::asks::AskCase;
 
-    let (case, question, options) = match hil {
-        HilCmd::Bool { question } => (AskCase::Bool, question, Some(vec!["yes".to_string(), "no".to_string()])),
-        HilCmd::Choose { question, options } => {
+    let (case, question, options) = match gate {
+        GateCmd::Bool { question } => (AskCase::Bool, question, Some(vec!["yes".to_string(), "no".to_string()])),
+        GateCmd::Choose { question, options } => {
             if options.len() < 2 {
-                anyhow::bail!("`hil choose` needs at least two --option values (got {})", options.len());
+                anyhow::bail!("`gate choose` needs at least two --option values (got {})", options.len());
             }
             (AskCase::Choose, question, Some(options.clone()))
         }
-        HilCmd::Input { question } => (AskCase::Input, question, None),
+        GateCmd::Input { question } => (AskCase::Input, question, None),
     };
 
     let req = relentless::core::asks::WorkerRequest {

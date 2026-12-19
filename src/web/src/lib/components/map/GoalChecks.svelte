@@ -8,7 +8,7 @@
     <div class="h">{live.step || 'between steps'}</div>
     <div class="m"><b>{live.goals_met}</b> / {live.goals_total} goals met</div>
     <ul>
-      {#each (live.verifiers ?? []).slice(0, 8) as v (v.name)}
+      {#each (live.evaluators ?? []).slice(0, 8) as v (v.name)}
         <li class={v.met ? 'met' : v.verified ? 'miss' : 'wait'}>{v.met ? '✓' : v.verified ? '✗' : '·'} {v.name}</li>
       {/each}
     </ul>

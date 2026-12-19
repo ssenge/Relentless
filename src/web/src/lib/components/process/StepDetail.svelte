@@ -59,7 +59,7 @@
     <h3>{num} {title}</h3>
     <div class="chips">
       <span class="chip" class:ok={step.met} class:bad={!step.met}>{KIND[step.kind] ?? step.kind}{step.met ? '' : ', not met'}</span>
-      <span class="chip">{{ ai: 'agent step', script: 'deterministic step', human: 'human checkpoint' }[kind]}</span>
+      <span class="chip">{{ ai: 'agent step', script: 'deterministic step', human: 'human gate' }[kind]}</span>
       <span class="chip">{min(step.secs)} min</span>
       {#if share !== null}<span class="chip" title="of its agent sessions' time spent waiting on tools">{pct(share)} tool wait</span>{/if}
       <span class="chip">{new Date(step.start * 1000).toLocaleTimeString()}</span>
@@ -95,9 +95,9 @@
     {@render checkList(c.entry)}
     <h4>Exit checks</h4>
     {@render checkList(c.exit)}
-    {#if step.why_repaired?.length}
+    {#if step.why_retried?.length}
       <h4>Repair rounds</h4>
-      <ol class="repairs">{#each step.why_repaired as w (w)}<li>{w}</li>{/each}</ol>
+      <ol class="retries">{#each step.why_retried as w (w)}<li>{w}</li>{/each}</ol>
     {/if}
     {#if hits.length}
       <h4>What-if options for this step</h4>
@@ -174,8 +174,8 @@
   .kind { color: var(--ink-3); font-size: 11.5px; margin-left: 4px; font-weight: 400; text-transform: none; letter-spacing: 0; }
   .why { color: var(--ink-3); font-size: 12px; }
   .warn { color: var(--critical); }
-  .repairs { margin: 0; padding-left: 18px; font-size: 12.5px; }
-  .repairs li { margin-bottom: 6px; }
+  .retries { margin: 0; padding-left: 18px; font-size: 12.5px; }
+  .retries li { margin-bottom: 6px; }
   .files { list-style: none; margin: 0 0 4px; padding: 0; font-size: 12px; font-family: var(--font-mono); }
   .files li { padding: 1px 0; overflow-wrap: anywhere; }
   .files a { color: var(--accent); text-decoration: none; }

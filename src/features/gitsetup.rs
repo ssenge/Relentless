@@ -21,8 +21,8 @@ use crate::loop_::{Bootstrap, PreStart};
 ///
 /// 1. **Never resolve the base FROM a session branch.** `base_branch` defaults to empty and the base
 ///    is then taken from the current branch — so the next run would base on the DEAD session branch,
-///    cut every session off it, merge every gate into it, return `Kept`, write `Merged` to
-///    `verdicts.jsonl`, and never touch `main`, with nothing warning because the span *was* gated.
+///    cut every session off it, merge every attempt into it, return `Kept`, write `Merged` to
+///    `evaluations.jsonl`, and never touch `main`, with nothing warning because the span *was* attempted.
 /// 2. **On the resume path, SAVE a dirty tree to a partial ref and reset it** instead of refusing. A
 ///    power cut mid-worker leaves uncommitted changes by construction (rlt commits a session's work
 ///    only after it ends), so refusing makes the one scenario resume exists for the one scenario
@@ -77,7 +77,7 @@ impl PreStart for GitSetup {
                 None => anyhow::bail!(
                     "HEAD is on the rlt session branch '{}' — a previous run died mid-span — and no \
                      base branch is recorded in {}.\n  \
-                     rlt will NOT base a run on a session branch: every gate would merge into it and \
+                     rlt will NOT base a run on a session branch: every attempt would merge into it and \
                      your real base would never move.\n  \
                      fix:  git checkout <your base branch>   (or set session_isolation.base_branch)",
                     head.unwrap_or_default(),
@@ -97,7 +97,7 @@ impl PreStart for GitSetup {
             eprintln!(
                 "  ⚠ [iso] HEAD is on the session branch '{}' — a previous run died mid-span.\n\
                  \x20       Basing this run on '{iso_base}' and checking it out: a run based on a dead\n\
-                 \x20       session branch merges every gate into it and never moves '{iso_base}'.",
+                 \x20       session branch merges every attempt into it and never moves '{iso_base}'.",
                 head.as_deref().unwrap_or_default()
             );
             if !crate::git::checkout(dir, &iso_base) {
@@ -162,7 +162,7 @@ fn recorded_base(dir: &Path) -> Option<String> {
 /// Rename every surviving `<prefix>/<project>/session-*` aside, so this run's session numbering
 /// cannot delete a previous run's stranded span.
 ///
-/// ⛔ **A rename, never a delete.** These branches are the only thing holding an ungated run's
+/// ⛔ **A rename, never a delete.** These branches are the only thing holding an unattempted run's
 /// output, and the run-end warning explicitly told the operator to `git merge` one of them — so rlt
 /// moves them out of the way and says where they went. Deleting them (which is exactly what
 /// `create_branch`'s opening `git branch -D` does, silently, session by session) destroys an

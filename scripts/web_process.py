@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Isolated browser check of the process page (A-39): can a human start a project, answer its checkpoint with a decision,
+"""Isolated browser check of the process page (A-39): can a human start a project, answer its gate with a decision,
 read a step's overlay facts and stop the run, all from the web UI?
 
 Self-contained: a projects folder with fake agents, its own `rlt serve --projects --process examples/process/process.yaml`
@@ -92,15 +92,15 @@ try:
         page.click("button[type=submit]")
         page.get_by_text("Process run · demo").wait_for()
         page.get_by_text("Waiting for you · cp-survey").wait_for(timeout=120000)
-        check("survey of" in page.locator("pre").first.inner_text(), "the checkpoint's document is on the page")
-        shot(page, "checkpoint")
+        check("survey of" in page.locator("pre").first.inner_text(), "the gate's document is on the page")
+        shot(page, "gate")
         page.locator("textarea").first.fill("keep the survey short")
         page.get_by_text("Yes, approve").click()
         page.get_by_text("Waiting for you · cp-build").wait_for(timeout=120000)
-        page.get_by_text("The critics' last verdicts").wait_for(timeout=20000)
+        page.get_by_text("The critics' last evaluations").wait_for(timeout=20000)
         check(page.get_by_text("Now", exact=True).count() == 1 and page.locator(".reviews li").count() >= 1,
-              "a running process shows what it does now, its activity and the critics' last verdicts")
-        decided = (P / "projects/demo/checkpoints/cp-survey-decisions.md").read_text()
+              "a running process shows what it does now, its activity and the critics' last evaluations")
+        decided = (P / "projects/demo/gates/cp-survey-decisions.md").read_text()
         check(decided == "- keep the survey short\n", "the decision was written before the yes")
         page.locator("button.chip", has_text="1.3").first.click()
         page.get_by_text("lists the units to build").wait_for()

@@ -87,7 +87,7 @@ pub struct LaneResult {
     pub error: Option<String>,
     /// a stop ended it (resumable)
     pub stopped: bool,
-    /// the task force's request to re-enter: the step, its note, the project, whether the note is a decision
+    /// the repair's request to re-enter: the step, its note, the project, whether the note is a decision
     pub reentry: Option<(String, String, PathBuf, bool)>,
     pub spent: bool,
 }
@@ -136,7 +136,7 @@ fn lane(spec_file: &Path) -> anyhow::Result<LaneResult> {
     let (lane_spec, _) = files::redirected(&process, &dir, &dir);
     let services = Shared::new(Limits::default());
     let outcome = lanes::steps(&env, &lane, &job, &lane_spec, (&services, spec.resume));
-    let (reentry, spent) = crate::workflow::task_force::take_requests();
+    let (reentry, spent) = crate::workflow::repair::take_requests();
     Ok(match outcome {
         Ok(()) => LaneResult { ok: true, reentry, spent, ..LaneResult::default() },
         Err(e) => LaneResult { ok: false, stopped: matches!(e, Fatal::Ended(RunOutcome::Stopped | RunOutcome::Disk)), error: Some(e.to_string()), reentry, spent },

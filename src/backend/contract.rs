@@ -31,16 +31,16 @@ pub struct Capabilities {
     /// Can continue a prior session's context. Required by `resume_sessions: true`.
     pub supports_resume: bool,
     /// Can BRANCH a new session off a prior one, leaving the prior one as it was. Required by
-    /// `Step::fork`; without it the step starts fresh.
+    /// `Atom::fork`; without it the step starts fresh.
     pub supports_fork: bool,
     /// Can start a worker with the project's settings only, without the operator's own (plugins, MCP
     /// servers, hooks, personal instructions). Required by `Relentless::user_settings(false)`; without it
     /// the worker loads them and the step says so.
     pub supports_project_settings_only: bool,
     /// Can run a check when the worker tries to stop and send it back to work in the same session. Required by a
-    /// stop guard ([`crate::core::model::Verifier::guard`]); without it the guard does nothing and the step says so.
+    /// inline evaluator ([`crate::core::model::Evaluator::inline`]); without it an inline evaluator does nothing and the step says so.
     /// **Only Claude Code does** (its Stop hook).
-    pub supports_stop_guard: bool,
+    pub supports_inline: bool,
     /// Can add text to the worker's system prompt, so it holds for the whole session rather than as a
     /// brief read in its first turn. Used by `Relentless::system_prompt`; without it the worker runs without the
     /// text and the step says so.
@@ -51,14 +51,14 @@ pub struct Capabilities {
     /// instead of burning its session budget on retries. Best-effort everywhere.
     pub detects_rate_limits: bool,
     /// Can make a NON-AGENTIC single prompt→text call with tools/MCP disabled and project config
-    /// ignored. Required by rubric verifiers and the summarizer.
+    /// ignored. Required by rubric evaluators and the summarizer.
     ///
-    /// An rubric verifier that can WRITE is not a verifier — it can go and edit the thing it is grading. All
+    /// An rubric evaluator that can WRITE is not an evaluator — it can go and edit the thing it is grading. All
     /// three agents can be held to a read-only one-shot, but by three different mechanisms: Claude
     /// `--strict-mcp-config` + `--setting-sources user`; Codex `--sandbox read-only`; Copilot by
     /// WITHHOLDING `--allow-all-tools`, so tools are still offered but every write is denied. (An
-    /// earlier survey concluded Codex and Copilot had 'no way found' and that rubric verifiers were
-    /// Claude-only. That was wrong — verified live on all three.) Script verifiers are unaffected.
+    /// earlier survey concluded Codex and Copilot had 'no way found' and that rubric evaluators were
+    /// Claude-only. That was wrong — verified live on all three.) Script evaluators are unaffected.
     pub supports_one_shot: bool,
     /// Built from the agent's documented output, not yet from a recorded session (a run prints a notice).
     pub experimental: bool,
@@ -96,9 +96,9 @@ pub struct SessionReport {
 /// A completed one-shot call: the model's TEXT (envelope already stripped), plus the exit status
 /// and stderr the caller needs to tell "the model said no" from "the call itself failed".
 ///
-/// It also carries USAGE (§5.6): an `.md` verifier and the summarizer are LLM calls on the ruler that
+/// It also carries USAGE (§5.6): an `.md` evaluator and the summarizer are LLM calls on the ruler that
 /// run every step, so their spend must count against `budget`/`cost`. Before this, `one_shot` had
-/// nowhere to report it and verifier spend was simply uncounted.
+/// nowhere to report it and evaluator spend was simply uncounted.
 pub struct OneShot {
     pub body: String,
     pub stderr: Vec<u8>,

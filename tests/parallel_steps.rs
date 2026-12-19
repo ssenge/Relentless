@@ -149,13 +149,13 @@ fn a_child_that_is_skipped_by_its_when_merges_nothing() {
     assert!(git(&f.project, &["log", "--format=%s", "--grep=^rlt: join"]).contains("rlt: join docs slides"));
 }
 
-/// What `--check` refuses in a parallel step: a checkpoint, a parallel step or `each` inside a lane, `max: 0`, and keys of other
+/// What `--check` refuses in a parallel step: a gate, a parallel step or `each` inside a lane, `max: 0`, and keys of other
 /// kinds.
 #[test]
 fn a_parallel_step_refuses_what_a_lane_cannot_do() {
-    let cp = fixture(&[("process.yaml", "    - id: slides\n", "    - { id: cp-docs, name: Approve, kind: checkpoint, doc: guide.md, question: \"ok?\" }\n    - id: slides\n")]);
+    let cp = fixture(&[("process.yaml", "    - id: slides\n", "    - { id: cp-docs, name: Approve, kind: gate, doc: guide.md, question: \"ok?\" }\n    - id: slides\n")]);
     let (ok, said) = check(&cp);
-    assert!(!ok && said.contains("a checkpoint inside a parallel step"), "{said}");
+    assert!(!ok && said.contains("a gate inside a parallel step"), "{said}");
     let nested = fixture(&[("process.yaml", "    steps:\n    - id: guide\n      name: Write the guide\n      kind: agent\n",
                             "    steps:\n    - id: inner\n      name: Inner\n      kind: parallel\n      steps:\n      - { id: deep, name: Deep, kind: script, run: scripts/collect.sh }\n    - id: guide\n      name: Write the guide\n      kind: agent\n")]);
     let (ok, said) = check(&nested);
@@ -185,10 +185,10 @@ fn the_children_of_a_parallel_step_are_numbered_and_listed() {
 #[test]
 fn a_parallel_step_inside_an_each_gives_every_lane_the_item() {
     let f = fixture(&[
-        ("process.yaml", "  - id: docs\n    name: The docs\n    kind: parallel\n    parallel: { max: 2 }             # optional: without it, every child runs at once\n    steps:\n    - id: guide\n      name: Write the guide\n      kind: agent\n      sections: [{ text: \"FILE=guide.md\" }]     # the brief names the file this lane writes\n      verifiers: [verifiers/guide-made.sh]\n    - id: slides\n      name: Write the slides\n      kind: agent\n      sections: [{ text: \"FILE=slides.md\" }]\n      verifiers: [verifiers/slides-made.sh]\n  - id: collect\n    name: Collect the docs\n    kind: script\n    run: scripts/collect.sh\n",
-         "  - id: units\n    name: The units\n    kind: each\n    items: { file: plan.yaml, items: units, key: id }\n    steps:\n    - id: docs\n      name: The docs\n      kind: parallel\n      steps:\n      - id: guide\n        name: Write the guide\n        kind: agent\n        sections: [{ text: \"FILE={{ item }}-guide.md\" }]\n        verifiers: [verifiers/guide-made.sh]\n      - id: slides\n        name: Write the slides\n        kind: agent\n        sections: [{ text: \"FILE={{ item }}-slides.md\" }]\n        verifiers: [verifiers/slides-made.sh]\n  - id: collect\n    name: Collect the docs\n    kind: script\n    run: scripts/collect.sh\n"),
-        ("verifiers/guide-made.sh", "[ -s guide.md ]", "ls *-guide.md >/dev/null 2>&1"),
-        ("verifiers/slides-made.sh", "[ -s slides.md ]", "ls *-slides.md >/dev/null 2>&1"),
+        ("process.yaml", "  - id: docs\n    name: The docs\n    kind: parallel\n    parallel: { max: 2 }             # optional: without it, every child runs at once\n    steps:\n    - id: guide\n      name: Write the guide\n      kind: agent\n      sections: [{ text: \"FILE=guide.md\" }]     # the brief names the file this lane writes\n      evaluators: [evaluators/guide-made.sh]\n    - id: slides\n      name: Write the slides\n      kind: agent\n      sections: [{ text: \"FILE=slides.md\" }]\n      evaluators: [evaluators/slides-made.sh]\n  - id: collect\n    name: Collect the docs\n    kind: script\n    run: scripts/collect.sh\n",
+         "  - id: units\n    name: The units\n    kind: each\n    items: { file: plan.yaml, items: units, key: id }\n    steps:\n    - id: docs\n      name: The docs\n      kind: parallel\n      steps:\n      - id: guide\n        name: Write the guide\n        kind: agent\n        sections: [{ text: \"FILE={{ item }}-guide.md\" }]\n        evaluators: [evaluators/guide-made.sh]\n      - id: slides\n        name: Write the slides\n        kind: agent\n        sections: [{ text: \"FILE={{ item }}-slides.md\" }]\n        evaluators: [evaluators/slides-made.sh]\n  - id: collect\n    name: Collect the docs\n    kind: script\n    run: scripts/collect.sh\n"),
+        ("evaluators/guide-made.sh", "[ -s guide.md ]", "ls *-guide.md >/dev/null 2>&1"),
+        ("evaluators/slides-made.sh", "[ -s slides.md ]", "ls *-slides.md >/dev/null 2>&1"),
         ("scripts/collect.sh", "cat guide.md slides.md > docs.txt", "cat a-guide.md a-slides.md b-guide.md b-slides.md > docs.txt"),
         ("demo/agents/worker.sh", "sleep 2", "sleep 1"),
     ]);

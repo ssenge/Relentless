@@ -10,8 +10,8 @@ use serde::Deserialize;
 pub const SYSTEM: &str = include_str!("defaults/system.md");
 /// What a critic reviews and what it never raises (`{{ outputs }}` is the step's outputs).
 pub const CRITIC_SCOPE: &str = include_str!("defaults/critic-scope.md");
-/// The task force's prompt: its goal, how to find the cause, what it never changes, the answer's form.
-pub const TASK_FORCE: &str = include_str!("defaults/task-force.md");
+/// The repair's prompt: its goal, how to find the cause, what it never changes, the answer's form.
+pub const REPAIR: &str = include_str!("defaults/repair.md");
 /// The notes section of a brief (`{notes}` is the notes file).
 pub const NOTES: &str = include_str!("defaults/notes.md");
 /// The shared-machine section of a brief.

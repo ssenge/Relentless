@@ -21,4 +21,4 @@ phases:
       name: Make the unit
       kind: agent
       sections: [{ text: "ITEM={{ item }}" }]
-      verifiers: [verifiers/made.sh]
+      evaluators: [evaluators/made.sh]

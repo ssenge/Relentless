@@ -1,7 +1,7 @@
 # hello — the smallest possible loop
 
-The whole idea in four files: a worker does a task, a **verifier** (any script that prints one line
-of JSON `{"met": …}`) checks it, and the loop repeats until the verifier says met. **The verifier IS your
+The whole idea in four files: a worker does a task, an **evaluator** (any script that prints one line
+of JSON `{"met": …}`) checks it, and the loop repeats until the evaluator says met. **The evaluator IS your
 Definition of Done, made executable.**
 
 `add.py` starts WRONG on purpose (prints 3) so you can watch the correction loop happen.
@@ -9,24 +9,24 @@ Definition of Done, made executable.**
 ## Layout
 
 Everything rlt reads as config lives under `rlt/` (committed). Runtime state lands in two gitignored
-dirs beside it, split by **who may write them**. One loop file, `rlt/loop.yaml` — a verifier is
-resolved by NAME from `rlt/verifiers/`, the folder beside it.
+dirs beside it, split by **who may write them**. One loop file, `rlt/loop.yaml` — an evaluator is
+resolved by NAME from `rlt/evaluators/`, the folder beside it.
 
 ```
 hello-loop/
   add.py                    # the (broken) target the worker fixes  — at the project root
   rlt/
-    loop.yaml               # roles / defaults / verifier / steps / sequence — the whole loop
+    loop.yaml               # roles / defaults / evaluator / steps / sequence — the whole loop
     RLT.md                # the stable goal + rules the worker reads for orientation
-    verifiers/
-      prints_two.sh         # the verifier — resolved by the NAME `prints_two` in `done_if`
+    evaluators/
+      prints_two.sh         # the evaluator — resolved by the NAME `prints_two` in `done_if`
     state/                  # runtime, gitignored — THE WORKER writes this half:
                             #   STATE.md (forward advice), wiki/, sessions/,
                             #   NOTIFY.log (written by this config's notify.cmd)
     private/                # runtime, gitignored — RLT owns this half; a CONFINED
                             #   worker cannot write it (isolation: sandbox/container):
                             #   INSTRUCTIONS.md (the worker's -p target), LOG.md
-                            #   (durable memory), verdicts.jsonl, state.json, bus/
+                            #   (durable memory), evaluations.jsonl, state.json, bus/
 ```
 
 Each session the worker's `-p` is a tiny fixed pointer — "read `rlt/private/INSTRUCTIONS.md` and
@@ -38,34 +38,34 @@ split always work; only writes are denied. See
 
 ## Run it
 ```bash
-rlt plan rlt/loop.yaml   # dry run: evaluate the verifier once, print the scoreboard. No agent launched.
+rlt plan rlt/loop.yaml   # dry run: evaluate the evaluator once, print the scoreboard. No agent launched.
 rlt run rlt/loop.yaml    # drive the loop until done_if (`prints_two`) is met
 ```
 
 `rlt plan rlt/loop.yaml` prints:
 
 ```
-rlt: evaluating 2 verifier(s) once (dry run)…
+rlt: evaluating 2 evaluator(s) once (dry run)…
 Goals: 0/1   done_if: prints_two
   · prints_two         script     no   — add.py did not print 2
-  · stalled            script     no   — no verdicts.jsonl yet — nothing to stall on
+  · stalled            script     no   — no evaluations.jsonl yet — nothing to stall on
 
 → 0/1 met; loop would continue. Run `rlt run rlt/loop.yaml` to start.
 ```
 
-Two verifiers run, but the scoreboard says **0/1** — `stalled` is only there to drive the `notify_if`
+Two evaluators run, but the scoreboard says **0/1** — `stalled` is only there to drive the `notify_if`
 below. A detector is machinery, not a goal, so it never counts toward your Definition of Done and
 can never block it.
 
-The verifier rejects `3` → the worker edits `add.py` to `print(1 + 1)` → the verifier sees `2` →
+The evaluator rejects `3` → the worker edits `add.py` to `print(1 + 1)` → the evaluator sees `2` →
 `met:true` → `done_if` fires → the loop stops. That's the entire model.
 
 ## How `done_if` works
 
-`done_if` is your Definition of Done, written as a boolean over verifier names. Here it is a single
-verifier, `prints_two`. A real project composes several — `done_if: "outputs_two AND tests_pass"` — so
-the loop only stops when every clause holds. The verifier NAME in `done_if` resolves to
-`rlt/verifiers/<name>.sh` (a script verifier) or `rlt/verifiers/<name>.md` (an LLM rubric verifier); the file
+`done_if` is your Definition of Done, written as a boolean over evaluator names. Here it is a single
+evaluator, `prints_two`. A real project composes several — `done_if: "outputs_two AND tests_pass"` — so
+the loop only stops when every clause holds. The evaluator NAME in `done_if` resolves to
+`rlt/evaluators/<name>.sh` (a script evaluator) or `rlt/evaluators/<name>.md` (an LLM rubric evaluator); the file
 extension decides.
 
 ## Getting told when it's stuck — without stopping it
@@ -73,7 +73,7 @@ extension decides.
 `done_if` ends the run in success, `abort_if` ends it in failure. **`notify_if` ends nothing** — when
 it's true, rlt runs `notify.cmd` and the loop *keeps running*. That's the point: an autonomous loop
 that halts to ask a human is just the babysitting you were trying to escape, so the human is a
-side-channel, never a gate. This config wires it up:
+side-channel, never an attempt. This config wires it up:
 
 ```yaml
 sequence:
@@ -83,8 +83,8 @@ sequence:
     cmd: ["echo session {{session}}: {{reason}} >> rlt/state/NOTIFY.log"]
 ```
 
-Detectors are just verifiers, so there's no new machinery to learn: `stalled` is a library verifier that
-reads `rlt/private/verdicts.jsonl` and reports `met` when no verifier has moved across the last 3 merged
+Detectors are just evaluators, so there's no new machinery to learn: `stalled` is a library evaluator that
+reads `rlt/private/evaluations.jsonl` and reports `met` when no evaluator has moved across the last 3 merged
 steps. Swap in a `curl` to a push service and you get the ping on your phone instead of in a file —
 bound it (`curl --max-time 10`), because delivery is foreground and rlt imposes no timeout.
 
@@ -92,7 +92,7 @@ bound it (`curl --max-time 10`), because delivery is foreground and rlt imposes 
 Put the same detector in both and the ping lands a cycle *before* the recovery runs; see
 [the escalation ladder](../../docs/WORKFLOW_FILES.md#the-escalation-ladder-is-composition-not-a-config-object).
 
-`{{reason}}` becomes the firing verifier's rationale — *"STALLED — no verifier moved across the last 3
+`{{reason}}` becomes the firing evaluator's rationale — *"STALLED — no evaluator moved across the last 3
 merged steps"* — and rlt substitutes it **shell-quoted**, so a reason full of spaces, quotes or `;`
 can never break out of the command. Don't add quotes of your own around a placeholder; you'd get
 literal quote characters. `{{project}}`, `{{session}}` and `{{step}}` work the same way.
@@ -105,7 +105,7 @@ policies, authoring a `stuck` detector, the sandbox caveat) → [`docs/WORKFLOW_
 
 ## Run it on another agent
 
-The verifier is a shell script, so nothing here is Claude-specific — only the `roles:` in
+The evaluator is a shell script, so nothing here is Claude-specific — only the `roles:` in
 `rlt/loop.yaml` are. Edit the `worker` (and `ruler`) role and re-run, or let `rlt init --agent <a>`
 write a correct loop file for you:
 
@@ -127,20 +127,20 @@ roles:
 
 Then `rlt doctor rlt/loop.yaml` (checks the agent is installed and can do what this loop asks) and
 `rlt run rlt/loop.yaml`.
-The loop, the verifier and the gate behave identically on all three.
+The loop, the evaluator and the attempt behave identically on all three.
 
 ## Files
 - `add.py` — the (broken) target the worker fixes
 - `rlt/loop.yaml` — the loop file: one `worker` step, `done_if: prints_two`, and a `notify_if` that pings without stopping
 - `rlt/RLT.md` — the stable goal + rules the worker reads for orientation (rlt folds it into `private/INSTRUCTIONS.md` every session)
-- `rlt/verifiers/prints_two.sh` — the verifier; prints `{"met":…}` — a plain script, so it works on any agent
+- `rlt/evaluators/prints_two.sh` — the evaluator; prints `{"met":…}` — a plain script, so it works on any agent
 
 ---
 
 ## Walked example: drive a project to "all tests pass"
 
 The whole thing end to end on a tiny project — a Python lib with three unimplemented functions
-and a failing test suite. `rlt` keeps `RUN`ning fresh agents until `VERIFY` goes green, then stops.
+and a failing test suite. `rlt` keeps `RUN`ning fresh agents until `EVALUATE` goes green, then stops.
 
 **1. The project** (`calc.py` has stubs that raise `NotImplementedError`; `test_calc.py` tests them):
 
@@ -151,7 +151,7 @@ def factorial(n):    raise NotImplementedError
 def is_prime(n):     raise NotImplementedError
 ```
 
-**2. A verifier** (`VERIFY`) — `rlt/verifiers/tests_pass.sh` runs the suite and prints a verdict:
+**2. An evaluator** (`EVALUATE`) — `rlt/evaluators/tests_pass.sh` runs the suite and prints an evaluation:
 
 ```bash
 #!/usr/bin/env bash
@@ -164,8 +164,8 @@ printf '{"met":%s,"value":%s,"max":%s,"target":%s,"rationale":"%s/%s tests pass"
   "$met" "${passed:-0}" "$total" "$total" "${passed:-0}" "$total"
 ```
 
-The verifier emits `value`/`max` so the dashboard shows partial progress (`18/28`), but `met` is what
-decides. There is no `type:` field any more — a verifier that emits a `value` is displayed as a count;
+The evaluator emits `value`/`max` so the dashboard shows partial progress (`18/28`), but `met` is what
+decides. There is no `type:` field any more — an evaluator that emits a `value` is displayed as a count;
 one that emits only `{"met":…}` is binary.
 
 **3. `rlt/loop.yaml`** — the loop file, with a Definition of Done and a wall-clock ceiling:
@@ -173,10 +173,10 @@ one that emits only `{"met":…}` is binary.
 ```yaml
 roles:
   worker: { agent: "claude", model: "claude-opus-4-8[1m]" }   # ⚠️ CLAUDE-SHAPED — see "Run it on another agent" above
-  ruler: { agent: "claude", model: "claude-haiku-4-5-20251001" } # the cheap RULER model for any rubric verifiers
+  ruler: { agent: "claude", model: "claude-haiku-4-5-20251001" } # the cheap RULER model for any rubric evaluators
 defaults:
   state: "state/STATE.md"
-verifier:
+evaluator:
   timeout: 300
 steps:
   worker: {}
@@ -213,13 +213,13 @@ the worker — which is exactly why it lives on the `private/` side of the split
 **5. Run it:**
 
 ```bash
-rlt plan rlt/loop.yaml   # dry run: one VERIFY pass — shows "tests_pass  0/3 — loop would continue"
-rlt run rlt/loop.yaml    # the outer loop: RUN real agents until VERIFY passes, then GATE stops
+rlt plan rlt/loop.yaml   # dry run: one EVALUATE pass — shows "tests_pass  0/3 — loop would continue"
+rlt run rlt/loop.yaml    # the outer loop: RUN real agents until EVALUATE passes, then ATTEMPT stops
 rlt dashboard   # (optional, second terminal) live colored TUI
 ```
 
 What happens: a fresh agent reads its `rlt/private/INSTRUCTIONS.md`, runs pytest, implements the functions,
-re-runs pytest → green, exits. `VERIFY` flips the verifier `0/3 → 3/3`; `GATE` sees `done_if` met →
+re-runs pytest → green, exits. `EVALUATE` flips the evaluator `0/3 → 3/3`; `ATTEMPT` sees `done_if` met →
 the loop exits after one session. A one-line summary records what it did.
 
 ### Or let `/rlt:new` write it for you
@@ -241,6 +241,6 @@ $rlt-new                                  # OpenAI Codex — it uses $, not /
 
 Or just **ask** on any of them: "set up Relentless for this project".
 
-It **translates** whatever plan exists into a `done_if` plus a verifier per clause (it doesn't replicate
+It **translates** whatever plan exists into a `done_if` plus an evaluator per clause (it doesn't replicate
 your spec tooling), asks only about genuine gaps, and writes an `rlt/loop.yaml` shaped for **your** agent —
 no cost guard on Codex or Copilot, which cannot report one. Then exit the agent and `rlt run rlt/loop.yaml`.

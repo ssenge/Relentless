@@ -1,7 +1,7 @@
 //! SHA-256, streaming — the content hash behind the protected-path snapshot.
 //!
 //! It must be a CRYPTOGRAPHIC hash, not `DefaultHasher`: the worker chooses the bytes it writes, and
-//! a hash it can collide is a gate it can walk through. The implementation is RustCrypto's `sha2`,
+//! a hash it can collide is an attempt it can walk through. The implementation is RustCrypto's `sha2`,
 //! not a hand-rolled one: a security check is the wrong place for a home-made primitive. The test
 //! vectors below are the NIST ones.
 

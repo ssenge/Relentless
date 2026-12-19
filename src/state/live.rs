@@ -21,7 +21,7 @@ pub struct LiveState {
     dir: PathBuf,
     loop_start: Instant,
     started_at_epoch: u64,
-    /// last time a live (throttled) publish hit disk; gates the worker's repaint rate
+    /// last time a live (throttled) publish hit disk; attempts the worker's repaint rate
     last_publish: Arc<Mutex<Instant>>,
 }
 

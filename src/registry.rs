@@ -8,10 +8,10 @@ use crate::context::LoopState;
 use crate::features::state::RLTScratch;
 
 /// Dispatch one hook point's handlers in order, honoring `Flow`. A handler's hard `Err` bubbles out
-/// (it is NOT a `RunOutcome` — e.g. `verdicts::append`, or the worker-broken guard). §3.1.
+/// (it is NOT a `RunOutcome` — e.g. `evaluations::append`, or the worker-broken guard). §3.1.
 pub fn run_hook(hooks: &[Box<dyn Handler>], st: &mut LoopState) -> Result<Option<End>> {
     for h in hooks {
-        if st.scratch.get::<RLTScratch>().skip_verifiers && !h.runs_on_skip() {
+        if st.scratch.get::<RLTScratch>().stage_only && !h.runs_on_skip() {
             continue;
         }
         match h.run(st)? {
@@ -24,7 +24,7 @@ pub fn run_hook(hooks: &[Box<dyn Handler>], st: &mut LoopState) -> Result<Option
 }
 
 /// A HIGH-LEVEL feature hook: one named registry entry composing several ordered sub-steps (each its
-/// own small `Handler`). The registry reads as the loop's lifecycle (Inject / Run / Verify / Gate /
+/// own small `Handler`). The registry reads as the loop's lifecycle (Inject / Run / Verify / Attempt /
 /// Finalize …) while each step stays a focused unit. It dispatches its steps with the SAME `run_hook`
 /// semantics (Flow, `runs_on_skip`), so grouping changes NOTHING about behavior — it is the flat
 /// handler list, nested one level. This is what keeps the registry readable without micro-task soup.
@@ -54,7 +54,7 @@ pub(crate) fn run_pre_start(hs: &[Box<dyn PreStart>], boot: &mut Bootstrap) -> R
 
 /// The hook registry: one ordered plugin list per lifecycle point. `default_pipeline` is rlt's OWN
 /// registration (its features are plugins, no different from a third party's). Fields are `pub` so a
-/// host can `lifecycle.on_verify.push(Box::new(MyPlugin))` before the loop — config-in-code, no yaml
+/// host can `lifecycle.on_evaluate.push(Box::new(MyPlugin))` before the loop — config-in-code, no yaml
 /// (HOOK_REDESIGN §5). This is the OQ5 registration seam.
 #[derive(Default)]
 pub struct Lifecycle {
@@ -64,8 +64,8 @@ pub struct Lifecycle {
     pub background: Vec<Box<dyn Handler>>,
     pub on_session_start: Vec<Box<dyn Handler>>,
     pub on_run: Vec<Box<dyn Handler>>,
-    pub on_verify: Vec<Box<dyn Handler>>,
-    pub on_gate: Vec<Box<dyn Handler>>,
+    pub on_evaluate: Vec<Box<dyn Handler>>,
+    pub on_attempt: Vec<Box<dyn Handler>>,
     pub on_session_end: Vec<Box<dyn Handler>>,
     pub on_stop: Vec<Box<dyn Handler>>,
 }
@@ -95,7 +95,7 @@ impl Lifecycle {
         // on_start fires pre-worker on the clean committed tree → nothing tampered yet → unconfined.
         l.on_start.push(shell("on_start", &hooks.on_start, Isolation::None));
         l.background.push(Box::new(crate::features::setup::BackgroundSpawn { cmds: hooks.background.clone() }));
-        l.on_run_start.push(Box::new(crate::features::setup::Baseline)); // baseline verifier pass, then bootstrap finalize:
+        l.on_run_start.push(Box::new(crate::features::setup::Baseline)); // baseline evaluator pass, then bootstrap finalize:
         l.on_run_start.push(Box::new(crate::features::setup::Setup));
         l.on_session_start.push(feature(
             "Inject",
@@ -110,25 +110,25 @@ impl Lifecycle {
             ],
         ));
         l.on_run.push(feature("Run", vec![Box::new(crate::features::run::LaunchWorker)]));
-        l.on_verify.push(feature(
+        l.on_evaluate.push(feature(
             "Verify",
             vec![
-                Box::new(crate::features::verify::FloorFold),
+                Box::new(crate::features::evaluate::FloorFold),
                 Box::new(crate::features::backoff::RateLimitBackoff),
-                Box::new(crate::features::verify::GitAutoCommit),
-                Box::new(crate::features::verify::SnapshotGoals),
-                Box::new(crate::features::verify::StageSpan),
-                Box::new(crate::features::verify::StageMerge),
-                Box::new(crate::features::verify::RunVerifiers),
+                Box::new(crate::features::evaluate::GitAutoCommit),
+                Box::new(crate::features::evaluate::SnapshotGoals),
+                Box::new(crate::features::evaluate::StageSpan),
+                Box::new(crate::features::evaluate::StageMerge),
+                Box::new(crate::features::evaluate::RunEvaluators),
             ],
         ));
-        l.on_gate.push(feature(
-            "Gate",
+        l.on_attempt.push(feature(
+            "Attempt",
             vec![
-                Box::new(crate::features::gate::CeilingPoisonGuard),
-                Box::new(crate::features::gate::GateKeepRollback),
+                Box::new(crate::features::attempt::CeilingPoisonGuard),
+                Box::new(crate::features::attempt::AttemptKeepRollback),
                 // LAST: a rollback rewrites `res` above, so notifying earlier would flag work the
-                // gate just discarded. Non-terminal — it never changes the run's outcome.
+                // attempt just discarded. Non-terminal — it never changes the run's outcome.
                 Box::new(crate::features::notify::NotifyOnStuck),
             ],
         ));

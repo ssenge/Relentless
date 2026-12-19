@@ -1,4 +1,4 @@
-//! Verifiers built on swe-metrics (A-20), end to end through the real `rlt` binary.
+//! Evaluators built on swe-metrics (A-20), end to end through the real `rlt` binary.
 //!
 //! Most tests put a FAKE `swe-metrics` on PATH: a shell stub that logs every invocation, answers the
 //! schema probes, "measures" by copying `fake-report.json` out of the measured directory and
@@ -15,7 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use relentless::core::verdicts::{rows_for, Outcome, RatchetMark};
+use relentless::core::evaluations::{rows_for, Outcome, RatchetMark};
 
 fn write(dir: &Path, name: &str, content: &str) -> PathBuf {
     let p = dir.join(name);
@@ -105,17 +105,17 @@ impl Project {
         Project { _tmp: tmp, dir, bin, log, path }
     }
 
-    fn config(&self, verifiers: &str, seq: &str) {
+    fn config(&self, evaluators: &str, seq: &str) {
         write(
             &self.dir,
             "rlt/loop.yaml",
             &format!(
-                "roles: {{ worker: {{ agent: claude, model: fake }} }}\nverifiers:\n{verifiers}steps:\n  worker: {{}}\n\
+                "roles: {{ worker: {{ agent: claude, model: fake }} }}\nevaluators:\n{evaluators}steps:\n  worker: {{}}\n\
                  sequence:\n  steps: [worker]\n{seq}summary: {{ enabled: false }}\nmemory: {{ enabled: false }}\n"
             ),
         );
         // a never-met DoD goal, so a run goes to its session cap.
-        chmod_x(&write(&self.dir, "rlt/verifiers/feature.sh", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1}'\n"));
+        chmod_x(&write(&self.dir, "rlt/evaluators/feature.sh", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1}'\n"));
     }
 
     /// A report the next sessions' plan lines can copy over `fake-report.json`.
@@ -150,9 +150,9 @@ impl Project {
         self.calls().into_iter().filter(|c| c.starts_with(cmd)).collect()
     }
 
-    /// `(session, outcome, value, met, error)` per row of `verifier`.
-    fn rows(&self, verifier: &str) -> Vec<Row> {
-        rows_for(&self.dir, verifier, false).into_iter().map(|r| (r.session, r.outcome, r.value, r.met, r.error)).collect()
+    /// `(session, outcome, value, met, error)` per row of `evaluator`.
+    fn rows(&self, evaluator: &str) -> Vec<Row> {
+        rows_for(&self.dir, evaluator, false).into_iter().map(|r| (r.session, r.outcome, r.value, r.met, r.error)).collect()
     }
 }
 
@@ -207,12 +207,12 @@ const FIVE: &str = "  cc_p95: { metric: { id: \"complexity.cyclomatic\", stat: \
                     secrets: { metric: { id: \"secrets.findings\" }, max: 0 }\n  \
                     vulns: { metric: { id: \"dependencies.vulnerabilities\", labels: { severity: [\"critical\", \"high\"] } }, max: 0 }\n";
 
-/// ACCEPTANCE: one session with FIVE metric verifiers runs `swe-metrics measure` ONCE — one measurement
-/// per verified tree (the baseline pass, then each session) — and each verifier reads its number out of
+/// ACCEPTANCE: one session with FIVE metric evaluators runs `swe-metrics measure` ONCE — one measurement
+/// per verified tree (the baseline pass, then each session) — and each evaluator reads its number out of
 /// it: a tool's statistic, the strictest of two tools, a value, a label sum that is a measured 0.
-/// The shared report and the verifier's SARIF are kept as evidence.
+/// The shared report and the evaluator's SARIF are kept as evidence.
 #[test]
-fn five_metric_verifiers_share_one_measurement_per_session() {
+fn five_metric_evaluators_share_one_measurement_per_session() {
     let p = Project::new(&["cp '{BIN}/r7.json' fake-report.json"], true);
     write(&p.dir, "fake-report.json", &report(6.0).to_string());
     p.stage_report("r7.json", &report(7.0));
@@ -221,11 +221,11 @@ fn five_metric_verifiers_share_one_measurement_per_session() {
 
     let (code, out) = p.rlt(&["run", "rlt/loop.yaml", "--max-sessions", "1"]);
     assert_eq!(code, Some(4), "the never-met DoD runs to the cap:\n{out}");
-    assert_eq!(p.calls_of("measure").len(), 2, "baseline + session 1, five verifiers each: {:?}", p.calls());
+    assert_eq!(p.calls_of("measure").len(), 2, "baseline + session 1, five evaluators each: {:?}", p.calls());
     assert_eq!(p.calls_of("schema report").len(), 1, "probed once, at startup");
     let only = &p.calls_of("measure")[0];
     for f in ["--only complexity", "--only dependencies", "--only duplication", "--only secrets"] {
-        assert!(only.contains(f), "the shared measurement covers every verifier's family: {only}");
+        assert!(only.contains(f), "the shared measurement covers every evaluator's family: {only}");
     }
 
     let value = |j: &str| p.rows(j).iter().map(|r| r.2).collect::<Vec<_>>();
@@ -237,7 +237,7 @@ fn five_metric_verifiers_share_one_measurement_per_session() {
         assert!(p.rows(j).iter().all(|r| r.3 && r.4.is_none()), "`{j}` met on every row: {:?}", p.rows(j));
     }
 
-    // A-16: the shared report and the secrets family's SARIF are kept for session 1's verdict.
+    // A-16: the shared report and the secrets family's SARIF are kept for session 1's evaluation.
     let kept: Vec<String> = rows_for(&p.dir, "secrets", false).last().unwrap().evidence_saved.clone();
     assert!(kept.iter().any(|f| f.ends_with("swe-metrics/target/report.json")), "{kept:?}");
     assert!(kept.iter().any(|f| f.ends_with("details/gitleaks.sarif")), "{kept:?}");
@@ -245,11 +245,11 @@ fn five_metric_verifiers_share_one_measurement_per_session() {
     assert!(p.dir.join("rlt/private/metrics/incumbent/target.json").is_file(), "the incumbent's report is kept");
 }
 
-/// ACCEPTANCE: a RATCHETED metric verifier rolls back a session that makes the p95 worse — its ratchet
-/// names no direction (the verifier's `max:` says lower is better, and the report agrees) — and keeps
+/// ACCEPTANCE: a RATCHETED metric evaluator rolls back a session that makes the p95 worse — its ratchet
+/// names no direction (the evaluator's `max:` says lower is better, and the report agrees) — and keeps
 /// one that improves it.
 #[test]
-fn a_ratcheted_metric_verifier_rolls_back_a_worse_p95() {
+fn a_ratcheted_metric_evaluator_rolls_back_a_worse_p95() {
     let p = Project::new(&["cp '{BIN}/r9.json' fake-report.json", "cp '{BIN}/r5.json' fake-report.json"], true);
     write(&p.dir, "fake-report.json", &report(6.0).to_string());
     p.stage_report("r9.json", &report(9.0));
@@ -273,10 +273,10 @@ fn a_ratcheted_metric_verifier_rolls_back_a_worse_p95() {
     assert_eq!(relentless::core::ratchet::load(&p.dir).unwrap().reference("cc_p95"), Some(5.0));
 }
 
-/// ACCEPTANCE: a SKIPPED analyzer makes the verifier ERROR with the analyzer's reason — never pass. The
+/// ACCEPTANCE: a SKIPPED analyzer makes the evaluator ERROR with the analyzer's reason — never pass. The
 /// DoD never holds, and the error is on every row.
 #[test]
-fn a_skipped_analyzer_makes_the_verifier_error_not_pass() {
+fn a_skipped_analyzer_makes_the_evaluator_error_not_pass() {
     let p = Project::new(&["true"], true);
     let mut r = report(6.0);
     r["analyzers"][5] = analyzer("trivy", "trivy", "skipped", "no applicable files", &["dependencies"]);
@@ -294,25 +294,25 @@ fn a_skipped_analyzer_makes_the_verifier_error_not_pass() {
         assert!(err.as_deref().unwrap_or_default().contains("trivy skipped: no applicable files"), "{err:?}");
     }
 
-    // and by hand: `rlt verifier` gives the same error.
-    let (_, out) = p.rlt(&["verify", "rlt/loop.yaml", "vulns"]);
+    // and by hand: `rlt evaluator` gives the same error.
+    let (_, out) = p.rlt(&["evaluate", "rlt/loop.yaml", "vulns"]);
     assert!(out.contains("trivy skipped: no applicable files") && out.contains("\"error\""), "{out}");
 }
 
-/// Requirement 7: swe-metrics is OPTIONAL. Without it a plain config is fine; a metric verifier refuses
+/// Requirement 7: swe-metrics is OPTIONAL. Without it a plain config is fine; a metric evaluator refuses
 /// at startup. An incompatible report schema, or a scoring definition of another version, refuses
 /// too — at the key to edit.
 #[test]
-fn metric_verifiers_refuse_at_startup_without_a_compatible_swe_metrics() {
+fn metric_evaluators_refuse_at_startup_without_a_compatible_swe_metrics() {
     let p = Project::new(&["true"], false);
     p.config("  slow: { timeout: 900 }\n", "  done_if: \"feature\"\n");
     let (code, out) = p.rlt(&["check", "rlt/loop.yaml"]);
-    assert_eq!(code, Some(0), "no metric verifier, no swe-metrics needed:\n{out}");
+    assert_eq!(code, Some(0), "no metric evaluator, no swe-metrics needed:\n{out}");
 
     p.config(FIVE, "  done_if: \"feature AND cc_p95\"\n");
     let (code, out) = p.rlt(&["check", "rlt/loop.yaml", "--json"]);
     assert_eq!(code, Some(1), "{out}");
-    assert!(out.contains("\"path\": \"verifiers.cc_p95\"") && out.contains("not on PATH"), "{out}");
+    assert!(out.contains("\"path\": \"evaluators.cc_p95\"") && out.contains("not on PATH"), "{out}");
 
     let p = Project::new(&["true"], true);
     write(&p.bin, "schema-id-report", "swe-metrics/report/v2");
@@ -326,14 +326,14 @@ fn metric_verifiers_refuse_at_startup_without_a_compatible_swe_metrics() {
     p.config("  q: { score: { definition: \"swe-default\", version: \"2\" }, min: 80 }\n", "  done_if: \"q\"\n");
     let (code, out) = p.rlt(&["check", "rlt/loop.yaml", "--json"]);
     assert_eq!(code, Some(1), "{out}");
-    assert!(out.contains("verifiers.q.score") && out.contains("version \\\"1\\\""), "{out}");
+    assert!(out.contains("evaluators.q.score") && out.contains("version \\\"1\\\""), "{out}");
 }
 
-/// The SCORE verifier: computed from the shared report — the pass before session 1 without a baseline
+/// The SCORE evaluator: computed from the shared report — the pass before session 1 without a baseline
 /// (it measures the incumbent), every session WITH the incumbent's report as `--baseline`. A capped
 /// score names its failed gates; a `null` score is an error carrying the score's notes.
 #[test]
-fn a_score_verifier_scores_against_the_incumbent_and_fails_closed() {
+fn a_score_evaluator_scores_against_the_incumbent_and_fails_closed() {
     let p = Project::new(&["cp '{BIN}/null-score.json' fake-score.json"], true);
     write(&p.dir, "fake-report.json", &report(6.0).to_string());
     let capped = json!([{"metric": "secrets.findings", "passed": false, "value": 2.0, "max": 0, "cap": 40.0, "status": "ok"}]);
@@ -393,7 +393,7 @@ fn changed_report(files: u64, lizard: (&str, &str), cc: Option<f64>) -> Value {
 const NEW_CC: &str = "  new_cc: { metric: { id: \"complexity.cyclomatic\", stat: \"max\", tool: \"lizard\", scope: \"changed\" }, max: 3 }\n";
 
 /// "New code must be clean" with no new code in scope is VACUOUSLY met — and a vacuous met moves
-/// nothing at the gate: unmet (measured) → vacuously met is NO improvement for
+/// nothing at the attempt: unmet (measured) → vacuously met is NO improvement for
 /// `merge_requires_improvement`, so that session is not merged.
 #[test]
 fn a_vacuous_changed_scope_pass_is_met_but_no_improvement() {
@@ -499,7 +499,7 @@ fn run_real(p: &Project, sessions: &str) -> (Option<i32>, String) {
     (out.status.code(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
 }
 
-/// Against the REAL swe-metrics, a `scope: changed` code-metric verifier: the baseline pass (nothing
+/// Against the REAL swe-metrics, a `scope: changed` code-metric evaluator: the baseline pass (nothing
 /// changed) and a session that touches only docs are VACUOUSLY met; a session that changes code is
 /// measured as before (a 5-decision function: cyclomatic 6 > 3).
 #[test]
@@ -537,7 +537,7 @@ const REPORT_A: &str = "\"\"\"Report A.\"\"\"\n\n\ndef render(rows):\n    \"\"\"
 
 /// ACCEPTANCE, against the REAL swe-metrics: a fixture with KNOWN complexity (`classify` has four
 /// decisions — cyclomatic 5, the project's maximum) and KNOWN duplication (`report_b.py` is
-/// `report_a.py` with one word changed — one clone) produces those values and the verdicts their
+/// `report_a.py` with one word changed — one clone) produces those values and the evaluations their
 /// thresholds imply; the swe-default score of it is a number in 0..=100.
 #[test]
 fn the_real_swe_metrics_measures_a_fixture_with_known_values() {

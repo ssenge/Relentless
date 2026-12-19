@@ -9,7 +9,7 @@ rlt run examples/mixed-agents/process.yaml --scenario examples/mixed-agents/scen
   --projects examples/mixed-agents/projects
 ```
 
-plays it without tokens (the scenario scripts the reviewer and the human at the checkpoint).
+plays it without tokens (the scenario scripts the reviewer and the human at the gate).
 
 Swap the worker for a real CLI in `projects/demo/tools.yaml`: `gemini`, `opencode`, `qwen` and `pi` are shipped as
 **experimental** presets (see [docs/BACKENDS.md](../../docs/BACKENDS.md#command-agents-and-the-experimental-presets)); any

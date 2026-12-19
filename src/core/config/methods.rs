@@ -8,9 +8,9 @@ use anyhow::anyhow;
 use std::path::Path;
 
 impl RelentlessConfig {
-    /// The **RULER**: the backend that runs the rubric verifiers and the summarizer — the role `ruler`'s agent.
+    /// The **RULER**: the backend that runs the rubric evaluators and the summarizer — the role `ruler`'s agent.
     pub fn ruler_backend(&self) -> Result<&'static dyn AgentBackend> {
-        for_name(&self.verifier.agent)
+        for_name(&self.evaluator.agent)
     }
 
     /// The default WORKER backend (the role `worker`'s agent) — for the banner/dashboard and for the paths
@@ -20,8 +20,8 @@ impl RelentlessConfig {
     }
 
     /// The ruler's model (the role `ruler`'s), resolved against the ruler. Absent = the ruler's cheap default.
-    pub fn verifier_model(&self, ruler: &dyn AgentBackend) -> String {
-        self.verifier.model.clone().unwrap_or_else(|| ruler.default_summary_model().to_string())
+    pub fn evaluator_model(&self, ruler: &dyn AgentBackend) -> String {
+        self.evaluator.model.clone().unwrap_or_else(|| ruler.default_summary_model().to_string())
     }
 
     /// Merge a named step's body over [`Defaults`] into a [`ResolvedStep`]. Errors (listing the
@@ -61,8 +61,8 @@ impl RelentlessConfig {
             role_prompt_file: role.1.clone(),
             prompt: body.prompt.clone(),
             prompt_file: body.prompt_file.clone(),
-            skip_verifiers: body.skip_verifiers,
-            guards: vec![],
+            stage_only: body.stage_only,
+            inline: vec![],
             // Copy type → no clone. step overrides defaults; both absent ⇒ Isolation::None.
             isolation: body.isolation.or(self.defaults.isolation).unwrap_or_default(),
             image: body
@@ -71,7 +71,7 @@ impl RelentlessConfig {
                 .or_else(|| self.defaults.image.clone())
                 .unwrap_or_else(|| crate::isolation::DEFAULT_IMAGE.to_string()),
             // Normalised HERE, on the way in, exactly as the driver's builder does it — `writable`
-            // subtracts by string, so `writable: [rlt/verifiers]` against `readonly: [rlt/verifiers/]`
+            // subtracts by string, so `writable: [rlt/evaluators]` against `readonly: [rlt/evaluators/]`
             // would otherwise subtract nothing while reading like it worked. There is no
             // `defaults.readonly`: the YAML path has one defaults block and repeating the list per
             // step is the shape `sample_workflow.yaml` documents (the Rust path's templates are the
@@ -86,28 +86,28 @@ impl RelentlessConfig {
     }
 
     /// The RUN-LEVEL blast-radius tier — the STRONGEST tier the defaults or any step names. The
-    /// tier verifiers run in (§2.5, "verifiers take the run tier") and the run-level teardown hook
+    /// tier evaluators run in (§2.5, "evaluators take the run tier") and the run-level teardown hook
     /// (`on_stop`) fires in. Over-approximates deliberately: a step that overrides the defaults'
-    /// tier downward does not lower it — confining a verifier that maybe didn't need it is harmless;
+    /// tier downward does not lower it — confining an evaluator that maybe didn't need it is harmless;
     /// leaving it unconfined when a confined worker ran is the escape.
     ///
-    /// `container` counts. It used not to — verifiers and hooks were host tooling while the container
-    /// tier could not run an agent, and the residual (a container worker rewrites a verifier script
+    /// `container` counts. It used not to — evaluators and hooks were host tooling while the container
+    /// tier could not run an agent, and the residual (a container worker rewrites an evaluator script
     /// that then runs on the host) was documented rather than closed. With an agent image in the
-    /// container (the image contract), the image that runs the agent runs the verifiers too
-    /// ([`Self::verifier_image`]), and the residual is closed. Hooks stay host tooling
+    /// container (the image contract), the image that runs the agent runs the evaluators too
+    /// ([`Self::evaluator_image`]), and the residual is closed. Hooks stay host tooling
     /// ([`crate::hooks::run`]).
     pub fn run_isolation(&self) -> crate::isolation::Isolation {
         let base = self.defaults.isolation.unwrap_or_default();
         self.steps.values().filter_map(|b| b.isolation).fold(base, |t, s| t.strongest(s))
     }
 
-    /// The image verifiers run in when [`Self::run_isolation`] is `container`: `verifier.image`, else
+    /// The image evaluators run in when [`Self::run_isolation`] is `container`: `evaluator.image`, else
     /// `defaults.image`, else the ONE image every container step resolves to, else the default
-    /// base image. `Err` (the problem, for `verifier.image`) when container steps name several
-    /// different images and neither key says which one the verifiers' toolchain is in.
-    pub fn verifier_image(&self) -> Result<String, String> {
-        if let Some(i) = self.verifier.image.as_ref().or(self.defaults.image.as_ref()) {
+    /// base image. `Err` (the problem, for `evaluator.image`) when container steps name several
+    /// different images and neither key says which one the evaluators' toolchain is in.
+    pub fn evaluator_image(&self) -> Result<String, String> {
+        if let Some(i) = self.evaluator.image.as_ref().or(self.defaults.image.as_ref()) {
             return Ok(i.clone());
         }
         let mut images: Vec<String> = self
@@ -123,9 +123,9 @@ impl RelentlessConfig {
             [] => Ok(crate::isolation::DEFAULT_IMAGE.to_string()),
             [one] => Ok(one.clone()),
             many => Err(format!(
-                "the container steps run in {} different images ({}) and neither `verifier.image` nor \
-                 `defaults.image` says which one the verifiers run in — set `verifier.image` to the image \
-                 with your verifiers' toolchain",
+                "the container steps run in {} different images ({}) and neither `evaluator.image` nor \
+                 `defaults.image` says which one the evaluators run in — set `evaluator.image` to the image \
+                 with your evaluators' toolchain",
                 many.len(),
                 many.join(", ")
             )),
@@ -135,7 +135,7 @@ impl RelentlessConfig {
     /// Every distinct agent the roles give (the worker, the ruler, each step's role) — so `rlt doctor` and the
     /// capability check can cover EVERY agent the sequence names (§7.3), not just one.
     pub fn agent_names(&self) -> Vec<String> {
-        let mut names = vec![self.defaults.agent.clone(), self.verifier.agent.clone()];
+        let mut names = vec![self.defaults.agent.clone(), self.evaluator.agent.clone()];
         for body in self.steps.values() {
             if let Some(a) = &body.agent {
                 names.push(a.clone());
@@ -153,7 +153,7 @@ impl RelentlessConfig {
         read_agent(path, "worker")
     }
 
-    /// Read ONLY the ruler agent (the inline role `ruler`'s) — for `verify`, which runs a verifier on
+    /// Read ONLY the ruler agent (the inline role `ruler`'s) — for `evaluate`, which runs an evaluator on
     /// the RULER off a loop file that may not load.
     pub fn ruler_name(path: &Path) -> String {
         read_agent(path, "ruler")
@@ -182,7 +182,7 @@ impl RelentlessConfig {
         dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "project".into())
     }
 
-    /// Fills the agent, model and effort of the worker (`defaults`), the ruler (`verifier`) and each step whose
+    /// Fills the agent, model and effort of the worker (`defaults`), the ruler (`evaluator`) and each step whose
     /// `role:` is not `worker` from `roles:`; each problem located. A role left out keeps rlt's default.
     pub(crate) fn apply_roles(&mut self, project: &Path) -> Vec<crate::problem::Problem> {
         use crate::problem::Problem;
@@ -198,7 +198,7 @@ impl RelentlessConfig {
             self.defaults.effort = w.effort.as_str().map(String::from);
         }
         if let Some(r) = find("ruler") {
-            (self.verifier.agent, self.verifier.model) = (r.agent.name().to_string(), r.model.clone());
+            (self.evaluator.agent, self.evaluator.model) = (r.agent.name().to_string(), r.model.clone());
             if r.effort != crate::driver::Effort::Default {
                 problems.push(Problem::new("roles.ruler.effort", "the ruler of a loop takes no effort: its one-shot calls run at the agent's own"));
             }

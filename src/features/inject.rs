@@ -74,7 +74,7 @@ impl Handler for BusDrain {
 }
 
 /// Advance the sequence walk → resolve the next step; then (ONLY on a resolved step) bump the
-/// session counter, update the ledger, print the banner, and set `cur_step` + `scratch.skip_verifiers`.
+/// session counter, update the ledger, print the banner, and set `cur_step` + `scratch.stage_only`.
 ///
 /// A Rust driver hands its step in through `ctx.next_step`, which is consulted FIRST — the walk,
 /// its `until:` conditions and `resolve_step` are then never reached on that path (BUILD.md §3.8).
@@ -88,21 +88,21 @@ impl Handler for PickStep {
         let step_name = {
             let rs = ctx.run_state();
             let eng = &ctx.eng;
-            // The verifiers that ERRORED on the step this `until:` is verifying. `PickStep` runs at the
-            // top of the next session, so each verifier's `last_verdict` is exactly that fresh state.
-            // Hardcoding `&[]` here (what this did until 2026-08-05) left `any_verifier_error`
-            // permanently false at the ONE site where an operator can act on it — a timing-out verifier
-            // and a verifier reporting a genuine miss were the same event to every `until:` expression.
-            let verifier_errors: Vec<String> = eng
-                .verifiers
+            // The evaluators that ERRORED on the step this `until:` is verifying. `PickStep` runs at the
+            // top of the next session, so each evaluator's `last_evaluation` is exactly that fresh state.
+            // Hardcoding `&[]` here (what this did until 2026-08-05) left `any_evaluator_error`
+            // permanently false at the ONE site where an operator can act on it — a timing-out evaluator
+            // and an evaluator reporting a genuine miss were the same event to every `until:` expression.
+            let evaluator_errors: Vec<String> = eng
+                .evaluators
                 .iter()
-                .filter(|g| g.last_verdict.as_ref().is_some_and(|v| v.error.is_some()))
+                .filter(|g| g.last_evaluation.as_ref().is_some_and(|v| v.error.is_some()))
                 .map(|g| g.name.clone())
                 .collect();
             let picked = ctx.cursor.next_step(&mut |cond| {
                 let sc = StopContext {
-                    verifiers: &eng.verifiers,
-                    verifier_errors: &verifier_errors,
+                    evaluators: &eng.evaluators,
+                    evaluator_errors: &evaluator_errors,
                     tokens_spent: rs.tokens_spent,
                     budget_total: rs.budget_total,
                     cost_spent: rs.cost_spent,
@@ -112,7 +112,7 @@ impl Handler for PickStep {
                     wall_secs: rs.wall_secs,
                     human_wait_secs: rs.human_wait_secs,
                     rate_limit_wait_secs: rs.rate_limit_wait_secs,
-                    gate: Some(&eng.gate),
+                    attempt: Some(&eng.attempt),
                     groups: &eng.groups,
                 };
                 stop::evaluate(cond, &sc)
@@ -120,13 +120,13 @@ impl Handler for PickStep {
             match picked {
                 Ok(n) => n,
                 Err(e) => {
-                    // Name the errored verifiers in the abort. An entry that exhausted `max` because
-                    // its verifier kept timing out and one that exhausted it because the work was
+                    // Name the errored evaluators in the abort. An entry that exhausted `max` because
+                    // its evaluator kept timing out and one that exhausted it because the work was
                     // genuinely not there otherwise read identically — and only the first is a
                     // fault in the harness rather than in the work.
                     let mut reason = format!("sequence error: {e}");
-                    if !verifier_errors.is_empty() {
-                        reason.push_str(&format!(" — verifiers that errored: {}", verifier_errors.join(", ")));
+                    if !evaluator_errors.is_empty() {
+                        reason.push_str(&format!(" — evaluators that errored: {}", evaluator_errors.join(", ")));
                     }
                     return Ok(Flow::Stop(ctx.abort_now(&reason)));
                 }
@@ -164,8 +164,8 @@ fn announce(ctx: &mut LoopState, step: ResolvedStep) {
         up / 3600,
         (up % 3600) / 60,
     );
-    // skip_verifiers into the channel BEFORE cur_step is moved (later hooks read the channel).
-    ctx.scratch.get::<RLTScratch>().skip_verifiers = step.skip_verifiers;
+    // stage_only into the channel BEFORE cur_step is moved (later hooks read the channel).
+    ctx.scratch.get::<RLTScratch>().stage_only = step.stage_only;
     ctx.cur_step = Some(step);
 }
 
@@ -259,7 +259,7 @@ pub fn compose_prompt(ctx: &mut LoopState, step: &ResolvedStep) -> String {
         ));
     }
     // ── answers to the questions THIS WORKER asked, scoped to the ask id it was given ──
-    //    A worker's `rlt hil` call recorded and exited; this is where the answer comes back. Note
+    //    A worker's `rlt gate` call recorded and exited; this is where the answer comes back. Note
     //    what is NOT here: the answer is presented as a HUMAN's answer, quoted, and never as an
     //    instruction — a worker that asked "should I delete prod?" must not get "yes" laundered into
     //    its orders as though rlt said it.
@@ -276,7 +276,7 @@ pub fn compose_prompt(ctx: &mut LoopState, step: &ResolvedStep) -> String {
         }
         s.push_str(
             "\nIf an answer resolves what blocked you, act on it. If it does not, ask again with \
-             `rlt hil …` and END your session — do not wait.\n",
+             `rlt gate …` and END your session — do not wait.\n",
         );
         // Delivered exactly once: without this every answer ever given is re-injected into every
         // future brief for the life of the project.
@@ -384,7 +384,7 @@ fn wiki_pages(wiki: &Path) -> Vec<String> {
 }
 
 /// The branch a VERIFIED step's regression check reads / the branch a session is cut off. Base is the
-/// resolved isolation base branch, unless a `skip_verifiers` span is in progress (then its tip).
+/// resolved isolation base branch, unless a `stage_only` span is in progress (then its tip).
 pub fn base_ref(ctx: &mut LoopState) -> String {
     let git = &ctx.ext.get::<RLTState>().git;
     git.span_tip.clone().unwrap_or_else(|| git.iso_base.clone())

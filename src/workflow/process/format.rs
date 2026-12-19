@@ -32,7 +32,7 @@ pub struct Process {
     /// the operator's own plugins, hooks and connectors in the workers' sessions: off by default
     #[serde(default)]
     pub user_settings: bool,
-    /// the keys of the operator's settings `env` block the Claude workers and verifiers get without loading the rest of
+    /// the keys of the operator's settings `env` block the Claude workers and evaluators get without loading the rest of
     /// those settings: `false` (none, the default), `true` (every key) or a list of key names; the environment of rlt
     /// itself wins over the file
     #[serde(default)]
@@ -44,9 +44,9 @@ pub struct Process {
     /// `annotate` (record a regression, keep the work) or `rollback`
     #[serde(default = "default_annotate")]
     pub on_regression: String,
-    /// the verifiers' run-level settings
+    /// the evaluators' run-level settings
     #[serde(default)]
-    pub verifier: ProcessVerifier,
+    pub evaluator: ProcessEvaluator,
     /// the least free disk space the run needs (`10GB`, `5%` or `false`); below it the run stops, and resumes
     #[serde(default)]
     pub min_free_disk: Option<crate::os::disk::Floor>,
@@ -58,12 +58,12 @@ pub struct Process {
     /// named write-deny lists, referenced by name in `deny:` lists
     #[serde(default)]
     pub deny: BTreeMap<String, Vec<String>>,
-    /// declared verifiers (A-38): a `metric:` or `score:` over swe-metrics, or a `command:` met by its exit code, by
-    /// name; a step's `verifiers` and the hooks files name them as `{ verifier: <name> }`
+    /// declared evaluators (A-38): a `metric:` or `score:` over swe-metrics, or a `command:` met by its exit code, by
+    /// name; a step's `evaluators` and the hooks files name them as `{ evaluator: <name> }`
     #[serde(default)]
-    pub verifiers: BTreeMap<String, crate::core::config::VerifierOverride>,
+    pub evaluators: BTreeMap<String, crate::core::config::EvaluatorOverride>,
     #[serde(default)]
-    pub task_force: Option<TaskForceSpec>,
+    pub repair: Option<RepairSpec>,
     #[serde(default)]
     pub ladder: Option<LadderSpec>,
     /// what `rlt serve --process` shows and offers beyond rlt's own report
@@ -192,7 +192,7 @@ impl Dirs {
         "prompts".into()
     }
     fn reviews() -> String {
-        "verifiers".into()
+        "evaluators".into()
     }
 }
 
@@ -247,18 +247,18 @@ pub struct ProcessMemory {
     pub enabled: bool,
 }
 
-/// A process's `verifier:` (the loop's spelling; a process takes only `timeout`).
+/// A process's `evaluator:` (the loop's spelling; a process takes only `timeout`).
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ProcessVerifier {
-    /// a verifier's time limit, seconds
+pub struct ProcessEvaluator {
+    /// an evaluator's time limit, seconds
     #[serde(default = "default_timeout")]
     pub timeout: u64,
 }
 
-impl Default for ProcessVerifier {
-    fn default() -> ProcessVerifier {
-        ProcessVerifier { timeout: default_timeout() }
+impl Default for ProcessEvaluator {
+    fn default() -> ProcessEvaluator {
+        ProcessEvaluator { timeout: default_timeout() }
     }
 }
 
@@ -296,13 +296,13 @@ pub struct RunSpec {
     /// a notes file between steps (A-38): each step reads it first and writes its own section `## <step id>` of at most five
     /// lines at the end; rlt's brief section says so and checks the length after the step
     pub notes: Option<String>,
-    /// the file the reviewers' open points are kept in until the next checkpoint
+    /// the file the reviewers' open points are kept in until the next gate
     pub open_points: Option<String>,
     /// end processes a step left running
     #[serde(default)]
     pub leftovers: bool,
     #[serde(default)]
-    pub verifier_cache: Option<VerifierCache>,
+    pub evaluator_cache: Option<EvaluatorCache>,
     #[serde(default)]
     pub hooks: Option<HooksSpec>,
     /// a command whose stdout is appended to an auto-approval's record entry
@@ -375,10 +375,10 @@ impl InputsSpec {
     }
 }
 
-/// A script check's verdict cache: a met verdict is reused on the same content within a run.
+/// A script check's evaluation cache: a met evaluation is reused on the same content within a run.
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct VerifierCache {
+pub struct EvaluatorCache {
     /// files whose changes don't change what a check reads (a worker's notes)
     #[serde(default)]
     pub ignore: Vec<String>,
@@ -392,14 +392,14 @@ pub struct HooksSpec {
     pub project: Option<String>,
 }
 
-/// The task force: what looks for a failed step's cause.
+/// The repair: what looks for a failed step's cause.
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct TaskForceSpec {
+pub struct RepairSpec {
     /// rlt's default (the goal, how to find the cause, the answer's form), or a file that replaces it, or `{ append: <file> }`
     pub prompt: Option<super::standing::Text>,
     /// re-entries and repairs per failed step
-    #[serde(default = "TaskForceSpec::max")]
+    #[serde(default = "RepairSpec::max")]
     pub max: u32,
     #[serde(default)]
     pub deny: Vec<String>,
@@ -409,18 +409,18 @@ pub struct TaskForceSpec {
     #[serde(default)]
     pub trust: Vec<Trust>,
     /// commands run like a step's checks after a repair in place that met the failed step: `RLT_STEP` (the failed step's
-    /// id) and `RLT_FIX_BASE` (the commit before the repair) are set; an unmet verdict rejects the repair
+    /// id) and `RLT_FIX_BASE` (the commit before the repair) are set; an unmet evaluation rejects the repair
     #[serde(default)]
     pub checks: Vec<String>,
 }
 
-impl TaskForceSpec {
+impl RepairSpec {
     fn max() -> u32 {
         3
     }
 }
 
-/// A rule over the task force's proposals: a failure in `failed_in` (a phase or step id) that re-enters `reenter`.
+/// A rule over the repair's proposals: a failure in `failed_in` (a phase or step id) that re-enters `reenter`.
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Trust {
@@ -467,7 +467,7 @@ pub struct Phase {
 pub enum Kind {
     Script,
     Agent,
-    Checkpoint,
+    Gate,
     Each,
     /// different steps at once: every child runs as a lane, in a worktree of its own (`parallel:` is optional)
     Parallel,
@@ -502,7 +502,7 @@ pub struct Step {
     pub post: Vec<String>,
     #[serde(default)]
     pub settings: Option<StepSettings>,
-    /// a text for the task force's brief when this step fails
+    /// a text for the repair's brief when this step fails
     #[serde(default)]
     pub constraints: Option<String>,
     /// free-form, ignored by rlt, handed through by `--list` (descriptions for docs and slides)
@@ -515,8 +515,8 @@ pub struct Step {
     // agent
     #[serde(default)]
     pub prompt: Option<String>,
-    /// the verifiers the step must meet: scripts, or declared ones by name (`checks` is the key's old name, still read)
-    #[serde(default, rename = "verifiers", alias = "checks")]
+    /// the evaluators the step must meet: scripts, or declared ones by name (`checks` is the key's old name, still read)
+    #[serde(default, rename = "evaluators", alias = "checks")]
     pub checks: Vec<Check>,
     #[serde(default)]
     pub review: Option<Review>,
@@ -526,10 +526,10 @@ pub struct Step {
     pub sections: Vec<Section>,
     #[serde(default)]
     pub quality: bool,
-    /// run once when the step finally fails, before the task force
+    /// run once when the step finally fails, before the repair
     #[serde(default)]
     pub on_fail: Option<String>,
-    // checkpoint
+    // gate
     #[serde(default)]
     pub prepare: Option<String>,
     #[serde(default)]
@@ -590,27 +590,27 @@ impl OneOrMany {
 #[serde(untagged)]
 pub enum Check {
     Command(String),
-    /// a verifier the process file declares under `verifiers:`
+    /// an evaluator the process file declares under `evaluators:`
     Declared(DeclaredCheck),
     Full(CheckSpec),
 }
 
-/// A check that names a declared verifier: `{ verifier: <name> }`, optionally `when: last` inside an `each`.
+/// A check that names a declared evaluator: `{ evaluator: <name> }`, optionally `when: last` inside an `each`.
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeclaredCheck {
-    pub verifier: String,
+    pub evaluator: String,
     pub when: Option<String>,
     /// observe only: it runs and is recorded, but never decides
     #[serde(default)]
     pub observe: bool,
-    /// yield: it decides its step for its first `yield_after` unmet verdicts, then counts like an observe-only check and
-    /// its shortfall goes to the next checkpoint's open points
+    /// yield: it decides its step for its first `yield_after` unmet evaluations, then counts like an observe-only check and
+    /// its shortfall goes to the next gate's open points
     #[serde(default)]
     pub yield_after: Option<u32>,
-    /// a stop guard too: `true`, or `{ max_blocks: n }`
+    /// an inline evaluator too: `true`, or `{ max_blocks: n }`
     #[serde(default)]
-    pub guard: Option<crate::core::config::GuardSel>,
+    pub inline: Option<crate::core::config::InlineSel>,
 }
 
 /// A check with more than its command.
@@ -624,17 +624,17 @@ pub struct CheckSpec {
     /// observe only: it runs and is recorded, but never decides
     #[serde(default)]
     pub observe: bool,
-    /// yield: it decides its step for its first `yield_after` unmet verdicts, then counts like an observe-only check and
-    /// its shortfall goes to the next checkpoint's open points
+    /// yield: it decides its step for its first `yield_after` unmet evaluations, then counts like an observe-only check and
+    /// its shortfall goes to the next gate's open points
     #[serde(default)]
     pub yield_after: Option<u32>,
-    /// a stop guard too: `true`, or `{ max_blocks: n }`
+    /// an inline evaluator too: `true`, or `{ max_blocks: n }`
     #[serde(default)]
-    pub guard: Option<crate::core::config::GuardSel>,
+    pub inline: Option<crate::core::config::InlineSel>,
 }
 
 impl Check {
-    /// The command of a check that runs one; none for a declared verifier.
+    /// The command of a check that runs one; none for a declared evaluator.
     pub fn command(&self) -> Option<&str> {
         match self {
             Check::Command(c) => Some(c),
@@ -642,10 +642,10 @@ impl Check {
             Check::Full(f) => Some(&f.run),
         }
     }
-    /// The declared verifier a check names, if it does.
-    pub fn verifier(&self) -> Option<&str> {
+    /// The declared evaluator a check names, if it does.
+    pub fn evaluator(&self) -> Option<&str> {
         match self {
-            Check::Declared(d) => Some(&d.verifier),
+            Check::Declared(d) => Some(&d.evaluator),
             _ => None,
         }
     }
@@ -655,16 +655,16 @@ impl Check {
             _ => None,
         }
     }
-    /// The marks this check puts on its verifier: observe-only, and the stop guard it asks for.
-    pub fn marks(&self) -> (bool, Option<crate::core::model::Guard>) {
-        let (observe, guard) = match self {
+    /// The marks this check puts on its evaluator: observe-only, and the inline evaluator it asks for.
+    pub fn marks(&self) -> (bool, Option<crate::core::model::Inline>) {
+        let (observe, inline) = match self {
             Check::Command(_) => return (false, None),
-            Check::Declared(d) => (d.observe, d.guard.as_ref()),
-            Check::Full(f) => (f.observe, f.guard.as_ref()),
+            Check::Declared(d) => (d.observe, d.inline.as_ref()),
+            Check::Full(f) => (f.observe, f.inline.as_ref()),
         };
-        (observe, guard.and_then(crate::core::config::GuardSel::guard))
+        (observe, inline.and_then(crate::core::config::InlineSel::inline))
     }
-    /// The number of unmet verdicts this check decides its step with before it yields, if it yields.
+    /// The number of unmet evaluations this check decides its step with before it yields, if it yields.
     pub fn yield_after(&self) -> Option<u32> {
         match self {
             Check::Command(_) => None,
@@ -672,13 +672,13 @@ impl Check {
             Check::Full(f) => f.yield_after,
         }
     }
-    /// `verifier` with the marks this check puts on it.
-    pub fn marked(&self, mut verifier: crate::core::model::Verifier) -> crate::core::model::Verifier {
-        let (observe, guard) = self.marks();
-        verifier.observe |= observe;
-        verifier.guard = guard.or(verifier.guard);
-        verifier.yield_after = self.yield_after().map(crate::core::model::YieldAfter::new).or(verifier.yield_after);
-        verifier
+    /// `evaluator` with the marks this check puts on it.
+    pub fn marked(&self, mut evaluator: crate::core::model::Evaluator) -> crate::core::model::Evaluator {
+        let (observe, inline) = self.marks();
+        evaluator.observe |= observe;
+        evaluator.inline = inline.or(evaluator.inline);
+        evaluator.yield_after = self.yield_after().map(crate::core::model::YieldAfter::new).or(evaluator.yield_after);
+        evaluator
     }
     pub fn last_only(&self) -> bool {
         matches!(self, Check::Full(CheckSpec { when: Some(w), .. }) | Check::Declared(DeclaredCheck { when: Some(w), .. }) if w == "last")
@@ -795,7 +795,7 @@ pub struct Worker {
     pub deny: Vec<String>,
 }
 
-/// How an exam's rounds are told apart: the ids a verdict names in these lists of a file.
+/// How an exam's rounds are told apart: the ids an evaluation names in these lists of a file.
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FindingsIds {
@@ -829,7 +829,7 @@ mod tests {
     fn a_process_parses_and_a_typo_is_refused() {
         let text = "phases:\n- id: a\n  name: A\n  steps:\n  - { id: s, name: S, kind: script, run: x.sh }\n";
         let p = Process::parse(text).unwrap();
-        assert_eq!((p.phases[0].steps[0].kind, p.dirs.prompts.as_str(), p.verifier.timeout), (Kind::Script, "prompts", 3600));
+        assert_eq!((p.phases[0].steps[0].kind, p.dirs.prompts.as_str(), p.evaluator.timeout), (Kind::Script, "prompts", 3600));
         assert!(!p.memory.enabled && p.preflight && p.on_regression == "annotate");
         let err = Process::parse(&text.replace("run:", "runn:")).unwrap_err().to_string();
         assert!(err.contains("runn"), "{err}");
@@ -838,48 +838,48 @@ mod tests {
         }
     }
 
-    /// The run settings sit at the top level, spelled as a loop spells them; a process's `memory:` and `verifier:` take
+    /// The run settings sit at the top level, spelled as a loop spells them; a process's `memory:` and `evaluator:` take
     /// only `enabled` and `timeout`; `roles:` takes the inline form too.
     #[test]
     fn the_run_settings_are_top_level_keys() {
-        let text = "memory: { enabled: true }\nverifier: { timeout: 60 }\nmin_free_disk: false\nuser_settings: true\n\
+        let text = "memory: { enabled: true }\nevaluator: { timeout: 60 }\nmin_free_disk: false\nuser_settings: true\n\
                     preflight: false\non_regression: rollback\nagents: {}\nroles: { worker: { agent: claude }, critic: { agent: codex } }\n\
                     phases: []\n";
         let p = Process::parse(text).unwrap();
         assert!(p.memory.enabled && p.user_settings && !p.preflight && p.on_regression == "rollback");
-        assert_eq!(p.verifier.timeout, 60);
+        assert_eq!(p.evaluator.timeout, 60);
         assert_eq!(p.roles.unwrap().names(), ["critic", "worker"]);
         assert!(Process::parse("memory: { enabled: true, max_kb: 9 }\nphases: []\n").is_err(), "a process's memory takes only `enabled`");
-        assert!(Process::parse("verifier: { timeout: 1, agent: claude }\nphases: []\n").is_err(), "and its verifier only `timeout`");
+        assert!(Process::parse("evaluator: { timeout: 1, agent: claude }\nphases: []\n").is_err(), "and its evaluator only `timeout`");
     }
 
-    /// The forms of `when`, `verifiers` and `review`.
+    /// The forms of `when`, `evaluators` and `review`.
     #[test]
     fn the_short_forms_parse() {
         let step: Step = serde_yaml::from_str("{ id: s, name: S, kind: agent, when: [a, b], review: true, \
-            verifiers: [x.sh, { run: y.sh, when: last }] }").unwrap();
+            evaluators: [x.sh, { run: y.sh, when: last }] }").unwrap();
         assert_eq!(step.when.unwrap().all(), ["a", "b"]);
         assert!(matches!(step.review, Some(Review::On(true))));
         assert!(!step.checks[0].last_only() && step.checks[1].last_only() && step.checks[1].command() == Some("y.sh"));
-        let one: Step = serde_yaml::from_str("{ id: s, name: S, kind: script, when: x, review: verifiers/r.md }").unwrap();
+        let one: Step = serde_yaml::from_str("{ id: s, name: S, kind: script, when: x, review: evaluators/r.md }").unwrap();
         assert_eq!(one.when.unwrap().all(), ["x"]);
     }
 
-    /// `checks` is the old name of a step's `verifiers`: a file that still says it parses to the same step.
+    /// `checks` is the old name of a step's `evaluators`: a file that still says it parses to the same step.
     #[test]
-    fn checks_is_still_read_as_verifiers() {
+    fn checks_is_still_read_as_evaluators() {
         let old: Step = serde_yaml::from_str("{ id: s, name: S, kind: agent, checks: [x.sh] }").unwrap();
-        let new: Step = serde_yaml::from_str("{ id: s, name: S, kind: agent, verifiers: [x.sh] }").unwrap();
+        let new: Step = serde_yaml::from_str("{ id: s, name: S, kind: agent, evaluators: [x.sh] }").unwrap();
         assert_eq!((old.checks.len(), new.checks.len()), (1, 1));
-        assert!(serde_yaml::from_str::<Step>("{ id: s, name: S, kind: agent, verifiers: [x.sh], checks: [y.sh] }").is_err(), "both is a duplicate");
+        assert!(serde_yaml::from_str::<Step>("{ id: s, name: S, kind: agent, evaluators: [x.sh], checks: [y.sh] }").is_err(), "both is a duplicate");
     }
 
-    /// A check names a declared verifier, alone or with `when: last`; an unknown key of it is refused.
+    /// A check names a declared evaluator, alone or with `when: last`; an unknown key of it is refused.
     #[test]
-    fn a_check_can_name_a_declared_verifier() {
-        let step: Step = serde_yaml::from_str("{ id: s, name: S, kind: agent, verifiers: [{ verifier: tests }, { verifier: p, when: last }] }").unwrap();
-        assert_eq!((step.checks[0].verifier(), step.checks[0].command()), (Some("tests"), None));
+    fn a_check_can_name_a_declared_evaluator() {
+        let step: Step = serde_yaml::from_str("{ id: s, name: S, kind: agent, evaluators: [{ evaluator: tests }, { evaluator: p, when: last }] }").unwrap();
+        assert_eq!((step.checks[0].evaluator(), step.checks[0].command()), (Some("tests"), None));
         assert!(step.checks[1].last_only() && !step.checks[0].last_only());
-        assert!(serde_yaml::from_str::<Step>("{ id: s, name: S, kind: agent, verifiers: [{ verifier: t, run: x }] }").is_err());
+        assert!(serde_yaml::from_str::<Step>("{ id: s, name: S, kind: agent, evaluators: [{ evaluator: t, run: x }] }").is_err());
     }
 }

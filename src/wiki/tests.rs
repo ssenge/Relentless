@@ -211,7 +211,7 @@ fn run_treats_a_missing_default_wiki_as_conformant_and_a_missing_path_as_an_erro
 }
 
 #[test]
-fn render_names_every_finding_and_the_verdict() {
+fn render_names_every_finding_and_the_evaluation() {
     let r = lint_files(&[("a.md", "x"), ("b.md", "---\ntype: x\nstatus: odd\n---\n")]);
     let s = render(&r);
     assert!(s.contains("✗ a.md:1 [frontmatter.missing]"), "{s}");

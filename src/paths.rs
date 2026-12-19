@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! <project>/
-//!   rlt/                  user config — COMMITTED (loop.yaml, RLT.md, verifiers/<name>.{sh,md})
+//!   rlt/                  user config — COMMITTED (loop.yaml, RLT.md, evaluators/<name>.{sh,md})
 //!     RLT.md            standing project instructions the WORKER reads (the CLAUDE.md-analog) — COMMITTED
 //!     state/              WORKER-WRITABLE runtime state — GITIGNORED
 //!       STATE.md            worker-curated forward advice (survives rollback)
@@ -15,14 +15,14 @@
 //!       sessions/           transient per-session worker memory scratch (session-<N>.md)
 //!       spawns.json         long-task registry — `rlt spawn` is invoked BY THE WORKER
 //!       spawns/<name>.log   per-spawn combined stdout+stderr
-//!       BLOCKED.md          the worker's self-report, if the project authors a `blocked` verifier
+//!       BLOCKED.md          the worker's self-report, if the project authors a `blocked` evaluator
 //!     private/            RLT-OWNED runtime state — GITIGNORED, and the worker CANNOT WRITE IT
 //!       INSTRUCTIONS.md     the worker's whole `-p` target — rlt REGENERATES it every session
 //!       LOG.md              durable institutional memory (#3) — enforced hard-facts audit trail
 //!       state.json          live dashboard snapshot (loop writes, `rlt dashboard` reads)
 //!       project.json        persistent run-history ledger (lifetime sessions/tokens)
-//!       verdicts.jsonl      append-only, safety-critical GATE record — one line per verdict (§5.8)
-//!       gate.json           the gate's own state: ratchet references, rollback/oscillation history
+//!       evaluations.jsonl      append-only, safety-critical ATTEMPT record — one line per evaluation (§5.8)
+//!       attempt.json           the attempt's own state: ratchet references, rollback/oscillation history
 //!       bus/{in,out}/       operator↔loop command bus; bus/log.jsonl audit
 //!       run.pid             the live loop's pid (double-run guard + `rlt stop` target)
 //!       run.log             the run log: run ids, `--detach`/`--report-json` output
@@ -30,10 +30,10 @@
 //!       violations.jsonl    append-only record of `protected_path_violation` rollbacks (write_deny)
 //!       waits.jsonl         append-only record of every rate-limit wait: its start and how it ended
 //!       protected/<sha256>  rlt's own copies of every `write_deny` file, to restore a violation from
-//!       evidence/<run>/<session>/<verifier>/  the files each verdict cited, kept after its verifier ran
+//!       evidence/<run>/<session>/<evaluator>/  the files each evaluation cited, kept after its evaluator ran
 //!       prompts.jsonl       per session, the hash of every prompt file its brief was read from
 //!       metrics/incumbent/<scope>.json  the swe-metrics report of the last KEPT state (a score's baseline)
-//!       container/          `isolation: container` runtime: worker + verifier homes, verifier scratch
+//!       container/          `isolation: container` runtime: worker + evaluator homes, evaluator scratch
 //! ```
 //!
 //! # Why the split exists
@@ -41,7 +41,7 @@
 //! inside the worker's cwd, so a confined worker could write **every** file in it. Three of them
 //! decide when the loop ends or what it costs:
 //!
-//! - `verdicts.jsonl` — the ledger `stalled`/`stuck` read. Appending three forged `"merged"` rows
+//! - `evaluations.jsonl` — the ledger `stalled`/`stuck` read. Appending three forged `"merged"` rows
 //!   makes `stalled` report met, and a project with `abort_if: "stalled"` ends its own run. Proven
 //!   in review under `isolation: sandbox`.
 //! - `bus/` — `rlt send` steering. A worker writing here raises its own token ceiling
@@ -49,7 +49,7 @@
 //! - `run.pid` — the double-run guard and `rlt stop` target.
 //!
 //! Splitting them into `private/` lets [`crate::isolation`] carve that ONE subpath out of the
-//! worker's writable set. Reads stay open: the worker still reads its brief, and a verifier still
+//! worker's writable set. Reads stay open: the worker still reads its brief, and an evaluator still
 //! reads the ledger. See `internal/ISOLATION.md`.
 //!
 //! **This only binds under `isolation: sandbox`/`container`.** Under the default `none` the worker
@@ -58,21 +58,21 @@
 use std::path::{Path, PathBuf};
 
 /// The MANDATORY config-dir name. A project's own inputs (the loop file `rlt/loop.yaml` by `rlt init`'s
-/// convention, `RLT.md`, the verifiers under verifiers/) live under `<project>/rlt/`, and all runtime state
+/// convention, `RLT.md`, the evaluators under evaluators/) live under `<project>/rlt/`, and all runtime state
 /// under `<project>/rlt/state/` and `<project>/rlt/private/`.
 /// (Runtime state living inside `rlt/` is what makes the folder mandatory.)
 pub const CONFIG_DIR: &str = "rlt";
 
 /// The project's own `rlt/` folder for `dir`: `<dir>/rlt/`. The state file resolves against it, and a
-/// workflow file's verifiers are looked for in its `verifiers/` after the file's own folder. (Verifier *scripts* still run
-/// from the project root, so a verifier's `cmd`/`inputs` reference real project files — only
+/// workflow file's evaluators are looked for in its `evaluators/` after the file's own folder. (Evaluator *scripts* still run
+/// from the project root, so an evaluator's `cmd`/`inputs` reference real project files — only
 /// config-adjacent files live here.)
 pub fn config_base(dir: &Path) -> PathBuf {
     dir.join(CONFIG_DIR)
 }
 
-/// Where a workflow file's inputs (prompt files, verifiers, rubrics, metric definitions) resolve first: the
-/// file's own folder, absolute — a verifier runs from the project root, where a relative `rlt/verifiers/x.sh`
+/// Where a workflow file's inputs (prompt files, evaluators, rubrics, metric definitions) resolve first: the
+/// file's own folder, absolute — an evaluator runs from the project root, where a relative `rlt/evaluators/x.sh`
 /// named from elsewhere would name nothing. A file in `<project>/rlt/` makes it [`config_base`].
 pub fn inputs_base(file: &Path) -> PathBuf {
     let file = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
@@ -129,19 +129,19 @@ pub fn project_json(dir: &Path) -> PathBuf {
     private_dir(dir).join("project.json")
 }
 
-/// Append-only, safety-critical GATE record (§5.8): `rlt/private/verdicts.jsonl`.
+/// Append-only, safety-critical ATTEMPT record (§5.8): `rlt/private/evaluations.jsonl`.
 ///
 /// THE file this split exists for. `stalled`/`stuck` derive "is the loop making progress" from it,
 /// and a project may wire that to `abort_if` — so a worker able to append forged rows can end its
 /// own run, which is the one thing rlt exists to prevent.
-pub fn verdicts_jsonl(dir: &Path) -> PathBuf {
-    private_dir(dir).join("verdicts.jsonl")
+pub fn evaluations_jsonl(dir: &Path) -> PathBuf {
+    private_dir(dir).join("evaluations.jsonl")
 }
 
 /// Append-only DRIVER CALL ledger: `rlt/private/calls.jsonl` (`core::calls`).
 ///
-/// A sibling of [`verdicts_jsonl`] and private for a strictly stronger reason. A worker able to
-/// append rows here could make rlt **skip work and fabricate verdicts** on the next `--resume`,
+/// A sibling of [`evaluations_jsonl`] and private for a strictly stronger reason. A worker able to
+/// append rows here could make rlt **skip work and fabricate evaluations** on the next `--resume`,
 /// because that is precisely what a ledger hit does: it answers a call without executing it. The
 /// rule this file states — *if the worker writing it could change when the loop ends, what it may
 /// spend, or what rlt believes happened, it belongs here* — covers all three at once.
@@ -149,19 +149,19 @@ pub fn calls_jsonl(dir: &Path) -> PathBuf {
     private_dir(dir).join("calls.jsonl")
 }
 
-/// The gate's own state: `rlt/private/gate.json` (`core::ratchet`) — the ratchet references and the
-/// rollback / oscillation history behind `ratchet_regressed`, `<verifier>.ref`, `rollbacks`,
+/// The attempt's own state: `rlt/private/attempt.json` (`core::ratchet`) — the ratchet references and the
+/// rollback / oscillation history behind `ratchet_regressed`, `<evaluator>.ref`, `rollbacks`,
 /// `consecutive_rollbacks` and `oscillating`.
 ///
 /// Private because those terms may sit in `abort_if`: a worker able to rewrite this file could lower
 /// its own ratchet references or zero its rollback count, which is exactly "change when the loop ends".
-pub fn gate_json(dir: &Path) -> PathBuf {
-    private_dir(dir).join("gate.json")
+pub fn attempt_json(dir: &Path) -> PathBuf {
+    private_dir(dir).join("attempt.json")
 }
 
 /// The append-only human-ask ledger: `<dir>/rlt/private/asks.jsonl`.
 ///
-/// RLT-OWNED, like `verdicts.jsonl` and for the same reason: an ask's *request* may be
+/// RLT-OWNED, like `evaluations.jsonl` and for the same reason: an ask's *request* may be
 /// worker-authored, but its **answer** must not be. The answer arrives on the operator bus, which
 /// is carved out of the worker's writable set under a confining tier, so a worker cannot approve
 /// its own deploy. See `internal/HUMAN_LOOP.md` §4.1.
@@ -171,7 +171,7 @@ pub fn asks_jsonl(dir: &Path) -> PathBuf {
 
 /// Where the WORKER drops ask requests: `<dir>/rlt/state/asks/`.
 ///
-/// Worker-writable on purpose — `rlt hil` runs inside the worker's own confinement, so it cannot
+/// Worker-writable on purpose — `rlt gate` runs inside the worker's own confinement, so it cannot
 /// write `private/`. rlt promotes these into [`asks_jsonl`] at the next session boundary. The
 /// request is untrusted either way; only the answer's channel decides trust.
 pub fn worker_asks_dir(dir: &Path) -> PathBuf {
@@ -191,7 +191,7 @@ pub fn clock_json(dir: &Path) -> PathBuf {
 /// Long-task registry: `rlt/state/spawns.json`. WORKER-WRITABLE — `rlt spawn` is documented as
 /// "used by the worker, not to start the loop", so confining this would break the feature. Its
 /// blast radius is bounded: it records what to reap and what to tell the next session, nothing
-/// that gates the run.
+/// that attempts the run.
 pub fn spawns_json(dir: &Path) -> PathBuf {
     rlt_dir(dir).join("spawns.json")
 }
@@ -237,12 +237,12 @@ pub fn protected_store(dir: &Path) -> PathBuf {
 }
 
 /// The container runtime's own dirs: `rlt/private/container/` — a fresh `HOME` for each worker
-/// session, the verifiers' homes, and the scratch + toolchain cache of a verifier that runs in a
+/// session, the evaluators' homes, and the scratch + toolchain cache of an evaluator that runs in a
 /// container ([`crate::isolation::runtime`]).
 ///
-/// Private for two reasons. The worker must not plant anything a VERIFIER then runs with (a
+/// Private for two reasons. The worker must not plant anything a EVALUATOR then runs with (a
 /// `~/.claude/settings.json` hook in the ruler's home would steer its grader), and must not write a
-/// verifier's measurements. And it is under the PROJECT on purpose rather than in `$TMPDIR`: the engine
+/// evaluator's measurements. And it is under the PROJECT on purpose rather than in `$TMPDIR`: the engine
 /// can always see the project (it is bind-mounted), while a VM-backed engine (colima, lima) often
 /// cannot see `$TMPDIR` — and a bind of a path the engine cannot see is not an error, it is an EMPTY
 /// directory inside the container.
@@ -250,10 +250,10 @@ pub fn container_dir(dir: &Path) -> PathBuf {
     private_dir(dir).join("container")
 }
 
-/// The kept verifier evidence: `rlt/private/evidence/<run>/<session>/<verifier>/` (`core::evidence`).
+/// The kept evaluator evidence: `rlt/private/evidence/<run>/<session>/<evaluator>/` (`core::evidence`).
 ///
-/// Private because it is what a verdict CITES: a worker able to write here could swap the SARIF
-/// file a passing gate points at for one that tells a different story, after the fact.
+/// Private because it is what an evaluation CITES: a worker able to write here could swap the SARIF
+/// file a passing attempt points at for one that tells a different story, after the fact.
 pub fn evidence_dir(dir: &Path) -> PathBuf {
     private_dir(dir).join("evidence")
 }
@@ -270,7 +270,7 @@ pub fn prompts_jsonl(dir: &Path) -> PathBuf {
 /// The incumbent's swe-metrics reports: `rlt/private/metrics/incumbent/<scope>.json`
 /// (`metrics::measure`) — the report of the last kept state, kept next to the ratchet state.
 ///
-/// Private because a score verifier scores AGAINST it (`--baseline`): a worker able to swap it could
+/// Private because a score evaluator scores AGAINST it (`--baseline`): a worker able to swap it could
 /// hand its own session a flattering baseline, so that a metric that got worse costs no points.
 pub fn metrics_incumbent_dir(dir: &Path) -> PathBuf {
     private_dir(dir).join("metrics").join("incumbent")
@@ -316,19 +316,19 @@ mod tests {
 
         // RLT-OWNED — the worker writing any of these could change when the loop ends, what it may
         // spend, or what rlt believes happened.
-        assert_eq!(verdicts_jsonl(d), Path::new("/proj/rlt/private/verdicts.jsonl"));
+        assert_eq!(evaluations_jsonl(d), Path::new("/proj/rlt/private/evaluations.jsonl"));
         assert_eq!(activity_jsonl(d), Path::new("/proj/rlt/private/activity.jsonl"));
-        // a ledger HIT skips work and returns a recorded verdict — a worker able to append here
-        // could make rlt fabricate both. Strictly stronger than the verdicts.jsonl case.
+        // a ledger HIT skips work and returns a recorded evaluation — a worker able to append here
+        // could make rlt fabricate both. Strictly stronger than the evaluations.jsonl case.
         assert_eq!(calls_jsonl(d), Path::new("/proj/rlt/private/calls.jsonl"));
         // the ratchet references and the rollback count back `abort_if` terms.
-        assert_eq!(gate_json(d), Path::new("/proj/rlt/private/gate.json"));
+        assert_eq!(attempt_json(d), Path::new("/proj/rlt/private/attempt.json"));
         assert_eq!(bus_dir(d), Path::new("/proj/rlt/private/bus"));
         assert_eq!(state_json(d), Path::new("/proj/rlt/private/state.json"));
         assert_eq!(project_json(d), Path::new("/proj/rlt/private/project.json"));
         assert_eq!(instructions_md(d), Path::new("/proj/rlt/private/INSTRUCTIONS.md"));
         assert_eq!(run_pid(d), Path::new("/proj/rlt/private/run.pid"));
-        // what a verdict cites — swapping a kept file rewrites why a gate passed.
+        // what an evaluation cites — swapping a kept file rewrites why an attempt passed.
         assert_eq!(evidence_dir(d), Path::new("/proj/rlt/private/evidence"));
         // the record of which prompt version each session was given.
         assert_eq!(prompts_jsonl(d), Path::new("/proj/rlt/private/prompts.jsonl"));
@@ -341,14 +341,14 @@ mod tests {
         assert_eq!(protected_store(d), Path::new("/proj/rlt/private/protected"));
         // a worker deleting a row would hide that a stop came while the run was waiting.
         assert_eq!(waits_jsonl(d), Path::new("/proj/rlt/private/waits.jsonl"));
-        // a score verifier's baseline — a swapped one would make a worse metric cost nothing.
+        // a score evaluator's baseline — a swapped one would make a worse metric cost nothing.
         assert_eq!(metrics_incumbent_dir(d), Path::new("/proj/rlt/private/metrics/incumbent"));
-        // the verifiers' homes + scratch in a container: a worker writing here steers its grader.
+        // the evaluators' homes + scratch in a container: a worker writing here steers its grader.
         assert_eq!(container_dir(d), Path::new("/proj/rlt/private/container"));
 
         // and the carve-out must actually CONTAIN the private files, or the sandbox deny (which is
         // one subpath rule) would confine nothing.
-        for p in [verdicts_jsonl(d), calls_jsonl(d), gate_json(d), bus_dir(d), state_json(d), run_pid(d), report_json(d),
+        for p in [evaluations_jsonl(d), calls_jsonl(d), attempt_json(d), bus_dir(d), state_json(d), run_pid(d), report_json(d),
                   violations_jsonl(d), protected_store(d), waits_jsonl(d), metrics_incumbent_dir(d), container_dir(d)] {
             assert!(p.starts_with(private_dir(d)), "{} must live under the carve-out", p.display());
         }

@@ -8,7 +8,7 @@
 pub mod backoff;
 pub mod evidence;
 pub mod finalize;
-pub mod gate;
+pub mod attempt;
 pub mod gitsetup;
 pub mod inject;
 pub mod notify;
@@ -20,4 +20,4 @@ pub mod setup;
 pub mod shell;
 pub mod state;
 pub mod summary;
-pub mod verify;
+pub mod evaluate;

@@ -1,5 +1,5 @@
-//! The verifiers a process file declares under `verifiers:` (A-38): each made into a verifier, and the problems of its
-//! shape. A step's `verifiers` name them as `{ verifier: <name> }`, the hooks files too.
+//! The evaluators a process file declares under `evaluators:` (A-38): each made into an evaluator, and the problems of its
+//! shape. A step's `evaluators` name them as `{ evaluator: <name> }`, the hooks files too.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -8,48 +8,48 @@ use super::format::Process;
 use super::proc::Shared;
 use super::{form, template};
 use crate::core::config::TemplateSel;
-use crate::core::model::{CommandVerifier, Verifier};
+use crate::core::model::{CommandEvaluator, Evaluator};
 use crate::metrics::spec::{self, Declared};
 
-/// The marker a hooks entry `{ verifier: <name> }` becomes in the command lists the hooks pass around.
-pub const HOOK: &str = "@verifier:";
+/// The marker a hooks entry `{ evaluator: <name> }` becomes in the command lists the hooks pass around.
+pub const HOOK: &str = "@evaluator:";
 
-/// The declared verifier `name` of the process, or why there is none. The project is where a score verifier's definition file
-/// is looked for and a template verifier's document; the process's folder and names fill in a template verifier's paths.
-pub fn verifier(shared: &Shared, name: &str) -> Result<Verifier, String> {
-    verifier_of(&shared.spec, (&shared.project, &shared.home), &shared.vars, name)
+/// The declared evaluator `name` of the process, or why there is none. The project is where a score evaluator's definition file
+/// is looked for and a template evaluator's document; the process's folder and names fill in a template evaluator's paths.
+pub fn evaluator(shared: &Shared, name: &str) -> Result<Evaluator, String> {
+    evaluator_of(&shared.spec, (&shared.project, &shared.home), &shared.vars, name)
 }
 
-/// [`verifier`] from its parts: the process, the project and the process's folder, and the names for a template's paths.
-pub fn verifier_of(process: &Process, (project, home): (&Path, &Path), vars: &BTreeMap<String, String>, name: &str) -> Result<Verifier, String> {
-    let o = process.verifiers.get(name).ok_or_else(|| format!("no verifier `{name}` is declared under `verifiers:`"))?;
-    let verifier = match (&o.metric, &o.score, &o.command, &o.template) {
-        (_, _, Some(c), _) => Verifier::command(name, CommandVerifier::new(c.as_str()).path(o.path.iter().cloned())),
-        (Some(m), _, _, _) => Verifier::metric(name, spec::metric_verifier(m, o.max, o.min)),
-        (_, Some(s), _, _) => Verifier::score(name, spec::score_verifier(s, o.max, o.min, project)),
+/// [`evaluator`] from its parts: the process, the project and the process's folder, and the names for a template's paths.
+pub fn evaluator_of(process: &Process, (project, home): (&Path, &Path), vars: &BTreeMap<String, String>, name: &str) -> Result<Evaluator, String> {
+    let o = process.evaluators.get(name).ok_or_else(|| format!("no evaluator `{name}` is declared under `evaluators:`"))?;
+    let evaluator = match (&o.metric, &o.score, &o.command, &o.template) {
+        (_, _, Some(c), _) => Evaluator::command(name, CommandEvaluator::new(c.as_str()).path(o.path.iter().cloned())),
+        (Some(m), _, _, _) => Evaluator::metric(name, spec::metric_evaluator(m, o.max, o.min)),
+        (_, Some(s), _, _) => Evaluator::score(name, spec::score_evaluator(s, o.max, o.min, project)),
         (_, _, _, Some(t)) => template(home, vars, name, t)?,
-        _ => return Err(format!("verifier `{name}` declares none of `metric`, `score`, `command` or `template`")),
+        _ => return Err(format!("evaluator `{name}` declares none of `metric`, `score`, `command` or `template`")),
     };
-    let verifier = match o.timeout {
-        Some(secs) => verifier.timeout(secs),
-        None => verifier,
+    let evaluator = match o.timeout {
+        Some(secs) => evaluator.timeout(secs),
+        None => evaluator,
     };
-    Ok(o.marked(verifier))
+    Ok(o.marked(evaluator))
 }
 
-/// A template verifier: the document against the template, as [`super::form`] says.
-fn template(home: &Path, vars: &BTreeMap<String, String>, name: &str, t: &TemplateSel) -> Result<Verifier, String> {
-    let fill = |what: &str, text: &str| template::render(text, vars).map_err(|e| format!("verifiers.{name}.{what}: {e}"));
+/// A template evaluator: the document against the template, as [`super::form`] says.
+fn template(home: &Path, vars: &BTreeMap<String, String>, name: &str, t: &TemplateSel) -> Result<Evaluator, String> {
+    let fill = |what: &str, text: &str| template::render(text, vars).map_err(|e| format!("evaluators.{name}.{what}: {e}"));
     let (doc, from) = (fill("doc", &t.doc)?, fill("from", &t.from)?);
     let placeholder = t.placeholder.clone().unwrap_or_else(|| form::PLACEHOLDER.to_string());
     let template_file = home.join(&from);
-    Ok(Verifier::native(name, move |ctx| form::verdict(ctx.dir(), &doc, &template_file, &placeholder)))
+    Ok(Evaluator::native(name, move |ctx| form::evaluation(ctx.dir(), &doc, &template_file, &placeholder)))
 }
 
-/// Every problem with the shape of the process file's `verifiers:`, each at its own key.
+/// Every problem with the shape of the process file's `evaluators:`, each at its own key.
 pub fn problems(process: &Process, home: &Path) -> Vec<String> {
     let mut out = vec![];
-    for (name, o) in &process.verifiers {
+    for (name, o) in &process.evaluators {
         let shape = Declared {
             name,
             metric: o.metric.as_ref(),
@@ -62,9 +62,9 @@ pub fn problems(process: &Process, home: &Path) -> Vec<String> {
         out.extend(spec::problems(&shape, home).iter().map(ToString::to_string));
         let others = [o.metric.is_some(), o.score.is_some(), o.command.is_some()];
         match (&o.template, others.iter().any(|x| *x)) {
-            (Some(_), true) => out.push(format!("verifiers.{name}: a `template:` verifier is that and nothing else")),
-            (Some(t), false) => out.extend(form::problems("", "", t.placeholder.as_deref().unwrap_or(form::PLACEHOLDER)).err().map(|e| format!("verifiers.{name}: {e}"))),
-            (None, false) => out.push(format!("verifiers.{name}: declares none of `metric`, `score`, `command` or `template`")),
+            (Some(_), true) => out.push(format!("evaluators.{name}: a `template:` evaluator is that and nothing else")),
+            (Some(t), false) => out.extend(form::problems("", "", t.placeholder.as_deref().unwrap_or(form::PLACEHOLDER)).err().map(|e| format!("evaluators.{name}: {e}"))),
+            (None, false) => out.push(format!("evaluators.{name}: declares none of `metric`, `score`, `command` or `template`")),
             (None, true) => {}
         }
     }
@@ -74,35 +74,35 @@ pub fn problems(process: &Process, home: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::model::VerifierKind;
+    use crate::core::model::EvaluatorKind;
 
-    fn process(verifiers: &str) -> Process {
-        Process::parse(&format!("verifiers:\n{verifiers}phases: []\n")).unwrap()
+    fn process(evaluators: &str) -> Process {
+        Process::parse(&format!("evaluators:\n{evaluators}phases: []\n")).unwrap()
     }
 
-    /// Each kind of declaration becomes its verifier, with its timeout.
+    /// Each kind of declaration becomes its evaluator, with its timeout.
     #[test]
-    fn a_declared_verifier_is_made_of_its_declaration() {
+    fn a_declared_evaluator_is_made_of_its_declaration() {
         let p = process(
             "  tests: { command: pytest -q, path: [.venv/bin], timeout: 90 }\n  parse: { metric: { id: syntax.parse_errors }, max: 0 }\n  q: { score: { definition: swe-default, version: \"0.4\" }, min: 90 }\n",
         );
-        let tests = verifier_of(&p, (Path::new("/p"), Path::new("/h")), &BTreeMap::new(), "tests").unwrap();
-        assert!(matches!(&tests.kind, VerifierKind::Command(c) if c.command == "pytest -q" && c.path == [".venv/bin"]));
+        let tests = evaluator_of(&p, (Path::new("/p"), Path::new("/h")), &BTreeMap::new(), "tests").unwrap();
+        assert!(matches!(&tests.kind, EvaluatorKind::Command(c) if c.command == "pytest -q" && c.path == [".venv/bin"]));
         assert_eq!(tests.timeout, Some(90));
-        assert!(matches!(verifier_of(&p, (Path::new("/p"), Path::new("/h")), &BTreeMap::new(), "parse").unwrap().kind, VerifierKind::Metric(_)));
-        assert!(matches!(verifier_of(&p, (Path::new("/p"), Path::new("/h")), &BTreeMap::new(), "q").unwrap().kind, VerifierKind::Score(_)));
-        assert!(verifier_of(&p, (Path::new("/p"), Path::new("/h")), &BTreeMap::new(), "nope").unwrap_err().contains("no verifier `nope`"));
+        assert!(matches!(evaluator_of(&p, (Path::new("/p"), Path::new("/h")), &BTreeMap::new(), "parse").unwrap().kind, EvaluatorKind::Metric(_)));
+        assert!(matches!(evaluator_of(&p, (Path::new("/p"), Path::new("/h")), &BTreeMap::new(), "q").unwrap().kind, EvaluatorKind::Score(_)));
+        assert!(evaluator_of(&p, (Path::new("/p"), Path::new("/h")), &BTreeMap::new(), "nope").unwrap_err().contains("no evaluator `nope`"));
     }
 
-    /// A template verifier is a native verifier over its paths with the process's names filled in (what it says is tested in
+    /// A template evaluator is a native evaluator over its paths with the process's names filled in (what it says is tested in
     /// `form`); it is that and nothing else.
     #[test]
-    fn a_template_verifier_is_declared_with_its_paths() {
+    fn a_template_evaluator_is_declared_with_its_paths() {
         let p = process("  form: { template: { doc: \"{{ out }}.md\", from: form.md } }\n");
         let vars = BTreeMap::from([("out".to_string(), "report".to_string())]);
-        let j = verifier_of(&p, (Path::new("/p"), Path::new("/h")), &vars, "form").unwrap();
-        assert!(matches!(j.kind, VerifierKind::Native { .. }));
-        assert!(verifier_of(&p, (Path::new("/p"), Path::new("/h")), &BTreeMap::new(), "form").unwrap_err().contains("verifiers.form.doc"));
+        let j = evaluator_of(&p, (Path::new("/p"), Path::new("/h")), &vars, "form").unwrap();
+        assert!(matches!(j.kind, EvaluatorKind::Native { .. }));
+        assert!(evaluator_of(&p, (Path::new("/p"), Path::new("/h")), &BTreeMap::new(), "form").unwrap_err().contains("evaluators.form.doc"));
         let both = process("  x: { template: { doc: a, from: b }, command: true }\n");
         assert!(problems(&both, Path::new("/p"))[0].contains("is that and nothing else"));
     }
@@ -113,7 +113,7 @@ mod tests {
         let p = process("  a: { command: x, max: 1 }\n  b: {}\n  c: { metric: { id: a.b } }\n");
         let found = problems(&p, Path::new("/p"));
         assert_eq!(found.len(), 3, "{found:?}");
-        assert!(found[0].starts_with("verifiers.a: ") && found[1].starts_with("verifiers.b: ") && found[2].starts_with("verifiers.c: "));
+        assert!(found[0].starts_with("evaluators.a: ") && found[1].starts_with("evaluators.b: ") && found[2].starts_with("evaluators.c: "));
         assert!(problems(&process("  ok: { command: true }\n"), Path::new("/p")).is_empty());
     }
 }

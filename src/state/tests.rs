@@ -8,8 +8,8 @@ fn phase_round_trips_through_its_legacy_wire_strings() {
         (Phase::Starting, "starting"),
         (Phase::Inject, "inject"),
         (Phase::Run, "run"),
-        (Phase::Verify, "verify"),
-        (Phase::Gate, "gate"),
+        (Phase::Evaluate, "evaluate"),
+        (Phase::Attempt, "attempt"),
         (Phase::Backoff, "backoff"),
         (Phase::Done, "done"),
     ] {
@@ -40,7 +40,7 @@ fn old_schema_deserializes_with_defaults() {
         "goals_met":2,"goals_total":3,
         "goals":[{"id":"g","goal_type":"cardinal","state":"in_progress","invariant":false,
                   "value":18.0,"max":28.0,"target":28.0,"delta":0.0,
-                  "rationale":"18/28","verifier_kind":"script"}],
+                  "rationale":"18/28","evaluator_kind":"script"}],
         "now":"x","think":"y","summary_cumulative":"s","summary_windowed":"w",
         "seq":12,"finished":false,"finish_reason":""
     }"#;

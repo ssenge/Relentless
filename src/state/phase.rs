@@ -4,7 +4,7 @@
 //! hand-written serde impls (so an unknown stage from another `rlt` build round-trips verbatim
 //! rather than crashing the reader). It carries no dependency on `DashboardState`.
 
-/// The outer loop's current stage. The four deterministic stages (INJECT → RUN → VERIFY → GATE)
+/// The outer loop's current stage. The four deterministic stages (INJECT → RUN → EVALUATE → ATTEMPT)
 /// plus the three off-cycle ones.
 ///
 /// Was a bare `String` assigned from literals at ~10 sites in loop_.rs and re-matched by literal
@@ -27,10 +27,10 @@ pub enum Phase {
     Starting,
     Inject,
     Run,
-    Verify,
-    Gate,
+    Evaluate,
+    Attempt,
     Backoff,
-    /// a `skip_verifiers` step whose work is staged onto the span (§7.4).
+    /// a `stage_only` step whose work is staged onto the span (§7.4).
     Staging,
     Done,
     /// A stage name this build doesn't know — from a state.json written by another rlt version.
@@ -45,8 +45,8 @@ impl Phase {
             Phase::Starting => "starting",
             Phase::Inject => "inject",
             Phase::Run => "run",
-            Phase::Verify => "verify",
-            Phase::Gate => "gate",
+            Phase::Evaluate => "evaluate",
+            Phase::Attempt => "attempt",
             Phase::Backoff => "backoff",
             Phase::Staging => "staging",
             Phase::Done => "done",
@@ -67,8 +67,8 @@ impl From<&str> for Phase {
             "starting" => Phase::Starting,
             "inject" => Phase::Inject,
             "run" => Phase::Run,
-            "verify" => Phase::Verify,
-            "gate" => Phase::Gate,
+            "evaluate" => Phase::Evaluate,
+            "attempt" => Phase::Attempt,
             "backoff" => Phase::Backoff,
             "staging" => Phase::Staging,
             "done" => Phase::Done,

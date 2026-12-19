@@ -11,4 +11,4 @@ Score 0–100:
 A score >= 85 means the goal is met.
 
 Base the score ONLY on what's in the CONTEXT. Be concise.
-Output ONLY the verdict JSON: {"met": <bool>, "value": <0-100>, "max": 100, "target": 85, "rationale": "<one sentence>"}
+Output ONLY the evaluation JSON: {"met": <bool>, "value": <0-100>, "max": 100, "target": 85, "rationale": "<one sentence>"}

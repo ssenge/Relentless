@@ -84,11 +84,11 @@ fn a_misspelled_key_fails_both_the_schema_and_the_parser() {
     for bad in [
         "projet: \"p\"\n",
         "defaults: { agnet: \"claude\" }\n",
-        "steps: { w: { verifier_model: \"x\" } }\n",
+        "steps: { w: { evaluator_model: \"x\" } }\n",
         "sequence: { steps: [{ step: \"w\", tims: 2 }] }\n",
         "sequence: { limits: { token: 5 } }\n",
-        "verifiers: { cc: { metric: { idd: \"a.b\" }, max: 1 } }\n",
-        "verifiers: { q: { score: { definition: \"swe-default\", version: \"2\", name: \"x\" } } }\n",
+        "evaluators: { cc: { metric: { idd: \"a.b\" }, max: 1 } }\n",
+        "evaluators: { q: { score: { definition: \"swe-default\", version: \"2\", name: \"x\" } } }\n",
         "context: [{ path: \"/kb\", as: \"kb\", mod: \"ro\" }]\n",
         "isolation_policy: { pass_envs: [\"X\"] }\n",
         "isolation_policy: { network: { alow: [\"x.com\"] } }\n",
@@ -111,7 +111,7 @@ fn the_removed_keys_are_refused_and_roles_take_their_place() {
         "project: \"p\"\n",
         "defaults: { agent: \"claude\" }\n",
         "defaults: { model: \"m\", effort: \"high\" }\n",
-        "verifier: { agent: \"claude\", model: \"m\" }\n",
+        "evaluator: { agent: \"claude\", model: \"m\" }\n",
         "steps: { w: { agent: \"codex\" } }\n",
         "steps: { w: { model: \"m\" } }\n",
     ] {
@@ -141,7 +141,7 @@ fn a_minimal_config_validates() {
 fn the_confinement_keys_validate() {
     let v = validator();
     let doc = "context:\n  - { path: \"~/kb\", as: \"brain\", mode: \"ro\" }\n  - { path: \"../docs\", as: \"docs\" }\n\
-               verifier: { image: \"rlt-claude\" }\n\
+               evaluator: { image: \"rlt-claude\" }\n\
                isolation_policy: { network: { allow: [\"api.anthropic.com\", \"*.npmjs.org:443\"] }, pass_env: [\"NPM_TOKEN\"], credentials: [\"~/.config/gh\"] }\n";
     let errs = errors(&v, doc);
     assert!(errs.is_empty(), "{}", errs.join("\n"));

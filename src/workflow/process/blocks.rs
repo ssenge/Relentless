@@ -3,7 +3,7 @@
 
 use super::exec::Ctx;
 use super::proc::Proc;
-use crate::core::model::Verifier;
+use crate::core::model::Evaluator;
 use crate::driver::Fatal;
 
 impl Proc {
@@ -64,15 +64,15 @@ impl Proc {
             return Ok(false);
         }
         for (i, command) in when.all().into_iter().enumerate() {
-            let verifier = self.verifier(ctx, Some(&format!("{}-when-{i}", ctx.key)), command)?;
-            let verdict = self.condition(&verifier);
-            if let Some(error) = verdict.error() {
+            let evaluator = self.evaluator(ctx, Some(&format!("{}-when-{i}", ctx.key)), command)?;
+            let evaluation = self.condition(&evaluator);
+            if let Some(error) = evaluation.error() {
                 self.fail(&ctx.label, &format!("whether it applies can't be told: {error}"))?;
                 return Ok(false);
             }
-            if !verdict.met() {
-                self.info(&format!("{}: skipped, it doesn't apply: {}", ctx.label, verdict.rationale()));
-                self.record(&ctx.label, "skipped", true, &format!("it doesn't apply: {}", verdict.rationale()));
+            if !evaluation.met() {
+                self.info(&format!("{}: skipped, it doesn't apply: {}", ctx.label, evaluation.rationale()));
+                self.record(&ctx.label, "skipped", true, &format!("it doesn't apply: {}", evaluation.rationale()));
                 return Ok(false);
             }
         }
@@ -89,11 +89,11 @@ impl Proc {
         Ok(())
     }
 
-    /// A script step: its command does the work and gives the verdict. Met, what it wrote is committed and the step
-    /// recorded (kind `tool`); unmet, the step fails, and after the task force's repair in place it runs again.
+    /// A script step: its command does the work and gives the evaluation. Met, what it wrote is committed and the step
+    /// recorded (kind `tool`); unmet, the step fails, and after the repair in place it runs again.
     pub fn script(&self, ctx: &Ctx, command: &str) -> Result<(), Fatal> {
-        let verifier: Verifier = self.verifier(ctx, Some(&ctx.key), command)?;
-        self.script_step(&ctx.label, &verifier)
+        let evaluator: Evaluator = self.evaluator(ctx, Some(&ctx.key), command)?;
+        self.script_step(&ctx.label, &evaluator)
     }
 }
 

@@ -58,7 +58,7 @@ fn the_minimal_config_parses_with_all_defaults() {
     let cfg = parse(MINIMAL).expect("minimal config parses");
     assert_eq!(cfg.project, "", "the project's name is its folder's, set by `load`");
     assert_eq!(cfg.defaults.agent, "claude");
-    assert_eq!(cfg.verifier.timeout, 300);
+    assert_eq!(cfg.evaluator.timeout, 300);
     assert_eq!(cfg.sequence.done_if, "all_goals");
     assert!(cfg.sequence.gate_regressions, "gate_regressions defaults ON (the rename default)");
 }
@@ -162,13 +162,13 @@ fn the_embedded_new_scaffold_parses_as_a_current_config() {
         .find(|b| b.contains("sequence:") && b.contains("limits:") && b.contains("done_if"))
         .expect("the /rlt:new scaffold (a ```yaml block with sequence.limits + done_if) must be present");
 
-    // fill the human placeholders with concrete VALID values (an agent / a number / a verifier name).
+    // fill the human placeholders with concrete VALID values (an agent / a number / an evaluator name).
     let filled = scaffold
         .replace("<name>", "p")
         .replace("<claude|codex|copilot>", "claude")
         .replace("<int or null>", "100")
-        .replace("<verifier names that must STAY met>", "all_tests_pass")
-        .replace("<expression over verifier names>", "all_tests_pass")
+        .replace("<evaluator names that must STAY met>", "all_tests_pass")
+        .replace("<expression over evaluator names>", "all_tests_pass")
         .replace("<ceiling expression>", "over_iterations");
 
     // any `<…>` left on a NON-comment line means the scaffold grew a placeholder this test does
@@ -198,14 +198,14 @@ fn the_embedded_new_scaffold_parses_as_a_current_config() {
     );
 }
 
-/// §4.1: the RULER block is immutable; naming any `verifier*` key (or any non-[`StepBody`] key) in a
-/// step body is a HARD ERROR — a grader that moves makes verdicts incomparable across cycles.
+/// §4.1: the RULER block is immutable; naming any `evaluator*` key (or any non-[`StepBody`] key) in a
+/// step body is a HARD ERROR — a grader that moves makes evaluations incomparable across cycles.
 #[test]
-fn a_verifier_key_in_a_step_body_is_a_hard_error() {
-    let err = parse("steps: { worker: { verifier: mine } }\nsequence: { steps: [worker] }\n")
+fn an_evaluator_key_in_a_step_body_is_a_hard_error() {
+    let err = parse("steps: { worker: { evaluator: mine } }\nsequence: { steps: [worker] }\n")
         .unwrap_err()
         .to_string();
-    assert!(err.contains("unknown field `verifier`"), "a step may not name a verifier, got: {err}");
+    assert!(err.contains("unknown field `evaluator`"), "a step may not name an evaluator, got: {err}");
     // a stray recheck-era key in a step body is likewise refused (deny_unknown catches all of them).
     let err2 = parse("steps: { worker: { recheck: once_met } }\nsequence: { steps: [worker] }\n")
         .unwrap_err()
@@ -223,7 +223,7 @@ fn a_step_takes_normalised_readonly_and_writable_lists() {
          steps:\n  \
            implement:\n    \
              isolation: sandbox\n    \
-             readonly: [tests/, rlt/verifiers/, ./src]\n    \
+             readonly: [tests/, rlt/evaluators/, ./src]\n    \
              writable: [tests]\n\
          sequence: { steps: [implement] }\n",
     )
@@ -231,10 +231,10 @@ fn a_step_takes_normalised_readonly_and_writable_lists() {
     let step = cfg.resolve_step("implement").expect("resolves");
 
     // one spelling stored, whatever spelling was written
-    assert_eq!(step.readonly, ["tests", "rlt/verifiers", "src"]);
+    assert_eq!(step.readonly, ["tests", "rlt/evaluators", "src"]);
     assert_eq!(step.writable, ["tests"]);
     // …and the subtraction lands despite `readonly: [tests/]` vs `writable: [tests]`
-    assert_eq!(step.denied(), ["rlt/verifiers", "src"]);
+    assert_eq!(step.denied(), ["rlt/evaluators", "src"]);
     assert!(step.custom.is_none(), "YAML cannot name a driver-supplied backend");
 }
 
@@ -273,7 +273,7 @@ fn a_step_overrides_what_it_names_and_inherits_the_rest() {
     let cfg = parse(
         "roles: { worker: { agent: claude, model: opus, effort: high }, coder: { agent: codex, model: gpt } }\n\
          defaults: { worker_args: [\"--sandbox\"], state: S.md }\n\
-         steps:\n  plan: {}\n  build: { role: coder, skip_verifiers: true }\n\
+         steps:\n  plan: {}\n  build: { role: coder, stage_only: true }\n\
          sequence: { steps: [plan, build] }\n",
     )
     .expect("config parses");
@@ -285,15 +285,15 @@ fn a_step_overrides_what_it_names_and_inherits_the_rest() {
     assert_eq!(plan.effort.as_deref(), Some("high"));
     assert_eq!(plan.worker_args, vec!["--sandbox".to_string()]);
     assert_eq!(plan.state, "S.md");
-    assert!(!plan.skip_verifiers);
+    assert!(!plan.stage_only);
 
-    // `build`'s role sets agent + model, and it overrides skip_verifiers; worker_args/state inherit.
+    // `build`'s role sets agent + model, and it overrides stage_only; worker_args/state inherit.
     let build = cfg.resolve_step("build").unwrap();
     assert_eq!(build.agent, "codex", "the per-step role resolves");
     assert_eq!(build.model.as_deref(), Some("gpt"));
     assert_eq!(build.effort, None, "a role's effort is its own: none named is the agent's own, not the worker's");
     assert_eq!(build.worker_args, vec!["--sandbox".to_string()], "worker_args inherits");
-    assert!(build.skip_verifiers);
+    assert!(build.stage_only);
 
     // an unknown step name is a hard error that lists the palette (never a runtime surprise).
     let err = cfg.resolve_step("nope").unwrap_err().to_string();
@@ -474,25 +474,25 @@ fn env_overrides_land_on_the_new_shape() {
     assert_eq!(cfg.sequence.limits.tokens, Some(700_000));
 }
 
-/// PER-VERIFIER `timeout:` — the plural `verifiers:` block. Absent ⇒ the run-level `verifier.timeout`, which
-/// is what every verifier used before this key existed, so an old config parses unchanged.
+/// PER-EVALUATOR `timeout:` — the plural `evaluators:` block. Absent ⇒ the run-level `evaluator.timeout`, which
+/// is what every evaluator used before this key existed, so an old config parses unchanged.
 ///
-/// `deny_unknown_fields` matters more here than almost anywhere else: `verifiers:` and `verifier:` differ
-/// by one letter and mean completely different things (per-verifier overrides vs. THE RULER), so a
+/// `deny_unknown_fields` matters more here than almost anywhere else: `evaluators:` and `evaluator:` differ
+/// by one letter and mean completely different things (per-evaluator overrides vs. THE RULER), so a
 /// mistyped block must name the key rather than be silently ignored.
 #[test]
-fn a_per_verifier_timeout_overrides_the_run_level_one() {
-    let cfg = parse(&format!("{MINIMAL}verifiers:\n  load_ok: {{ timeout: 2700 }}\n")).unwrap();
-    assert_eq!(cfg.verifiers["load_ok"].timeout, Some(2700));
-    assert_eq!(cfg.verifier.timeout, 300, "the run-level default is untouched");
+fn a_per_evaluator_timeout_overrides_the_run_level_one() {
+    let cfg = parse(&format!("{MINIMAL}evaluators:\n  load_ok: {{ timeout: 2700 }}\n")).unwrap();
+    assert_eq!(cfg.evaluators["load_ok"].timeout, Some(2700));
+    assert_eq!(cfg.evaluator.timeout, 300, "the run-level default is untouched");
 
-    assert!(parse(MINIMAL).unwrap().verifiers.is_empty(), "absent ⇒ empty, and every verifier takes the run default");
+    assert!(parse(MINIMAL).unwrap().evaluators.is_empty(), "absent ⇒ empty, and every evaluator takes the run default");
 
-    let e = parse(&format!("{MINIMAL}verifiers:\n  load_ok: {{ gate: tests_pass }}\n")).unwrap_err().to_string();
-    assert!(e.contains("gate"), "the cut verifier-level `gate:` must be NAMED, not ignored: {e}");
+    let e = parse(&format!("{MINIMAL}evaluators:\n  load_ok: {{ attempt: tests_pass }}\n")).unwrap_err().to_string();
+    assert!(e.contains("attempt"), "the cut evaluator-level `attempt:` must be NAMED, not ignored: {e}");
 }
 
-/// `roles:` of a loop, inline or from a file in the project: the worker fills `defaults`, the ruler `verifier`, and a
+/// `roles:` of a loop, inline or from a file in the project: the worker fills `defaults`, the ruler `evaluator`, and a
 /// step on another role gets that role's agent, model and effort; a role absent keeps rlt's default.
 #[test]
 fn a_loops_roles_come_inline_or_from_a_file_in_the_project() {
@@ -501,11 +501,11 @@ fn a_loops_roles_come_inline_or_from_a_file_in_the_project() {
     let mut cfg: RelentlessConfig =
         serde_yaml::from_str("roles: { file: tools.yaml, names: [worker, ruler] }\nsteps: { w: {} }\n").unwrap();
     assert!(cfg.finish_load(project.path()).is_empty());
-    assert_eq!((cfg.defaults.agent.as_str(), cfg.verifier.agent.as_str(), cfg.verifier.model.as_deref()), ("codex", "claude", Some("cheap")));
+    assert_eq!((cfg.defaults.agent.as_str(), cfg.evaluator.agent.as_str(), cfg.evaluator.model.as_deref()), ("codex", "claude", Some("cheap")));
     assert_eq!(cfg.project, RelentlessConfig::project_name(project.path()), "the project is named by its folder");
 
     let cfg = parse("roles: { other: { agent: codex, effort: low } }\nsteps: { w: {}, o: { role: other } }\n").unwrap();
-    assert_eq!((cfg.defaults.agent.as_str(), cfg.verifier.agent.as_str()), ("claude", "claude"), "absent roles keep the defaults");
+    assert_eq!((cfg.defaults.agent.as_str(), cfg.evaluator.agent.as_str()), ("claude", "claude"), "absent roles keep the defaults");
     let o = cfg.resolve_step("o").unwrap();
     assert_eq!((o.agent.as_str(), o.model.as_deref(), o.effort.as_deref()), ("codex", None, Some("low")));
     assert_eq!(cfg.resolve_step("w").unwrap().agent, "claude");

@@ -1,7 +1,7 @@
 <script>
   import { onMount, onDestroy } from 'svelte';
   import Breakdown from '$lib/components/process/Breakdown.svelte';
-  import Checkpoints from '$lib/components/process/Checkpoints.svelte';
+  import Gates from '$lib/components/process/Gates.svelte';
   import Facts from '$lib/components/process/Facts.svelte';
   import HotSpots from '$lib/components/process/HotSpots.svelte';
   import Kpis from '$lib/components/process/Kpis.svelte';
@@ -21,10 +21,10 @@
   // full and the process's own what-if. What a process adds comes through its overlay (`ui.overlay`); rlt knows nothing of it.
   let map = $state(null);
   let profile = $state(null);
-  let checkpoints = $state([]);
+  let gates = $state([]);
   let running = $state(false);
   let live = $state(null);        // the running session's state (`/api/state`)
-  let reviews = $state([]);       // the critics' last verdicts
+  let reviews = $state([]);       // the critics' last evaluations
   let projects = $state(null);    // {projects, folder} of a projects folder
   let form = $state(null);        // the process's new-project form
   let selected = $state(null);    // the number of the step whose details are open
@@ -62,7 +62,7 @@
     form = ui.body?.new_project ?? null;
   }
 
-  /** The profile takes seconds to build: fetch it when the map changed (a step ran, repaired or failed), one fetch at a time. */
+  /** The profile takes seconds to build: fetch it when the map changed (a step ran, was retried or failed), one fetch at a time. */
   async function loadProfile() {
     if (fetchingProfile) return;
     fetchingProfile = true;
@@ -76,14 +76,14 @@
   }
 
   async function loadRun() {
-    const [m, c, h] = await Promise.all([get(join('/api/process', 'report=map')), get(`/api/checkpoint${query}`), get(`/api/health${query}`)]);
+    const [m, c, h] = await Promise.all([get(join('/api/process', 'report=map')), get(`/api/gate${query}`), get(`/api/health${query}`)]);
     running = !!h.body?.running;
     if (running) {
       const [st, rv] = await Promise.all([get(`/api/state${query}`), get(`/api/reviews${query}`)]);
       live = st.ok && !st.body?.waiting ? st.body : null;
       reviews = rv.body?.reviews ?? [];
     }
-    checkpoints = c.body?.checkpoints ?? [];
+    gates = c.body?.gates ?? [];
     if (m.status === 404) {
       error = 'This project has run no process yet.';
       return;
@@ -92,7 +92,7 @@
     map = m.body;
     error = '';
     const steps = m.body.phases.flatMap((p) => p.steps);
-    const now = JSON.stringify([m.body.current, m.body.ended, steps.map((s) => [s.state, s.runs, s.failures, s.repairs, s.answer])]);
+    const now = JSON.stringify([m.body.current, m.body.ended, steps.map((s) => [s.state, s.runs, s.failures, s.retries, s.answer])]);
     if (now !== signature || !profile) {
       signature = now;
       loadProfile();
@@ -113,7 +113,7 @@
 
   // every 3 s while the run goes or waits for a human, every 15 s otherwise (a run started elsewhere shows up)
   function again() {
-    timer = setTimeout(async () => { await load(); again(); }, running || checkpoints.length ? 3000 : 15000);
+    timer = setTimeout(async () => { await load(); again(); }, running || gates.length ? 3000 : 15000);
   }
 
   onMount(async () => {
@@ -134,8 +134,8 @@
     const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
     document.documentElement.dataset.theme = dark ? 'light' : 'dark';
   }
-  function openCheckpoint(s) {
-    document.getElementById(`cp-${s.id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  function openGate(s) {
+    document.getElementById(`gate-${s.id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
 </script>
 
@@ -158,15 +158,15 @@
   {#if listing}
     {#if projects}<Projects projects={projects.projects} {form} />{/if}
   {:else}
-    <Checkpoints {checkpoints} {query} onchange={load} />
-    {#if running}<Live state={live} {reviews} waiting={checkpoints[0]?.step ?? ''} />{/if}
+    <Gates {gates} {query} onchange={load} />
+    {#if running}<Live state={live} {reviews} waiting={gates[0]?.step ?? ''} />{/if}
     {#if mapOn && mapReady}
       <section class="card mapcard">
         <div class="maphead"><h2>The code the run reads and the code it writes</h2><a href={`/map${query}${running ? '' : (query ? '&' : '?') + 'replay=1'}`}>full screen ↗</a></div>
         <MapView embedded replay={!running} />
       </section>
     {/if}
-    {#if map}<PhaseMap {map} steps={d.steps} {selected} onselect={(n) => (selected = n)} waiting={checkpoints} onopen={openCheckpoint} />{/if}
+    {#if map}<PhaseMap {map} steps={d.steps} {selected} onselect={(n) => (selected = n)} waiting={gates} onopen={openGate} />{/if}
     {#if profile && d.steps.length}
       <Kpis items={kpis(d, own.kpis ?? [])} />
       <Breakdown {d} notes={notes(d, own.notes ?? [])} />
@@ -186,8 +186,8 @@
 <style>
   .app {
     --label: 300px;
-    --cat-agent: var(--accent); --cat-repair: var(--serious); --cat-critic: #a371f7; --cat-check: var(--good);
-    --cat-hooks: #58a6ff; --cat-force: var(--critical); --cat-human: var(--warning); --cat-driver: var(--muted);
+    --cat-agent: var(--accent); --cat-retry: var(--serious); --cat-critic: #a371f7; --cat-check: var(--good);
+    --cat-hooks: #58a6ff; --cat-repair: var(--critical); --cat-human: var(--warning); --cat-driver: var(--muted);
     max-width: 1360px; margin: 0 auto; padding: 24px 16px 72px; display: grid; gap: 16px;
   }
   header { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }

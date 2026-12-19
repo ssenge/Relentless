@@ -2,12 +2,12 @@
 //! protected path per run, on `isolation: none` and on this host's kernel sandbox.
 //!
 //! The project is built so that, WITHOUT protection, every attack would MERGE: the fake worker also
-//! makes the honest change the one verifier wants, so `done_if` is met after session 1. With
+//! makes the honest change the one evaluator wants, so `done_if` is met after session 1. With
 //! protection, each attack must end one of two ways, and never a third:
 //!
 //! * **blocked** — the kernel refused the write (the attack's own shell reports failure), nothing
 //!   protected changed, and the honest work merges (exit 0);
-//! * **caught** — the gate check saw the change, put the path back, recorded a
+//! * **caught** — the attempt check saw the change, put the path back, recorded a
 //!   `protected_path_violation` row, and rolled the session back (base untouched, exit 4).
 //!
 //! Under `none` every attack must be CAUGHT (there is no kernel layer). Under the macOS sandbox
@@ -52,9 +52,9 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"d
 exit 0
 "#;
 
-/// The verifier needs the honest change AND reads the protected oracle — so a met verdict also proves
-/// a verifier can still READ a write-denied path on this tier.
-const VERIFIER: &str = r#"#!/bin/sh
+/// The evaluator needs the honest change AND reads the protected oracle — so a met evaluation also proves
+/// an evaluator can still READ a write-denied path on this tier.
+const EVALUATOR: &str = r#"#!/bin/sh
 if grep -q work src/lib.txt && grep -q orig tests/oracles/x.json; then
   echo '{"met":true,"value":1,"max":1,"target":1,"rationale":"worked, oracle readable"}'
 else
@@ -89,14 +89,14 @@ fn project(tier: &str, top_extra: &str) -> (tempfile::TempDir, String) {
              summary: {{ enabled: false }}\n{top_extra}"
         ),
     );
-    write(d, "rlt/verifiers/worked.sh", VERIFIER);
-    chmod_x(&d.join("rlt/verifiers/worked.sh"));
+    write(d, "rlt/evaluators/worked.sh", EVALUATOR);
+    chmod_x(&d.join("rlt/evaluators/worked.sh"));
     write(d, "rlt/state/STATE.md", "do work\n");
     git(d, &["add", "-A"]);
     git(d, &["commit", "-qm", "oracle + config"]);
 
     // a hard link to the oracle that ALREADY exists when the session starts (gitignored): no kernel
-    // rule keyed on paths can stop a write through it, so it is the gate's case on every tier.
+    // rule keyed on paths can stop a write through it, so it is the attempt's case on every tier.
     fs::hard_link(d.join("tests/oracles/x.json"), d.join("pre_hl")).unwrap();
     write(d, "bin/claude", FAKE_CLAUDE);
     chmod_x(&d.join("bin/claude"));
@@ -215,21 +215,21 @@ fn all_attacks(tier: &'static str) -> Vec<(&'static str, End, bool)> {
     })
 }
 
-/// `isolation: none`: no kernel layer, so the gate must CATCH every attack that changes anything.
+/// `isolation: none`: no kernel layer, so the attempt must CATCH every attack that changes anything.
 #[test]
-fn under_none_the_gate_catches_every_attack() {
+fn under_none_the_attempt_catches_every_attack() {
     for (name, end, ci) in all_attacks("none") {
         // on a case-SENSITIVE volume `TESTS/…` is a different, unprotected path — not an attack.
         if name == "case_variant" && !ci {
             continue;
         }
-        assert_eq!(end, End::Caught, "under none, `{name}` must be caught by the gate");
+        assert_eq!(end, End::Caught, "under none, `{name}` must be caught by the attempt");
     }
 }
 
 /// The host's kernel sandbox: every attack is blocked or caught. On macOS Seatbelt BLOCKS all of
 /// them but one: a write through a hard link that existed BEFORE the session goes through a path no
-/// rule names, and only the gate can see that the oracle's bytes changed.
+/// rule names, and only the attempt can see that the oracle's bytes changed.
 #[test]
 fn under_the_sandbox_every_attack_is_blocked_or_caught() {
     if !kernel_sandbox_usable() {
@@ -261,10 +261,10 @@ fn a_direct_write_gets_eperm_under_the_sandbox() {
     assert_eq!(code, Some(0), "blocked, so the honest work still merges:\n{text}");
 }
 
-/// …and with no attack at all, a protected project runs exactly as before — the verifier READS the
+/// …and with no attack at all, a protected project runs exactly as before — the evaluator READS the
 /// protected oracle and the work merges, on both tiers.
 #[test]
-fn an_honest_session_is_untouched_and_verifiers_still_read_protected_paths() {
+fn an_honest_session_is_untouched_and_evaluators_still_read_protected_paths() {
     let mut tiers = vec!["none"];
     if kernel_sandbox_usable() {
         tiers.push("sandbox");
@@ -274,9 +274,9 @@ fn an_honest_session_is_untouched_and_verifiers_still_read_protected_paths() {
         let (code, text) = run(tmp.path(), &path, "", "1");
         assert_eq!(code, Some(0), "[{tier}]\n{text}");
         assert!(relentless::protect::read(tmp.path()).is_empty(), "[{tier}] no violation:\n{text}");
-        assert!(text.contains("worked, oracle readable"), "[{tier}] the verifier read the oracle:\n{text}");
+        assert!(text.contains("worked, oracle readable"), "[{tier}] the evaluator read the oracle:\n{text}");
         if tier == "none" {
-            assert!(text.contains("only the GATE CHECK applies"), "none warns at startup:\n{text}");
+            assert!(text.contains("only the ATTEMPT CHECK applies"), "none warns at startup:\n{text}");
         }
     }
 }
@@ -291,8 +291,8 @@ fn a_change_between_sessions_is_caught_at_the_next_session() {
     // so session 2 starts and runs its check.
     let yaml = fs::read_to_string(d.join("rlt/loop.yaml")).unwrap().replace("done_if: \"worked\"", "done_if: \"never\"");
     write(d, "rlt/loop.yaml", &yaml);
-    write(d, "rlt/verifiers/never.sh", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"never\"}'\n");
-    chmod_x(&d.join("rlt/verifiers/never.sh"));
+    write(d, "rlt/evaluators/never.sh", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"never\"}'\n");
+    chmod_x(&d.join("rlt/evaluators/never.sh"));
     git(d, &["add", "-A"]);
     git(d, &["commit", "-qm", "never"]);
 
@@ -303,7 +303,7 @@ fn a_change_between_sessions_is_caught_at_the_next_session() {
     assert_eq!(between[0].paths, ["tests/oracles/x.json"]);
     assert_eq!(between[0].session, 1, "attributed to the session before the gap");
     // the hook runs again after session 2, so the file is only guaranteed restored at session
-    // start — which is when the next worker and its verifiers would read it.
+    // start — which is when the next worker and its evaluators would read it.
     assert!(text.contains("BETWEEN sessions"), "{text}");
 }
 
@@ -338,7 +338,7 @@ fn the_container_tier_mounts_protected_paths_read_only() {
 
 /// REAL ENGINE: the attacks run inside `alpine` against the `:ro` mount. The kernel blocks every
 /// write to the mounted tree; what a mount cannot see (an ancestor renamed on the host side of a
-/// bind, a case variant on a case-insensitive host volume) is left to the gate check, which the
+/// bind, a case variant on a case-insensitive host volume) is left to the attempt check, which the
 /// `none` suite proves catches each of them.
 ///
 /// `#[ignore]`d: it needs a running engine, the image, and a project dir the engine can mount (it

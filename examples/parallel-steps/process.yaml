@@ -21,12 +21,12 @@ phases:
       name: Write the guide
       kind: agent
       sections: [{ text: "FILE=guide.md" }]     # the brief names the file this lane writes
-      verifiers: [verifiers/guide-made.sh]
+      evaluators: [evaluators/guide-made.sh]
     - id: slides
       name: Write the slides
       kind: agent
       sections: [{ text: "FILE=slides.md" }]
-      verifiers: [verifiers/slides-made.sh]
+      evaluators: [evaluators/slides-made.sh]
   - id: collect
     name: Collect the docs
     kind: script

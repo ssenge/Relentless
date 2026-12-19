@@ -86,7 +86,7 @@ fn delete_and_recreate_is_caught_and_an_identical_recreate_is_not_a_change() {
         }),
         ["tests/oracles/x.json"]
     );
-    // same bytes, same mode, new inode: nothing a verifier could observe changed.
+    // same bytes, same mode, new inode: nothing an evaluator could observe changed.
     assert!(caught(|r| {
         fs::remove_file(r.join("tests/oracles/x.json")).unwrap();
         fs::write(r.join("tests/oracles/x.json"), "orig").unwrap();
@@ -277,9 +277,9 @@ fn union_adds_and_dedupes_across_spellings() {
 }
 
 #[test]
-fn none_warns_that_only_the_gate_applies() {
+fn none_warns_that_only_the_attempt_applies() {
     let w = check_step("impl", Isolation::None, &["tests/oracles/**".into()]).unwrap().expect("a warning");
-    assert!(w.contains("GATE CHECK") && w.contains("impl") && w.contains("tests/oracles/**"), "{w}");
+    assert!(w.contains("ATTEMPT CHECK") && w.contains("impl") && w.contains("tests/oracles/**"), "{w}");
     assert_eq!(check_step("impl", Isolation::None, &[]), Ok(None), "nothing listed, nothing to say");
 }
 

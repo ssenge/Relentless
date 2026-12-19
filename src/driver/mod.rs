@@ -10,22 +10,22 @@
 //! # What lives here
 //!
 //! This module is being built in the order of BUILD.md §4. Today it holds the **public value
-//! types** — the things a driver names, matches on and stores — [`Step`], the step builder with its
+//! types** — the things a driver names, matches on and stores — [`Atom`], the step builder with its
 //! template merge rules, and [`Relentless`], the facade itself.
 //!
 //! Run end is `Drop for Relentless`: `main` returning IS the end of the run, so the ledger, `state.json`
-//! and the ungated-span warning are written there rather than by a post-loop block no driver would
-//! call. ⛔ rlt never auto-merges an ungated span and never auto-rolls it back — it names the branch
+//! and the unattempted-span warning are written there rather than by a post-loop block no driver would
+//! call. ⛔ rlt never auto-merges an unattempted span and never auto-rolls it back — it names the branch
 //! and the `git merge` that lands it, and leaves the call to the operator.
 //!
-//! `Verifier` and `Verdict` are NOT here: they are the shipped [`crate::core::model`] types, extended
-//! in place with the driver's constructors ([`Verifier::rubric`](crate::core::model::Verifier::rubric),
-//! `script`, `native`) rather than twinned — one definition of a verifier, whichever path built it.
+//! `Evaluator` and `Evaluation` are NOT here: they are the shipped [`crate::core::model`] types, extended
+//! in place with the driver's constructors ([`Evaluator::rubric`](crate::core::model::Evaluator::rubric),
+//! `script`, `native`) rather than twinned — one definition of an evaluator, whichever path built it.
 //!
 //! # The rule that shapes every type in here
 //!
 //! ⛔ **A loop file in a driver project is IGNORED** — not merged, not a fallback. The two
-//! paths share FILES (`rlt/verifiers/`, `rlt/RLT.md`, `rlt/state/`), never configuration. Types that
+//! paths share FILES (`rlt/evaluators/`, `rlt/RLT.md`, `rlt/state/`), never configuration. Types that
 //! look like config ([`Limits`](crate::core::config::Limits), [`Isolation`](crate::isolation::Isolation))
 //! are REUSED from the shipped structs rather than redefined, so there is one definition of each
 //! knob — but on this path they are populated in Rust and only in Rust.
@@ -33,12 +33,12 @@
 mod facade;
 pub(crate) mod locked;
 mod group;
-mod step;
+mod atom;
 mod types;
 
 pub use facade::{Relentless, PosFrame};
-pub use group::{Group, GroupVerdict};
-pub use step::Step;
+pub use group::{Group, GroupEvaluation};
+pub use atom::Atom;
 pub use types::{
-    run, Agent, AgentSession, Effort, Fatal, GateFailure, GateOutcome, Landing, OnRegression, Opts, StepOutcome,
+    run, Agent, AgentSession, Effort, Fatal, AttemptFailure, AttemptOutcome, Landing, OnRegression, Opts, AtomOutcome,
 };

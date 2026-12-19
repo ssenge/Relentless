@@ -1,4 +1,5 @@
-//! The old names do not come back: the product was AgenticGoGo (`agg`, `AGG_*`) and its checks were "judges".
+//! The old names do not come back: the product was AgenticGoGo (`agg`, `AGG_*`), its checks were "judges" and then
+//! "verifiers" with "verdicts", a failed step went to a "task force", and a human answered through `hil_*` calls.
 //! This scans what ships (sources, plugin, examples, scripts, the top-level texts); the docs folder keeps its own
 //! history notes and is checked by hand, and the CHANGELOG and the recorded streams say what they said.
 
@@ -25,7 +26,7 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
 fn the_old_names_are_gone_from_what_ships() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     // `\bagg\b` misses an old name glued behind an escape sequence ("\nagg/private/"), so that is its own alternative
-    let old = Regex::new(r"(?i)\bagg\b|AGG_|agenticgogo|judg(e|ing|ed)|\\[ntr]agg").unwrap();
+    let old = Regex::new(r"(?i)\bagg\b|AGG_|agenticgogo|judg(e|ing|ed)|\\[ntr]agg|verifier|verdict|task.force|hil_(bool|choose|input)").unwrap();
     let mut all = Vec::new();
     for d in ["src", "tests", "plugin", "examples", "scripts", ".github", "docker"] {
         files(&root.join(d), &mut all);

@@ -8,17 +8,17 @@
 //!
 //! | | channel | trust |
 //! |---|---|---|
-//! | request | a driver call site, or the worker via `rlt hil` → `rlt/state/asks/` | **untrusted** — a worker-authored question is text, exactly like `BLOCKED.md`'s rationale |
+//! | request | a driver call site, or the worker via `rlt gate` → `rlt/state/asks/` | **untrusted** — a worker-authored question is text, exactly like `BLOCKED.md`'s rationale |
 //! | answer | `rlt answer` → the ledger `rlt/private/asks.jsonl` | **trusted** — `private/` is carved out of the worker's writable set under `sandbox`/`container` |
 //!
 //! That is why the ledger lives in `private/` while worker requests land in `state/`: a worker must
 //! not be able to answer its own question, or "a human approved the prod deploy" means nothing.
 //! Under `isolation: none` this is a protocol boundary rather than a kernel one — the same honest
-//! caveat that applies to `verdicts.jsonl`.
+//! caveat that applies to `evaluations.jsonl`.
 //!
 //! # Shape
 //!
-//! Append-only JSONL, like `verdicts.jsonl`: one row per state transition, and the live view is a
+//! Append-only JSONL, like `evaluations.jsonl`: one row per state transition, and the live view is a
 //! fold over the file. Never rewritten in place, so a crash mid-answer can lose at most the row it
 //! was writing, and an auditor can see the whole history of who was asked what.
 
@@ -26,18 +26,18 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-/// Which `hil_*` call opened the ask. **Derived from the function that was called** — never chosen
+/// Which `gate_*` call opened the ask. **Derived from the function that was called** — never chosen
 /// by a caller and never inferred by rlt. It exists so a reader knows whether to render buttons or a
 /// text field, and so an answer can be validated against a closed set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AskCase {
-    /// `hil_bool` — sugar for a two-option `Choose`.
+    /// `gate_bool` — sugar for a two-option `Choose`.
     Bool,
-    /// `hil_choose` — a CLOSED answer set. The options are recorded, so `rlt answer` can refuse
+    /// `gate_choose` — a CLOSED answer set. The options are recorded, so `rlt answer` can refuse
     /// anything not on the list and the caller cannot be handed a value it did not offer.
     Choose,
-    /// `hil_input` — an OPEN set. Pair it with a verifier; rlt cannot validate free text.
+    /// `gate_input` — an OPEN set. Pair it with an evaluator; rlt cannot validate free text.
     Input,
 }
 
@@ -527,8 +527,8 @@ mod tests {
     #[test]
     fn a_new_run_withdraws_the_drivers_open_asks() {
         let d = tempfile::tempdir().unwrap();
-        append(d.path(), &open_row("a1", "CP2?", 10)).unwrap();
-        append(d.path(), &open_row("a2", "CP3?", 11)).unwrap();
+        append(d.path(), &open_row("a1", "G2?", 10)).unwrap();
+        append(d.path(), &open_row("a2", "G3?", 11)).unwrap();
         answer(d.path(), "a2", "yes", "operator", 12).unwrap();
         let mut worker = open_row("w1", "which instance?", 13);
         if let Row::Open { origin, .. } = &mut worker {

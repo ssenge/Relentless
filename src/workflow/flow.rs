@@ -10,8 +10,8 @@ use anyhow::anyhow;
 
 use super::git::{before, commit, git};
 use super::history::{History, DEFAULT};
-use crate::core::model::Verifier;
-use crate::driver::{Relentless, Fatal, Step};
+use crate::core::model::Evaluator;
+use crate::driver::{Relentless, Fatal, Atom};
 use crate::plugin::RunOutcome;
 
 /// Where a run starts and ends: `--from <step> [--note <text> | --note-file <file> [--decided]] [--reset]
@@ -26,7 +26,7 @@ pub struct Run {
     pub reset: bool,
     /// the key of the step after which the run ends, done.
     pub until: Option<String>,
-    /// how often the task force already sent this run back.
+    /// how often the repair already sent this run back.
     pub reentries: u32,
     /// the note is what humans decided at an approval, not a fault a later step found: the `from` step
     /// refreshes its result against it, and a result it doesn't concern stays unchanged.
@@ -61,23 +61,23 @@ impl Run {
     pub const VALUED: [&'static str; 8] = ["--from", "--note", "--note-file", "--until", "--reentries", "--brief", "--columns", "--only-with"];
 }
 
-/// When a step's checks run: before its work, or after it, before its own verifiers.
+/// When a step's checks run: before its work, or after it, before its own evaluators.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum When {
     Before,
     After,
 }
 
-type Hooks = Box<dyn Fn(&Flow, &str, When) -> Vec<Verifier>>;
+type Hooks = Box<dyn Fn(&Flow, &str, When) -> Vec<Evaluator>>;
 type OnStart = Box<dyn Fn(&Flow, &str) -> Result<(), String>>;
 
-/// A rule over the task force's proposals: (the failed step, the step to re-enter) → go ahead without a human's yes.
+/// A rule over the repair's proposals: (the failed step, the step to re-enter) → go ahead without a human's yes.
 pub(crate) type Trust = dyn Fn(&str, &str) -> bool;
-/// What a failed step must keep to, as the driver knows it (its scope, its rubric): the task force's repair too.
+/// What a failed step must keep to, as the driver knows it (its scope, its rubric): the repair too.
 pub(crate) type Constraints = dyn Fn(&Flow, &str) -> Option<String>;
-/// The checks a task force's repair in place must pass, as the driver knows them: given the failed step and the commit
-/// before the repair, the verifiers that run after it (an unmet one rejects the repair).
-pub(crate) type FixChecks = dyn Fn(&Flow, &str, &str) -> Vec<Verifier>;
+/// The checks a repair in place must pass, as the driver knows them: given the failed step and the commit
+/// before the repair, the evaluators that run after it (an unmet one rejects the repair).
+pub(crate) type FixChecks = dyn Fn(&Flow, &str, &str) -> Vec<Evaluator>;
 
 /// A workflow run on rlt: what every block of [`super`] works through.
 pub struct Flow {
@@ -92,14 +92,14 @@ pub struct Flow {
     pub(crate) own: Vec<String>,
     hooks: Option<Hooks>,
     on_start: Option<OnStart>,
-    pub(crate) task_force: Option<(Step, u32)>,
-    /// how often the task force repaired a failure in place in this run; with the re-entries, within its limit.
+    pub(crate) repair: Option<(Atom, u32)>,
+    /// how often the repair repaired a failure in place in this run; with the re-entries, within its limit.
     pub(crate) fixes: Cell<u32>,
-    /// which of the task force's proposals go ahead without a human's yes: (the failed step, the step to re-enter).
+    /// which of the repair's proposals go ahead without a human's yes: (the failed step, the step to re-enter).
     pub(crate) trusted: Option<Box<Trust>>,
     /// the keys of every step the driver has, in order, built or not: where `--until` lies among them.
     order: Vec<String>,
-    /// what a failed step must keep to, for the task force's brief.
+    /// what a failed step must keep to, for the repair's brief.
     pub(crate) constraints: Option<Box<Constraints>>,
     /// the checks a repair in place must pass before the failed step goes on.
     pub(crate) fix_checks: Option<Box<FixChecks>>,
@@ -142,17 +142,17 @@ impl Flow {
     }
 
     /// A run of `rlt` in its project, starting and ending as `run` says.
-    /// The task force's count of re-entries and repairs goes on from the processes of the run before this one.
+    /// The repair's count of re-entries and repairs goes on from the processes of the run before this one.
     pub fn new(rlt: Relentless, mut run: Run) -> Flow {
         let project = rlt.dir().to_path_buf();
         // under the project's worker half, where a confined or containerised worker can write what its brief names
         let base = crate::paths::rlt_dir(&project).join("flow");
         let scratch = super::scratch::folder(&base);
         super::scratch::sweep(&base);
-        let (reentries, fixes) = super::task_force::spent_before(&project, &run);
+        let (reentries, fixes) = super::repair::spent_before(&project, &run);
         run.reentries = reentries;
         Flow { started: Cell::new(run.from.is_none()), history: History::new(&project, DEFAULT), project, run,
-               scratch, seen: RefCell::new(vec![]), own: vec![], hooks: None, on_start: None, task_force: None,
+               scratch, seen: RefCell::new(vec![]), own: vec![], hooks: None, on_start: None, repair: None,
                fixes: Cell::new(fixes), trusted: None, order: vec![], constraints: None, fix_checks: None, rlt }
     }
 
@@ -168,9 +168,9 @@ impl Flow {
         self
     }
 
-    /// The checks around every step: `f(flow, step, when)`; each verdict is recorded (kind `hook`), and an
-    /// unmet one fails the step (before: without its work; after: before its own verifiers read the result).
-    pub fn hooks(mut self, f: impl Fn(&Flow, &str, When) -> Vec<Verifier> + 'static) -> Flow {
+    /// The checks around every step: `f(flow, step, when)`; each evaluation is recorded (kind `hook`), and an
+    /// unmet one fails the step (before: without its work; after: before its own evaluators read the result).
+    pub fn hooks(mut self, f: impl Fn(&Flow, &str, When) -> Vec<Evaluator> + 'static) -> Flow {
         self.hooks = Some(Box::new(f));
         self
     }
@@ -183,7 +183,7 @@ impl Flow {
     }
 
     /// What failed step `name` must keep to, `f(flow, name)` (the files it may change, the rubric it is reviewed
-    /// by): the task force's brief carries it, so a repair in place doesn't fail on another of the step's rules.
+    /// by): the repair's brief carries it, so a repair in place doesn't fail on another of the step's rules.
     pub fn constraints(mut self, f: impl Fn(&Flow, &str) -> Option<String> + 'static) -> Flow {
         self.constraints = Some(Box::new(f));
         self
@@ -191,14 +191,14 @@ impl Flow {
 
     /// The checks a repair in place must pass, `f(flow, name, base)` (the failed step, the commit before the repair):
     /// run after the step is verified again and met; an unmet one rejects the repair, which counts against the limit
-    /// and whose verdict goes into the next attempt's brief.
-    pub fn fix_checks(mut self, f: impl Fn(&Flow, &str, &str) -> Vec<Verifier> + 'static) -> Flow {
+    /// and whose evaluation goes into the next attempt's brief.
+    pub fn fix_checks(mut self, f: impl Fn(&Flow, &str, &str) -> Vec<Evaluator> + 'static) -> Flow {
         self.fix_checks = Some(Box::new(f));
         self
     }
 
     /// Names the key of each step: `(name, key)` pairs. A step's key is what `--from` and `--until` name, what
-    /// the history, `refs/rlt/before/<key>` and the task force's re-entries go by; a step not named here has
+    /// the history, `refs/rlt/before/<key>` and the repair's re-entries go by; a step not named here has
     /// its name's first word. A process file names each step's id.
     pub fn keys<I: IntoIterator<Item = (S, T)>, S: AsRef<str>, T: AsRef<str>>(self, pairs: I) -> Flow {
         for (name, key) in pairs {
@@ -295,26 +295,26 @@ impl Flow {
         Ok(true)
     }
 
-    /// Runs the hooks of step `name` (`when`), recording each verdict; the unmet ones' rationales joined.
+    /// Runs the hooks of step `name` (`when`), recording each evaluation; the unmet ones' rationales joined.
     pub fn check(&self, name: &str, when: When) -> Result<(), String> {
         let which = if when == When::Before { "before" } else { "after" };
-        let verifiers = self.hook_verifiers(name, when);
-        let failed: Vec<String> = verifiers.iter().filter_map(|j| {
-            let verdict = self.rlt.verifier(j);
-            self.record(name, "hook", verdict.met(), &format!("{which} {}: {}", j.name, verdict.rationale()));
-            (!verdict.met()).then(|| format!("{}: {}", j.name, verdict.rationale()))
+        let evaluators = self.hook_evaluators(name, when);
+        let failed: Vec<String> = evaluators.iter().filter_map(|j| {
+            let evaluation = self.rlt.evaluator(j);
+            self.record(name, "hook", evaluation.met(), &format!("{which} {}: {}", j.name, evaluation.rationale()));
+            (!evaluation.met()).then(|| format!("{}: {}", j.name, evaluation.rationale()))
         }).collect();
         if failed.is_empty() { Ok(()) } else { Err(failed.join("; ")) }
     }
 
     /// The hooks of step `name` (`when`), as the driver gives them.
-    pub(crate) fn hook_verifiers(&self, name: &str, when: When) -> Vec<Verifier> {
+    pub(crate) fn hook_evaluators(&self, name: &str, when: When) -> Vec<Evaluator> {
         self.hooks.as_ref().map(|f| f(self, name, when)).unwrap_or_default()
     }
 
     /// The step with its prompt file as rlt resolves it (relative: under the project's `rlt/`), so the blocks
     /// can read and extend its task.
-    pub(crate) fn absolute(&self, step: &Step) -> Step {
+    pub(crate) fn absolute(&self, step: &Atom) -> Atom {
         match &step.prompt_file {
             Some(f) if Path::new(f).is_relative() => {
                 step.clone().prompt_file(self.project.join("rlt").join(f).display().to_string())
@@ -323,27 +323,27 @@ impl Flow {
         }
     }
 
-    /// The rubric verifier with its file as rlt resolves it (relative: under the project).
-    pub(crate) fn absolute_verifier(&self, verifier: &Verifier) -> Verifier {
-        let mut verifier = verifier.clone();
-        if let crate::core::model::VerifierKind::Llm { path, .. } = &mut verifier.kind {
+    /// The rubric evaluator with its file as rlt resolves it (relative: under the project).
+    pub(crate) fn absolute_evaluator(&self, evaluator: &Evaluator) -> Evaluator {
+        let mut evaluator = evaluator.clone();
+        if let crate::core::model::EvaluatorKind::Llm { path, .. } = &mut evaluator.kind {
             if path.is_relative() {
                 *path = self.project.join(&*path);
             }
         }
-        verifier
+        evaluator
     }
 
-    /// The step failed: the task force looks for its origin when the run has one (A-30), else the run ends.
+    /// The step failed: the repair looks for its origin when the run has one (A-30), else the run ends.
     pub fn fail(&self, name: &str, why: &str) -> Result<(), Fatal> {
-        super::task_force::fail(self, name, why, None)
+        super::repair::fail(self, name, why, None)
     }
 
-    /// The step failed, and `again` verifiers it again (`None`: met now, else why not): the task force may repair the
+    /// The step failed, and `again` evaluators it again (`None`: met now, else why not): the repair may repair the
     /// cause in place (A-35), and when the step is met then, this returns and the step goes on. Otherwise as
     /// [`Flow::fail`].
-    pub fn recover(&self, name: &str, why: &str, again: super::task_force::Again) -> Result<(), Fatal> {
-        super::task_force::fail(self, name, why, Some(again))
+    pub fn recover(&self, name: &str, why: &str, again: super::repair::Again) -> Result<(), Fatal> {
+        super::repair::fail(self, name, why, Some(again))
     }
 
     /// Ends the run with `reason`, which is also the last line the driver prints, to stdout and stderr: a log
@@ -366,7 +366,7 @@ impl Flow {
     }
 
     /// An executable script `file` in the scratch folder that runs `command` with its arguments: how a
-    /// script verifier gets a parameter.
+    /// script evaluator gets a parameter.
     pub fn wrapper(&self, file: &str, command: &str) -> Result<String, Fatal> {
         let path = self.scratch(file)?;
         std::fs::write(&path, format!("#!/bin/sh\nexec {command} \"$@\"\n"))
@@ -377,10 +377,10 @@ impl Flow {
         Ok(path.display().to_string())
     }
 
-    /// A script step (A-27): `script` does the work and gives the verdict. Met, what it wrote is committed and
-    /// the step recorded (kind `tool`); unmet, the step fails, and after the task force's repair in place the script
+    /// A script step (A-27): `script` does the work and gives the evaluation. Met, what it wrote is committed and
+    /// the step recorded (kind `tool`); unmet, the step fails, and after the repair in place the script
     /// runs again.
-    pub fn script_step(&self, name: &str, script: &Verifier) -> Result<(), Fatal> {
+    pub fn script_step(&self, name: &str, script: &Evaluator) -> Result<(), Fatal> {
         if !self.runs(name)? {
             return Ok(());
         }
@@ -389,9 +389,9 @@ impl Flow {
         }
         let said = RefCell::new(String::new());
         let attempt = || {
-            let verdict = self.rlt.verifier(script);
-            said.replace(verdict.rationale().to_string());
-            if verdict.met() { self.check(name, When::After).err() } else { Some(verdict.rationale().into()) }
+            let evaluation = self.rlt.evaluator(script);
+            said.replace(evaluation.rationale().to_string());
+            if evaluation.met() { self.check(name, When::After).err() } else { Some(evaluation.rationale().into()) }
         };
         if let Some(why) = attempt() {
             self.record(name, "tool", false, &why);
@@ -405,20 +405,20 @@ impl Flow {
     /// Whether step `name` applies (A-27): `when` (a script) is met. One that doesn't is recorded as skipped
     /// with the reason and costs no session; a condition that errs fails the step instead of skipping it. The
     /// condition is asked as one ([`Relentless::condition`]): its flip between runs is no regression of the work.
-    pub fn applies(&self, name: &str, when: &Verifier) -> Result<bool, Fatal> {
+    pub fn applies(&self, name: &str, when: &Evaluator) -> Result<bool, Fatal> {
         if !self.runs(name)? {
             return Ok(false);
         }
-        let verdict = self.rlt.condition(when);
-        if let Some(error) = verdict.error() {
+        let evaluation = self.rlt.condition(when);
+        if let Some(error) = evaluation.error() {
             self.fail(name, &format!("whether it applies can't be told: {error}"))?;
             return Ok(false);
         }
-        if !verdict.met() {
-            self.rlt.info(&format!("{name}: skipped, it doesn't apply: {}", verdict.rationale()));
-            self.record(name, "skipped", true, &format!("it doesn't apply: {}", verdict.rationale()));
+        if !evaluation.met() {
+            self.rlt.info(&format!("{name}: skipped, it doesn't apply: {}", evaluation.rationale()));
+            self.record(name, "skipped", true, &format!("it doesn't apply: {}", evaluation.rationale()));
         }
-        Ok(verdict.met())
+        Ok(evaluation.met())
     }
 }
 

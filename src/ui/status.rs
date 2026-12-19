@@ -1,11 +1,11 @@
 //! `rlt status` — a cheap, read-only snapshot of a run.
 //!
-//! Unlike `rlt plan` (which RE-RUNS every verifier — possibly an expensive LLM call — to compute a
+//! Unlike `rlt plan` (which RE-RUNS every evaluator — possibly an expensive LLM call — to compute a
 //! fresh scoreboard), `status` just reads the `rlt/private/state.json` snapshot the running loop
 //! already publishes and renders it. That matches the `/rlt:status` skill's "read the digest,
 //! don't re-verify" discipline, so the same word means the same (cheap) thing in both places.
 
-use crate::state::{DashboardState, VerifierView};
+use crate::state::{DashboardState, EvaluatorView};
 use std::path::Path;
 
 /// Render the current run snapshot to a human string, or an actionable hint if there's no
@@ -15,7 +15,7 @@ pub fn render(dir: &Path) -> String {
         Some(s) => render_state(&s) + &process_line(dir) + &lanes_table(dir),
         None => "no run snapshot yet (rlt/private/state.json not found).\n  \
                  • `rlt run <loop file>` to start the loop (it publishes state as it goes), or\n  \
-                 • `rlt plan <loop file>` to evaluate the verifiers once now (a dry run — this re-verifys)."
+                 • `rlt plan <loop file>` to evaluate the evaluators once now (a dry run — this re-verifys)."
             .to_string(),
     }
 }
@@ -40,7 +40,7 @@ fn process_line(dir: &Path) -> String {
     found.unwrap_or_default()
 }
 
-/// The live status document (`docs/schemas/status.v2.json`) as pretty JSON — the STABLE interface
+/// The live status document (`docs/schemas/status.v3.json`) as pretty JSON — the STABLE interface
 /// for a program watching a run, built by [`crate::report::status`]. Errors with an actionable hint
 /// if no snapshot exists yet, so `rlt status --json` in a fresh project fails loud rather than
 /// emitting misleading empty JSON.
@@ -55,7 +55,7 @@ fn render_state(s: &DashboardState) -> String {
     let status = if s.finished { format!("done — {}", s.finish_reason) } else { format!("{} (live)", s.phase) };
     // header — the DoD-set aggregate (goals_met/total ranges over the DoD-set, not the run-set, §5.3)
     out.push_str(&format!(
-        "{}  ·  verifiers {}/{}  ·  session #{} (#{} lifetime)  ·  up {up}  ·  {status}\n",
+        "{}  ·  evaluators {}/{}  ·  session #{} (#{} lifetime)  ·  up {up}  ·  {status}\n",
         s.project, s.goals_met, s.goals_total, s.session, s.lifetime_session
     ));
     // the current STEP and who ran it (§7.4) — a mixed run is uninterpretable without the agent+model.
@@ -111,7 +111,7 @@ fn render_state(s: &DashboardState) -> String {
             crate::util::human_time(w.until)
         ));
     }
-    // OPEN ASKS — a blocked run must never be a silent state. With no timeout on a `hil_*` call,
+    // OPEN ASKS — a blocked run must never be a silent state. With no timeout on a `gate_*` call,
     // this block plus `notify.cmd` is the whole mitigation for "somebody forgot to answer", so it
     // goes ABOVE the scoreboard and carries the exact command that unblocks the run.
     if !s.asks.is_empty() {
@@ -143,19 +143,19 @@ fn render_state(s: &DashboardState) -> String {
         out.push_str(&format!("  {:<10} {:>8} tok   {}\n", "total", human(s.tokens_spent), money(total_cost)));
     }
     out.push('\n');
-    // per-verifier scoreboard (§7.4) — DoD-set first, then any run-set control verifiers (e.g. `stalled`).
-    let verifiers = s.verifier_views();
-    if verifiers.is_empty() {
-        out.push_str("(no verifiers in snapshot)\n");
+    // per-evaluator scoreboard (§7.4) — DoD-set first, then any run-set control evaluators (e.g. `stalled`).
+    let evaluators = s.evaluator_views();
+    if evaluators.is_empty() {
+        out.push_str("(no evaluators in snapshot)\n");
     } else {
-        let (dod, run): (Vec<&VerifierView>, Vec<&VerifierView>) = verifiers.iter().partition(|j| j.in_dod);
+        let (dod, run): (Vec<&EvaluatorView>, Vec<&EvaluatorView>) = evaluators.iter().partition(|j| j.in_dod);
         for j in &dod {
-            out.push_str(&verifier_block(j));
+            out.push_str(&evaluator_block(j));
         }
         if !run.is_empty() {
             out.push_str("\nrun-set (not counted toward done)\n");
             for j in &run {
-                out.push_str(&verifier_block(j));
+                out.push_str(&evaluator_block(j));
             }
         }
     }
@@ -169,12 +169,12 @@ fn render_state(s: &DashboardState) -> String {
     out
 }
 
-/// One verifier's scoreboard entry (§7.4): a compact line + its rationale, e.g.
+/// One evaluator's scoreboard entry (§7.4): a compact line + its rationale, e.g.
 /// ```text
-/// ◑ coverage           64/80 [████████░░]  ▲+12  verifier:llm
+/// ◑ coverage           64/80 [████████░░]  ▲+12  evaluator:llm
 ///     ↳ 64% of modules covered (was 52% last step)
 /// ```
-fn verifier_block(j: &VerifierView) -> String {
+fn evaluator_block(j: &EvaluatorView) -> String {
     let delta = if j.value.is_some() && j.delta.abs() > f64::EPSILON {
         format!("  ▲{:+.0}", j.delta)
     } else {
@@ -182,10 +182,10 @@ fn verifier_block(j: &VerifierView) -> String {
     };
     let guard = if j.invariant { " (guard)" } else { "" };
     let mut b = format!(
-        "{} {:<18} {}{delta}  verifier:{}{guard}\n",
-        verifier_glyph(j),
+        "{} {:<18} {}{delta}  evaluator:{}{guard}\n",
+        evaluator_glyph(j),
         j.name,
-        verifier_measure(j),
+        evaluator_measure(j),
         j.kind
     );
     if !j.rationale.is_empty() {
@@ -194,8 +194,8 @@ fn verifier_block(j: &VerifierView) -> String {
     b
 }
 
-/// State glyph for a verifier — a broken verifier (`error`) gets its own ⊘, distinct from a clean "not met".
-fn verifier_glyph(j: &VerifierView) -> &'static str {
+/// State glyph for an evaluator — a broken evaluator (`error`) gets its own ⊘, distinct from a clean "not met".
+fn evaluator_glyph(j: &EvaluatorView) -> &'static str {
     if j.error.is_some() {
         return "⊘";
     }
@@ -207,9 +207,9 @@ fn verifier_glyph(j: &VerifierView) -> &'static str {
     }
 }
 
-/// The measure column. A binary verifier shows met/unmet (NOT a lying `0`, §7.4); a numeric one shows
+/// The measure column. A binary evaluator shows met/unmet (NOT a lying `0`, §7.4); a numeric one shows
 /// value/target with a proportional bar; a broken one shows `error`.
-fn verifier_measure(j: &VerifierView) -> String {
+fn evaluator_measure(j: &EvaluatorView) -> String {
     if j.error.is_some() {
         return "error".to_string();
     }
@@ -228,7 +228,7 @@ fn verifier_measure(j: &VerifierView) -> String {
     }
 }
 
-/// A tiny text meter, `[████░░░░]`, for a numeric verifier's progress toward its target.
+/// A tiny text meter, `[████░░░░]`, for a numeric evaluator's progress toward its target.
 fn bar_str(frac: f64, w: usize) -> String {
     let filled = ((frac * w as f64).round() as usize).min(w);
     format!("[{}{}]", "█".repeat(filled), "░".repeat(w - filled))
@@ -265,11 +265,11 @@ fn pctf(n: f64, d: f64) -> f64 {
 mod tests {
     use super::*;
 
-    use crate::state::{AgentUsage, VerifierView};
+    use crate::state::{AgentUsage, EvaluatorView};
     use std::collections::BTreeMap;
 
-    /// A mixed claude/codex run, mid-sequence: a binary invariant that's met, a numeric verifier
-    /// climbing, a broken (errored) verifier, and a run-set `stalled` control verifier. `copilot` is a
+    /// A mixed claude/codex run, mid-sequence: a binary invariant that's met, a numeric evaluator
+    /// climbing, a broken (errored) evaluator, and a run-set `stalled` control evaluator. `copilot` is a
     /// third agent that cannot report a price — its cost must render "—".
     fn sample() -> DashboardState {
         let mut per_agent = BTreeMap::new();
@@ -293,8 +293,8 @@ mod tests {
             goals_met: 1,
             goals_total: 3,
             per_agent,
-            verifiers: vec![
-                VerifierView {
+            evaluators: vec![
+                EvaluatorView {
                     name: "build_passes".into(),
                     verified: true,
                     kind: "script".into(),
@@ -309,7 +309,7 @@ mod tests {
                     rationale: "cargo build: 0 warnings".into(),
                     error: None,
                 },
-                VerifierView {
+                EvaluatorView {
                     name: "coverage".into(),
                     verified: true,
                     kind: "llm".into(),
@@ -324,7 +324,7 @@ mod tests {
                     rationale: "64% of modules covered (was 52%)".into(),
                     error: None,
                 },
-                VerifierView {
+                EvaluatorView {
                     name: "no_todos".into(),
                     verified: true,
                     kind: "script".into(),
@@ -336,10 +336,10 @@ mod tests {
                     max: None,
                     target: 1.0,
                     delta: 0.0,
-                    rationale: "verifier failed: rg: command not found".into(),
+                    rationale: "evaluator failed: rg: command not found".into(),
                     error: Some("rg: command not found".into()),
                 },
-                VerifierView {
+                EvaluatorView {
                     name: "stalled".into(),
                     verified: true,
                     kind: "script".into(),
@@ -362,45 +362,45 @@ mod tests {
     }
 
     #[test]
-    fn renders_header_step_verifiers_and_summaries() {
+    fn renders_header_step_evaluators_and_summaries() {
         let out = render_state(&sample());
         assert!(out.contains("demo"));
-        assert!(out.contains("verifiers 1/3")); // DoD-set aggregate (excludes run-set `stalled`)
+        assert!(out.contains("evaluators 1/3")); // DoD-set aggregate (excludes run-set `stalled`)
         assert!(out.contains("session #7 (#11 lifetime)"));
         assert!(out.contains("up 3h12m"));
         assert!(out.contains("step   reconsider  ·  claude / claude-opus-4-8"));
         assert!(out.contains("tokens 2100000 / 5000000 (42%)"));
         assert!(out.contains("usage  $1.25 / $5.00 (25%, API-equiv)"));
         assert!(out.contains("memory 2.0 KB"));
-        // per-verifier scoreboard
+        // per-evaluator scoreboard
         assert!(out.contains("✔ build_passes"));
         assert!(out.contains("(guard)")); // the invariant is flagged
         assert!(out.contains("◑ coverage"));
-        assert!(out.contains("64/80")); // numeric verifier shows value/target, not value/max
+        assert!(out.contains("64/80")); // numeric evaluator shows value/target, not value/max
         assert!(out.contains("▲+12"));
         assert!(out.contains("story:  Building the parser"));
         assert!(out.contains("recent: Fixed the nested-group case."));
     }
 
-    /// The §7.4 defect the whole migration exists to fix: a binary/errored verifier must read met/unmet
+    /// The §7.4 defect the whole migration exists to fix: a binary/errored evaluator must read met/unmet
     /// (or `error`), NEVER a lying `0`.
     #[test]
-    fn binary_and_errored_verifiers_never_render_zero() {
+    fn binary_and_errored_evaluators_never_render_zero() {
         let out = render_state(&sample());
-        // met binary verifier: "met", not "1/1" or "0"
+        // met binary evaluator: "met", not "1/1" or "0"
         let build_line = out.lines().find(|l| l.contains("build_passes")).unwrap();
-        assert!(build_line.contains("met"), "binary verifier shows met: {build_line}");
+        assert!(build_line.contains("met"), "binary evaluator shows met: {build_line}");
         assert!(!build_line.contains("0/1") && !build_line.contains("0/0"), "no fabricated number: {build_line}");
-        // broken verifier: ⊘ + "error", surfaced with its reason
+        // broken evaluator: ⊘ + "error", surfaced with its reason
         let todo_line = out.lines().find(|l| l.contains("no_todos")).unwrap();
-        assert!(todo_line.contains('⊘') && todo_line.contains("error"), "broken verifier flagged: {todo_line}");
+        assert!(todo_line.contains('⊘') && todo_line.contains("error"), "broken evaluator flagged: {todo_line}");
         assert!(out.contains("rg: command not found"), "the error reason is surfaced");
     }
 
-    /// The run-set control verifier (`stalled`) is shown apart, so "why we stalled" is visible without
+    /// The run-set control evaluator (`stalled`) is shown apart, so "why we stalled" is visible without
     /// polluting the DoD-set count.
     #[test]
-    fn run_set_verifiers_are_shown_separately() {
+    fn run_set_evaluators_are_shown_separately() {
         let out = render_state(&sample());
         assert!(out.contains("run-set (not counted toward done)"));
         assert!(out.contains("✔ stalled"));
@@ -437,7 +437,7 @@ mod tests {
         assert!(out.contains("total"));
     }
 
-    /// A pre-§7.4 state.json (only `goals`, no `verifiers`) still renders via the compatibility bridge.
+    /// A pre-§7.4 state.json (only `goals`, no `evaluators`) still renders via the compatibility bridge.
     #[test]
     fn legacy_goals_still_render() {
         use crate::state::GoalView;
@@ -451,11 +451,11 @@ mod tests {
             target: 42.0,
             delta: 5.0,
             rationale: "all green".into(),
-            verifier_kind: "script".into(),
+            evaluator_kind: "script".into(),
             ..Default::default()
         }];
         let out = render_state(&s);
-        assert!(out.contains("✔ tests_pass"), "legacy goal mapped onto the verifier scoreboard: {out}");
+        assert!(out.contains("✔ tests_pass"), "legacy goal mapped onto the evaluator scoreboard: {out}");
         assert!(out.contains("42/42"));
     }
 
@@ -490,9 +490,9 @@ mod tests {
     fn finished_run_shows_reason() {
         let mut s = sample();
         s.finished = true;
-        s.finish_reason = "3/3 verifiers met after 9 session(s)".into();
+        s.finish_reason = "3/3 evaluators met after 9 session(s)".into();
         let out = render_state(&s);
-        assert!(out.contains("done — 3/3 verifiers met"));
+        assert!(out.contains("done — 3/3 evaluators met"));
     }
 
     /// A flagged loop must SAY it is flagged — and must say, in the same breath, that it is still

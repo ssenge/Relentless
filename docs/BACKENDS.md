@@ -26,7 +26,7 @@ event, an `assistant.usage` event and no top-level session id; the CLI emits non
 (`src/backend/copilot/mod.rs`). Codex's `-p` means `--profile`, not "prompt". Only a recording shows
 that. So: install the CLI, record its output, check the recording in, and write the parser against it.
 A backend whose CLI you cannot run is a backend you cannot write yet ([Kiro](backends/kiro.md) is the
-worked example of that verdict).
+worked example of that evaluation).
 
 ## What a backend is
 
@@ -40,7 +40,7 @@ It is used in two roles, possibly by two different backends in one run:
 
 - **the worker** (the role `worker`, or the role a step names): one fresh agentic session per loop step,
   `session_command` + the per-line parsers;
-- **the ruler** (the role `ruler`): non-agentic, read-only `one_shot` calls for `.md` (LLM) verifiers and the
+- **the ruler** (the role `ruler`): non-agentic, read-only `one_shot` calls for `.md` (LLM) evaluators and the
   summarizer.
 
 ## The contract, method by method
@@ -60,7 +60,7 @@ All in `trait AgentBackend` (`src/backend/mod.rs`). "Called by" says where rlt u
 | `parse_model(line)` | the model **this line** says ran; default `None` | worker reader (first wins), `tally_one_shot` |
 | `parse_session_id(line)` | the resume handle on **this line** | worker reader (last wins) |
 | `parse_result(line)` | `Some(SessionReport)` only for a **terminal** event: cost, `rate_limited`, `rate_limit_reset` | worker reader, `tally_one_shot` |
-| `one_shot(prompt, model, effort, timeout, cwd, isolation, schema)` | a non-agentic, read-only prompt → text call; returns `OneShot { body, stderr, success, usage }`. `schema` (the rubric verifier passes the verdict's) is a JSON Schema the answer must match: Claude gets `--json-schema` and the body is its `structured_output`, Codex gets `--output-schema` (not in a container: it can't read the file); Copilot ignores it | rubric verifiers (`src/core/verifier.rs`), summarizer (`src/summary.rs`) |
+| `one_shot(prompt, model, effort, timeout, cwd, isolation, schema)` | a non-agentic, read-only prompt → text call; returns `OneShot { body, stderr, success, usage }`. `schema` (the rubric evaluator passes the evaluation's) is a JSON Schema the answer must match: Claude gets `--json-schema` and the body is its `structured_output`, Codex gets `--output-schema` (not in a container: it can't read the file); Copilot ignores it | rubric evaluators (`src/core/evaluator.rs`), summarizer (`src/summary.rs`) |
 | `confine_one_shot` (provided) | wraps a one-shot in the OS sandbox under `isolation: sandbox`; call it on every one-shot `Command` | your `one_shot` |
 | `tally_one_shot` (provided) | sums a one-shot's usage with your own parsers (a single JSON object or a JSON Lines stream) | your `one_shot` |
 | `config_conflict(model, effort)` | explain a pair of individually legal values the CLI rejects together; default `None` | `capability::assess` |
@@ -97,7 +97,7 @@ serialized as-is into `rlt doctor --json`, so their names are a stable interface
 | `reports_output_tokens` | `parse_usage` yields output tokens | `sequence.limits.tokens`, `over_budget` in `done_if`/`abort_if` | refused at startup | ✅ / ✅ / ✅ |
 | `reports_cost_usd` | `parse_result` yields `cost_usd` in **dollars** (a credit multiplier is not dollars) | `sequence.limits.cost`, `over_cost` | **warning** if `spend_ceiling_hint()` names a self-cap (the guard is inert, the run is still bounded), else refused | ✅ / ❌ / ❌ (hint: `--max-ai-credits`) |
 | `supports_effort` | `session_command` passes `spec.effort` | a non-empty `effort:` | refused at startup | ✅ / ✅ (`-c model_reasoning_effort=`, `max` clamps to `high`) / ✅ |
-| `supports_one_shot` | `one_shot` is a read-only call: tools that write are denied, MCP off, **worker-writable repo config ignored** | an rubric verifier, or `summary.enabled`, on the **ruler** | refused at startup (your `one_shot` may then be `unreachable!()`) | ✅ / ✅ / ✅ |
+| `supports_one_shot` | `one_shot` is a read-only call: tools that write are denied, MCP off, **worker-writable repo config ignored** | an rubric evaluator, or `summary.enabled`, on the **ruler** | refused at startup (your `one_shot` may then be `unreachable!()`) | ✅ / ✅ / ✅ |
 | `detects_rate_limits` | `parse_result` can tell a rate/usage limit from an ordinary failure | nothing refuses on it | reported (`rlt doctor --json`, the agent table in `docs/GUIDE.md`); a limit is then scored as an ordinary failed session | ✅ / ✅ / ❌ |
 | `supports_resume` | `parse_session_id` yields a handle and `session_command` honours `spec.resume_id` | nothing today: every worker session is fresh (`worker::run_session` passes `resume_id: None`) | reported only | ✅ / ✅ / ✅ |
 
@@ -115,7 +115,7 @@ serialized as-is into `rlt doctor --json`, so their names are a stable interface
   --ignore-rules --ephemeral`; Copilot withholds `--allow-all-tools` and adds `--no-custom-instructions
   --disable-builtin-mcps`. The part that is easy to miss is the **trust boundary**: the worker writes
   the repo, so a one-shot that loads repo instructions, hooks or agent profiles lets the worker steer
-  its own verifier. If the CLI has no way to ignore those for one call, `supports_one_shot` is `false`.
+  its own evaluator. If the CLI has no way to ignore those for one call, `supports_one_shot` is `false`.
 - **Rate limits.** Detect from **terminal events only** (next sections). If the CLI does not put the
   limit anywhere you can see it, say `false`, as Copilot does, rather than guess a field path.
 
@@ -152,7 +152,7 @@ that is how a CLI rejecting its own argv shows up, so make sure a real session r
 ## Parsing a one-shot
 
 `one_shot` returns the model's **text** in `OneShot.body` with the envelope removed, plus `stderr`,
-`success` (the exit status) and `usage`. rlt's verifier parser then looks for the verdict JSON in the
+`success` (the exit status) and `usage`. rlt's evaluator parser then looks for the evaluation JSON in the
 body. Two rules:
 
 - **Fall back to the raw stdout** when the envelope is not the expected shape (`claude.rs`
@@ -167,7 +167,7 @@ Build the command, pass it through `self.confine_one_shot(command, cwd, isolatio
 ## Usage and model reporting
 
 What a backend reports ends up in the run report's `session_log` and totals, `rlt status --json` and
-`rlt history --json` (`src/usage.rs`, `docs/schemas/report.v4.json`):
+`rlt history --json` (`src/usage.rs`, `docs/schemas/report.v5.json`):
 
 - **Four token kinds that do not overlap** (`usage::Tokens`): `input` (uncached prompt), `output`,
   `cache_write`, `cache_read`. Map the CLI's fields onto them exactly. If the CLI's input count
@@ -256,7 +256,7 @@ against the recorded fixture where one applies:
   an empty model or effort omits the flag; resume has the right shape; the argv under `isolation:
   none` vs `sandbox` (the OS wrapper confines, the flags do not change, unless the CLI self-sandboxes).
 - **one-shot isolation**: the flags that grant writes are absent from the one-shot argv and the flags
-  that cut repo config are present (Copilot's `the_verifier_call_never_gets_write_access` is the model).
+  that cut repo config are present (Copilot's `the_evaluator_call_never_gets_write_access` is the model).
 - **capabilities**: an assertion per flag, with the reason in the message.
 
 Shared tests in `src/backend/tests.rs` pick a new `KNOWN` entry up automatically:
@@ -342,10 +342,10 @@ replace the synthetic file, and clear the flag.
   does its work outside it. The OpenCode preset sets it until its confinement is verified; `isolation: none`, or an `agents:`
   entry of the same name without the key (after you verified a private server stays inside the tier), runs it.
 - **A command agent is only the worker.** It is no ruler (`supports_one_shot` is false), so the summarizer and the rubric
-  verifiers (`.md` files) still run on `claude`, `codex` or `copilot`: choosing OpenCode as the worker does not make the
-  workflow OpenCode-only. For a run with no other agent, use script verifiers and `summary: { enabled: false }`.
+  evaluators (`.md` files) still run on `claude`, `codex` or `copilot`: choosing OpenCode as the worker does not make the
+  workflow OpenCode-only. For a run with no other agent, use script evaluators and `summary: { enabled: false }`.
 - **A small task through a big agent.** The brief is exactly the step's prompt (plus the news and the reason of the last
-  unmet verdict), written to `rlt/private/harness-brief.md`; rlt adds no instructions of its own. What an agent does beyond it
+  unmet evaluation), written to `rlt/private/harness-brief.md`; rlt adds no instructions of its own. What an agent does beyond it
   (a wiki, long exploration) comes from the CLI's own agent configuration and the project's instruction files: pass its flags
   for a lighter agent in `worker_args`, or keep the step prompt narrow ("change only add.py").
 

@@ -1,2 +1,2 @@
 #!/bin/sh
-echo "2 open points (checkpoints/open-points.md)"
+echo "2 open points (gates/open-points.md)"

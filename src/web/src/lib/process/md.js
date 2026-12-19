@@ -1,4 +1,4 @@
-// The documents' Markdown, enough of it for the checkpoint viewer: headings, lists, tables, bold, code. Everything is escaped
+// The documents' Markdown, enough of it for the gate viewer: headings, lists, tables, bold, code. Everything is escaped
 // first, so the result is safe to insert as HTML.
 
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);

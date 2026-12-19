@@ -1,6 +1,6 @@
 //! A step's ladder (A-37): its tiers, first to last, each working on what the one
 //! before left and verified by the step's own checks and critic. The first tier that meets them ends it; an unmet
-//! one hands over to the next; the last one goes to the task force as a step always did. A re-entry with a note
+//! one hands over to the next; the last one goes to the repair as a step always did. A re-entry with a note
 //! starts one tier above the one the step reached.
 
 use serde::Deserialize;

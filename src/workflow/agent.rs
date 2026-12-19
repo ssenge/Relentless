@@ -8,55 +8,55 @@ use super::flow::{Flow, When};
 use super::git::{changes_since, unchanged_since};
 use super::review::{cannot_fix, focused, self_checked, stuck, with_rubric, with_task, Earlier};
 use super::task::{Outcome, Task};
-use crate::core::model::{Verifier, Verdict};
-use crate::driver::{Fatal, GateOutcome, Landing, Step};
+use crate::core::model::{Evaluator, Evaluation};
+use crate::driver::{Fatal, AttemptOutcome, Landing, Atom};
 
 /// Repair rounds a critic's points get: what it still sees after that is for the humans at the next approval.
 const CRITIC_ROUNDS: usize = 1;
 /// How much of the changes since its result a refreshing step gets in its brief.
 const DIFF_LIMIT: usize = 12_000;
 
-/// The verifiers of one step: the after-hooks and checks in order, then the critic.
-struct Verifiers<'a> {
+/// The evaluators of one step: the after-hooks and checks in order, then the critic.
+struct Evaluators<'a> {
     flow: &'a Flow,
     name: &'a str,
-    checks: &'a [Verifier],
-    critic: Option<&'a Verifier>,
+    checks: &'a [Evaluator],
+    critic: Option<&'a Evaluator>,
 }
 
-impl Verifiers<'_> {
-    /// The step's verdict, and whether it is the critic's; `earlier` narrows the critic to its last points.
-    fn review(&self, earlier: Option<&Earlier>) -> Result<(Verdict, bool), Fatal> {
+impl Evaluators<'_> {
+    /// The step's evaluation, and whether it is the critic's; `earlier` narrows the critic to its last points.
+    fn review(&self, earlier: Option<&Earlier>) -> Result<(Evaluation, bool), Fatal> {
         if let Err(why) = self.flow.check(self.name, When::After) {
-            return Ok((Verdict::binary(false).with_rationale(why), false));
+            return Ok((Evaluation::binary(false).with_rationale(why), false));
         }
         let mut last = None;
         for check in self.checks {
-            let verdict = self.flow.verifier(check);
-            if !verdict.met() {
-                return Ok((verdict, false));
+            let evaluation = self.flow.evaluator(check);
+            if !evaluation.met() {
+                return Ok((evaluation, false));
             }
-            last = Some(verdict);
+            last = Some(evaluation);
         }
         let Some(critic) = self.critic else {
-            let taken = || Verdict::binary(true).with_rationale("no critic: the checks verifier it alone");
+            let taken = || Evaluation::binary(true).with_rationale("no critic: the checks evaluator it alone");
             return Ok((last.unwrap_or_else(taken), false));
         };
         let critic = match earlier.filter(|e| e.by_critic) {
             Some(e) => focused(self.flow, critic, e)?,
             None => critic.clone(),
         };
-        let verdict = self.flow.verifier(&critic);
+        let evaluation = self.flow.evaluator(&critic);
         // a critic that failed to run has no point to keep for the next approval: the result is not graded
-        let by_critic = verdict.error().is_none();
-        Ok((verdict, by_critic))
+        let by_critic = evaluation.error().is_none();
+        Ok((evaluation, by_critic))
     }
 }
 
-/// Why a verdict grades nothing, if it doesn't: its verifier failed to run (rlt asked it twice). Never met: a step
-/// nobody graded goes to the task force, not on.
-fn not_graded(verdict: &Verdict) -> Option<String> {
-    verdict.error().map(|e| format!("not graded, its verifier failed to run: {e}"))
+/// Why an evaluation grades nothing, if it doesn't: its evaluator failed to run (rlt asked it twice). Never met: a step
+/// nobody graded goes to the repair, not on.
+fn not_graded(evaluation: &Evaluation) -> Option<String> {
+    evaluation.error().map(|e| format!("not graded, its evaluator failed to run: {e}"))
 }
 
 /// What a step's `first` script left for its worker.
@@ -67,7 +67,7 @@ enum First {
 }
 
 impl Flow {
-    /// Runs an agent step (A-26) and says what it came to; a failed step goes to the task force or ends the run.
+    /// Runs an agent step (A-26) and says what it came to; a failed step goes to the repair or ends the run.
     /// A result it gives keeps what the step was told, so a later call can say how its instructions changed.
     pub fn task(&self, t: &Task) -> Result<Outcome, Fatal> {
         let told = super::brief::task(&self.absolute(&t.step)).ok();
@@ -97,11 +97,11 @@ impl Flow {
             self.recover(&name, &why, &|| Ok(self.check(&name, When::Before).err()))?;
         }
         let step = self.absolute(&t.step);
-        let critic = t.critic.as_ref().map(|c| with_task(self, &self.absolute_verifier(c), &t.critic_context, &step))
+        let critic = t.critic.as_ref().map(|c| with_task(self, &self.absolute_evaluator(c), &t.critic_context, &step))
             .transpose()?;
-        let verifiers = Verifiers { flow: self, name: &name, checks: &t.checks, critic: critic.as_ref() };
+        let evaluators = Evaluators { flow: self, name: &name, checks: &t.checks, critic: critic.as_ref() };
         let base = self.lead(&name, &step, since.as_deref(), t.inputs.as_deref().unwrap_or_default(), changed)?;
-        let base = match self.first(&name, t, &verifiers)? {
+        let base = match self.first(&name, t, &evaluators)? {
             First::Done => return Ok(Outcome::Done),
             First::Rest(rest) => with_section(&base, &rest)?,
             First::None => base,
@@ -109,13 +109,13 @@ impl Flow {
         // a refresh adjusts a result the discussion already shaped
         let base = if since.is_none() { self.discussed(&name, &base, t)? } else { base };
         let cannot = self.scratch(&format!("{}-cannot-fix.md", self.key_of(&name)))?;
-        let rubric = t.critic.as_ref().map(|c| self.absolute_verifier(c));
+        let rubric = t.critic.as_ref().map(|c| self.absolute_evaluator(c));
         let step = self.briefed(&name, &base, t, rubric.as_ref(), &cannot)?;
-        // the checks marked `guard` also guard the worker's own stop (the gate still holds them)
-        let step = t.checks.iter().filter(|c| c.guard.is_some()).fold(step, |s, c| s.guard(&self.absolute_verifier(c)));
+        // the checks marked `inline` also run at the worker's own stop (the attempt still holds them)
+        let step = t.checks.iter().filter(|c| c.inline.is_some()).fold(step, |s, c| s.inline(&self.absolute_evaluator(c)));
         let landed = self.step(&step)?.landed;
         if landed == Landing::Nothing && since.is_some() {
-            self.gate()?;
+            self.attempt()?;
             self.record(&name, "unchanged", true, "refreshed: the changes since its last result didn't concern it");
             return Ok(Outcome::Unchanged);
         }
@@ -124,9 +124,9 @@ impl Flow {
             && !self.run.decided {
             return self.unmet(&name, t.climbs, "the re-entered step changed nothing, so its note wasn't carried out (a note that only \
                               informs, asking for no change, goes with `--decided`)",
-                              Some(&verifiers));
+                              Some(&evaluators));
         }
-        self.repaired(&name, &step, (t.repairs, t.climbs), &verifiers, &cannot)
+        self.repaired(&name, &step, (t.repairs, t.climbs), &evaluators, &cannot)
     }
 
     /// Whether step `name` refreshes an earlier result: the run re-entered before it and keeps the later
@@ -146,8 +146,8 @@ impl Flow {
 
     /// The step with what is new leading its brief: how its instructions changed since its result (`changed`),
     /// then the changes to its `inputs` since its result, or the note at `--from`.
-    fn lead(&self, name: &str, step: &Step, since: Option<&str>, inputs: &[String], changed: Option<&str>)
-            -> Result<Step, Fatal> {
+    fn lead(&self, name: &str, step: &Atom, since: Option<&str>, inputs: &[String], changed: Option<&str>)
+            -> Result<Atom, Fatal> {
         let news: Vec<String> = changed.map(super::instructions::section).into_iter()
             .chain(self.news(name, since, inputs)).collect();
         if news.is_empty() { Ok(step.clone()) } else { with_lead(step, &news.join("\n\n")) }
@@ -179,26 +179,26 @@ impl Flow {
         }
     }
 
-    /// Runs the step's `first` script: what it wrote is committed; when it leaves nothing and the verifiers are
+    /// Runs the step's `first` script: what it wrote is committed; when it leaves nothing and the evaluators are
     /// met, the step is done without a session; otherwise the worker gets what is left.
-    fn first(&self, name: &str, t: &Task, verifiers: &Verifiers) -> Result<First, Fatal> {
+    fn first(&self, name: &str, t: &Task, evaluators: &Evaluators) -> Result<First, Fatal> {
         let Some(script) = &t.first else { return Ok(First::None) };
-        let verdict = self.verifier(script);
+        let evaluation = self.evaluator(script);
         super::git::commit(self.project(), &["."], &format!("{name}: its script"))?;
         let rest = |said: &str| First::Rest(format!(
             "## What a script did\n\nA script did what it could and wrote it into this step's results: keep it, \
              and do only what is left. It says: {said}"));
-        if let Some(error) = verdict.error() {
+        if let Some(error) = evaluation.error() {
             return Ok(rest(&format!("it failed, so all of it is yours: {error}")));
         }
-        if !verdict.met() {
-            return Ok(rest(verdict.rationale()));
+        if !evaluation.met() {
+            return Ok(rest(evaluation.rationale()));
         }
-        let (verified, _) = verifiers.review(None)?;
+        let (verified, _) = evaluators.review(None)?;
         if !verified.met() {
-            return Ok(rest(&format!("{}; but the check says: {}", verdict.rationale(), verified.rationale())));
+            return Ok(rest(&format!("{}; but the check says: {}", evaluation.rationale(), verified.rationale())));
         }
-        self.record(name, "done", true, &format!("without a session: {}; {}", verdict.rationale(), verified.rationale()));
+        self.record(name, "done", true, &format!("without a session: {}; {}", evaluation.rationale(), verified.rationale()));
         self.flush()?;
         Ok(First::Done)
     }
@@ -206,8 +206,8 @@ impl Flow {
     /// The worker's brief: the task and what leads it, the driver's sections, the critic's rubric (`critic` as
     /// written: the task it would repeat is already above), the checks to run, and the way out when it can't
     /// fix a failure.
-    fn briefed(&self, name: &str, base: &Step, t: &Task, critic: Option<&Verifier>, cannot: &std::path::Path)
-               -> Result<Step, Fatal> {
+    fn briefed(&self, name: &str, base: &Atom, t: &Task, critic: Option<&Evaluator>, cannot: &std::path::Path)
+               -> Result<Atom, Fatal> {
         let mut step = base.clone();
         for section in &t.sections {
             step = with_section(&step, section)?;
@@ -216,63 +216,63 @@ impl Flow {
             step = with_rubric(&step, critic)?;
         }
         step = with_section(&step, &stopped_section(self.project(), base.name.as_deref().unwrap_or(name)))?;
-        let checks: Vec<Verifier> = self.hook_verifiers(name, When::After).into_iter().chain(t.checks.iter().cloned()).collect();
+        let checks: Vec<Evaluator> = self.hook_evaluators(name, When::After).into_iter().chain(t.checks.iter().cloned()).collect();
         with_section(&self_checked(&step, &checks)?, &cannot_fix(cannot))
     }
 
-    /// Verifier, repair, verifier again: up to `repairs` rounds, one of them the critic's.
-    fn repaired(&self, name: &str, step: &Step, (repairs, climbs): (usize, bool), verifiers: &Verifiers,
+    /// Evaluator, repair, evaluator again: up to `repairs` rounds, one of them the critic's.
+    fn repaired(&self, name: &str, step: &Atom, (repairs, climbs): (usize, bool), evaluators: &Evaluators,
                 cannot: &std::path::Path)
                 -> Result<Outcome, Fatal> {
-        let (mut verdict, mut by_critic) = verifiers.review(None)?;
+        let (mut evaluation, mut by_critic) = evaluators.review(None)?;
         let (mut previous, mut critic_rounds): (Option<String>, usize) = (None, 0);
         for round in 1..=repairs {
-            if verdict.met() || (by_critic && critic_rounds == CRITIC_ROUNDS) {
+            if evaluation.met() || (by_critic && critic_rounds == CRITIC_ROUNDS) {
                 break;
             }
-            // a repair round can't fix a verifier that doesn't run
-            if let Some(why) = not_graded(&verdict) {
-                return self.unmet(name, climbs, &why, Some(verifiers));
+            // a repair round can't fix an evaluator that doesn't run
+            if let Some(why) = not_graded(&evaluation) {
+                return self.unmet(name, climbs, &why, Some(evaluators));
             }
             // what blocks the check lies in another step's result: no repair round of this worker's can move it
-            if let Some(blocker) = &verdict.blocked_by {
-                return self.unmet(name, climbs, &format!("blocked by {blocker}: {}", verdict.rationale()),
-                                  Some(verifiers));
+            if let Some(blocker) = &evaluation.blocked_by {
+                return self.unmet(name, climbs, &format!("blocked by {blocker}: {}", evaluation.rationale()),
+                                  Some(evaluators));
             }
             critic_rounds += usize::from(by_critic);
-            if let Some(why) = stuck(cannot, verdict.rationale(), by_critic, previous.as_deref()) {
-                return self.unmet(name, climbs, &why, Some(verifiers));
+            if let Some(why) = stuck(cannot, evaluation.rationale(), by_critic, previous.as_deref()) {
+                return self.unmet(name, climbs, &why, Some(evaluators));
             }
-            previous = Some(verdict.rationale().to_string());
-            (verdict, by_critic) = self.repair(name, step, round, (&verdict, by_critic), verifiers)?;
+            previous = Some(evaluation.rationale().to_string());
+            (evaluation, by_critic) = self.repair(name, step, round, (&evaluation, by_critic), evaluators)?;
         }
         // a worker given no repair round can't answer the critic: its point lies in an earlier step's result,
-        // which the task force finds; after a worker tried, what the critic still sees is for the next approval
-        if !verdict.met() && by_critic && repairs > 0 {
-            return self.accepted(name, verdict.rationale());
+        // which the repair finds; after a worker tried, what the critic still sees is for the next approval
+        if !evaluation.met() && by_critic && repairs > 0 {
+            return self.accepted(name, evaluation.rationale());
         }
-        if !verdict.met() {
-            let why = not_graded(&verdict).unwrap_or_else(|| verdict.rationale().to_string());
-            return self.unmet(name, climbs, &why, Some(verifiers));
+        if !evaluation.met() {
+            let why = not_graded(&evaluation).unwrap_or_else(|| evaluation.rationale().to_string());
+            return self.unmet(name, climbs, &why, Some(evaluators));
         }
         self.keep(name)?;
-        self.record(name, "done", true, verdict.rationale());
+        self.record(name, "done", true, evaluation.rationale());
         Ok(Outcome::Done)
     }
 
     /// One repair round: a fresh session fixes the points (or disputes one), then the review.
-    fn repair(&self, name: &str, step: &Step, round: usize, (verdict, by_critic): (&Verdict, bool), verifiers: &Verifiers)
-              -> Result<(Verdict, bool), Fatal> {
-        self.record(name, "repair", false, verdict.rationale());
+    fn repair(&self, name: &str, step: &Atom, round: usize, (evaluation, by_critic): (&Evaluation, bool), evaluators: &Evaluators)
+              -> Result<(Evaluation, bool), Fatal> {
+        self.record(name, "retry", false, evaluation.rationale());
         let disputed = self.scratch(&format!("{}-disputes-{round}.md", self.key_of(name)))?;
         self.step(&with_lead(step, &format!(
             "## Review to address\n\nYou already did this task; a reviewer checked your result and found the \
              points below. Fix each point that is right, and change nothing else. If you are sure a point is \
              wrong, leave it unchanged and write the point with your reason, in one sentence, to {}. A point \
              the reviewer repeats after reading your reason must be fixed: the reviewer has weighed your \
-             reason and still sees the issue.\n\n{}", disputed.display(), verdict.rationale()))?)?;
+             reason and still sees the issue.\n\n{}", disputed.display(), evaluation.rationale()))?)?;
         let disputes = std::fs::read_to_string(&disputed).unwrap_or_default();
-        verifiers.review(Some(&Earlier { round, points: verdict.rationale().to_string(), disputes, by_critic }))
+        evaluators.review(Some(&Earlier { round, points: evaluation.rationale().to_string(), disputes, by_critic }))
     }
 
     /// The critic still sees a point after its round: the work is kept, the point recorded and returned.
@@ -286,35 +286,35 @@ impl Flow {
 
     /// Lands the step's work on the base branch.
     fn keep(&self, name: &str) -> Result<(), Fatal> {
-        match self.gate()? {
-            GateOutcome::Kept | GateOutcome::Nothing => Ok(()),
-            other => self.fail(name, &format!("the gate did not keep the work ({other:?})")),
+        match self.attempt()? {
+            AttemptOutcome::Kept | AttemptOutcome::Nothing => Ok(()),
+            other => self.fail(name, &format!("the attempt did not keep the work ({other:?})")),
         }
     }
 
     /// An unmet end: returned to a caller that climbs, the work kept for its next attempt; else a failure,
-    /// which `verifiers` verifier again after a repair in place.
-    fn unmet(&self, name: &str, climbs: bool, why: &str, verifiers: Option<&Verifiers>) -> Result<Outcome, Fatal> {
+    /// which `evaluators` evaluator again after a repair in place.
+    fn unmet(&self, name: &str, climbs: bool, why: &str, evaluators: Option<&Evaluators>) -> Result<Outcome, Fatal> {
         if !climbs {
-            return self.failed(name, why, verifiers);
+            return self.failed(name, why, evaluators);
         }
         self.keep(name)?;
         self.record(name, "unmet", false, why);
         Ok(Outcome::Unmet(why.to_string()))
     }
 
-    /// Fails the step (the task force, or the run's end); repaired in place and met when `verifiers` verifier it again, the
+    /// Fails the step (the repair, or the run's end); repaired in place and met when `evaluators` evaluator it again, the
     /// step is done.
-    fn failed(&self, name: &str, why: &str, verifiers: Option<&Verifiers>) -> Result<Outcome, Fatal> {
-        let Some(verifiers) = verifiers else {
+    fn failed(&self, name: &str, why: &str, evaluators: Option<&Evaluators>) -> Result<Outcome, Fatal> {
+        let Some(evaluators) = evaluators else {
             self.fail(name, why)?;
             return Ok(Outcome::NotReached);
         };
-        let again = || verifiers.review(None)
+        let again = || evaluators.review(None)
             .map(|(v, _)| (!v.met()).then(|| not_graded(&v).unwrap_or_else(|| v.rationale().to_string())));
         self.recover(name, why, &again)?;
         self.keep(name)?;
-        self.record(name, "done", true, "met after the task force's repair in place");
+        self.record(name, "done", true, "met after the repair in place");
         Ok(Outcome::Done)
     }
 }

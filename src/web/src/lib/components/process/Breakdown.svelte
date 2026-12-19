@@ -22,7 +22,7 @@
     <h2>Phases <span>minutes, by kind of work</span></h2>
     {#each phases as p (p.phase)}
       <div class="pbar">
-        <div class="n">{p.name}{#if p.repairs}<span class="badge">{p.repairs}×</span>{/if}</div>
+        <div class="n">{p.name}{#if p.retries}<span class="badge">{p.retries}×</span>{/if}</div>
         <div class="t">
           {#each CATS as [c] (c)}{#if p.cats[c] > 0}<div style="width:{(100 * p.cats[c]) / longest}%;background:var(--cat-{c})"></div>{/if}{/each}
         </div>

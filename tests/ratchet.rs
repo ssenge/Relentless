@@ -1,11 +1,11 @@
-//! The numeric RATCHET and the gate's own terms (`rollbacks`, `consecutive_rollbacks`,
-//! `oscillating`, `ratchet_regressed`, `<verifier>.ref`) — end to end, on both front ends.
+//! The numeric RATCHET and the attempt's own terms (`rollbacks`, `consecutive_rollbacks`,
+//! `oscillating`, `ratchet_regressed`, `<evaluator>.ref`) — end to end, on both front ends.
 //!
 //! The YAML half drives the real `rlt` binary with a fake `claude` whose sessions follow a PLAN: one
 //! shell line per session, run in the project, then committed. The plan sits OUTSIDE the project so
 //! a rollback cannot restore it (a rolled-back session must not replay its own line).
 //!
-//! The driver half drives the real facade, with a verifier whose `value` is the number of sessions
+//! The driver half drives the real facade, with an evaluator whose `value` is the number of sessions
 //! whose work is in the tree — so "worse" and "better" are a direction, not a fixture file.
 
 mod common;
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
 
-use relentless::core::verdicts::{rows_for, Outcome, RatchetMark};
+use relentless::core::evaluations::{rows_for, Outcome, RatchetMark};
 use relentless::prelude::*;
 
 fn write(dir: &Path, name: &str, content: &str) -> PathBuf {
@@ -34,8 +34,8 @@ fn chmod_x(p: &Path) {
     fs::set_permissions(p, perms).unwrap();
 }
 
-fn write_verifier(dir: &Path, name: &str, body: &str) {
-    chmod_x(&write(dir, &format!("rlt/verifiers/{name}.sh"), body));
+fn write_evaluator(dir: &Path, name: &str, body: &str) {
+    chmod_x(&write(dir, &format!("rlt/evaluators/{name}.sh"), body));
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -46,7 +46,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 // ── the YAML path ──────────────────────────────────────────────────────────────────────────────
 
 /// A project whose fake worker runs one line of `plan` per session. Returns (tempdir, project, PATH).
-/// The caller writes verifiers + config, then calls [`commit_base`].
+/// The caller writes evaluators + config, then calls [`commit_base`].
 fn planned_project(plan: &[&str]) -> (tempfile::TempDir, PathBuf, String) {
     let tmp = tempfile::tempdir().unwrap();
     let bin = tmp.path().join("bin");
@@ -100,12 +100,12 @@ fn write_cfg(dir: &Path, seq_extra: &str) {
              summary: {{ enabled: false }}\nmemory: {{ enabled: false }}\n"
         ),
     );
-    write_verifier(dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1}'\n");
+    write_evaluator(dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1}'\n");
 }
 
-/// The metric verifier: its `value` is whatever `metric.txt` says.
-fn metric_verifier(dir: &Path) {
-    write_verifier(dir, "cc", "#!/bin/sh\nprintf '{\"met\":true,\"value\":%s}\\n' \"$(cat metric.txt)\"\n");
+/// The metric evaluator: its `value` is whatever `metric.txt` says.
+fn metric_evaluator(dir: &Path) {
+    write_evaluator(dir, "cc", "#!/bin/sh\nprintf '{\"met\":true,\"value\":%s}\\n' \"$(cat metric.txt)\"\n");
 }
 
 fn run(dir: &Path, path: &str, sessions: &str) -> (std::process::Output, String) {
@@ -121,7 +121,7 @@ fn run(dir: &Path, path: &str, sessions: &str) -> (std::process::Output, String)
     (out, combined)
 }
 
-/// Per session, the outcome the gate stamped on `cc`'s row and the ratchet mark it carries.
+/// Per session, the outcome the attempt stamped on `cc`'s row and the ratchet mark it carries.
 fn cc_rows(dir: &Path) -> Vec<(Option<u32>, Outcome, Option<RatchetMark>)> {
     rows_for(dir, "cc", false).into_iter().map(|r| (r.session, r.outcome, r.ratchet)).collect()
 }
@@ -136,7 +136,7 @@ fn the_ratchet_rolls_back_beyond_tolerance_keeps_within_it_and_moves_on_improvem
     let (_tmp, dir, path) =
         planned_project(&["echo 10.4 > metric.txt", "echo 11.5 > metric.txt", "echo 9 > metric.txt"]);
     write(&dir, "metric.txt", "10\n");
-    metric_verifier(&dir);
+    metric_evaluator(&dir);
     write_cfg(&dir, "  ratchet:\n    cc: { direction: \"down\", tolerance: 0.5 }\n");
     commit_base(&dir);
 
@@ -154,10 +154,10 @@ fn the_ratchet_rolls_back_beyond_tolerance_keeps_within_it_and_moves_on_improvem
         ],
         "{combined}"
     );
-    assert!(combined.contains("ratchet `cc`: 10.4 → 11.5"), "the operator is told which verifier, old and new:\n{combined}");
+    assert!(combined.contains("ratchet `cc`: 10.4 → 11.5"), "the operator is told which evaluator, old and new:\n{combined}");
     assert_eq!(git(&dir, &["show", "main:metric.txt"]), "9", "the improvement landed, the regression did not");
 
-    let state = relentless::core::ratchet::load(&dir).expect("the gate state is persisted under rlt/private/");
+    let state = relentless::core::ratchet::load(&dir).expect("the attempt state is persisted under rlt/private/");
     assert_eq!(state.reference("cc"), Some(9.0), "an improvement moves the reference");
     assert_eq!((state.rollbacks, state.consecutive_rollbacks), (1, 0));
 }
@@ -169,7 +169,7 @@ fn the_ratchet_rolls_back_beyond_tolerance_keeps_within_it_and_moves_on_improvem
 fn the_seeded_baseline_holds_session_one_and_consecutive_rollbacks_abort() {
     let (_tmp, dir, path) = planned_project(&["echo 65 > metric.txt", "echo 66 > metric.txt", "echo 99 > metric.txt"]);
     write(&dir, "metric.txt", "60\n");
-    metric_verifier(&dir);
+    metric_evaluator(&dir);
     write_cfg(
         &dir,
         "  ratchet:\n    cc: { direction: \"up\", tolerance: 1.0, baseline: 71.0 }\n  abort_if: \"consecutive_rollbacks >= 2\"\n",
@@ -186,12 +186,12 @@ fn the_seeded_baseline_holds_session_one_and_consecutive_rollbacks_abort() {
     assert_eq!(git(&dir, &["show", "main:metric.txt"]), "60", "nothing landed");
 }
 
-/// A ratcheted verifier that emits no `value` REFUSES the run before session 1 — a ratchet with nothing
+/// A ratcheted evaluator that emits no `value` REFUSES the run before session 1 — a ratchet with nothing
 /// to compare would silently pass everything.
 #[test]
-fn a_ratcheted_verifier_without_a_value_refuses_at_startup() {
+fn a_ratcheted_evaluator_without_a_value_refuses_at_startup() {
     let (_tmp, dir, path) = planned_project(&["echo nope > touched.txt"]);
-    write_verifier(&dir, "cc", "#!/bin/sh\necho '{\"met\":true}'\n");
+    write_evaluator(&dir, "cc", "#!/bin/sh\necho '{\"met\":true}'\n");
     write_cfg(&dir, "  ratchet:\n    cc: { direction: \"down\" }\n");
     commit_base(&dir);
 
@@ -201,13 +201,13 @@ fn a_ratcheted_verifier_without_a_value_refuses_at_startup() {
     assert!(!dir.join("touched.txt").exists(), "no worker session ran");
 }
 
-/// A ratcheted verifier that ERRORS on a session never passes: the session is rolled back and the row
-/// says the verifier measured nothing — unlike the boolean rule, where a flake keeps the merge.
+/// A ratcheted evaluator that ERRORS on a session never passes: the session is rolled back and the row
+/// says the evaluator measured nothing — unlike the boolean rule, where a flake keeps the merge.
 #[test]
-fn a_ratcheted_verifier_that_errors_never_passes() {
+fn a_ratcheted_evaluator_that_errors_never_passes() {
     let (_tmp, dir, path) = planned_project(&["echo broken > metric.txt"]);
     write(&dir, "metric.txt", "10\n");
-    write_verifier(
+    write_evaluator(
         &dir,
         "cc",
         "#!/bin/sh\nv=$(cat metric.txt)\n[ \"$v\" = broken ] && { echo crashed >&2; exit 2; }\nprintf '{\"met\":true,\"value\":%s}\\n' \"$v\"\n",
@@ -227,7 +227,7 @@ fn oscillating_stops_an_a_b_a_run() {
         planned_project(&["echo a > state.txt", "echo b > state.txt", "echo a > state.txt", "echo ab > state.txt"]);
     write(&dir, "state.txt", "\n");
     for j in ["a", "b"] {
-        write_verifier(
+        write_evaluator(
             &dir,
             j,
             &format!("#!/bin/sh\ngrep -q {j} state.txt && echo '{{\"met\":true}}' || echo '{{\"met\":false}}'\n"),
@@ -251,7 +251,7 @@ fn a_monotonically_improving_run_trips_neither_detector() {
         planned_project(&["echo a > state.txt", "echo ab > state.txt", "echo abc > state.txt"]);
     write(&dir, "state.txt", "\n");
     for j in ["a", "b", "c"] {
-        write_verifier(
+        write_evaluator(
             &dir,
             j,
             &format!("#!/bin/sh\ngrep -q {j} state.txt && echo '{{\"met\":true}}' || echo '{{\"met\":false}}'\n"),
@@ -308,50 +308,50 @@ exit 0
     root
 });
 
-fn driver_project() -> (tempfile::TempDir, Verifier) {
+fn driver_project() -> (tempfile::TempDir, Evaluator) {
     LazyLock::force(&ENV);
     let tmp = tempfile::tempdir().unwrap();
     for args in [&["init", "-q", "-b", "main"][..], &["config", "user.email", "t@t"], &["config", "user.name", "t"]] {
         git(tmp.path(), args);
     }
     git(tmp.path(), &["commit", "-q", "--allow-empty", "-m", "rlt baseline"]);
-    write_verifier(
+    write_evaluator(
         tmp.path(),
         "size",
         "#!/bin/sh\nn=$(cat work.log 2>/dev/null | wc -l | tr -d ' ')\nprintf '{\"met\":true,\"value\":%s}\\n' \"$n\"\n",
     );
-    let j = Verifier::script("size", "rlt/verifiers/size.sh");
+    let j = Evaluator::script("size", "rlt/evaluators/size.sh");
     (tmp, j)
 }
 
-fn work() -> Step {
-    Step::new("implement").model("fake").prompt("do a chunk")
+fn work() -> Atom {
+    Atom::new("implement").model("fake").prompt("do a chunk")
 }
 
 /// The driver's ratchet: the value asked BEFORE the first step is the baseline, a kept improvement
 /// moves the reference, and a regression beyond tolerance rolls the span back — recorded with the
-/// verifier, its old and its new value.
+/// evaluator, its old and its new value.
 #[test]
 fn a_driver_ratchet_keeps_improvements_and_rolls_back_regressions() {
     // higher is better: every session's work is an improvement.
     let (tmp, size) = driver_project();
     let rlt = Relentless::open(tmp.path()).unwrap().ratchet("size", Ratchet::up(0.0));
-    assert_eq!(rlt.verifier(&size).value(), Some(0.0), "the pre-step ask IS the baseline");
-    assert_eq!(rlt.gate_state().reference("size"), Some(0.0));
+    assert_eq!(rlt.evaluator(&size).value(), Some(0.0), "the pre-step ask IS the baseline");
+    assert_eq!(rlt.attempt_state().reference("size"), Some(0.0));
     rlt.step(&work()).unwrap();
-    rlt.verifier(&size);
-    assert_eq!(rlt.gate().unwrap(), GateOutcome::Kept);
-    assert_eq!(rlt.gate_state().reference("size"), Some(1.0), "the improvement is the new reference");
+    rlt.evaluator(&size);
+    assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept);
+    assert_eq!(rlt.attempt_state().reference("size"), Some(1.0), "the improvement is the new reference");
     drop(rlt);
 
     // lower is better: the same work is a regression beyond tolerance 0 …
     let (tmp, size) = driver_project();
     let rlt = Relentless::open(tmp.path()).unwrap().ratchet("size", Ratchet::down(0.0));
-    rlt.verifier(&size);
+    rlt.evaluator(&size);
     rlt.step(&work()).unwrap();
-    rlt.verifier(&size);
-    assert_eq!(rlt.gate().unwrap(), GateOutcome::RolledBack);
-    let st = rlt.gate_state();
+    rlt.evaluator(&size);
+    assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::RolledBack);
+    let st = rlt.attempt_state();
     assert_eq!((st.rollbacks, st.consecutive_rollbacks, st.reference("size")), (1, 1, Some(0.0)));
     assert!(st.ratchet_regressed());
     let row = &rows_for(tmp.path(), "size", false)[0];
@@ -361,57 +361,57 @@ fn a_driver_ratchet_keeps_improvements_and_rolls_back_regressions() {
     // … and within tolerance 1 it is kept.
     let (tmp, size) = driver_project();
     let rlt = Relentless::open(tmp.path()).unwrap().ratchet("size", Ratchet::down(1.0));
-    rlt.verifier(&size);
+    rlt.evaluator(&size);
     rlt.step(&work()).unwrap();
-    rlt.verifier(&size);
-    assert_eq!(rlt.gate().unwrap(), GateOutcome::Kept);
+    rlt.evaluator(&size);
+    assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept);
 }
 
-/// A SEED holds the first gate even when the driver never asked before its first step.
+/// A SEED holds the first attempt even when the driver never asked before its first step.
 #[test]
-fn a_driver_seed_holds_the_first_gate() {
+fn a_driver_seed_holds_the_first_attempt() {
     let (tmp, size) = driver_project();
     let rlt = Relentless::open(tmp.path()).unwrap().ratchet("size", Ratchet::up(0.0).baseline(5.0));
-    assert_eq!(rlt.gate_state().reference("size"), Some(5.0), "seeded before the run even started");
+    assert_eq!(rlt.attempt_state().reference("size"), Some(5.0), "seeded before the run even started");
     rlt.step(&work()).unwrap();
-    assert_eq!(rlt.verifier(&size).value(), Some(1.0));
-    assert_eq!(rlt.gate().unwrap(), GateOutcome::RolledBack, "1 is below the seeded 5");
+    assert_eq!(rlt.evaluator(&size).value(), Some(1.0));
+    assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::RolledBack, "1 is below the seeded 5");
 }
 
-/// RESUME restores the gate state AS OF THE LAST KEPT GATE — the reference it set, and NOT the
-/// rollback that came after it (that gate was truncated and re-executes, so counting it from the
+/// RESUME restores the attempt state AS OF THE LAST KEPT ATTEMPT — the reference it set, and NOT the
+/// rollback that came after it (that attempt was truncated and re-executes, so counting it from the
 /// file would count it twice).
 #[test]
-fn a_resumed_driver_restores_the_reference_as_of_the_last_kept_gate() {
+fn a_resumed_driver_restores_the_reference_as_of_the_last_kept_attempt() {
     let (tmp, size) = driver_project();
     let dir = tmp.path();
     let open = |resume: bool| Relentless::open_with(dir, Opts { resume }).unwrap().ratchet("size", Ratchet::down(1.0));
     let flow_to_kept = |rlt: &Relentless| {
-        rlt.verifier(&size);
+        rlt.evaluator(&size);
         rlt.step(&work()).unwrap();
-        rlt.verifier(&size);
-        assert_eq!(rlt.gate().unwrap(), GateOutcome::Kept, "1 is within tolerance 1 of 0");
+        rlt.evaluator(&size);
+        assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept, "1 is within tolerance 1 of 0");
     };
     let regress = |rlt: &Relentless| {
         rlt.step(&work()).unwrap();
         rlt.step(&work()).unwrap();
-        rlt.verifier(&size);
-        assert_eq!(rlt.gate().unwrap(), GateOutcome::RolledBack, "3 is 2 worse than 1");
+        rlt.evaluator(&size);
+        assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::RolledBack, "3 is 2 worse than 1");
     };
 
     {
         let rlt = open(false);
         flow_to_kept(&rlt);
         regress(&rlt);
-        assert_eq!(rlt.gate_state().rollbacks, 1);
+        assert_eq!(rlt.attempt_state().rollbacks, 1);
     }
     assert_eq!(relentless::core::ratchet::load(dir).unwrap().rollbacks, 1, "the file is AHEAD of the truncation point");
 
     let rlt = open(true);
     flow_to_kept(&rlt); // fast-forwarded
-    let st = rlt.gate_state();
+    let st = rlt.attempt_state();
     assert_eq!(st.reference("size"), Some(1.0), "the reference survives the restart");
-    assert_eq!(st.rollbacks, 0, "the dropped gate's rollback is not carried over");
+    assert_eq!(st.rollbacks, 0, "the dropped attempt's rollback is not carried over");
     regress(&rlt); // re-executes for real
-    assert_eq!(rlt.gate_state().rollbacks, 1, "counted once, not twice");
+    assert_eq!(rlt.attempt_state().rollbacks, 1, "counted once, not twice");
 }

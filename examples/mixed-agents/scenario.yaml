@@ -6,9 +6,9 @@ setup:   # the scratch copy becomes a git repo: a run needs one
   - git init -q -b main && git add -A && git -c user.name=demo -c user.email=demo@example.com commit -qm start
 agents: []                                                             # nothing scripted for the worker: it is a command agent
 answers:
-  - { ask: 'approve', say: 'yes' }                                     # the human at the checkpoint
+  - { ask: 'approve', say: 'yes' }                                     # the human at the gate
 expect:
   record: ['^fix done met', '^cp-fix']
-  sessions: ['^claude verifier']
+  sessions: ['^claude evaluator']
   files: { add.py: 'print\(1 \+ 2\)' }
   exit: 0

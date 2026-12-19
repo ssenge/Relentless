@@ -27,14 +27,14 @@ use std::process::{Command, Stdio};
 /// Copilot's default model on the free tier is chosen by `auto`; naming it explicitly keeps the
 /// invocation reproducible.
 pub const DEFAULT_MODEL: &str = "auto";
-/// The summarizer/verifier model — `default_summary_model()`'s value, i.e. the serde default for
+/// The summarizer/evaluator model — `default_summary_model()`'s value, i.e. the serde default for
 /// `summary.model` when the ruler's role names none.
 pub const DEFAULT_SUMMARY_MODEL: &str = "auto";
 
-/// The isolation a VERIFIER/summarizer call runs under. **`--allow-all-tools` is deliberately absent**
+/// The isolation a EVALUATOR/summarizer call runs under. **`--allow-all-tools` is deliberately absent**
 /// — that flag belongs to the worker. Without it Copilot denies writes at execution, which is what
-/// stops a verifier from editing the artifact it is grading. A test asserts this list, so adding an
-/// allow-all flag here fails loudly rather than silently handing the verifier write access.
+/// stops an evaluator from editing the artifact it is grading. A test asserts this list, so adding an
+/// allow-all flag here fails loudly rather than silently handing the evaluator write access.
 const ONE_SHOT_FLAGS: &[&str] = &[
     "--output-format",
     "json",
@@ -66,11 +66,11 @@ impl AgentBackend for Copilot {
             reports_cost_usd: false,
             // `result.sessionId` + `-r/--resume=<id>`.
             supports_resume: true,
-            // no flag to branch a session off another: `Step::fork` starts fresh here.
+            // no flag to branch a session off another: `Atom::fork` starts fresh here.
             supports_fork: false,
             // not verified on the wire yet: workers load the operator's settings.
             supports_project_settings_only: false,
-            supports_stop_guard: false,
+            supports_inline: false,
             supports_system_prompt: false,
             // `--effort`, and the same vocabulary Claude uses (low|medium|high|xhigh|max).
             supports_effort: true,
@@ -89,7 +89,7 @@ impl AgentBackend for Copilot {
             detects_rate_limits: false,
             // YES — by NOT passing `--allow-all-tools`, so any write is permission-denied.
             //
-            // The requirement was never "tools must be absent" — it is "the verifier must not be able
+            // The requirement was never "tools must be absent" — it is "the evaluator must not be able
             // to MODIFY the artifact it is grading". Probing this, the model DID call the `create`
             // tool and the write was DENIED at execution (`success: false, "Permission denied"`),
             // leaving the file untouched. That is the same mechanism Claude relies on: its one-shot
@@ -332,7 +332,7 @@ impl AgentBackend for Copilot {
     ///   and got `success: false, "Permission denied"`, and the file was never created.
     /// - **`--no-custom-instructions`** — do NOT load `.github/copilot-instructions.md` / `AGENTS.md`
     ///   from the repo. The worker writes those, so loading them would let it reconfigure its own
-    ///   verifier. Copilot's equivalent of Claude's `--setting-sources user`.
+    ///   evaluator. Copilot's equivalent of Claude's `--setting-sources user`.
     /// - **`--disable-builtin-mcps`** — no MCP servers, like Claude's `--strict-mcp-config`.
     fn one_shot(
         &self,
@@ -342,7 +342,7 @@ impl AgentBackend for Copilot {
         timeout_secs: u64,
         cwd: Option<&Path>,
         isolation: crate::isolation::Isolation,
-        _schema: Option<&str>, // Copilot has no structured output: the verdict parser stays tolerant
+        _schema: Option<&str>, // Copilot has no structured output: the evaluation parser stays tolerant
     ) -> Result<OneShot, String> {
         let mut command = Command::new(self.bin());
         command.args(ONE_SHOT_FLAGS).arg("--model").arg(model).arg("-p").arg(prompt).stdin(Stdio::null());
@@ -352,14 +352,14 @@ impl AgentBackend for Copilot {
         if let Some(dir) = cwd {
             command.current_dir(dir);
         }
-        // Confine the verifier under `Sandbox` (ISOLATION.md §12): withholding `--allow-all-tools`
+        // Confine the evaluator under `Sandbox` (ISOLATION.md §12): withholding `--allow-all-tools`
         // denies writes at the permission layer, but the OS wrapper is the kernel jail on top.
         let command = self.confine_one_shot(command, cwd, isolation)?;
         let out = crate::os::proc::run_with_timeout(command, timeout_secs)?;
         // ponytail: Copilot's one-shot stream reports neither tokens nor cost (§5.6) — tally yields
         // (0, None), a LOUD hole the ceilings must treat as "unknown", not "free". The visible
         // capability warning belongs in `capability::check` for a Copilot ruler; not re-emitted per
-        // call here to avoid spamming the log every verifier. REPORTED as a judgement call.
+        // call here to avoid spamming the log every evaluator. REPORTED as a judgement call.
         let usage = self.tally_one_shot(&out.stdout);
         Ok(OneShot { body: last_assistant_message(&out.stdout), stderr: out.stderr, success: out.success, usage })
     }
@@ -428,7 +428,7 @@ fn clean(s: &str) -> String {
 /// The model's ANSWER from a `--output-format json` stream: the LAST non-empty
 /// `assistant.message.data.content`. (Copilot also emits empty message envelopes that carry only
 /// usage — those are not the answer.) Falls back to the raw bytes so a schema change degrades to
-/// "pass the text through" rather than to an empty verdict, which a verifier would read as "not met".
+/// "pass the text through" rather than to an empty evaluation, which an evaluator would read as "not met".
 fn last_assistant_message(stdout: &[u8]) -> String {
     let text = String::from_utf8_lossy(stdout);
     let last = text

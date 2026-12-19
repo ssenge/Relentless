@@ -21,7 +21,7 @@
           <td class="r">{pct(s.secs / d.wall)}</td>
           <td class="bars"><Stack totals={s.cats} whole={Math.max(s.secs, 1)} mini /></td>
           <td class="r">{share === null ? '—' : pct(share)}</td>
-          <td class="r">{s.repairs || ''}</td>
+          <td class="r">{s.retries || ''}</td>
         </tr>
       {/each}
     </tbody>

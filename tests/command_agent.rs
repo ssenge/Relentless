@@ -23,13 +23,13 @@ fn project() -> tempfile::TempDir {
         "#!/bin/sh\necho \"brief: $(cat \"$1\")\" | head -c 60\n: > did_work\ngit add did_work\ngit commit -qm work\necho done\n",
     )
     .unwrap();
-    fs::create_dir_all(d.join("rlt/verifiers")).unwrap();
+    fs::create_dir_all(d.join("rlt/evaluators")).unwrap();
     fs::write(
-        d.join("rlt/verifiers/worked.sh"),
+        d.join("rlt/evaluators/worked.sh"),
         "#!/bin/sh\nif [ -f did_work ]; then m=true; else m=false; fi\nprintf '{\"met\":%s,\"rationale\":\"w\"}\\n' $m\n",
     )
     .unwrap();
-    for f in ["agent.sh", "rlt/verifiers/worked.sh"] {
+    for f in ["agent.sh", "rlt/evaluators/worked.sh"] {
         let mut p = fs::metadata(d.join(f)).unwrap().permissions();
         std::os::unix::fs::PermissionsExt::set_mode(&mut p, 0o755);
         fs::set_permissions(d.join(f), p).unwrap();
@@ -87,7 +87,7 @@ fn a_drivers_own_backend_is_launched_and_reports_no_usage() {
     let spec: CommandSpec = serde_yaml::from_str("command: [\"sh\", \"{workdir}/agent.sh\", \"{brief_file}\"]\n").unwrap();
     let backend = CommandBackend::new("mine", spec).unwrap();
     let rlt = Relentless::open(tmp.path()).unwrap();
-    let outcome = rlt.step(&Step::new("work").agent(Agent::Custom(Arc::new(backend))).prompt("do the work")).unwrap();
+    let outcome = rlt.step(&Atom::new("work").agent(Agent::Custom(Arc::new(backend))).prompt("do the work")).unwrap();
     assert_eq!(outcome.exit, 0, "the session ran");
     assert!(tmp.path().join("did_work").exists() || outcome.landed != Landing::Nothing, "{outcome:?}");
     assert_eq!(outcome.tokens, 0, "a command agent reports no tokens unless its lines do");

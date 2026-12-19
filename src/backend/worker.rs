@@ -75,7 +75,7 @@ impl SessionOutcome {
 /// `denied` is this step's `readonly` minus `writable`, read only under a CONFINING tier — see
 /// [`crate::isolation::wrap`] for why it is a second argument beside the derived carve-out and never
 /// a replacement for it. `write_deny` is the step's protected globs, delivered to the same tier
-/// ([`crate::isolation::wrap_protected`]); the gate check that backs them on every tier lives in
+/// ([`crate::isolation::wrap_protected`]); the attempt check that backs them on every tier lives in
 /// [`crate::features::protect`].
 #[allow(clippy::too_many_arguments)]
 pub fn run_session(
@@ -313,7 +313,7 @@ struct Shared {
     done: AtomicBool,
     /// the watchdog SIGKILLed the worker.
     killed: AtomicBool,
-    /// Ownership-handoff gate that fully closes the watchdog's pid-reuse window. The main thread
+    /// Ownership-handoff attempt that fully closes the watchdog's pid-reuse window. The main thread
     /// sets this true BEFORE it calls `child.wait()` (which reaps the pid and lets the OS recycle
     /// it); the watchdog refuses to kill once it's set. Because it's set strictly before the
     /// reap, there is no instant where the watchdog can SIGKILL a pid the main thread has already

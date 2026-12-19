@@ -1,5 +1,5 @@
 //! The profile of a process run (A-38 3.7): per step where the time went, split into the worker's session, repair
-//! sessions, the critic, checks, hooks, the task force and waits for a human; the models and tools a step's sessions
+//! sessions, the critic, checks, hooks, the repair and waits for a human; the models and tools a step's sessions
 //! used and the files it changed.
 
 use std::path::Path;
@@ -11,8 +11,8 @@ use super::report::{lines, Run, NOT_RESULTS};
 /// Files listed per step; the rest is counted.
 const SHOWN: usize = 60;
 /// What a step's call is called in a substep.
-const ROLE: [(&str, &str); 7] = [("agent", "do"), ("check", "check"), ("critic", "critique"), ("repair", "repair"), ("hooks", "hooks"),
-                                 ("force", "task force"), ("human", "human")];
+const ROLE: [(&str, &str); 7] = [("agent", "do"), ("check", "check"), ("critic", "critique"), ("retry", "retry"), ("hooks", "hooks"),
+                                 ("repair", "repair"), ("human", "human")];
 /// A tool step that did nothing in this run says so in its result.
 const IDLE: [&str; 5] = ["not built yet", "doesn't apply", "don't apply", "not executed", "no test environment"];
 
@@ -51,30 +51,30 @@ pub fn profile_with(run: &Run, log: Option<&Path>) -> Value {
     for s in &mut result {
         s["parts"] = json!(parts(s["segments"].as_array().map(Vec::as_slice).unwrap_or_default()));
     }
-    let force = record.iter().filter(|r| r["kind"] == "task-force").count();
+    let force = record.iter().filter(|r| r["kind"] == "repair").count();
     json!({"project": p.file_name().and_then(|n| n.to_str()).unwrap_or_default(),
            "folder": p.canonicalize().unwrap_or_else(|_| p.to_path_buf()).display().to_string(), "start": start,
            "end": result.last().map_or(start, |s| num(s, "end")), "steps": result,
            "tokens": spans.iter().map(|s| num(s, "tokens")).sum::<f64>() as u64,
            "cost": (spans.iter().map(|s| num(s, "cost")).sum::<f64>() * 100.0).round() / 100.0,
-           "task_force": force, "map": run.map(), "pending": pending(&spans, &result)})
+           "repair": force, "map": run.map(), "pending": pending(&spans, &result)})
 }
 
 /// One entry per step result, in order, each with its start (the result before it), end, the hooks that ran
-/// around it and its repairs with their reasons. A step that runs again after the task force sent the run back is
+/// around it and its retries with their reasons. A step that runs again after the repair sent the run back is
 /// "(again)".
 fn results(record: &[Value], start: f64) -> Vec<Value> {
-    let (mut out, mut hooks, mut repairs, mut last, mut repaired_at): (Vec<Value>, Vec<Value>, Vec<String>, f64, Option<f64>) =
+    let (mut out, mut hooks, mut retries, mut last, mut retried_at): (Vec<Value>, Vec<Value>, Vec<String>, f64, Option<f64>) =
         (vec![], vec![], vec![], start, None);
     let mut ran: Vec<String> = vec![];
     for r in record {
         let kind = text(r, "kind");
-        if kind == "task-force" {
+        if kind == "repair" {
             ran = out.iter().map(|s| text(s, "name")).chain([text(r, "step")]).collect();
         }
-        if kind == "repair" {
-            repairs.push(text(r, "rationale").chars().take(600).collect());
-            repaired_at.get_or_insert(num(r, "at"));
+        if kind == "retry" {
+            retries.push(text(r, "rationale").chars().take(600).collect());
+            retried_at.get_or_insert(num(r, "at"));
         }
         if kind == "hook" {
             hooks.push(hook(r));
@@ -83,15 +83,15 @@ fn results(record: &[Value], start: f64) -> Vec<Value> {
             continue;
         }
         let name = text(r, "step");
-        let again = kind != "task-force" && ran.contains(&name);
+        let again = kind != "repair" && ran.contains(&name);
         let why = text(r, "rationale");
         let idle = kind == "skipped" || (kind == "tool" && IDLE.iter().any(|i| why.to_lowercase().contains(i)));
         out.push(json!({"name": format!("{name}{}", if again { " (again)" } else { "" }), "id": r["id"], "phase": phase(&name),
                         "kind": kind, "met": r["met"], "start": last, "end": num(r, "at"), "commit": r["commit"],
-                        "repairs": repairs.len(), "why_repaired": repairs, "repaired_at": repaired_at, "hooks": hooks,
+                        "retries": retries.len(), "why_retried": retries, "retried_at": retried_at, "hooks": hooks,
                         "rationale": why.chars().take(400).collect::<String>(), "segments": [], "inactive": idle,
                         "agent": kind == "done" && !why.starts_with("without a session")}));
-        (hooks, repairs, last, repaired_at) = (vec![], vec![], num(r, "at"), None);
+        (hooks, retries, last, retried_at) = (vec![], vec![], num(r, "at"), None);
     }
     out
 }
@@ -102,7 +102,7 @@ fn phase(step: &str) -> String {
     if first.chars().all(|c| c.is_ascii_digit()) && !first.is_empty() { first.into() } else { "end".into() }
 }
 
-/// A hook's record line ("before declared inputs: …") as when it ran, its name, its verdict and why.
+/// A hook's record line ("before declared inputs: …") as when it ran, its name, its evaluation and why.
 fn hook(entry: &Value) -> Value {
     let why = text(entry, "rationale");
     let (head, rest) = why.split_once(": ").unwrap_or((&why, ""));
@@ -117,28 +117,28 @@ fn outcome(call: &Value) -> &Value {
     &call["outcome"]
 }
 
-/// A call's category and label: the worker's first session, a repair session, the task force, the critic, a check, a
+/// A call's category and label: the worker's first session, a retry session, the repair, the critic, a check, a
 /// hook, a human answer.
 fn category(call: &Value, sessions: &mut std::collections::HashMap<String, u32>) -> (&'static str, String) {
     match call["kind"].as_str().unwrap_or_default() {
         "step" => {
             let name = text(outcome(call), "step");
-            if name == "task-force" {
-                return ("force", "task force session".into());
+            if name == "repair" {
+                return ("repair", "repair session".into());
             }
             let n = sessions.entry(name.clone()).or_default();
             *n += 1;
-            if *n == 1 { ("agent", format!("session {name}")) } else { ("repair", format!("repair session {name}")) }
+            if *n == 1 { ("agent", format!("session {name}")) } else { ("retry", format!("retry session {name}")) }
         }
-        "verify" => {
-            let name = text(call, "verifier");
+        "evaluate" => {
+            let name = text(call, "evaluator");
             match name.strip_prefix("hook-") {
                 Some(hook) => ("hooks", hook.into()),
                 None if num(call, "tokens") > 0.0 || call["critic"].as_bool().unwrap_or(false) => ("critic", name),
                 None => ("check", name),
             }
         }
-        "hil" => ("human", text(call, "msg").chars().take(80).collect()),
+        "gate" => ("human", text(call, "msg").chars().take(80).collect()),
         other => ("driver", other.into()),
     }
 }
@@ -167,10 +167,10 @@ fn spans(calls: &[Value]) -> Vec<Value> {
             let own = |now: f64, running: &mut f64| { let d = if now >= *running { now - *running } else { now }; *running = now; d };
             used = (own(num(outcome(c), "tokens"), &mut tokens), own(num(outcome(c), "cost"), &mut cost));
         }
-        let verdict = &c["verdict"];
+        let evaluation = &c["evaluation"];
         out.push(json!({"cat": cat, "label": label, "start": begin, "end": ts, "tokens": used.0, "cost": used.1,
-                        "session": outcome(c)["session"], "met": verdict["met"],
-                        "why": text(verdict, "rationale").chars().take(300).collect::<String>()}));
+                        "session": outcome(c)["session"], "met": evaluation["met"],
+                        "why": text(evaluation, "rationale").chars().take(300).collect::<String>()}));
         last = Some(ts);
     }
     out
@@ -468,7 +468,7 @@ fn parts(segments: &[Value]) -> Vec<Value> {
     out
 }
 
-/// Adds one hook to the folded hooks line: its name and time; a failing hook's verdict and reason win.
+/// Adds one hook to the folded hooks line: its name and time; a failing hook's evaluation and reason win.
 fn fold(hooks: &mut Value, seg: &Value) {
     hooks["end"] = seg["end"].clone();
     hooks["secs"] = json!(((num(hooks, "secs") + num(seg, "end") - num(seg, "start")) * 10.0).round() / 10.0);
@@ -496,7 +496,7 @@ pub fn render(report: &Value) -> String {
         let split: Vec<String> = by.iter().map(|(k, v)| format!("{k} {:.1}", v / 60.0)).collect();
         format!("{:6.1} min  {}  [{}]", (num(s, "end") - num(s, "start")) / 60.0, text(s, "name"), split.join(", "))
     }).collect();
-    out.push(format!("tokens {}, cost ${:.2}, task force {}", report["tokens"], num(report, "cost"), report["task_force"]));
+    out.push(format!("tokens {}, cost ${:.2}, repair {}", report["tokens"], num(report, "cost"), report["repair"]));
     out.join("\n")
 }
 
@@ -515,16 +515,16 @@ mod tests {
     fn a_sessions_span_is_its_own_seconds_and_the_rest_is_the_drivers() {
         let calls = vec![call("note", 100, json!({})),
                          call("step", 200, json!({"outcome": {"step": "a", "secs": 60, "tokens": 10, "cost": 0.5, "session": 1}})),
-                         call("verify", 210, json!({"verifier": "hook-x", "verdict": {"met": true}, "tokens": 0, "cost": 0.0})),
-                         call("verify", 220, json!({"verifier": "hook-y", "verdict": {"met": false, "rationale": "bad"}, "tokens": 0, "cost": 0.0})),
+                         call("evaluate", 210, json!({"evaluator": "hook-x", "evaluation": {"met": true}, "tokens": 0, "cost": 0.0})),
+                         call("evaluate", 220, json!({"evaluator": "hook-y", "evaluation": {"met": false, "rationale": "bad"}, "tokens": 0, "cost": 0.0})),
                          call("step", 400, json!({"outcome": {"step": "a", "secs": 100, "tokens": 15, "cost": 0.7, "session": 2}}))];
         let s = spans(&calls);
         let cats: Vec<&str> = s.iter().map(|x| x["cat"].as_str().unwrap()).collect();
-        assert_eq!(cats, ["driver", "agent", "hooks", "hooks", "driver", "repair"]);
+        assert_eq!(cats, ["driver", "agent", "hooks", "hooks", "driver", "retry"]);
         assert_eq!(s[1]["start"], 140.0);
         assert_eq!(s[5]["tokens"], 5.0, "the growth of the running totals");
         let p = parts(&s);
-        assert_eq!(p.iter().map(|x| x["role"].as_str().unwrap()).collect::<Vec<_>>(), ["do", "hooks", "repair"]);
+        assert_eq!(p.iter().map(|x| x["role"].as_str().unwrap()).collect::<Vec<_>>(), ["do", "hooks", "retry"]);
         assert_eq!(p[1]["count"], 2);
         assert_eq!(p[1]["met"], false);
         assert_eq!(p[1]["why"], "hook-y: bad".replace("hook-", ""));
@@ -549,7 +549,7 @@ mod tests {
         assert_eq!(outside(&json!({"cat": "agent", "start": 0.0, "end": 100.0}), 30.0, 60.0).len(), 1);
     }
 
-    /// A hook's line gives when, name, verdict and why.
+    /// A hook's line gives when, name, evaluation and why.
     #[test]
     fn a_hook_line_gives_when_name_and_why() {
         let h = hook(&json!({"rationale": "before hook-declared-inputs: every input exists", "met": true}));
@@ -594,27 +594,27 @@ mod tests {
     fn an_agent_step_names_its_prompt_and_rubric() {
         let d = tempfile::tempdir().unwrap();
         let (home, project) = (d.path().join("home"), d.path().join("project"));
-        for dir in ["prompts", "verifiers"] {
+        for dir in ["prompts", "evaluators"] {
             std::fs::create_dir_all(home.join(dir)).unwrap();
         }
         std::fs::create_dir_all(&project).unwrap();
         std::fs::write(home.join("prompts/work.md"), "do it").unwrap();
-        std::fs::write(home.join("verifiers/work-review.md"), "judge it").unwrap();
+        std::fs::write(home.join("evaluators/work-review.md"), "rate it").unwrap();
         std::fs::write(home.join("process.yaml"), "phases:\n- id: a\n  name: A\n  steps:\n  - { id: work, name: Work, kind: agent, review: true }\n  - { id: tool, name: Tool, kind: script, run: x.sh }\n  - { id: bare, name: Bare, kind: agent }\n").unwrap();
         let run = Run::open(&home.join("process.yaml"), &project).unwrap();
         let mut r = vec![json!({"id": "work"}), json!({"id": "tool"}), json!({"id": "bare"})];
         add_prompts(&run, &mut r);
         let at = |f: &str| run.home.join(f).display().to_string();
-        assert_eq!(r[0]["prompts"], json!({"prompt": at("prompts/work.md"), "rubric": at("verifiers/work-review.md"), "brief": true}));
+        assert_eq!(r[0]["prompts"], json!({"prompt": at("prompts/work.md"), "rubric": at("evaluators/work-review.md"), "brief": true}));
         assert!(r[1]["prompts"].is_null());
         assert_eq!(r[2]["prompts"], json!({"prompt": null, "rubric": null, "brief": true}));
     }
 
-    /// A step run again after the task force sent the run back is marked, and an idle tool step is inactive.
+    /// A step run again after the repair sent the run back is marked, and an idle tool step is inactive.
     #[test]
-    fn a_step_again_after_the_task_force_is_marked_and_an_idle_one_inactive() {
+    fn a_step_again_after_the_repair_is_marked_and_an_idle_one_inactive() {
         let record = vec![json!({"step": "1.1 a", "kind": "done", "met": true, "rationale": "x", "at": 10}),
-                          json!({"step": "1.2 b", "kind": "task-force", "met": true, "rationale": "re-enter at a: x", "at": 20}),
+                          json!({"step": "1.2 b", "kind": "repair", "met": true, "rationale": "re-enter at a: x", "at": 20}),
                           json!({"step": "1.1 a", "kind": "done", "met": true, "rationale": "x", "at": 30}),
                           json!({"step": "1.3 c", "kind": "tool", "met": true, "rationale": "it doesn't apply", "at": 40})];
         let r = results(&record, 0.0);

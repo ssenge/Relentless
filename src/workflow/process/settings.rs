@@ -10,8 +10,8 @@ use anyhow::{anyhow, Context as _, Result};
 use serde::Deserialize;
 
 use super::ladder::TierSpec;
-use crate::core::model::Verifier;
-use crate::driver::Step;
+use crate::core::model::Evaluator;
+use crate::driver::Atom;
 
 /// A role's settings; each one unset falls back to the layer below.
 #[derive(Deserialize, Default, Clone, Debug, PartialEq, schemars::JsonSchema)]
@@ -83,7 +83,7 @@ struct File {
     models: HashMap<String, String>,
     /// tools a ladder's decider may pick besides the process's own (a vendor's service the client agreed to)
     managed: Option<Vec<String>>,
-    /// the asks the run answers yes itself (a test run): checkpoints by id or name, `task-force`, or `all`
+    /// the asks the run answers yes itself (a test run): gates by id or name, `repair`, or `all`
     auto_approve: Option<Vec<String>>,
 }
 
@@ -129,8 +129,8 @@ impl Settings {
         sizes
     }
 
-    /// Whether the project has the run answer yes itself to checkpoint `step` (its id) named `name` (`CP3`), or to
-    /// the task force's re-entries (`name` = `task-force`). `all` covers both, but never a go-live checkpoint.
+    /// Whether the project has the run answer yes itself to gate `step` (its id) named `name` (`G3`), or to
+    /// the repair's re-entries (`name` = `repair`). `all` covers both, but never a go-live gate.
     pub fn auto_approved(&self, name: &str, step: &str, go_live: bool) -> bool {
         self.project.auto_approve.as_ref().is_some_and(|a| a.iter().any(|e| e == name || e == step
             || (e == "all" && !go_live)))
@@ -216,7 +216,7 @@ impl StepSettings {
     }
 
     /// The step with this worker's settings and tools applied over the ones it has.
-    pub fn worker_of(&self, step: Step) -> Result<Step> {
+    pub fn worker_of(&self, step: Atom) -> Result<Atom> {
         let step = match &self.tools {
             Some(tools) => step.tools(tools.iter().cloned()),
             None => step,
@@ -246,19 +246,19 @@ impl StepSettings {
     }
 
     /// The critic with this step's critic settings applied over the ones it has.
-    pub fn critic_of(&self, verifier: Verifier) -> Result<Verifier> {
-        let Some(Critic::Role(r)) = &self.critic else { return Ok(verifier) };
-        let verifier = match &r.agent {
-            Some(a) => verifier.agent(a.parse().map_err(|e: String| anyhow!("critic agent: {e}"))?),
-            None => verifier,
+    pub fn critic_of(&self, evaluator: Evaluator) -> Result<Evaluator> {
+        let Some(Critic::Role(r)) = &self.critic else { return Ok(evaluator) };
+        let evaluator = match &r.agent {
+            Some(a) => evaluator.agent(a.parse().map_err(|e: String| anyhow!("critic agent: {e}"))?),
+            None => evaluator,
         };
-        let verifier = match &r.effort {
-            Some(e) => verifier.effort(e.parse().map_err(|e: String| anyhow!("critic effort: {e}"))?),
-            None => verifier,
+        let evaluator = match &r.effort {
+            Some(e) => evaluator.effort(e.parse().map_err(|e: String| anyhow!("critic effort: {e}"))?),
+            None => evaluator,
         };
         Ok(match &r.model {
-            Some(m) => verifier.model(m.as_str()),
-            None => verifier,
+            Some(m) => evaluator.model(m.as_str()),
+            None => evaluator,
         })
     }
 }
@@ -338,19 +338,19 @@ mod tests {
         let s = Settings::new(b, None, &[], &BTreeMap::new()).unwrap();
         assert!(s.skipped("release") && !s.skipped("verify"));
         assert_eq!((s.model("small"), s.model("other"), s.sizes()), ("m-small".into(), "other".into(), vec!["small".to_string()]));
-        assert!(!s.auto_approved("CP3", "design", false), "humans answer unless the project says otherwise");
-        std::fs::write(&file, "skip: []\nquality: { min: 85 }\nauto_approve: [design, CP4]\n").unwrap();
+        assert!(!s.auto_approved("G3", "design", false), "humans answer unless the project says otherwise");
+        std::fs::write(&file, "skip: []\nquality: { min: 85 }\nauto_approve: [design, G4]\n").unwrap();
         let mut b = base();
         b.quality = Quality { definition: Some("d".into()), version: Some("1".into()), min: Some(90.0) };
         let s = Settings::new(b, Some(&file), &[], &BTreeMap::new()).unwrap();
         assert!(!s.skipped("release"), "a project switches it on");
         let q = s.quality();
         assert_eq!((q.min, q.version.as_deref()), (Some(85.0), Some("1")), "a project replaces one field");
-        assert!(s.auto_approved("CP3", "design", false) && s.auto_approved("CP4", "plan", false), "by id or name");
-        assert!(!s.auto_approved("CP6", "release", false) && !s.auto_approved("task-force", "", false));
+        assert!(s.auto_approved("G3", "design", false) && s.auto_approved("G4", "plan", false), "by id or name");
+        assert!(!s.auto_approved("G6", "release", false) && !s.auto_approved("repair", "", false));
         std::fs::write(&file, "auto_approve: [all]\n").unwrap();
         let all = Settings::new(base(), Some(&file), &[], &BTreeMap::new()).unwrap();
-        assert!(all.auto_approved("CP6", "release", false) && all.auto_approved("task-force", "", false));
-        assert!(!all.auto_approved("CP7", "go-live", true), "a go-live only by its id or name");
+        assert!(all.auto_approved("G6", "release", false) && all.auto_approved("repair", "", false));
+        assert!(!all.auto_approved("G7", "go-live", true), "a go-live only by its id or name");
     }
 }

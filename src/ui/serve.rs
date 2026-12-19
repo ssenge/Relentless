@@ -16,9 +16,9 @@
 //!                        on the map
 //!   POST /api/send     → { cmd: "pause"|"resume"|"wake"|"stop"|"inject"|"budget", ... } → the bus
 //!                        (409 if no loop is running here)
-//!   POST /api/answer   → { id, value, decisions? }: answer an open ask; a checkpoint's decisions are written first
+//!   POST /api/answer   → { id, value, decisions? }: answer an open ask; a gate's decisions are written first
 //!   POST /api/run      → { action: "start"|"resume"|"stop" }: a process run (A-39)
-//!   GET  /api/checkpoint → the checkpoints waiting for a human, with their documents (A-39)
+//!   GET  /api/gate → the gates waiting for a human, with their documents (A-39)
 //!   GET  /api/projects, GET /api/ui, GET /api/brand/logo, POST /api/projects → the projects folder and the new-project form (A-39)
 //!
 //! With `--projects <folder>` every endpoint takes `?p=<project>`, a folder of it; `--process <file>` is the process a
@@ -61,7 +61,7 @@ pub fn run(cfg: ServeConfig) -> Result<()> {
         .map_err(|e| anyhow::anyhow!("could not bind rlt serve on 127.0.0.1:{}: {e}", cfg.port))?;
     eprintln!(
         "rlt serve → http://127.0.0.1:{}  (project: {})\n  \
-         endpoints: /api/state  /api/history  /api/health  /api/process  /api/activity  /api/map  /api/file  /api/checkpoint  /api/projects  /api/ui  /api/brand/logo\n  \
+         endpoints: /api/state  /api/history  /api/health  /api/process  /api/activity  /api/map  /api/file  /api/gate  /api/projects  /api/ui  /api/brand/logo\n  \
          POST /api/send  /api/answer  /api/run  /api/projects\n  \
          CORS origin: {}{}\n  Ctrl-C to stop.",
         cfg.port,
@@ -102,7 +102,7 @@ pub fn run(cfg: ServeConfig) -> Result<()> {
             (Method::Get, "/api/process") => handle_process(&site, &dir, &url, &origin),
             (Method::Post, "/api/send") => handle_send(&mut req, &dir, &origin),
             (Method::Post, "/api/answer") => handle_answer(&mut req, &site, &dir, &origin),
-            (Method::Get, "/api/checkpoint") => {
+            (Method::Get, "/api/gate") => {
                 json_resp(200, &runs::waiting(&dir, site.process_of(&dir).as_deref()).to_string(), &origin)
             }
             (Method::Get, "/api/activity") => {

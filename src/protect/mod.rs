@@ -4,14 +4,14 @@
 //! 1. **The kernel** (first line): under `isolation: sandbox`/`container` the patterns reach the
 //!    same mechanism as `rlt/private/` — Seatbelt deny rules on macOS, read-only binds under bwrap
 //!    and in a container. A write is refused with `EPERM`/`EROFS` before it happens.
-//! 2. **The gate check** (the guarantee): a content-hash [`snapshot`] of every covered entry —
+//! 2. **The attempt check** (the guarantee): a content-hash [`snapshot`] of every covered entry —
 //!    tracked, untracked AND gitignored — is taken before the worker starts and compared when it
 //!    exits. Any difference rolls the session back, the paths are put back from rlt's own copies,
 //!    and a `protected_path_violation` row lands in `rlt/private/violations.jsonl`. This works on
 //!    EVERY tier, `none` included, whatever the sandbox did or failed to do.
 //!
 //! The kernel layer is what keeps a session's work from being thrown away for one stray write; the
-//! gate is what makes "the worker cannot change an oracle" true even where no kernel layer exists.
+//! attempt is what makes "the worker cannot change an oracle" true even where no kernel layer exists.
 //!
 //! # Union, never subtraction
 //! A step's list is ADDED to `defaults.write_deny`. Unlike `readonly:`, nothing subtracts from it —
@@ -129,7 +129,7 @@ pub fn binds(tier: Isolation) -> bool {
 ///
 /// | tier | outcome |
 /// |---|---|
-/// | `none` | runs; WARNS that only the gate check applies (nothing stops the write itself) |
+/// | `none` | runs; WARNS that only the attempt check applies (nothing stops the write itself) |
 /// | `sandbox` on macOS | runs; every pattern becomes a Seatbelt rule |
 /// | `sandbox` on Linux, `container` | runs if every pattern is a literal path or `dir/**`; a deeper wildcard is REFUSED |
 pub fn check_step(step: &str, tier: Isolation, patterns: &[String]) -> Result<Option<String>, Vec<String>> {
@@ -157,7 +157,7 @@ pub fn check_step(step: &str, tier: Isolation, patterns: &[String]) -> Result<Op
     }
     Ok((tier == Isolation::None).then(|| {
         format!(
-            "step `{step}` protects {} under `isolation: none` — only the GATE CHECK applies: \
+            "step `{step}` protects {} under `isolation: none` — only the ATTEMPT CHECK applies: \
              nothing stops the write itself, but a session that changed a protected path is rolled \
              back and the path restored. Set `isolation: sandbox` to also deny the write.",
             patterns.join(", ")
@@ -215,7 +215,7 @@ pub fn seatbelt_rules(root: &Path, patterns: &[String]) -> Result<Vec<String>> {
 ///
 /// `dir/**` ⇒ `dir` (rlt creates it first if absent — see [`materialize`]); a literal path ⇒ that
 /// path if it exists. A literal path that does NOT exist yet has no mount point and is left to the
-/// gate check, with a warning: binding its parent would deny the whole directory, and creating it
+/// attempt check, with a warning: binding its parent would deny the whole directory, and creating it
 /// would mean guessing whether it is meant to be a file or a directory. [`check_step`] has already
 /// refused every other shape.
 pub fn bind_paths(root: &Path, patterns: &[String]) -> Vec<String> {
@@ -226,7 +226,7 @@ pub fn bind_paths(root: &Path, patterns: &[String]) -> Vec<String> {
             Ok(Shape::Literal(l)) if root.join(&l).symlink_metadata().is_ok() => out.push(l),
             Ok(Shape::Literal(l)) => eprintln!(
                 "  ⚠ write_deny `{l}` does not exist yet, so a read-only bind has nothing to mount — \
-                 creating it is caught by the gate check, not denied by the kernel"
+                 creating it is caught by the attempt check, not denied by the kernel"
             ),
             _ => {}
         }
@@ -262,7 +262,7 @@ pub struct ViolationRecord {
     pub reason: String,
     /// `"session"`: during a worker session (the session is rolled back). `"between_sessions"`:
     /// after the check and before the next session — a process the worker left behind, a hook, a
-    /// verifier; the paths are restored, but the work it rode in on had already been gated.
+    /// evaluator; the paths are restored, but the work it rode in on had already been attempted.
     pub window: String,
     /// project-relative, sorted.
     pub paths: Vec<String>,

@@ -1,18 +1,18 @@
 use super::*;
 
-/// A throwaway `rlt/` folder holding `loop.yaml` = `body` and one script verifier per name.
-fn project(body: &str, verifiers: &[&str]) -> tempfile::TempDir {
+/// A throwaway `rlt/` folder holding `loop.yaml` = `body` and one script evaluator per name.
+fn project(body: &str, evaluators: &[&str]) -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(tmp.path().join("verifiers")).unwrap();
-    for n in verifiers {
-        std::fs::write(tmp.path().join(format!("verifiers/{n}.sh")), "#!/bin/sh\necho '{\"met\":true}'\n").unwrap();
+    std::fs::create_dir_all(tmp.path().join("evaluators")).unwrap();
+    for n in evaluators {
+        std::fs::write(tmp.path().join(format!("evaluators/{n}.sh")), "#!/bin/sh\necho '{\"met\":true}'\n").unwrap();
     }
     std::fs::write(tmp.path().join("loop.yaml"), body).unwrap();
     tmp
 }
 
-fn check(body: &str, verifiers: &[&str]) -> Validation {
-    let tmp = project(body, verifiers);
+fn check(body: &str, evaluators: &[&str]) -> Validation {
+    let tmp = project(body, evaluators);
     validate(tmp.path(), &tmp.path().join("loop.yaml"), tmp.path())
 }
 
@@ -30,22 +30,22 @@ fn a_missing_config_is_one_problem_at_the_root() {
 }
 
 /// THE acceptance criterion: problems from EVERY stage, in one pass — two unknown keys (parse), an unknown agent
-/// (roles), an unbounded `until:` and a verifier with no file (assembly).
+/// (roles), an unbounded `until:` and an evaluator with no file (assembly).
 #[test]
 fn every_stage_reports_in_one_pass() {
     let v = check(
-        "roles: { w: { agent: robot } }\ndefaults: { agnet: claude }\nsteps: { w: { role: w, verifier_x: 1 } }\n\
+        "roles: { w: { agent: robot } }\ndefaults: { agnet: claude }\nsteps: { w: { role: w, evaluator_x: 1 } }\n\
          sequence:\n  steps: [w, { step: w, until: goal }]\n  done_if: \"ghost\"\n",
         &["goal"],
     );
     let ps = paths(&v);
-    for want in ["defaults.agnet", "steps.w.verifier_x", "sequence.steps[1].until", "sequence.done_if", "roles"] {
+    for want in ["defaults.agnet", "steps.w.evaluator_x", "sequence.steps[1].until", "sequence.done_if", "roles"] {
         assert!(ps.contains(&want), "missing `{want}` in {ps:?}");
     }
     let robot = v.problems.iter().find(|p| p.path == "roles").unwrap();
     assert!(robot.message.contains("robot"), "the roles problem names the agent: {}", robot.message);
     let ghost = v.problems.iter().find(|p| p.path == "sequence.done_if").unwrap();
-    assert!(ghost.message.contains("ghost"), "the verifier problem names the verifier: {}", ghost.message);
+    assert!(ghost.message.contains("ghost"), "the evaluator problem names the evaluator: {}", ghost.message);
     assert!(v.cfg.is_some(), "unknown keys are set aside, so the later stages still ran");
     assert!(!v.report(Path::new("x")).ok);
 }
@@ -55,10 +55,10 @@ fn every_stage_reports_in_one_pass() {
 #[test]
 fn type_errors_beside_unknown_keys_are_all_reported() {
     let v = check(
-        "bogus: 1\nverifier: { timeout: \"soon\" }\nheartbeat_secs: \"often\"\nsteps: { w: {} }\nsequence: { steps: [w], done_if: \"ghost\" }\n",
+        "bogus: 1\nevaluator: { timeout: \"soon\" }\nheartbeat_secs: \"often\"\nsteps: { w: {} }\nsequence: { steps: [w], done_if: \"ghost\" }\n",
         &[],
     );
-    assert_eq!(&paths(&v)[..4], ["bogus", "verifier.timeout", "heartbeat_secs", "sequence.done_if"]);
+    assert_eq!(&paths(&v)[..4], ["bogus", "evaluator.timeout", "heartbeat_secs", "sequence.done_if"]);
     assert!(v.problems[1].message.contains("invalid type"), "{}", v.problems[1].message);
     assert!(v.cfg.is_some(), "the refused values fall back to their defaults so checking goes on");
 }
@@ -83,8 +83,8 @@ fn a_file_that_is_not_yaml_is_one_problem() {
 /// With no unknown key to set aside, the parse problem is serde's own startup message, located.
 #[test]
 fn a_lone_type_error_keeps_the_startup_message() {
-    let v = check("verifier: { timeout: \"soon\" }\n", &[]);
-    assert_eq!(paths(&v), ["verifier.timeout"]);
+    let v = check("evaluator: { timeout: \"soon\" }\n", &[]);
+    assert_eq!(paths(&v), ["evaluator.timeout"]);
     assert!(v.problems[0].message.contains("at line 1"), "the startup text carries the location: {}", v.problems[0].message);
 }
 
@@ -102,7 +102,7 @@ fn a_valid_config_assembles_and_reports_ok_json() {
     let v = check("summary: { enabled: false }\nsteps: { w: {} }\nsequence: { steps: [w], done_if: \"goal\" }\n", &["goal"]);
     // the agent CLI may be absent on this host; that is the ONLY problem a valid config may have.
     assert!(v.problems.iter().all(|p| p.path == "roles.worker.agent"), "{:?}", v.problems);
-    assert_eq!(v.assembly.as_ref().map(|a| a.engine.verifiers.len()), Some(1));
+    assert_eq!(v.assembly.as_ref().map(|a| a.engine.evaluators.len()), Some(1));
     let json = serde_json::to_value(v.report(Path::new("rlt/loop.yaml"))).unwrap();
     assert_eq!(json["schema_version"], SCHEMA_VERSION);
     assert_eq!(json["config"], "rlt/loop.yaml");

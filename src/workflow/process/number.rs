@@ -1,6 +1,6 @@
 //! The numbers humans read (A-37 §4.5), computed from position and never written in the file: a phase's number is
 //! its index, a step's `<phase>.<k>` (every kind counted; an `each`'s children numbered in its place), and a
-//! checkpoint's name `CP<k>` by its place among the checkpoints. A step's identity is its id.
+//! gate's name `G<k>` by its place among the gates. A step's identity is its id.
 
 use serde_json::json;
 
@@ -17,18 +17,18 @@ pub struct Numbered {
     pub phase_number: usize,
     /// `None` for an `each` itself
     pub number: Option<String>,
-    /// `CP<k>` for a checkpoint
-    pub cp: Option<String>,
+    /// `G<k>` for a gate
+    pub gate: Option<String>,
     /// the id of the `each` this is a child of
     pub parent: Option<String>,
     pub meta: Option<serde_yaml::Value>,
 }
 
 impl Numbered {
-    /// `<number> <name>` (a checkpoint's `<number> CP<k> <name>`); none for an `each`.
+    /// `<number> <name>` (a gate's `<number> G<k> <name>`); none for an `each`.
     pub fn label(&self) -> Option<String> {
         let number = self.number.as_ref()?;
-        Some(match &self.cp {
+        Some(match &self.gate {
             Some(cp) => format!("{number} {cp} {}", self.name),
             None => format!("{number} {}", self.name),
         })
@@ -45,8 +45,8 @@ impl Numbered {
         let mut v = json!({"id": self.id, "phase": self.phase_id, "phase_name": self.phase_name,
                            "phase_number": self.phase_number, "number": self.number, "name": self.name,
                            "label": self.label(), "kind": format!("{:?}", self.kind).to_lowercase()});
-        if let Some(cp) = &self.cp {
-            v["cp"] = json!(cp);
+        if let Some(cp) = &self.gate {
+            v["gate"] = json!(cp);
         }
         if let Some(parent) = &self.parent {
             v["each"] = json!(parent);
@@ -78,12 +78,12 @@ fn add(out: &mut Vec<Numbered>, step: &Step, phase: (usize, &str, &str), k: &mut
     if !each {
         *k += 1;
     }
-    let cp = (step.kind == Kind::Checkpoint).then(|| {
+    let cp = (step.kind == Kind::Gate).then(|| {
         *cps += 1;
-        format!("CP{cps}")
+        format!("G{cps}")
     });
     out.push(Numbered { id: step.id.clone(), name: step.name.clone(), kind: step.kind, phase_id: phase_id.into(),
-                        phase_name: phase_name.into(), phase_number: n, number: (!each).then(|| format!("{n}.{k}")), cp,
+                        phase_name: phase_name.into(), phase_number: n, number: (!each).then(|| format!("{n}.{k}")), gate: cp,
                         parent: parent.map(String::from), meta: step.meta.clone() });
     for child in &step.steps {
         add(out, child, phase, k, cps, Some(&step.id));
@@ -133,26 +133,26 @@ mod tests {
             - id: one\n  name: One\n  steps:\n\
             \x20 - { id: a, name: Alpha, kind: outside }\n\
             \x20 - { id: b, name: Beta, kind: script, run: x }\n\
-            \x20 - { id: cp-b, name: B approved, kind: checkpoint, prepare: p, doc: d.md, question: q }\n\
+            \x20 - { id: cp-b, name: B approved, kind: gate, prepare: p, doc: d.md, question: q }\n\
             - id: two\n  name: Two\n  steps:\n\
             \x20 - { id: units, name: Units, kind: each, items: { file: plan.yaml }, steps: [\
             { id: build, name: Build, kind: agent }, { id: merge, name: Merge, kind: script, run: m }] }\n\
             \x20 - { id: later, name: Later, kind: planned }\n\
-            \x20 - { id: cp-later, name: Later approved, kind: checkpoint, prepare: p, doc: d2.md, question: q }\n").unwrap()
+            \x20 - { id: cp-later, name: Later approved, kind: gate, prepare: p, doc: d2.md, question: q }\n").unwrap()
     }
 
-    /// Phases and steps count from 1; an `each` takes no number and its children count in its place; checkpoints
-    /// are named by their place among the checkpoints.
+    /// Phases and steps count from 1; an `each` takes no number and its children count in its place; gates
+    /// are named by their place among the gates.
     #[test]
-    fn numbers_and_checkpoint_names_come_from_position() {
+    fn numbers_and_gate_names_come_from_position() {
         let list = number(&process());
         let labels: Vec<Option<String>> = list.iter().map(Numbered::label).collect();
-        assert_eq!(labels, [Some("1.1 Alpha".into()), Some("1.2 Beta".into()), Some("1.3 CP1 B approved".into()),
+        assert_eq!(labels, [Some("1.1 Alpha".into()), Some("1.2 Beta".into()), Some("1.3 G1 B approved".into()),
                             None, Some("2.1 Build".into()), Some("2.2 Merge".into()), Some("2.3 Later".into()),
-                            Some("2.4 CP2 Later approved".into())]);
+                            Some("2.4 G2 Later approved".into())]);
         assert_eq!(list[4].instance_label("U1").as_deref(), Some("2.1-U1 Build"));
         assert_eq!(list[4].parent.as_deref(), Some("units"));
-        assert_eq!(list[7].json()["cp"], "CP2");
+        assert_eq!(list[7].json()["gate"], "G2");
     }
 
     /// `--from` takes an id, a number, an instance key or an instance's number; anything else names the closest ids.

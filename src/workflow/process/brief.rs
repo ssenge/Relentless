@@ -1,6 +1,6 @@
 //! `rlt show <file> --brief <step> <project>` (A-38 3.8): the process's parts of what a step's worker and critic
 //! get, without running anything: the system prompt, the worker's prompt, the standing sections, the step's own
-//! sections, the quality guide and the critic's scope and rubric; `--brief task-force` is the task force's prompt. A
+//! sections, the quality guide and the critic's scope and rubric; `--brief repair` is the repair's prompt. A
 //! name the step only knows at run time (`{{ item }}`) and a section's command stay as written.
 
 use std::collections::BTreeMap;
@@ -94,15 +94,15 @@ fn section(home: &Path, s: &super::format::Section, vars: &BTreeMap<String, Stri
     }
 }
 
-/// The headed parts of the brief of `target` (a step's id, number or instance key, or `task-force`).
+/// The headed parts of the brief of `target` (a step's id, number or instance key, or `repair`).
 pub fn shown(file: &Path, project: &Path, target: &str) -> Result<Vec<(String, String)>> {
     let spec = Process::parse(&std::fs::read_to_string(file).map_err(|e| anyhow!("{}: {e}", file.display()))?).map_err(|e| anyhow!("{}: {e}", file.display()))?;
     let list = number(&spec);
     let home = file.parent().map(Path::to_path_buf).unwrap_or_default();
     let vars = template::variables(&spec, &list, &home, &project.display().to_string()).map_err(|e| anyhow!("{e}"))?;
-    if target == "task-force" {
-        let Some(tf) = &spec.task_force else { bail!("the process has no task force") };
-        return Ok(vec![("the task force's prompt".into(), fill(&standing::text(tf.prompt.as_ref(), standing::TASK_FORCE, &home)?, &vars))]);
+    if target == "repair" {
+        let Some(tf) = &spec.repair else { bail!("the process has no repair") };
+        return Ok(vec![("the repair's prompt".into(), fill(&standing::text(tf.prompt.as_ref(), standing::REPAIR, &home)?, &vars))]);
     }
     let key = resolve(&list, target).map_err(|e| anyhow!("--brief {e}"))?;
     let num = list.iter().find(|n| key == n.id || key.starts_with(&format!("{}-", n.id))).ok_or_else(|| anyhow!("--brief: `{target}` names no step"))?;
@@ -119,7 +119,7 @@ pub fn json(file: &Path, project: &Path, target: &str) -> Result<serde_json::Val
     Ok(serde_json::json!({"step": target, "parts": parts}))
 }
 
-/// Prints the brief of `target` (a step's id, number or instance key, or `task-force`).
+/// Prints the brief of `target` (a step's id, number or instance key, or `repair`).
 pub fn command(file: &Path, project: &Path, target: &str) -> Result<ExitCode> {
     for (heading, text) in shown(file, project, target)? {
         println!("===== {heading} =====\n{}\n", text.trim_end());

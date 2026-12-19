@@ -3,7 +3,7 @@
 //! A retry is not a work session. It stays inside one session of the loop: one ledger record (with `attempts`), no new
 //! session branch, nothing counted toward `stalled`, the repair budget or the dud streak. Its tokens and cost are
 //! charged. It retries only what is not the work's fault (an overloaded API, a dropped connection, a crash, a timeout);
-//! what a verifier sees (repairs, ladders, the task force) is a different mechanism.
+//! what an evaluator sees (repairs, ladders, the repair) is a different mechanism.
 
 use std::time::Duration;
 

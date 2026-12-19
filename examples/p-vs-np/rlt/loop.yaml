@@ -1,9 +1,9 @@
 # p-vs-np — full-feature showcase. Every rlt mechanism on one famous problem.
-# A verifier IS a goal, resolved by NAME from rlt/verifiers/<name>.{sh,md}. Run it: `rlt run rlt/loop.yaml`.
+# An evaluator IS a goal, resolved by NAME from rlt/evaluators/<name>.{sh,md}. Run it: `rlt run rlt/loop.yaml`.
 
 # Who does the work. The worker runs every step that names no other role: Claude/Opus at the highest thinking
-# effort — this is a HARD problem (`max` is Claude's headless ceiling). THE RULER runs the rubric verifier
-# (paper_written) + the summarizer, and stays the same across the run: a grader that moves makes verdicts
+# effort — this is a HARD problem (`max` is Claude's headless ceiling). THE RULER runs the rubric evaluator
+# (paper_written) + the summarizer, and stays the same across the run: a grader that moves makes evaluations
 # incomparable across cycles. A cheap model grades the paper; the worker stays on Opus. `diverse` is the
 # `reconsider` step's role, on another vendor. See the README to port.
 roles:
@@ -15,23 +15,23 @@ roles:
 defaults:
   state: "state/STATE.md"                # worker-curated forward advice; under gitignored rlt/state/, survives a rollback
 
-verifier:
-  timeout: 1800                          # Lean builds are slow — every verifier gets 30 min
+evaluator:
+  timeout: 1800                          # Lean builds are slow — every evaluator gets 30 min
 
 # The step palette. Two steps: the grunt worker, and a vendor-diverse `reconsider` (the headline).
 steps:
   worker: {}                             # pure defaults — Opus does the proof work
 
   # THE PERSPECTIVE-DIVERSITY STEP. When the run stalls, step back on a DIFFERENT VENDOR — a Claude
-  # rabbit hole is not necessarily a Codex rabbit hole. skip_verifiers ⇒ nothing merges; the work stages
-  # and the next worker step gates it. (Swap `codex` for any installed agent; run `rlt doctor rlt/loop.yaml` first.)
+  # rabbit hole is not necessarily a Codex rabbit hole. stage_only ⇒ nothing merges; the work stages
+  # and the next worker step attempts it. (Swap `codex` for any installed agent; run `rlt doctor rlt/loop.yaml` first.)
   reconsider:
     role: diverse
     prompt: >
       Assume the current proof strategy is a dead end. Name 2-3 fundamentally different lemma
       routes, pick the most promising, and write the rejected routes and WHY they fail into your
       scratch note — rlt will persist them so no future session repeats them.
-    skip_verifiers: true
+    stage_only: true
 
 # The repeating sequence + the run-level ceilings and Definition of Done.
 sequence:
@@ -46,7 +46,7 @@ sequence:
                                          # NOTE: no `cost` here — it is Claude-only, and this sequence
                                          # names a `codex` step, so a dollar guard could never cover the
                                          # whole run. `limits.tokens` works on every agent. See the README.
-  invariants: ["no_sorry"]               # the soundness guard must STAY met — the gate protects it
+  invariants: ["no_sorry"]               # the soundness guard must STAY met — the attempt protects it
   done_if: "proof_verified AND paper_written"        # the prize (don't hold your breath)
   abort_if: "any_regressed(invariants) OR over_budget"   # bail on a smuggled gap or the token ceiling
 

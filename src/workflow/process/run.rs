@@ -18,7 +18,7 @@ use crate::driver::{Relentless, Fatal, OnRegression, Opts};
 use crate::plugin::RunOutcome;
 use crate::workflow::{Roles, Run};
 
-/// Runs the process in `file` on `project` as `args` say (`--from`, `--note`, …); starts again where the task force
+/// Runs the process in `file` on `project` as `args` say (`--from`, `--note`, …); starts again where the repair
 /// sent it.
 pub fn start(file: PathBuf, project: PathBuf, args: Vec<String>) -> ExitCode {
     crate::workflow::run(move || drive(&file, &project, &args))
@@ -69,11 +69,11 @@ fn drive(file: &Path, project: &Path, args: &[String]) -> Result<(), Fatal> {
     let mut rlt = Relentless::open_with(&project, Opts { resume })?.memory(spec.memory.enabled)
         .vars(vars.clone()).user_settings(spec.user_settings).user_env(spec.user_env.clone())
         .on_regression(if spec.on_regression == "rollback" { OnRegression::Rollback } else { OnRegression::Annotate })
-        .verifier_timeout(spec.verifier.timeout)
+        .evaluator_timeout(spec.evaluator.timeout)
         .min_free_disk(spec.min_free_disk.unwrap_or_default());
     rlt = rlt.system_prompt(standing::text(spec.run.system_prompt.as_ref(), standing::SYSTEM, &home)?);
     let reached = if resume { None } else { reachable(&rlt, &spec, roles.as_ref())? };
-    let force = task_force(&spec, &home, &project, &vars, roles.as_ref())?;
+    let force = repair(&spec, &home, &project, &vars, roles.as_ref())?;
     let pinned = pinned(&home);
     let p = Proc::new(rlt, run, Init { spec: spec.clone(), list: list.clone(), home, settings, vars, roles, force });
     p.record("start", "start", true, &pinned);
@@ -194,16 +194,16 @@ pub(super) fn settings_of(spec: &Process, list: &[Numbered], home: &Path, projec
     let file = s.project.as_ref().map(|f| project.join(f));
     let settings = Settings::new(base, file.as_deref(), &s.extra_keys, vars)?;
     let ids: Vec<&str> = list.iter().map(|n| n.id.as_str()).chain(spec.phases.iter().map(|p| p.id.as_str())).collect();
-    let cps: Vec<String> = list.iter().filter_map(|n| n.cp.clone()).collect();
+    let cps: Vec<String> = list.iter().filter_map(|n| n.gate.clone()).collect();
     for id in settings.project_step_ids() {
         if !ids.contains(&id.as_str()) {
             return Err(anyhow!("the project's settings: `steps.{id}` names no step of the process").into());
         }
     }
     for (key, name) in settings.project_names() {
-        let known = ids.contains(&name.as_str()) || cps.contains(&name) || (key == "auto_approve" && ["task-force", "all"].contains(&name.as_str()));
+        let known = ids.contains(&name.as_str()) || cps.contains(&name) || (key == "auto_approve" && ["repair", "all"].contains(&name.as_str()));
         if !known {
-            return Err(anyhow!("the project's settings: `{key}: {name}` names no step, phase or checkpoint of the process").into());
+            return Err(anyhow!("the project's settings: `{key}: {name}` names no step, phase or gate of the process").into());
         }
     }
     Ok(settings)
@@ -231,9 +231,9 @@ fn reachable(rlt: &Relentless, spec: &Process, roles: Option<&Roles>) -> Result<
     rlt.reachable(&roles.step("worker", "preflight", "")).map(Some)
 }
 
-/// The task force's step: its prompt, what it may never change, the sections of its brief.
-pub(super) fn task_force(spec: &Process, home: &Path, project: &Path, vars: &BTreeMap<String, String>, roles: Option<&Roles>) -> Result<Option<crate::driver::Step>, Fatal> {
-    let (Some(tf), Some(roles)) = (&spec.task_force, roles) else { return Ok(None) };
+/// The repair's step: its prompt, what it may never change, the sections of its brief.
+pub(super) fn repair(spec: &Process, home: &Path, project: &Path, vars: &BTreeMap<String, String>, roles: Option<&Roles>) -> Result<Option<crate::driver::Atom>, Fatal> {
+    let (Some(tf), Some(roles)) = (&spec.repair, roles) else { return Ok(None) };
     let mut deny = vec![];
     for e in &tf.deny {
         match spec.deny.get(e) {
@@ -241,19 +241,19 @@ pub(super) fn task_force(spec: &Process, home: &Path, project: &Path, vars: &BTr
             None => deny.push(template::render(e, vars).map_err(|e| anyhow!("{e}"))?),
         }
     }
-    let prompt = standing::text(tf.prompt.as_ref(), standing::TASK_FORCE, home).map_err(|e| anyhow!("task_force.prompt: {e}"))?;
-    let mut step = roles.step("worker", "task-force", task_force_prompt(project, &prompt)?).write_deny(deny);
+    let prompt = standing::text(tf.prompt.as_ref(), standing::REPAIR, home).map_err(|e| anyhow!("repair.prompt: {e}"))?;
+    let mut step = roles.step("worker", "repair", repair_prompt(project, &prompt)?).write_deny(deny);
     for s in &tf.sections {
         step = crate::workflow::with_section(&step, &plain_section(s, home, vars)?)?;
     }
     Ok(Some(step))
 }
 
-/// The task force's effective prompt as a file the step can name (`rlt/private/task-force.md`): rlt's default, a file or both.
-fn task_force_prompt(project: &Path, prompt: &str) -> Result<String, Fatal> {
+/// The repair's effective prompt as a file the step can name (`rlt/private/repair.md`): rlt's default, a file or both.
+fn repair_prompt(project: &Path, prompt: &str) -> Result<String, Fatal> {
     let dir = crate::paths::private_dir(project);
     std::fs::create_dir_all(&dir).map_err(|e| anyhow!("{}: {e}", dir.display()))?;
-    let file = dir.join("task-force.md");
+    let file = dir.join("repair.md");
     std::fs::write(&file, prompt).map_err(|e| anyhow!("{}: {e}", file.display()))?;
     Ok(file.display().to_string())
 }
@@ -304,7 +304,7 @@ fn kind(p: &Proc, ctx: &Ctx) -> Result<(), Fatal> {
     match ctx.step.kind {
         Kind::Script => p.script(ctx, ctx.step.run.as_deref().unwrap_or_default()),
         Kind::Agent => p.agent(ctx),
-        Kind::Checkpoint => p.checkpoint(ctx),
+        Kind::Gate => p.gate(ctx),
         Kind::Exam => p.exam(ctx),
         Kind::Each | Kind::Parallel | Kind::Outside | Kind::Planned => Ok(()),
     }
@@ -376,7 +376,7 @@ fn item_vars(key: &str, value: &serde_yaml::Value) -> BTreeMap<String, String> {
 }
 
 impl Proc {
-    /// What the task force's brief says the failed step keeps to: the step's own `constraints` and its review's rubric.
+    /// What the repair's brief says the failed step keeps to: the step's own `constraints` and its review's rubric.
     pub fn register_constraints(&self, ctx: &Ctx) -> Result<(), Fatal> {
         let mut parts = vec![];
         if let Some(c) = &ctx.step.constraints {

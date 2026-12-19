@@ -2,9 +2,9 @@
 
 | Read | When you want to |
 |---|---|
-| [GUIDE.md](GUIDE.md) | learn Relentless from the start: install, agents, verifiers, sequences, state and memory, the interfaces, the CLI |
+| [GUIDE.md](GUIDE.md) | learn Relentless from the start: install, agents, evaluators, sequences, state and memory, the interfaces, the CLI |
 | [RUST_API.md](RUST_API.md) | write a workflow in Rust, the general case: the driver, the workflow blocks, forks, resume, human asks |
-| [WORKFLOW_FILES.md](WORKFLOW_FILES.md) | write a workflow file for the two cases YAML supports: a loop (steps, verifiers, isolation, the reports and their schemas) or a process (phases, step kinds, checks and reviews, ladders, the task force, re-entry, scenarios) |
+| [WORKFLOW_FILES.md](WORKFLOW_FILES.md) | write a workflow file for the two cases YAML supports: a loop (steps, evaluators, isolation, the reports and their schemas) or a process (phases, step kinds, checks and reviews, ladders, the repair, re-entry, scenarios) |
 | [BACKENDS.md](BACKENDS.md) | add a coding agent: the contract, the capability flags, fixtures, tests |
 | [INSTALL.md](INSTALL.md) | install a binary, build from source, pin a version |
 | [CONCEPTS.md](CONCEPTS.md) | understand the ideas: the Ralph loop, Loop Engineering, Graph Engineering, Agentic Workflows as Code |

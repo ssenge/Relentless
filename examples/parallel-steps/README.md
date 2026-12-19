@@ -16,6 +16,6 @@ rlt run examples/parallel-steps/process.yaml --scenario examples/parallel-steps/
 ```
 
 `parallel: { max: 2 }` is optional (without it every child runs at once) and takes the same keys as a parallel `each`:
-`max`, `fail_fast`, `seed` and `target`. Nothing parallel and no checkpoint can be inside a lane: for more than this (a lane that
+`max`, `fail_fast`, `seed` and `target`. Nothing parallel and no gate can be inside a lane: for more than this (a lane that
 starts lanes, or the best of several tries) drive the engine from Rust with `fork()` and `merge()`
 ([the Rust API](../../docs/RUST_API.md#forks-parallel-work)).

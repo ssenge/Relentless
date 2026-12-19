@@ -1,9 +1,9 @@
 //! Configuration loading: a LOOP FILE (harness + roles + steps + sequence), any name and place. One file —
-//! `goals.yaml` is DELETED (§7.1): a verifier IS a goal, resolved by name from disk.
+//! `goals.yaml` is DELETED (§7.1): an evaluator IS a goal, resolved by name from disk.
 //!
 //! `#[serde(deny_unknown_fields)]` is on EVERY struct here (§4.1): without it a stale top-level
 //! `budget:` after the config move is silently ignored — an autonomous loop whose spend ceiling is
-//! a decorative key. That guard is also what makes "any other key in a step body (esp `verifier_*`) is
+//! a decorative key. That guard is also what makes "any other key in a step body (esp `evaluator_*`) is
 //! a HARD ERROR" true.
 //!
 //! This module is the SERDE SHAPE: every loop-file struct, its `Default`, and the `default_*`
@@ -30,7 +30,7 @@ pub struct RelentlessConfig {
     pub project: String,
 
     /// The roles the steps and the ruler run as, by name: inline (`worker: { agent, model, effort }`) or `{ file, names }`
-    /// from the project. A step names its `role:` (default `worker`); the ruler (rubric verifiers, the summarizer) is
+    /// from the project. A step names its `role:` (default `worker`); the ruler (rubric evaluators, the summarizer) is
     /// the role `ruler`. A role left out keeps rlt's default (claude; the ruler on its cheap model).
     #[serde(default)]
     pub roles: Option<crate::workflow::RolesSpec>,
@@ -40,19 +40,19 @@ pub struct RelentlessConfig {
     pub defaults: Defaults,
 
     /// THE RULER — a run-level, immutable block. Naming any of these keys in a step body is a HARD
-    /// ERROR (a grader that moves makes verdicts incomparable across cycles). This is what
+    /// ERROR (a grader that moves makes evaluations incomparable across cycles). This is what
     /// [`Self::ruler_backend`] reads.
     #[serde(default)]
-    pub verifier: VerifierCfg,
+    pub evaluator: EvaluatorCfg,
 
-    /// PER-VERIFIER config, keyed by verifier NAME: a `timeout:` override, or a verifier DECLARED here rather
-    /// than as a file — a `metric:` or `score:` verifier over swe-metrics. Singular `verifier:` above is
-    /// the ruler; plural `verifiers:` is this. See [`VerifierOverride`].
+    /// PER-EVALUATOR config, keyed by evaluator NAME: a `timeout:` override, or an evaluator DECLARED here rather
+    /// than as a file — a `metric:` or `score:` evaluator over swe-metrics. Singular `evaluator:` above is
+    /// the ruler; plural `evaluators:` is this. See [`EvaluatorOverride`].
     #[serde(default)]
-    pub verifiers: BTreeMap<String, VerifierOverride>,
+    pub evaluators: BTreeMap<String, EvaluatorOverride>,
 
     /// The step palette. NAME → a body of overrides. The name is a user string literal; any key in
-    /// the body other than the [`StepBody`] fields (esp `verifier_*`) is a HARD ERROR (deny_unknown).
+    /// the body other than the [`StepBody`] fields (esp `evaluator_*`) is a HARD ERROR (deny_unknown).
     #[serde(default)]
     pub steps: BTreeMap<String, StepBody>,
 
@@ -73,7 +73,7 @@ pub struct RelentlessConfig {
     pub agents: BTreeMap<String, crate::backend::command::CommandSpec>,
     #[serde(default = "default_backoff")]
     pub ratelimit_backoff_secs: u64,
-    /// The least free disk space a run needs, checked before each worker session and each round of verifiers: a size
+    /// The least free disk space a run needs, checked before each worker session and each round of evaluators: a size
     /// (`10GB`), a share (`5%`) or `false`. Below it the run stops (exit 7) and can be resumed. Default `10GB`.
     #[serde(default)]
     pub min_free_disk: crate::os::disk::Floor,
@@ -104,14 +104,14 @@ pub struct RelentlessConfig {
     pub instructions: String,
     /// READ-ONLY context directories from outside the project — a knowledge base, reference
     /// material, another repository's docs. Each is readable and never writable by the worker and
-    /// its verifiers; the brief lists them. rlt does not interpret their contents.
+    /// its evaluators; the brief lists them. rlt does not interpret their contents.
     ///
     /// Needs a confining tier on EVERY step: under `none` nothing stops a write, so a run that
     /// names a context and has an unconfined step is refused at startup ([`crate::isolation::context`]).
     #[serde(default)]
     pub context: Vec<ContextDir>,
     /// what crosses into a confined run beyond its tier: the credentials a container receives
-    /// (`pass_env`, `credentials`). Run-level — every container of the run, verifiers included.
+    /// (`pass_env`, `credentials`). Run-level — every container of the run, evaluators included.
     #[serde(default)]
     pub isolation_policy: IsolationPolicy,
 }
@@ -127,7 +127,7 @@ pub struct IsolationPolicy {
     #[serde(default)]
     pub network: crate::isolation::egress::Network,
     /// environment variables passed INTO every container by NAME, when set in rlt's environment
-    /// (a token a verifier's tooling needs, a proxy setting). The value never appears on a command
+    /// (a token an evaluator's tooling needs, a proxy setting). The value never appears on a command
     /// line, in a log, a ledger or the report. Each agent's own credential variables
     /// (`ANTHROPIC_API_KEY`, `CODEX_API_KEY`, …) are passed without being listed here.
     #[serde(default)]
@@ -214,11 +214,11 @@ pub struct Defaults {
     #[serde(default)]
     pub image: Option<String>,
     /// PROTECTED PATHS: project-relative globs (`*`, `?`, `**`) every step may read but never
-    /// change — oracles, golden files, rule files, gate config. See [`crate::protect`].
+    /// change — oracles, golden files, rule files, attempt config. See [`crate::protect`].
     ///
     /// A step's own `write_deny` is ADDED to this list (union); nothing subtracts from it, so a step
     /// can only be MORE restricted than the default. Enforced twice: by the kernel under
-    /// `sandbox`/`container`, and on EVERY tier by the gate's content-hash check, which rolls back a
+    /// `sandbox`/`container`, and on EVERY tier by the attempt's content-hash check, which rolls back a
     /// session that changed a covered path.
     #[serde(default)]
     pub write_deny: Vec<String>,
@@ -243,135 +243,135 @@ impl Default for Defaults {
     }
 }
 
-/// THE RULER (§4): the backend that runs rubric verifiers and the summarizer. Run-level and immutable.
+/// THE RULER (§4): the backend that runs rubric evaluators and the summarizer. Run-level and immutable.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct VerifierCfg {
+pub struct EvaluatorCfg {
     /// the ruler's agent: the role `ruler`'s, filled at load — not a key of the file.
     #[serde(skip, default = "default_agent")]
     pub agent: String,
     /// the role `ruler`'s model; `None` = the ruler's own cheap-model default, resolved at USE time.
     #[serde(skip)]
     pub model: Option<String>,
-    /// EVERY verifier's timeout, script and LLM alike (seconds).
-    #[serde(default = "default_verifier_timeout")]
+    /// EVERY evaluator's timeout, script and LLM alike (seconds).
+    #[serde(default = "default_evaluator_timeout")]
     pub timeout: u64,
     /// the most evidence (MiB) rlt copies into `rlt/private/evidence/` in ONE run. A disk bound,
     /// not a run limit: a file that does not fit is skipped and recorded, and the run goes on.
     #[serde(default = "default_evidence_max_mb")]
     pub evidence_max_mb: u64,
-    /// the image every verifier runs in when the run's strongest tier is `container` — script verifiers
-    /// and the ruler's rubric verifiers alike. `None` = `defaults.image`, else the one image the container
+    /// the image every evaluator runs in when the run's strongest tier is `container` — script evaluators
+    /// and the ruler's rubric evaluators alike. `None` = `defaults.image`, else the one image the container
     /// steps share; several different ones with neither key set is refused (rlt will not guess
-    /// which toolchain your verifiers need).
+    /// which toolchain your evaluators need).
     #[serde(default)]
     pub image: Option<String>,
 }
 
-impl Default for VerifierCfg {
+impl Default for EvaluatorCfg {
     fn default() -> Self {
-        VerifierCfg {
+        EvaluatorCfg {
             agent: default_agent(),
             model: None,
-            timeout: default_verifier_timeout(),
+            timeout: default_evaluator_timeout(),
             evidence_max_mb: default_evidence_max_mb(),
             image: None,
         }
     }
 }
 
-/// PER-VERIFIER config: NAME → `timeout:` (the YAML twin of
-/// [`Verifier::timeout`](crate::core::model::Verifier::timeout)), and — for a verifier that is not a file —
+/// PER-EVALUATOR config: NAME → `timeout:` (the YAML twin of
+/// [`Evaluator::timeout`](crate::core::model::Evaluator::timeout)), and — for an evaluator that is not a file —
 /// its DECLARATION: a `metric:` or a `score:` block with its `max:`/`min:` threshold
 /// ([`crate::metrics`]), or a `command:` met by its exit code.
 ///
-/// `timeout` survived the 2026-08-04 owner simplification that cut the verifier-level `gate:`/`when:`
-/// because it is neither flow nor gating: a verifier that takes longer than the run-level 300s (a load
-/// test, an e2e suite) simply DIES without it. A metric/score verifier is declared here because it has
-/// no script to put in `rlt/verifiers/` — the measuring is rlt's (one shared `swe-metrics measure` per
-/// session), and only the selector and the threshold are the project's. Only verifiers needing
+/// `timeout` survived the 2026-08-04 owner simplification that cut the evaluator-level `attempt:`/`when:`
+/// because it is neither flow nor attempting: an evaluator that takes longer than the run-level 300s (a load
+/// test, an e2e suite) simply DIES without it. A metric/score evaluator is declared here because it has
+/// no script to put in `rlt/evaluators/` — the measuring is rlt's (one shared `swe-metrics measure` per
+/// session), and only the selector and the threshold are the project's. Only evaluators needing
 /// non-default config appear here, which is why the map is `#[serde(default)]` and usually absent.
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct VerifierOverride {
-    /// seconds. `None` = the run-level [`VerifierCfg::timeout`]. For a metric/score verifier it bounds
-    /// the shared measurement (and the scoring) the verifier runs.
+pub struct EvaluatorOverride {
+    /// seconds. `None` = the run-level [`EvaluatorCfg::timeout`]. For a metric/score evaluator it bounds
+    /// the shared measurement (and the scoring) the evaluator runs.
     #[serde(default)]
     pub timeout: Option<u64>,
-    /// a METRIC verifier: which number of the swe-metrics report it reads.
+    /// a METRIC evaluator: which number of the swe-metrics report it reads.
     #[serde(default)]
     pub metric: Option<crate::metrics::MetricSel>,
-    /// a SCORE verifier: swe-metrics' quality score by this scoring definition.
+    /// a SCORE evaluator: swe-metrics' quality score by this scoring definition.
     #[serde(default)]
     pub score: Option<crate::metrics::ScoreSel>,
-    /// met when the value is at most this (a metric or score verifier only).
+    /// met when the value is at most this (a metric or score evaluator only).
     #[serde(default)]
     pub max: Option<f64>,
-    /// met when the value is at least this (a metric or score verifier only).
+    /// met when the value is at least this (a metric or score evaluator only).
     #[serde(default)]
     pub min: Option<f64>,
-    /// a COMMAND verifier: a shell command run in the project, met when it exits 0; the last lines of its output are the
+    /// a COMMAND evaluator: a shell command run in the project, met when it exits 0; the last lines of its output are the
     /// rationale.
     #[serde(default)]
     pub command: Option<String>,
-    /// a command verifier's `PATH` entries, in front of the rest (relative ones to the project).
+    /// a command evaluator's `PATH` entries, in front of the rest (relative ones to the project).
     #[serde(default)]
     pub path: Vec<String>,
-    /// a TEMPLATE verifier (a process file's `verifiers:` only): a document filled in from a template.
+    /// a TEMPLATE evaluator (a process file's `evaluators:` only): a document filled in from a template.
     #[serde(default)]
     pub template: Option<TemplateSel>,
-    /// OBSERVE-ONLY: the verifier runs and is recorded, but never decides (it reads met), so a new one can be calibrated
-    /// before it is enforced. See [`Verifier::observe`](crate::core::model::Verifier::observe).
+    /// OBSERVE-ONLY: the evaluator runs and is recorded, but never decides (it reads met), so a new one can be calibrated
+    /// before it is enforced. See [`Evaluator::observe`](crate::core::model::Evaluator::observe).
     #[serde(default)]
     pub observe: bool,
-    /// YIELD: decides its step for its first `yield_after` unmet verdicts, then counts like an observe-only verifier (at least 1).
-    /// See [`Verifier::yield_after`](crate::core::model::Verifier::yield_after).
+    /// YIELD: decides its step for its first `yield_after` unmet evaluations, then counts like an observe-only evaluator (at least 1).
+    /// See [`Evaluator::yield_after`](crate::core::model::Evaluator::yield_after).
     #[serde(default)]
     pub yield_after: Option<u32>,
-    /// STOP GUARD: also run when the worker tries to stop (Claude Code only), at most `max_blocks` times a session. `true`
-    /// takes the default. See [`Verifier::guard`](crate::core::model::Verifier::guard).
+    /// INLINE EVALUATOR: also run when the worker tries to stop (Claude Code only), at most `max_blocks` times a session. `true`
+    /// takes the default. See [`Evaluator::inline`](crate::core::model::Evaluator::inline).
     #[serde(default)]
-    pub guard: Option<GuardSel>,
+    pub inline: Option<InlineSel>,
 }
 
-/// A verifier's `guard:`: `true`, `false`, or `{ max_blocks: n }`.
+/// An evaluator's `inline:`: `true`, `false`, or `{ max_blocks: n }`.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(untagged)]
-pub enum GuardSel {
+pub enum InlineSel {
     On(bool),
-    Blocks(GuardBlocks),
+    Blocks(InlineBlocks),
 }
 
-/// `guard: { max_blocks: n }`.
+/// `inline: { max_blocks: n }`.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct GuardBlocks {
+pub struct InlineBlocks {
     pub max_blocks: u32,
 }
 
-impl GuardSel {
-    /// The guard this says: none for `false`.
-    pub fn guard(&self) -> Option<crate::core::model::Guard> {
-        use crate::core::model::Guard;
+impl InlineSel {
+    /// The inline evaluator this says: none for `false`.
+    pub fn inline(&self) -> Option<crate::core::model::Inline> {
+        use crate::core::model::Inline;
         match self {
-            GuardSel::On(true) => Some(Guard::default()),
-            GuardSel::On(false) => None,
-            GuardSel::Blocks(b) => Some(Guard { max_blocks: b.max_blocks }),
+            InlineSel::On(true) => Some(Inline::default()),
+            InlineSel::On(false) => None,
+            InlineSel::Blocks(b) => Some(Inline { max_blocks: b.max_blocks }),
         }
     }
 }
 
-impl VerifierOverride {
-    /// `verifier` with this block's marks: observe-only, and a stop guard.
-    pub fn marked(&self, mut verifier: crate::core::model::Verifier) -> crate::core::model::Verifier {
-        verifier.observe |= self.observe;
-        verifier.yield_after = self.yield_after.map(crate::core::model::YieldAfter::new).or(verifier.yield_after);
-        verifier.guard = self.guard.as_ref().and_then(GuardSel::guard).or(verifier.guard);
-        verifier
+impl EvaluatorOverride {
+    /// `evaluator` with this block's marks: observe-only, and an inline evaluator.
+    pub fn marked(&self, mut evaluator: crate::core::model::Evaluator) -> crate::core::model::Evaluator {
+        evaluator.observe |= self.observe;
+        evaluator.yield_after = self.yield_after.map(crate::core::model::YieldAfter::new).or(evaluator.yield_after);
+        evaluator.inline = self.inline.as_ref().and_then(InlineSel::inline).or(evaluator.inline);
+        evaluator
     }
 }
 
-/// A template verifier's document and template.
+/// A template evaluator's document and template.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TemplateSel {
@@ -384,15 +384,15 @@ pub struct TemplateSel {
     pub placeholder: Option<String>,
 }
 
-/// One step's body — a bag of OVERRIDES over [`Defaults`], plus `prompt`/`skip_verifiers` and the
+/// One step's body — a bag of OVERRIDES over [`Defaults`], plus `prompt`/`stage_only` and the
 /// per-step isolation lists. The COMPLETE legal key list is:
 ///
 /// ```text
 /// role · worker_args · state · retry · timeout · role_prompt · role_prompt_file · prompt
-/// prompt_file · skip_verifiers · isolation · image · readonly · writable · write_deny
+/// prompt_file · stage_only · isolation · image · readonly · writable · write_deny
 /// ```
 ///
-/// Any other key is a HARD ERROR (deny_unknown), which is what makes naming a `verifier_*` key in a
+/// Any other key is a HARD ERROR (deny_unknown), which is what makes naming an `evaluator_*` key in a
 /// step fail loudly instead of being silently ignored.
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -434,9 +434,9 @@ pub struct StepBody {
     /// alternative to `prompt`: setting both is a startup error.
     #[serde(default)]
     pub prompt_file: Option<String>,
-    /// no DoD verifiers run after this step ⇒ nothing merges; the work STAGES (§5.7).
+    /// no DoD evaluators run after this step ⇒ nothing merges; the work STAGES (§5.7).
     #[serde(default)]
-    pub skip_verifiers: bool,
+    pub stage_only: bool,
     /// blast-radius isolation for this step (`none` | `sandbox` | `container`); overrides
     /// `defaults.isolation`. `None` inherits it. See [`crate::isolation::Isolation`].
     #[serde(default)]
@@ -455,7 +455,7 @@ pub struct StepBody {
     pub readonly: Vec<String>,
     /// paths SUBTRACTED from [`Self::readonly`] — how a step re-grants exactly one of the denies it
     /// would otherwise carry. Matching is exact on the normalised spelling
-    /// ([`crate::isolation::normalize_path`]), so `rlt/verifiers` and `rlt/verifiers/` are one path.
+    /// ([`crate::isolation::normalize_path`]), so `rlt/evaluators` and `rlt/evaluators/` are one path.
     #[serde(default)]
     pub writable: Vec<String>,
     /// MORE protected paths for this step, ADDED to `defaults.write_deny` (union). `writable:` never
@@ -469,8 +469,8 @@ pub struct StepBody {
 /// **These are SERDE FIELDS, NOT A GRAMMAR** (RUST_API §11.1), which is the whole point: the terse
 /// line syntax (`worker x4`, `if stalled then reconsider`) needed a hand-written lexer + parser to
 /// read, and this needs a derive. There is deliberately no `if:` — per-entry conditionals were CUT
-/// by the owner on 2026-08-04 (§14.14): *"only simple loops, all verifiers run after every step, then
-/// gating — everything more complex is the Rust API."* A lap dispatches EVERY entry, in order.
+/// by the owner on 2026-08-04 (§14.14): *"only simple loops, all evaluators run after every step, then
+/// attempting — everything more complex is the Rust API."* A lap dispatches EVERY entry, in order.
 ///
 /// `times:` and `until:`+`max:` are alternatives, and a bound is mandatory on both: an unbounded
 /// repetition in a config file is a run that cannot be reasoned about, and `limits:` is a RUN-level
@@ -554,7 +554,7 @@ pub struct Sequence {
     /// marks a Rust-driver project (BUILD.md §3.6), where the flow is the driver's own `for`/`if`.
     #[serde(default)]
     pub steps: Vec<SeqStep>,
-    /// the run-level ceilings — tokens (worker AND verifier spend), dollars, sessions. Each null/absent
+    /// the run-level ceilings — tokens (worker AND evaluator spend), dollars, sessions. Each null/absent
     /// = unlimited. The loop reads these into the `budget_total`/`cost_limit`/`max_sessions` fields
     /// that back the stable `over_budget`/`over_cost`/`over_iterations` grammar.
     #[serde(default)]
@@ -562,7 +562,7 @@ pub struct Sequence {
     /// RENAME of the shipped `session_isolation.rollback_on_regression` (§5.7).
     #[serde(default = "default_true")]
     pub gate_regressions: bool,
-    /// verifiers that must STAY met.
+    /// evaluators that must STAY met.
     #[serde(default)]
     pub invariants: Vec<String>,
     /// the Definition of Done — success stop (exit 0). RENAME of `stop_when`.
@@ -579,20 +579,20 @@ pub struct Sequence {
     /// policy (ping only when `abort_if` halts, §8.5). Required WITH it (else nothing would fire).
     #[serde(default)]
     pub notify: Option<NotifyCfg>,
-    /// the numeric RATCHET, keyed by verifier NAME: that verifier's `value` may not get worse than at the
-    /// last kept gate by more than its tolerance ([`crate::core::ratchet`]). A ratcheted verifier joins
-    /// the run-set (never the DoD-set); a regression is a gate regression.
+    /// the numeric RATCHET, keyed by evaluator NAME: that evaluator's `value` may not get worse than at the
+    /// last kept attempt by more than its tolerance ([`crate::core::ratchet`]). A ratcheted evaluator joins
+    /// the run-set (never the DoD-set); a regression is an attempt regression.
     #[serde(default)]
     pub ratchet: BTreeMap<String, crate::core::ratchet::RatchetCfg>,
     /// how many earlier verified sessions `oscillating` looks back over for an A→B→A repeat.
     #[serde(default = "default_oscillation_window")]
     pub oscillation_window: usize,
-    /// named verifier GROUPS, keyed by group name: the aggregates take one as a subset —
+    /// named evaluator GROUPS, keyed by group name: the aggregates take one as a subset —
     /// `count_met(quality) >= 2` is "two of three" ([`crate::core::groups`]). Every member joins the
     /// run-set; a group named in `done_if` puts its members in the DoD-set too.
     #[serde(default)]
     pub groups: BTreeMap<String, Vec<String>>,
-    /// merge a verified session only if something IMPROVED: a DoD-set verifier went unmet→met (a `done_if`
+    /// merge a verified session only if something IMPROVED: a DoD-set evaluator went unmet→met (a `done_if`
     /// group: gained ground net), or a ratcheted value moved the good way by more than its
     /// tolerance. A session that improved nothing is not merged and is recorded `no_improvement` —
     /// not a regression (it never counts for `rollbacks`), but it does count for `stalled`.
@@ -632,8 +632,8 @@ impl Default for RelentlessConfig {
             project: String::new(),
             roles: None,
             defaults: Defaults::default(),
-            verifier: VerifierCfg::default(),
-            verifiers: BTreeMap::new(),
+            evaluator: EvaluatorCfg::default(),
+            evaluators: BTreeMap::new(),
             steps: BTreeMap::new(),
             sequence: Sequence::default(),
             heartbeat_secs: default_heartbeat(),
@@ -750,7 +750,7 @@ impl Default for Watchdog {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Limits {
-    /// output-token ceiling — WORKER *and* VERIFIER spend (§5.6). null = unlimited. Backs `over_budget`.
+    /// output-token ceiling — WORKER *and* EVALUATOR spend (§5.6). null = unlimited. Backs `over_budget`.
     #[serde(default)]
     pub tokens: Option<u64>,
     /// dollar ceiling. null = unlimited. CLAUDE-only in practice (only it reports dollars). Backs `over_cost`.
@@ -775,7 +775,7 @@ pub struct Limits {
     /// null = unlimited.
     ///
     /// This is the ceiling a run with humans in it actually wants. Ceilings keep firing while a
-    /// `hil_*` call is blocked (verified on the wire), so a question asked at 23:00 and answered at
+    /// `gate_*` call is blocked (verified on the wire), so a question asked at 23:00 and answered at
     /// 08:00 burns nine hours of a `wall_time` that was meant to measure the agent's effort — and a
     /// healthy run dies because a person slept. See `internal/HUMAN_LOOP.md` §7.4.
     #[serde(default)]
@@ -846,7 +846,7 @@ fn default_cooldown() -> u32 {
 fn default_true() -> bool {
     true
 }
-fn default_verifier_timeout() -> u64 {
+fn default_evaluator_timeout() -> u64 {
     300
 }
 fn default_evidence_max_mb() -> u64 {
@@ -894,13 +894,13 @@ pub struct ResolvedStep {
     pub timeout_secs: Option<u64>,
     /// this step's sessions keep the working memory (forward state, wiki, memory log, summary).
     /// Always `true` on the YAML path, where `memory.enabled` governs the log run-wide; a driver
-    /// step sets it with `Step::memory`.
+    /// step sets it with `Atom::memory`.
     pub memory: bool,
     /// the agent session id this step's sessions start from, and whether they fork it — already
     /// checked against the step's agent (A-33). Always `None` on the YAML path.
     pub resume: Option<(String, bool)>,
     /// what is new for this attempt, for the opening message of a session that continues the step's own
-    /// (`Step::news`). Always `None` on the YAML path, and for a fresh or forked session.
+    /// (`Atom::news`). Always `None` on the YAML path, and for a fresh or forked session.
     pub news: Option<String>,
     /// whether the worker loads the operator's own agent settings (`Relentless::user_settings`). Always
     /// `true` on the YAML path.
@@ -914,10 +914,10 @@ pub struct ResolvedStep {
     pub role_prompt_file: Option<String>,
     /// the file `prompt` is read from at session start, as written.
     pub prompt_file: Option<String>,
-    pub skip_verifiers: bool,
-    /// the verifiers that guard this step's stops beside the run-set's own (a driver step's [`Step::guard`](crate::driver::Step::guard)).
-    /// Always empty on the YAML path, where the run-set's guard verifiers apply.
-    pub guards: Vec<crate::core::model::Verifier>,
+    pub stage_only: bool,
+    /// the inline evaluators of this step beside the run-set's own (a driver step's [`Atom::inline`](crate::driver::Atom::inline)).
+    /// Always empty on the YAML path, where the run-set's inline evaluators apply.
+    pub inline: Vec<crate::core::model::Evaluator>,
     /// resolved blast-radius isolation (step over defaults, default none) — [`crate::isolation`].
     pub isolation: crate::isolation::Isolation,
     /// the base image for `isolation: container` (step over defaults, else
@@ -930,7 +930,7 @@ pub struct ResolvedStep {
     /// resulting deny set.
     pub writable: Vec<String>,
     /// the protected paths: `defaults.write_deny ∪` this step's own, normalised
-    /// ([`crate::protect::union`]). Read by the kernel layer AND by the gate check.
+    /// ([`crate::protect::union`]). Read by the kernel layer AND by the attempt check.
     pub write_deny: Vec<String>,
     /// a backend the DRIVER implements itself (`Agent::Custom`), consulted by [`Self::backend`]
     /// BEFORE `backend::for_name`. Always `None` on the YAML path — `agent:` is a string there and

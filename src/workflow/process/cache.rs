@@ -1,13 +1,13 @@
-//! The verifier cache (A-37): a check's met verdict from an earlier run of it on exactly the same project
-//! content. The worker's self-check and the run's verifier run the same check on the same state, and a long check (the
-//! gates, a rerun of every measure) needn't run twice. `rlt cached [--ignore <path>]… -- <command>…` runs the check,
-//! or answers with the cached verdict; the process wraps its script checks in it.
+//! The evaluator cache (A-37): a check's met evaluation from an earlier run of it on exactly the same project
+//! content. The worker's self-check and the run's evaluator run the same check on the same state, and a long check (the
+//! attempts, a rerun of every measure) needn't run twice. `rlt cached [--ignore <path>]… -- <command>…` runs the check,
+//! or answers with the cached evaluation; the process wraps its script checks in it.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-/// Where the verdicts are, under the project's git folder (shared by its worktrees, never committed).
-const DIR: &str = "rlt-verdicts";
+/// Where the evaluations are, under the project's git folder (shared by its worktrees, never committed).
+const DIR: &str = "rlt-evaluations";
 
 fn git(cwd: &Path, args: &[&str], index: Option<&Path>) -> Option<String> {
     let mut c = Command::new("git");
@@ -54,7 +54,7 @@ fn key(command: &[String], tree: &str) -> String {
     crate::protect::sha256::hex(&bytes)
 }
 
-/// The check's exit code and what it printed: the cached met verdict, or the check run, a met verdict cached (an unmet
+/// The check's exit code and what it printed: the cached met evaluation, or the check run, a met evaluation cached (an unmet
 /// one could be a flake that a rerun on the same content clears).
 pub fn cached(cwd: &Path, command: &[String], ignore: &[String]) -> (i32, String) {
     let tree = content(cwd, ignore);
@@ -69,13 +69,13 @@ pub fn cached(cwd: &Path, command: &[String], ignore: &[String]) -> (i32, String
     let Ok(out) = out else { return (127, String::new()) };
     let printed = String::from_utf8_lossy(&out.stdout).to_string();
     let code = out.status.code().unwrap_or(1);
-    let verdict: Option<serde_json::Value> = printed.trim().lines().last().and_then(|l| serde_json::from_str(l).ok());
-    if let (Some(p), Some(mut v), 0) = (path, verdict, code) {
+    let evaluation: Option<serde_json::Value> = printed.trim().lines().last().and_then(|l| serde_json::from_str(l).ok());
+    if let (Some(p), Some(mut v), 0) = (path, evaluation, code) {
         if v["met"] == true {
             let why = format!("{} (cached: the same check on the same content)", v["rationale"].as_str().unwrap_or_default());
             v["rationale"] = why.into();
             let _ = p.parent().map(std::fs::create_dir_all);
-            // written whole and moved into place: a lane reading the same key never sees half a verdict
+            // written whole and moved into place: a lane reading the same key never sees half an evaluation
             let temp = p.with_extension(format!("json.{}.tmp", std::process::id()));
             if std::fs::write(&temp, format!("{v}\n")).is_ok() && std::fs::rename(&temp, &p).is_err() {
                 let _ = std::fs::remove_file(&temp);
@@ -155,10 +155,10 @@ mod tests {
         assert_ne!(content(dir.path(), &ignore).unwrap(), first);
     }
 
-    /// A met verdict is answered from the cache on the same content, not on changed content; the files `ignore`
-    /// names don't count as content; an unmet verdict is never cached.
+    /// A met evaluation is answered from the cache on the same content, not on changed content; the files `ignore`
+    /// names don't count as content; an unmet evaluation is never cached.
     #[test]
-    fn a_met_verdict_is_reused_on_the_same_content_only() {
+    fn a_met_evaluation_is_reused_on_the_same_content_only() {
         let dir = repo();
         let count = dir.path().join("..").join(format!("count-{}.txt", std::process::id()));
         let runs = || std::fs::read_to_string(&count).unwrap_or_default().lines().count();
@@ -177,7 +177,7 @@ mod tests {
         let unmet = vec!["sh".to_string(), "-c".to_string(), format!("echo y >> {}; echo '{{\"met\": false, \"rationale\": \"no\"}}'", count.display())];
         cached(dir.path(), &unmet, &[]);
         cached(dir.path(), &unmet, &[]);
-        assert_eq!(runs(), 4, "an unmet verdict is run again");
+        assert_eq!(runs(), 4, "an unmet evaluation is run again");
         let _ = std::fs::remove_file(count);
     }
 }

@@ -1,26 +1,26 @@
-//! Verifier GROUPS on the driver path — `sequence.groups` and `count_met(<group>)` spelled in Rust.
+//! Evaluator GROUPS on the driver path — `sequence.groups` and `count_met(<group>)` spelled in Rust.
 //!
-//! A [`Group`] names a list of verifiers; [`crate::driver::Relentless::group`] asks every member (each through
-//! the same lazy, memoized cache as `rlt.verifier()`) and returns a [`GroupVerdict`] to count over. The
+//! A [`Group`] names a list of evaluators; [`crate::driver::Relentless::group`] asks every member (each through
+//! the same lazy, memoized cache as `rlt.evaluator()`) and returns a [`GroupEvaluation`] to count over. The
 //! group carries no threshold: "two of three" is `rlt.group(&quality).at_least(2)`, written where
 //! the driver branches, exactly as the YAML path writes `count_met(quality) >= 2` in the condition.
 //!
-//! At [`crate::driver::Relentless::gate`], a verifier asked ONLY through a group is verified with its group,
+//! At [`crate::driver::Relentless::attempt`], an evaluator asked ONLY through a group is verified with its group,
 //! net — the rule `crate::core::groups` documents — while one the driver also asked on its own is
 //! held one by one.
 
-use crate::core::model::{Verifier, Verdict};
+use crate::core::model::{Evaluator, Evaluation};
 
-/// A named list of verifiers: `Group::new("quality", [sonar, codescene, lizard])`.
+/// A named list of evaluators: `Group::new("quality", [sonar, codescene, lizard])`.
 #[derive(Clone)]
 pub struct Group {
     pub(crate) name: String,
-    pub(crate) members: Vec<Verifier>,
+    pub(crate) members: Vec<Evaluator>,
 }
 
 impl Group {
-    /// A group of `members`. The name is what the gate and the logs call it.
-    pub fn new(name: impl Into<String>, members: impl IntoIterator<Item = Verifier>) -> Group {
+    /// A group of `members`. The name is what the attempt and the logs call it.
+    pub fn new(name: impl Into<String>, members: impl IntoIterator<Item = Evaluator>) -> Group {
         Group { name: name.into(), members: members.into_iter().collect() }
     }
 
@@ -29,33 +29,33 @@ impl Group {
         &self.name
     }
 
-    /// The member verifiers' names, in order.
+    /// The member evaluators' names, in order.
     pub fn member_names(&self) -> Vec<String> {
         self.members.iter().map(|j| j.name.clone()).collect()
     }
 }
 
-/// Every member's verdict for this step, in member order — what the aggregates count over.
+/// Every member's evaluation for this step, in member order — what the aggregates count over.
 #[derive(Debug, Clone)]
-pub struct GroupVerdict {
+pub struct GroupEvaluation {
     pub name: String,
-    pub verdicts: Vec<(String, Verdict)>,
+    pub evaluations: Vec<(String, Evaluation)>,
 }
 
-impl GroupVerdict {
+impl GroupEvaluation {
     /// How many members are met — `count_met(<group>)`.
     pub fn count_met(&self) -> usize {
-        self.verdicts.iter().filter(|(_, v)| v.met).count()
+        self.evaluations.iter().filter(|(_, v)| v.met).count()
     }
 
     /// How many members there are — `total(<group>)`.
     pub fn total(&self) -> usize {
-        self.verdicts.len()
+        self.evaluations.len()
     }
 
     /// `count_met / total`, `0.0` for an empty group — `met_fraction(<group>)`.
     pub fn met_fraction(&self) -> f64 {
-        if self.verdicts.is_empty() {
+        if self.evaluations.is_empty() {
             0.0
         } else {
             self.count_met() as f64 / self.total() as f64
@@ -69,7 +69,7 @@ impl GroupVerdict {
 
     /// Every member is met — `all_goals(<group>)`. An empty group is never "all met".
     pub fn all(&self) -> bool {
-        !self.verdicts.is_empty() && self.count_met() == self.total()
+        !self.evaluations.is_empty() && self.count_met() == self.total()
     }
 
     /// At least one member is met.
@@ -79,7 +79,7 @@ impl GroupVerdict {
 
     /// The members that errored — "could not grade" is not "not met", so look before trusting a miss.
     pub fn errored(&self) -> Vec<&str> {
-        self.verdicts.iter().filter(|(_, v)| v.error.is_some()).map(|(n, _)| n.as_str()).collect()
+        self.evaluations.iter().filter(|(_, v)| v.error.is_some()).map(|(n, _)| n.as_str()).collect()
     }
 }
 
@@ -87,10 +87,10 @@ impl GroupVerdict {
 mod tests {
     use super::*;
 
-    fn gv(mets: &[bool]) -> GroupVerdict {
-        GroupVerdict {
+    fn gv(mets: &[bool]) -> GroupEvaluation {
+        GroupEvaluation {
             name: "q".into(),
-            verdicts: mets.iter().enumerate().map(|(i, m)| (format!("j{i}"), Verdict::binary(*m))).collect(),
+            evaluations: mets.iter().enumerate().map(|(i, m)| (format!("j{i}"), Evaluation::binary(*m))).collect(),
         }
     }
 
@@ -112,9 +112,9 @@ mod tests {
     #[test]
     fn errored_members_are_named() {
         let mut v = gv(&[true]);
-        v.verdicts.push(("broken".into(), Verdict::failed("boom")));
+        v.evaluations.push(("broken".into(), Evaluation::failed("boom")));
         assert_eq!(v.errored(), vec!["broken"]);
-        let g = Group::new("q", [Verifier::script("a", "a.sh"), Verifier::script("b", "b.sh")]);
+        let g = Group::new("q", [Evaluator::script("a", "a.sh"), Evaluator::script("b", "b.sh")]);
         assert_eq!((g.name(), g.member_names()), ("q", vec!["a".to_string(), "b".to_string()]));
     }
 }

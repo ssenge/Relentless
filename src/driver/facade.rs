@@ -5,7 +5,7 @@
 //! `rlt.step(&s)?` **IS** one iteration of `rlt run`'s loop body — the same hook dispatch, in the
 //! same order, hooks and all. It calls [`crate::loop_::step_once`]; it does not re-implement a loop.
 //! Any other answer would mean re-plumbing git session isolation, keep/rollback, memory, the
-//! summariser, notify, rate-limit backoff, per-agent accounting, `verdicts.jsonl`, `state.json`, the
+//! summariser, notify, rate-limit backoff, per-agent accounting, `evaluations.jsonl`, `state.json`, the
 //! watchdog and the isolation tiers a second time, correctly, forever.
 //!
 //! # Why every call takes `&self`
@@ -27,8 +27,8 @@ use std::time::Duration;
 use crate::core::calls::{CallRecord, NoteLevel};
 use crate::core::config::{RelentlessConfig, CustomBackend, Limits, ResolvedStep};
 use crate::core::engine::GoalRuntime;
-use crate::core::model::{Verifier, VerifierKind, VerifierSource, Verdict};
-use crate::driver::{Agent, Fatal, GateFailure, GateOutcome, Group, GroupVerdict, OnRegression, Opts, Step, StepOutcome};
+use crate::core::model::{Evaluator, EvaluatorKind, EvaluatorSource, Evaluation};
+use crate::driver::{Agent, Fatal, AttemptFailure, AttemptOutcome, Group, GroupEvaluation, OnRegression, Opts, Atom, AtomOutcome};
 use crate::git::StagedSession;
 use crate::loop_::{
     run_hook, RLTState, End, Flow, Handler, Lifecycle, LoopState, RunPidGuard, RunOutcome, StopHooks,
@@ -46,7 +46,7 @@ const BLOCK_CHUNK_SECS: u64 = 5;
 ///
 /// ⛔ **A loop file in the project is IGNORED** — not merged, not a fallback.
 /// [`RelentlessConfig::load`] is never called on this path. The two entry points share FILES
-/// (`rlt/verifiers/`, the instructions file, `rlt/state/`), never configuration.
+/// (`rlt/evaluators/`, the instructions file, `rlt/state/`), never configuration.
 ///
 /// Fields are private, against this crate's no-facade convention, because `Relentless` *is* the facade and
 /// its invariants are not expressible as field types: `started` must be filled exactly once and
@@ -63,15 +63,15 @@ pub struct Relentless {
     ended: Slot<Option<RunOutcome>>,
     /// the ledger cursor (Phase 1).
     ord: Slot<u64>,
-    /// the per-STEP lazy verdict cache — what makes `rlt.verifier(&x)` memoized and `&&` a gate.
-    verdicts: Locked<HashMap<String, Verdict>>,
-    /// every verdict consulted since the last `gate()`; `gate()` reads and clears it.
-    span: Locked<HashMap<String, Verdict>>,
-    /// the verifiers the driver asked BY NAME (`verifier()`) since the last gate — held one by one there.
+    /// the per-STEP lazy evaluation cache — what makes `rlt.evaluator(&x)` memoized and `&&` an attempt.
+    evaluations: Locked<HashMap<String, Evaluation>>,
+    /// every evaluation consulted since the last `attempt()`; `attempt()` reads and clears it.
+    span: Locked<HashMap<String, Evaluation>>,
+    /// the evaluators the driver asked BY NAME (`evaluator()`) since the last attempt — held one by one there.
     span_direct: Locked<HashSet<String>>,
-    /// the verifiers that guarded the stop of a step since the last gate (`Step::guard`): a guard no gate asks for is only a nudge.
-    span_guards: Locked<HashSet<String>>,
-    /// the groups asked (`group()`) since the last gate: a member asked only through one is verified
+    /// the inline evaluators of the steps since the last attempt (`Atom::inline`): an inline evaluator no attempt asks for is only a nudge.
+    span_inline: Locked<HashSet<String>>,
+    /// the groups asked (`group()`) since the last attempt: a member asked only through one is verified
     /// with its group, net (`core::groups`).
     span_groups: Locked<BTreeMap<String, Vec<String>>>,
     /// the engine's goal truth as of the moment the open span began — what a rollback restores.
@@ -85,16 +85,16 @@ pub struct Relentless {
     ///
     /// ⚠ It exists because `cfg.run_isolation()` reads `cfg.steps`, which a DRIVER NEVER POPULATES:
     /// its steps are values in its own binary, not config entries. So that call returns `None` here
-    /// unconditionally, and §2.5's "verifiers take the RUN tier" silently meant "verifiers take no tier at
-    /// all" — every driver verifier ran unconfined, which is the exact escape §2.5 exists to close.
-    /// Proven by a real-kernel test that watched a driver's verifier write outside the project.
+    /// unconditionally, and §2.5's "evaluators take the RUN tier" silently meant "evaluators take no tier at
+    /// all" — every driver evaluator ran unconfined, which is the exact escape §2.5 exists to close.
+    /// Proven by a real-kernel test that watched a driver's evaluator write outside the project.
     iso_seen: Slot<crate::isolation::Isolation>,
     /// the label path — see [`Relentless::pos`].
     pos: Locked<Vec<PosItem>>,
     /// the run's lane services and this instance's lane key, when it is one of several lanes of a run (`None`: an ordinary run)
     lane: Option<(std::sync::Arc<crate::lanes::Shared>, String)>,
-    /// the name of an [`Agent::Custom`] handed to [`Relentless::verifier_agent`], refused when the run boots:
-    /// the builder chain cannot fail, and the ruler is resolved BY NAME (`verifier.agent`).
+    /// the name of an [`Agent::Custom`] handed to [`Relentless::evaluator_agent`], refused when the run boots:
+    /// the builder chain cannot fail, and the ruler is resolved BY NAME (`evaluator.agent`).
     custom_ruler: Option<String>,
     /// the working-memory default of a step that doesn't set its own — see [`Relentless::memory`].
     memory: bool,
@@ -127,7 +127,7 @@ pub struct Relentless {
 struct Started {
     st: Locked<LoopState>,
     lc: Lifecycle,
-    /// the recorded calls a resume fast-forwards through, already truncated to the last KEPT gate.
+    /// the recorded calls a resume fast-forwards through, already truncated to the last KEPT attempt.
     ///
     /// Empty on a fresh run. Indexed by ORDINAL: `replay[n]` answers the run's n-th rlt call, and
     /// the driver walks itself back to the interruption point by *running* — identical inputs
@@ -183,7 +183,7 @@ impl Drop for Entered<'_> {
 impl Relentless {
     /// Open `dir` as a driver project. Validates the directory and nothing else — the config is
     /// filled by the chain that follows, and the run-level setup is deferred to the first
-    /// `step()`/`verifier()`/`gate()`/`check_limits()`.
+    /// `step()`/`evaluator()`/`attempt()`/`check_limits()`.
     pub fn open(dir: impl AsRef<Path>) -> Result<Relentless, Fatal> {
         Relentless::open_with(dir, Opts::default())
     }
@@ -219,10 +219,10 @@ impl Relentless {
             started: OnceLock::new(),
             ended: Slot::new(None),
             ord: Slot::new(0),
-            verdicts: Locked::new(HashMap::new()),
+            evaluations: Locked::new(HashMap::new()),
             span: Locked::new(HashMap::new()),
             span_direct: Locked::new(HashSet::new()),
-            span_guards: Locked::new(HashSet::new()),
+            span_inline: Locked::new(HashSet::new()),
             span_groups: Locked::new(BTreeMap::new()),
             span_goals: Locked::new(Vec::new()),
             iso_seen: Slot::new(crate::isolation::Isolation::None),
@@ -249,44 +249,44 @@ impl Relentless {
         self
     }
 
-    /// What a regression across a span MEANS to this project — the policy `gate()` applies.
+    /// What a regression across a span MEANS to this project — the policy `attempt()` applies.
     pub fn on_regression(mut self, policy: OnRegression) -> Relentless {
         self.cfg.sequence.gate_regressions = policy == OnRegression::Rollback;
         self
     }
 
-    /// Hold `verifier`'s `value` to a numeric RATCHET at every [`Relentless::gate`]: it may not get worse than
-    /// at the last kept gate by more than the tolerance, or the gate counts a regression (and, under
+    /// Hold `evaluator`'s `value` to a numeric RATCHET at every [`Relentless::attempt`]: it may not get worse than
+    /// at the last kept attempt by more than the tolerance, or the attempt counts a regression (and, under
     /// [`OnRegression::Rollback`], discards the span).
     ///
     /// The reference before the first keep is the [`Ratchet::baseline`] seed, else the first value
     /// the driver asks for BEFORE its first `step()` — the driver's baseline pass. Like the boolean
-    /// rule, it applies to the verifiers asked since the last gate; a ratcheted verifier that errored or
+    /// rule, it applies to the evaluators asked since the last attempt; a ratcheted evaluator that errored or
     /// emitted no number never passes.
-    pub fn ratchet(mut self, verifier: impl Into<String>, spec: crate::core::ratchet::Ratchet) -> Relentless {
-        self.cfg.sequence.ratchet.insert(verifier.into(), spec.into());
+    pub fn ratchet(mut self, evaluator: impl Into<String>, spec: crate::core::ratchet::Ratchet) -> Relentless {
+        self.cfg.sequence.ratchet.insert(evaluator.into(), spec.into());
         self
     }
 
-    /// The most verifier evidence (MiB) this run copies into `rlt/private/evidence/` — the twin of
-    /// YAML's `verifier.evidence_max_mb` (default 100). A disk bound, not a run limit: a file that does
-    /// not fit is skipped and recorded on its verdict's ledger row, and the run goes on.
+    /// The most evaluator evidence (MiB) this run copies into `rlt/private/evidence/` — the twin of
+    /// YAML's `evaluator.evidence_max_mb` (default 100). A disk bound, not a run limit: a file that does
+    /// not fit is skipped and recorded on its evaluation's ledger row, and the run goes on.
     pub fn evidence_max_mb(mut self, mb: u64) -> Relentless {
-        self.cfg.verifier.evidence_max_mb = mb;
+        self.cfg.evaluator.evidence_max_mb = mb;
         self
     }
 
-    /// Merge a span at [`Relentless::gate`] only if something IMPROVED — a verifier asked since the last gate
+    /// Merge a span at [`Relentless::attempt`] only if something IMPROVED — an evaluator asked since the last attempt
     /// went unmet→met (a group asked through [`Relentless::group`]: gained ground net), or a ratcheted value
     /// moved the good way beyond its tolerance. Otherwise the span is discarded as
-    /// [`GateOutcome::NoImprovement`]: not a regression, so it never counts for `rollbacks`. The
+    /// [`AttemptOutcome::NoImprovement`]: not a regression, so it never counts for `rollbacks`. The
     /// driver's spelling of `sequence.merge_requires_improvement`; off by default.
     pub fn merge_requires_improvement(mut self, on: bool) -> Relentless {
         self.cfg.sequence.merge_requires_improvement = on;
         self
     }
 
-    /// The run's default for [`Step::memory`]: whether a step's sessions keep rlt's working memory
+    /// The run's default for [`Atom::memory`]: whether a step's sessions keep rlt's working memory
     /// (forward state, wiki, memory log, summary). On by default; a step's own setting wins. The
     /// driver's twin of YAML's `memory.enabled`.
     pub fn memory(mut self, on: bool) -> Relentless {
@@ -305,7 +305,7 @@ impl Relentless {
     }
 
     /// Which keys of the operator's settings `env` block (`~/.claude/settings.json`, or `$CLAUDE_CONFIG_DIR/settings.json`)
-    /// the Claude workers and one-shot calls (verifiers, summaries) get as environment variables, without loading the
+    /// the Claude workers and one-shot calls (evaluators, summaries) get as environment variables, without loading the
     /// plugins, hooks and MCP servers of the same file: `false` (the default) none, `true` every key, or a list of
     /// names. A variable rlt's own environment already has wins, the keys rlt manages (`RLT_*`) are never taken, and
     /// only string values are. For a host whose model gateway is set only in those settings, while
@@ -319,7 +319,7 @@ impl Relentless {
     /// (`user_settings` and `user_env` as this run has them), made without starting the run. `Ok` with what answered,
     /// or the agent's error text, with the setting that would fix it where the operator's settings hold a gateway.
     /// Where it comes before the run's first step, an unreachable agent stops the run with its cause.
-    pub fn reachable(&self, step: &Step) -> Result<String, Fatal> {
+    pub fn reachable(&self, step: &Atom) -> Result<String, Fatal> {
         let _call = self.enter();
         let passed = crate::backend::user_env::take(&self.user_env);
         let agent: &dyn crate::backend::AgentBackend = match &step.agent {
@@ -358,35 +358,35 @@ impl Relentless {
     }
 
     /// The image every [`Isolation::Container`](crate::isolation::Isolation::Container) step runs in
-    /// unless it names its own ([`Step::image`]) — YAML's `defaults.image`. It must follow the
+    /// unless it names its own ([`Atom::image`]) — YAML's `defaults.image`. It must follow the
     /// image contract (`docs/WORKFLOW_FILES.md`): the step's agent CLI on PATH for any uid, `/bin/sh`.
     pub fn image(mut self, image: impl Into<String>) -> Relentless {
         self.cfg.defaults.image = Some(image.into());
         self
     }
 
-    /// The RULER — the backend that runs the rubric verifiers and the summarizer. YAML's `verifier.agent`;
+    /// The RULER — the backend that runs the rubric evaluators and the summarizer. YAML's `evaluator.agent`;
     /// default [`Agent::Claude`]. Its CLI is preflighted at boot like every step's.
     ///
-    /// ⛔ [`Agent::Custom`] is REFUSED when the run boots (the first `step()`/`verifier()`/`gate()`/
+    /// ⛔ [`Agent::Custom`] is REFUSED when the run boots (the first `step()`/`evaluator()`/`attempt()`/
     /// `check_limits()` returns the error): the ruler is resolved by NAME, exactly as YAML's
-    /// `verifier.agent` is, and a custom backend has no name rlt could resolve — a custom backend
+    /// `evaluator.agent` is, and a custom backend has no name rlt could resolve — a custom backend
     /// that called itself `claude` would otherwise silently become the real Claude.
-    pub fn verifier_agent(mut self, agent: Agent) -> Relentless {
+    pub fn evaluator_agent(mut self, agent: Agent) -> Relentless {
         match &agent {
             Agent::Custom(b) => self.custom_ruler = Some(b.name().to_string()),
             a => {
-                self.cfg.verifier.agent = a.name().to_string();
+                self.cfg.evaluator.agent = a.name().to_string();
                 self.custom_ruler = None;
             }
         }
         self
     }
 
-    /// The model the ruler runs the rubric verifiers and the summarizer on — YAML's `verifier.model`.
+    /// The model the ruler runs the rubric evaluators and the summarizer on — YAML's `evaluator.model`.
     /// Unset = the ruler's own cheap default.
-    pub fn verifier_model(mut self, model: impl Into<String>) -> Relentless {
-        self.cfg.verifier.model = Some(model.into());
+    pub fn evaluator_model(mut self, model: impl Into<String>) -> Relentless {
+        self.cfg.evaluator.model = Some(model.into());
         self
     }
 
@@ -397,7 +397,7 @@ impl Relentless {
         self
     }
 
-    /// Makes this instance one lane of a run: its spend counts toward the run's ceilings, its sessions wait at the gate
+    /// Makes this instance one lane of a run: its spend counts toward the run's ceilings, its sessions wait at the attempt
     /// a rate limit closes, and a ceiling the run broke ends it. `key` names the lane. The scheduler of a parallel `each`
     /// sets it; a fork has it from [`Relentless::fork`].
     pub(crate) fn lanes(mut self, services: std::sync::Arc<crate::lanes::Shared>, key: &str) -> Relentless {
@@ -417,8 +417,8 @@ impl Relentless {
     }
 
     /// The workflow's variables: `{{ name }}` in every step's prompt file (the role prompt's too) and every
-    /// rubric verifier's rubric (its `inputs:` too) is filled in from `vars`; a name it lacks fails the step or
-    /// the verifier. Inline prompts are not templates. One map per process: the last call wins.
+    /// rubric evaluator's rubric (its `inputs:` too) is filled in from `vars`; a name it lacks fails the step or
+    /// the evaluator. Inline prompts are not templates. One map per process: the last call wins.
     pub fn vars(mut self, vars: impl IntoIterator<Item = (impl Into<String>, impl Into<String>)>) -> Relentless {
         self.vars = vars.into_iter().map(|(k, v)| (k.into(), v.into())).collect();
         // also this thread's own, for the code of a flow that renders a brief outside of a call of the instance
@@ -426,10 +426,10 @@ impl Relentless {
         self
     }
 
-    /// EVERY verifier's timeout in seconds, script and LLM alike — YAML's `verifier.timeout` (default
-    /// 300). A single verifier overrides it with [`Verifier::timeout`].
-    pub fn verifier_timeout(mut self, secs: u64) -> Relentless {
-        self.cfg.verifier.timeout = secs;
+    /// EVERY evaluator's timeout in seconds, script and LLM alike — YAML's `evaluator.timeout` (default
+    /// 300). A single evaluator overrides it with [`Evaluator::timeout`].
+    pub fn evaluator_timeout(mut self, secs: u64) -> Relentless {
+        self.cfg.evaluator.timeout = secs;
         self
     }
 
@@ -442,10 +442,10 @@ impl Relentless {
         self
     }
 
-    /// The image verifiers run in when a step of the run is containerized — YAML's `verifier.image`.
+    /// The image evaluators run in when a step of the run is containerized — YAML's `evaluator.image`.
     /// `None` set = [`Relentless::image`], else the base image.
-    pub fn verifier_image(mut self, image: impl Into<String>) -> Relentless {
-        self.cfg.verifier.image = Some(image.into());
+    pub fn evaluator_image(mut self, image: impl Into<String>) -> Relentless {
+        self.cfg.evaluator.image = Some(image.into());
         self
     }
 
@@ -481,7 +481,7 @@ impl Relentless {
         self
     }
 
-    /// A READ-ONLY context directory from outside the project, seen by every step and verifier of the
+    /// A READ-ONLY context directory from outside the project, seen by every step and evaluator of the
     /// run — the driver's spelling of a YAML `context:` entry. `path` is absolute, `~/`-relative or
     /// relative to the project; `name` is the short `as:` (`/context/<name>` in a container,
     /// `RLT_CONTEXT_<NAME>` everywhere). Validated when the run boots; every step must then be
@@ -568,8 +568,8 @@ impl Relentless {
     fn boot(&self) -> Result<Started, Fatal> {
         if let Some(name) = &self.custom_ruler {
             return Err(Fatal::Other(anyhow::anyhow!(
-                "verifier_agent(Agent::Custom(`{name}`)): the ruler must be a built-in agent ({}) — it is \
-                 resolved by name, as YAML's `verifier.agent` is. Run a custom backend as a step's agent",
+                "evaluator_agent(Agent::Custom(`{name}`)): the ruler must be a built-in agent ({}) — it is \
+                 resolved by name, as YAML's `evaluator.agent` is. Run a custom backend as a step's agent",
                 crate::backend::KNOWN.join(", ")
             )));
         }
@@ -578,9 +578,9 @@ impl Relentless {
         let config_base = crate::paths::config_base(&dir);
 
         // the driver variant: an empty `sequence.steps` means no entry list to validate, no
-        // `done_if`, and an EMPTY run-set — verifiers are lazy and the driver asks.
+        // `done_if`, and an EMPTY run-set — evaluators are lazy and the driver asks.
         let asm = crate::assembly::assemble(&cfg, &config_base, &dir)?;
-        crate::capability::check(&cfg, &asm.engine.verifiers, &dir)?;
+        crate::capability::check(&cfg, &asm.engine.evaluators, &dir)?;
         for name in cfg.agent_names() {
             crate::backend::for_name(&name)?.preflight()?;
         }
@@ -604,7 +604,7 @@ impl Relentless {
         let report = crate::report::begin_as(&dir, prior);
 
         // THE LEDGER, decided here and nowhere else — and deliberately AFTER the double-run guard
-        // above, because both branches WRITE. A resume truncates to the last KEPT gate and replays
+        // above, because both branches WRITE. A resume truncates to the last KEPT attempt and replays
         // what survives; a fresh run CLEARS the file, since fast-forwarding against a previous run's
         // ledger would answer this run's calls with another run's results. Doing this in `open()`
         // meant a second driver wiped a LIVE driver's ledger microseconds before the guard rejected
@@ -615,15 +615,15 @@ impl Relentless {
             recs
         } else {
             crate::core::calls::truncate(&dir).map_err(Fatal::Other)?;
-            // …and a fresh run has no incumbent until its first kept gate: a previous run's swe-metrics
+            // …and a fresh run has no incumbent until its first kept attempt: a previous run's swe-metrics
             // report describes a tree this run never kept.
             crate::metrics::measure::forget_incumbent(&dir);
             Vec::new()
         };
 
         let ruler = cfg.ruler_backend()?;
-        let verifier_model = cfg.verifier_model(ruler);
-        let verifier_timeout = cfg.verifier.timeout;
+        let evaluator_model = cfg.evaluator_model(ruler);
+        let evaluator_timeout = cfg.evaluator.timeout;
 
         let mut lifecycle = Lifecycle::default_pipeline(&cfg, &dir);
         let mut boot =
@@ -686,8 +686,8 @@ impl Relentless {
         let mut st = LoopState {
             cfg,
             ruler,
-            verifier_model,
-            verifier_timeout,
+            evaluator_model,
+            evaluator_timeout,
             dir: dir.clone(),
             config_base,
             eng: asm.engine,
@@ -754,17 +754,17 @@ impl Relentless {
     /// Run ONE worker session for `step` — the same hook dispatch a YAML lap runs.
     ///
     /// The work is COMMITTED on the session branch and STAGED on the open span; nothing merges
-    /// until `gate()` says so.
-    pub fn step(&self, step: &Step) -> Result<StepOutcome, Fatal> {
+    /// until `attempt()` says so.
+    pub fn step(&self, step: &Atom) -> Result<AtomOutcome, Fatal> {
         let _call = self.enter();
         // 1. the latch, before anything else.
         if let Some(o) = self.ended.get() {
             return Err(Fatal::Ended(o));
         }
         // 2. a fresh step is a fresh world: this is what makes memoization PER-STEP.
-        self.verdicts.borrow_mut().clear();
+        self.evaluations.borrow_mut().clear();
         let body = self.resolve(step)?;
-        self.span_guards.borrow_mut().extend(body.guards.iter().map(|g| g.name.clone()));
+        self.span_inline.borrow_mut().extend(body.inline.iter().map(|g| g.name.clone()));
         // the run's tier is the STRONGEST any step declared — recorded here because a driver's steps
         // never reach `cfg.steps`, so `cfg.run_isolation()` cannot see them (see `iso_seen`).
         self.iso_seen.set(self.iso_seen.get().strongest(body.isolation));
@@ -832,11 +832,11 @@ impl Relentless {
         }
     }
 
-    /// A driver [`Step`] as the pipeline's [`ResolvedStep`], with the run's defaults filled in.
-    fn resolve(&self, step: &Step) -> Result<ResolvedStep, Fatal> {
+    /// A driver [`Atom`] as the pipeline's [`ResolvedStep`], with the run's defaults filled in.
+    fn resolve(&self, step: &Atom) -> Result<ResolvedStep, Fatal> {
         let Some(name) = step.name.clone() else {
             return Err(Fatal::Other(anyhow::anyhow!(
-                "rlt.step() was handed a TEMPLATE (an unnamed Step). Name it first: \
+                "rlt.step() was handed a TEMPLATE (an unnamed Atom). Name it first: \
                  `template.create(\"implement\")`"
             )));
         };
@@ -927,12 +927,12 @@ impl Relentless {
             prompt: step.prompt.clone(),
             role_prompt_file: role.1.clone(),
             prompt_file: step.prompt_file.clone(),
-            // ⛔ ALWAYS. `step()` STAGES and `gate()` decides, so the driver path takes today's
-            // `skip_verifiers` route unconditionally: `StageSpan` keeps the branch and extends the
-            // span, while `StageMerge`/`RunVerifiers`/`GateKeepRollback` become no-ops. There is no
-            // run-set to run here — verifiers are lazy and the driver asks.
-            skip_verifiers: true,
-            guards: step.guards.clone(),
+            // ⛔ ALWAYS. `step()` STAGES and `attempt()` decides, so the driver path takes today's
+            // `stage_only` route unconditionally: `StageSpan` keeps the branch and extends the
+            // span, while `StageMerge`/`RunEvaluators`/`AttemptKeepRollback` become no-ops. There is no
+            // run-set to run here — evaluators are lazy and the driver asks.
+            stage_only: true,
+            inline: step.inline.clone(),
             isolation: step.isolation,
             image: step
                 .image
@@ -951,65 +951,65 @@ impl Relentless {
 }
 
 // ---------------------------------------------------------------------------------------------
-// gate — close the span, apply the policy
+// attempt — close the span, apply the policy
 // ---------------------------------------------------------------------------------------------
 
 impl Relentless {
-    /// CLOSE the open span: merge everything `step()` staged since the last gate into the base
+    /// CLOSE the open span: merge everything `step()` staged since the last attempt into the base
     /// branch, or discard it, according to [`OnRegression`].
     ///
-    /// This is where the design's split lands. `step()` says WHEN work is produced; `gate()` says
+    /// This is where the design's split lands. `step()` says WHEN work is produced; `attempt()` says
     /// when it may LAND; and the project's `on_regression` policy says what a regression means. A
-    /// driver that never gates loses nothing — every session is committed on its own branch and the
+    /// driver that never attempts loses nothing — every session is committed on its own branch and the
     /// span tip holds them all — but base is never touched either.
     ///
     /// # What a regression is
     ///
-    /// Every verifier asked since the last gate that is now `!met`, did not error, and whose last
-    /// LANDED verdict said met. **That is the whole rule** — no exclusion list, no opt-in marker. It
-    /// is sound only because of the one convention this path depends on: **a verifier's `met` means
+    /// Every evaluator asked since the last attempt that is now `!met`, did not error, and whose last
+    /// LANDED evaluation said met. **That is the whole rule** — no exclusion list, no opt-in marker. It
+    /// is sound only because of the one convention this path depends on: **an evaluator's `met` means
     /// GOOD** (BUILD.md §0.2 rule 3), so met→unmet always means worse. An inverted detector
-    /// (met-when-bad) must be inverted before it is used as a driver verifier.
+    /// (met-when-bad) must be inverted before it is used as a driver evaluator.
     ///
-    /// Because verifiers are LAZY, the verdicts that count are the ones the driver actually asked for —
-    /// including one asked for the first time long after the steps it verifiers. A gate inside `step()`
-    /// could not see those, which is the reason `gate()` is a separate call at all.
-    pub fn gate(&self) -> Result<GateOutcome, Fatal> {
+    /// Because evaluators are LAZY, the evaluations that count are the ones the driver actually asked for —
+    /// including one asked for the first time long after the steps it evaluators. An attempt inside `step()`
+    /// could not see those, which is the reason `attempt()` is a separate call at all.
+    pub fn attempt(&self) -> Result<AttemptOutcome, Fatal> {
         let _call = self.enter();
         // 1. the latch, before anything else.
         if let Some(o) = self.ended.get() {
             return Err(Fatal::Ended(o));
         }
         // 2. THE FAST-FORWARD, and this is the one that makes resume SAFE rather than merely cheap:
-        //    a recorded gate must not re-execute, because re-running it would perform a real merge
+        //    a recorded attempt must not re-execute, because re-running it would perform a real merge
         //    against a base that already has it.
         let started = self.ready()?;
-        if let Some(CallRecord::Gate { outcome, gate, .. }) = self.replayed(started, "gate")? {
-            // the gate's own state AS OF that gate — the ratchet references and the rollback count
+        if let Some(CallRecord::Attempt { outcome, attempt, .. }) = self.replayed(started, "attempt")? {
+            // the attempt's own state AS OF that attempt — the ratchet references and the rollback count
             // survive the restart instead of starting clean.
-            if let Some(state) = gate {
-                for w in started.st.borrow_mut().eng.gate.restore(state) {
+            if let Some(state) = attempt {
+                for w in started.st.borrow_mut().eng.attempt.restore(state) {
                     eprintln!("  ⚠ {w}");
                 }
             }
-            // the span this gate closed is behind us; the next one opens against today's tree.
+            // the span this attempt closed is behind us; the next one opens against today's tree.
             *self.span_goals.borrow_mut() = started.st.borrow().eng.snapshot_goal_state();
             self.clear_span_asks();
-            self.verdicts.borrow_mut().clear();
-            eprintln!("  [resume] ord {} · gate — fast-forwarded ({outcome:?})", self.ord.get());
+            self.evaluations.borrow_mut().clear();
+            eprintln!("  [resume] ord {} · attempt — fast-forwarded ({outcome:?})", self.ord.get());
             self.skip();
             return Ok(outcome);
         }
         let mut st = started.st.borrow_mut();
 
         // 3. nothing staged ⇒ nothing to decide. No ref is touched, no record is appended and no
-        //    ordinal is consumed — a gate on an empty span must be free to call unconditionally at
+        //    ordinal is consumed — an attempt on an empty span must be free to call unconditionally at
         //    the bottom of a driver's `for`.
         let Some(tip) = st.ext.get::<RLTState>().git.span_tip.clone() else {
             // no span means nothing to roll back; a violation recorded without one (its paths were
-            // restored already) must not poison the NEXT span's gate.
+            // restored already) must not poison the NEXT span's attempt.
             st.ext.get::<RLTState>().protect.span_violation.clear();
-            return Ok(GateOutcome::Nothing);
+            return Ok(AttemptOutcome::Nothing);
         };
 
         // 4. FIVE results, and four of them are not `Staged`.
@@ -1019,33 +1019,33 @@ impl Relentless {
 
         // ⚠ `Conflict` and `CheckoutFailed` KEEP the span, so they return HERE, above the shared
         // body (which closes the span unconditionally). git aborted and left base untouched with
-        // the tip in place: the work is still there and still gateable once the operator resolves
+        // the tip in place: the work is still there and still attemptable once the operator resolves
         // it. Reporting it as `RolledBack` would be a lie twice over — nothing was discarded, and
         // no policy decided anything.
         let failure = match staged {
-            StagedSession::Conflict => Some(GateFailure::Conflict),
-            StagedSession::CheckoutFailed => Some(GateFailure::CheckoutFailed),
+            StagedSession::Conflict => Some(AttemptFailure::Conflict),
+            StagedSession::CheckoutFailed => Some(AttemptFailure::CheckoutFailed),
             _ => None,
         };
         if let Some(f) = failure {
-            let outcome = GateOutcome::Failed(f);
+            let outcome = AttemptOutcome::Failed(f);
             let label = self.label_path();
-            let gate = Some(st.eng.gate.state.clone());
+            let attempt = Some(st.eng.attempt.state.clone());
             drop(st);
-            self.record(CallRecord::Gate { ord: self.ord.get(), label, outcome, gate, ts: crate::util::now_epoch() })?;
+            self.record(CallRecord::Attempt { ord: self.ord.get(), label, outcome, attempt, ts: crate::util::now_epoch() })?;
             return Ok(outcome);
         }
 
-        // 5. the regression set: every verifier asked since the last gate (§0.2 rule 3 is what makes
-        //    an unscoped rule safe here). Sorted so `verdicts.jsonl` does not inherit a HashMap's
+        // 5. the regression set: every evaluator asked since the last attempt (§0.2 rule 3 is what makes
+        //    an unscoped rule safe here). Sorted so `evaluations.jsonl` does not inherit a HashMap's
         //    iteration order.
-        let mut fresh: Vec<(String, Verdict)> =
+        let mut fresh: Vec<(String, Evaluation)> =
             self.span.borrow().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         fresh.sort_by(|a, b| a.0.cmp(&b.0));
-        //    A verifier asked ONLY through `group()` is verified with its group, net (`core::groups`);
+        //    An evaluator asked ONLY through `group()` is verified with its group, net (`core::groups`);
         //    everything else one by one — which, for a driver that never asks a group, is all of it.
-        let landed = crate::core::verdicts::landed_met(&st.dir);
-        self.warn_guards_not_asked(&fresh);
+        let landed = crate::core::evaluations::landed_met(&st.dir);
+        self.warn_inline_not_asked(&fresh);
         let progress = {
             let direct = self.span_direct.borrow();
             let groups = self.span_groups.borrow();
@@ -1053,210 +1053,210 @@ impl Relentless {
             let grouped = |n: &str| members.iter().any(|m| m.iter().any(|x| x == n));
             crate::core::groups::assess(&fresh, &landed, |n| direct.contains(n) || !grouped(n), &members)
         };
-        // …and the numeric half: every ratcheted verifier asked since the last gate, held to its
+        // …and the numeric half: every ratcheted evaluator asked since the last attempt, held to its
         // reference. Same scope as the boolean rule — the driver decides what it asks.
         let ratchet =
-            if matches!(staged, StagedSession::Staged) { st.eng.gate.check(&fresh) } else { Vec::new() };
+            if matches!(staged, StagedSession::Staged) { st.eng.attempt.check(&fresh) } else { Vec::new() };
         let signature = crate::core::ratchet::signature(&fresh, |_| true, &ratchet);
 
-        // 6/7/8 — the policy, the merge, the `verdicts.jsonl` row and the span teardown, all in the
-        // body the YAML path's `GateKeepRollback` runs. One decision, two call sites.
+        // 6/7/8 — the policy, the merge, the `evaluations.jsonl` row and the span teardown, all in the
+        // body the YAML path's `AttemptKeepRollback` runs. One decision, two call sites.
         let pre_goals = std::mem::take(&mut *self.span_goals.borrow_mut());
-        let improved = progress.improved || !st.eng.gate.improved(&fresh).is_empty();
-        let verified = crate::features::gate::Verified {
+        let improved = progress.improved || !st.eng.attempt.improved(&fresh).is_empty();
+        let verified = crate::features::attempt::Verified {
             fresh: &fresh,
             regressed: progress.regressed || !ratchet.is_empty(),
             improved,
             ratchet,
             signature,
         };
-        let gated = crate::features::gate::keep_or_rollback(&mut st, Some(&(tip, staged.clone())), verified, &pre_goals)?;
+        let attempted = crate::features::attempt::keep_or_rollback(&mut st, Some(&(tip, staged.clone())), verified, &pre_goals)?;
 
-        let outcome = match (&staged, gated) {
-            (StagedSession::Staged, crate::features::gate::Gated::Merged) => GateOutcome::Kept,
-            (StagedSession::Staged, crate::features::gate::Gated::NoImprovement) => GateOutcome::NoImprovement,
-            (StagedSession::Staged, _) => GateOutcome::RolledBack,
+        let outcome = match (&staged, attempted) {
+            (StagedSession::Staged, crate::features::attempt::Attempted::Merged) => AttemptOutcome::Kept,
+            (StagedSession::Staged, crate::features::attempt::Attempted::NoImprovement) => AttemptOutcome::NoImprovement,
+            (StagedSession::Staged, _) => AttemptOutcome::RolledBack,
             // the worker vetoed: git already deleted the tip and the span is closed.
-            (StagedSession::Vetoed, _) => GateOutcome::Failed(GateFailure::Vetoed),
+            (StagedSession::Vetoed, _) => AttemptOutcome::Failed(AttemptFailure::Vetoed),
             // no commits in the whole span — the tip is deleted and base is exactly as it was.
-            _ => GateOutcome::Nothing,
+            _ => AttemptOutcome::Nothing,
         };
 
-        // 9. the next span opens now, and it opens against the tree this gate just decided on.
+        // 9. the next span opens now, and it opens against the tree this attempt just decided on.
         *self.span_goals.borrow_mut() = st.eng.snapshot_goal_state();
-        let gate = Some(st.eng.gate.state.clone());
+        let attempt = Some(st.eng.attempt.state.clone());
         drop(st);
         self.clear_span_asks();
-        // ⚠ and the PER-STEP cache too. A gate is a state discontinuity inside a step window: after
-        // a rollback the tree is base again while a memoized verdict still describes the span that
+        // ⚠ and the PER-STEP cache too. An attempt is a state discontinuity inside a step window: after
+        // a rollback the tree is base again while a memoized evaluation still describes the span that
         // was just discarded, and the driver's next `if` would read it as current.
-        self.verdicts.borrow_mut().clear();
+        self.evaluations.borrow_mut().clear();
         // 10. THE TRUNCATE BOUNDARY. A `Kept` row here is what `truncate_to_base` searches for: it is
         //     the only point at which this run's work is on BASE rather than parked on a per-run span
         //     branch the ledger cannot carry. Everything appended after it is provisional.
-        self.record(CallRecord::Gate {
+        self.record(CallRecord::Attempt {
             ord: self.ord.get(),
             label: self.label_path(),
             outcome,
-            gate,
+            attempt,
             ts: crate::util::now_epoch(),
         })?;
         Ok(outcome)
     }
 
-    /// The gate's own state: the ratchet references, the rollback counts and the oscillation
-    /// history — the driver's reading of what `ratchet_regressed`, `<verifier>.ref`, `rollbacks`,
+    /// The attempt's own state: the ratchet references, the rollback counts and the oscillation
+    /// history — the driver's reading of what `ratchet_regressed`, `<evaluator>.ref`, `rollbacks`,
     /// `consecutive_rollbacks` and `oscillating` mean on the YAML path. Branch on it in Rust:
-    /// `if rlt.gate_state().consecutive_rollbacks >= 2 { … }`, `rlt.gate_state().oscillating(4)`.
+    /// `if rlt.attempt_state().consecutive_rollbacks >= 2 { … }`, `rlt.attempt_state().oscillating(4)`.
     ///
     /// Before the run has started it is the configured seeds and nothing else.
-    pub fn gate_state(&self) -> crate::core::ratchet::GateState {
+    pub fn attempt_state(&self) -> crate::core::ratchet::AttemptState {
         let _call = self.enter();
         match self.started.get() {
-            Some(s) => s.st.borrow().eng.gate.state.clone(),
-            None => crate::core::ratchet::Gate::new(crate::core::ratchet::resolve_explicit(&self.cfg.sequence.ratchet), 0).state,
+            Some(s) => s.st.borrow().eng.attempt.state.clone(),
+            None => crate::core::ratchet::Attempt::new(crate::core::ratchet::resolve_explicit(&self.cfg.sequence.ratchet), 0).state,
         }
     }
 
-    /// The driver's baseline pass: a ratcheted verifier asked before the first `step()` sets its
+    /// The driver's baseline pass: a ratcheted evaluator asked before the first `step()` sets its
     /// reference (or is checked against its seed). Replayed asks take the same path, so a resume
     /// re-derives the same reference.
-    fn observe_pre_step(&self, name: &str, v: &Verdict) {
+    fn observe_pre_step(&self, name: &str, v: &Evaluation) {
         let Some(started) = self.started.get() else { return };
         let mut st = started.st.borrow_mut();
         if st.session != 0 {
             return;
         }
-        if let Some(w) = st.eng.gate.observe_pre_step(name, v) {
+        if let Some(w) = st.eng.attempt.observe_pre_step(name, v) {
             eprintln!("  ⚠ {w}");
         }
     }
 }
 
 // ---------------------------------------------------------------------------------------------
-// verifier — lazy, memoized per step
+// evaluator — lazy, memoized per step
 // ---------------------------------------------------------------------------------------------
 
 impl Relentless {
-    /// This step's verdict for `j`, running it if this step has not asked for it yet.
+    /// This step's evaluation for `j`, running it if this step has not asked for it yet.
     ///
     /// Memoized per step, which is what makes `&&` a cost gate:
-    /// `rlt.verifier(&build).met() && rlt.verifier(&load_test).met()` never reaches the 40-minute load
+    /// `rlt.evaluator(&build).met() && rlt.evaluator(&load_test).met()` never reaches the 40-minute load
     /// test on a cycle where the build is red.
     ///
-    /// ⚠ Returns a [`Verdict`], not a `Result` — deliberately. `Result` is `#[must_use]`, so
-    /// `if rlt.verifier(&x).met()` would become `if rlt.verifier(&x)?.met()` at every site in every
-    /// driver. After the latch this returns a NOT-MET verdict naming the outcome; never a
+    /// ⚠ Returns a [`Evaluation`], not a `Result` — deliberately. `Result` is `#[must_use]`, so
+    /// `if rlt.evaluator(&x).met()` would become `if rlt.evaluator(&x)?.met()` at every site in every
+    /// driver. After the latch this returns a NOT-MET evaluation naming the outcome; never a
     /// fabricated `met: true`.
-    pub fn verifier(&self, j: &Verifier) -> Verdict {
+    pub fn evaluator(&self, j: &Evaluator) -> Evaluation {
         let _call = self.enter();
         self.consult(j, true)
     }
 
-    /// A condition's verdict: whether something applies (a step of a workflow, a branch of a driver), not a
-    /// quality the gate guards. Run, recorded and memoized exactly like [`Relentless::verifier`], so a resumed run
-    /// replays it; but it never enters the gate's regression set. A condition flips with the world (a tag
-    /// that exists now and didn't when the last gate landed), and the gate would take that flip for a
-    /// regression and roll back the work that follows it. A verifier the span also asked by name stays held.
-    pub fn condition(&self, j: &Verifier) -> Verdict {
+    /// A condition's evaluation: whether something applies (a step of a workflow, a branch of a driver), not a
+    /// quality the attempt guards. Run, recorded and memoized exactly like [`Relentless::evaluator`], so a resumed run
+    /// replays it; but it never enters the attempt's regression set. A condition flips with the world (a tag
+    /// that exists now and didn't when the last attempt landed), and the attempt would take that flip for a
+    /// regression and roll back the work that follows it. An evaluator the span also asked by name stays held.
+    pub fn condition(&self, j: &Evaluator) -> Evaluation {
         let _call = self.enter();
         let held = self.span.borrow().contains_key(&j.name) || self.span_direct.borrow().contains(&j.name);
-        let verdict = self.consult(j, false);
+        let evaluation = self.consult(j, false);
         if !held {
             self.span.borrow_mut().remove(&j.name);
         }
-        verdict
+        evaluation
     }
 
-    /// This step's verdict for every member of `g`, each through the same lazy, memoized cache as
-    /// [`Relentless::verifier`] — so a member already asked this step is not run again. Count over the result:
+    /// This step's evaluation for every member of `g`, each through the same lazy, memoized cache as
+    /// [`Relentless::evaluator`] — so a member already asked this step is not run again. Count over the result:
     /// `rlt.group(&quality).at_least(2)` is "two of three".
     ///
-    /// At the next [`Relentless::gate`], a member asked ONLY through a group is verified with the group, net:
+    /// At the next [`Relentless::attempt`], a member asked ONLY through a group is verified with the group, net:
     /// one member flipping met→unmet while another goes unmet→met is not a regression. A member the
     /// driver also asked by name is held one by one. After the latch every member reads not-met.
-    pub fn group(&self, g: &Group) -> GroupVerdict {
+    pub fn group(&self, g: &Group) -> GroupEvaluation {
         let _call = self.enter();
         if self.ended.get().is_none() {
             self.span_groups.borrow_mut().insert(g.name.clone(), g.member_names());
         }
-        let verdicts = g.members.iter().map(|j| (j.name.clone(), self.consult(j, false))).collect();
-        GroupVerdict { name: g.name.clone(), verdicts }
+        let evaluations = g.members.iter().map(|j| (j.name.clone(), self.consult(j, false))).collect();
+        GroupEvaluation { name: g.name.clone(), evaluations }
     }
 
-    /// One ask, by name (`verifier()`) or as a group member (`group()`): the latch, the span's by-name
-    /// mark, then the lazy, memoized verdict.
-    fn consult(&self, j: &Verifier, by_name: bool) -> Verdict {
+    /// One ask, by name (`evaluator()`) or as a group member (`group()`): the latch, the span's by-name
+    /// mark, then the lazy, memoized evaluation.
+    fn consult(&self, j: &Evaluator, by_name: bool) -> Evaluation {
         if let Some(o) = self.ended.get() {
-            return Verdict::binary(false)
-                .with_rationale(format!("run ended ({o:?}) — verifier `{}` was not run", j.name));
+            return Evaluation::binary(false)
+                .with_rationale(format!("run ended ({o:?}) — evaluator `{}` was not run", j.name));
         }
         if by_name {
             self.span_direct.borrow_mut().insert(j.name.clone());
         }
         let lazy = Lazy { rlt: self, asking: Locked::new(Vec::new()) };
-        lazy.verdict_for(j)
+        lazy.evaluation_for(j)
     }
 
-    /// Say it when a verifier that guarded a step's stop was not asked at this gate: a guard is a nudge, and nothing holds the
-    /// work to a verifier the gate never saw.
-    fn warn_guards_not_asked(&self, asked: &[(String, Verdict)]) {
-        let mut names: Vec<String> = self.span_guards.borrow().iter().filter(|n| !asked.iter().any(|(a, _)| a == *n)).cloned().collect();
+    /// Say it when an inline evaluator of a step was not asked at this attempt: an inline evaluator is a nudge, and nothing holds the
+    /// work to an evaluator the attempt never saw.
+    fn warn_inline_not_asked(&self, asked: &[(String, Evaluation)]) {
+        let mut names: Vec<String> = self.span_inline.borrow().iter().filter(|n| !asked.iter().any(|(a, _)| a == *n)).cloned().collect();
         names.sort();
         for name in names {
-            eprintln!("  ⚠ `{name}` guarded a step's stop, but this gate never asked it: nothing holds the work to it (ask it with `rlt.verifier(..)` before `rlt.gate()`)");
+            eprintln!("  ⚠ `{name}` ran inline in a step, but this attempt never asked it: nothing holds the work to it (ask it with `rlt.evaluator(..)` before `rlt.attempt()`)");
         }
     }
 
-    /// Forget which verifiers and groups the closed span asked for — the gate decided on them.
+    /// Forget which evaluators and groups the closed span asked for — the attempt decided on them.
     fn clear_span_asks(&self) {
-        self.span_guards.borrow_mut().clear();
+        self.span_inline.borrow_mut().clear();
         self.span.borrow_mut().clear();
         self.span_direct.borrow_mut().clear();
         self.span_groups.borrow_mut().clear();
     }
 
-    /// Run one verifier for real: resolve its paths against the project, dispatch it, and charge its
-    /// ruler spend to the run exactly as `RunVerifiers` does on the YAML path.
+    /// Run one evaluator for real: resolve its paths against the project, dispatch it, and charge its
+    /// ruler spend to the run exactly as `RunEvaluators` does on the YAML path.
     ///
-    /// `src` is threaded through so a NATIVE verifier's `VerifierCtx` consults the same lazy cache — the
-    /// `LoopState` borrow is deliberately DROPPED before the verifier runs, so a nested ask cannot
+    /// `src` is threaded through so a NATIVE evaluator's `EvaluatorCtx` consults the same lazy cache — the
+    /// `LoopState` borrow is deliberately DROPPED before the evaluator runs, so a nested ask cannot
     /// panic on a double borrow.
-    fn run_verifier(&self, j: &Verifier, src: &dyn VerifierSource) -> Verdict {
+    fn run_evaluator(&self, j: &Evaluator, src: &dyn EvaluatorSource) -> Evaluation {
         let started = match self.ready() {
             Ok(s) => s,
-            Err(e) => return Verdict::failed(format!("verifier `{}`: {e}", j.name)),
+            Err(e) => return Evaluation::failed(format!("evaluator `{}`: {e}", j.name)),
         };
-        // THE FAST-FORWARD. A recorded verifier returns its recorded verdict — no ruler call, no script
-        // fork. Its spend is ADDED (not assigned): a `Step`'s counters are cumulative as of that
-        // step, but a verifier's are its own bill, and dropping them would hand `over_budget` fresh
-        // headroom on every resume. The §5.4 flagship example is a three-hour verifier.
+        // THE FAST-FORWARD. A recorded evaluator returns its recorded evaluation — no ruler call, no script
+        // fork. Its spend is ADDED (not assigned): a `Atom`'s counters are cumulative as of that
+        // step, but an evaluator's are its own bill, and dropping them would hand `over_budget` fresh
+        // headroom on every resume. The §5.4 flagship example is a three-hour evaluator.
         match self.replayed(started, &j.name) {
-            Err(e) => return Verdict::failed(format!("verifier `{}`: {e}", j.name)),
-            Ok(Some(CallRecord::Verify { verdict, tokens, cost, .. })) => {
+            Err(e) => return Evaluation::failed(format!("evaluator `{}`: {e}", j.name)),
+            Ok(Some(CallRecord::Evaluate { evaluation, tokens, cost, .. })) => {
                 let mut st = started.st.borrow_mut();
                 st.tokens_spent += tokens;
                 st.cost_spent += cost;
                 st.publish();
                 drop(st);
-                eprintln!("  [resume] ord {} · verifier `{}` — fast-forwarded", self.ord.get(), j.name);
+                eprintln!("  [resume] ord {} · evaluator `{}` — fast-forwarded", self.ord.get(), j.name);
                 self.skip();
-                return verdict;
+                return evaluation;
             }
             Ok(_) => {}
         }
         let (run_ruler, timeout, session, step, isolation, iso_base) = {
             let mut st = started.st.borrow_mut();
             let step = st.cur_step.as_ref().map(|s| s.name.clone()).unwrap_or_else(|| "driver".into());
-            // §2.5: the RUN tier, never `cur_step.isolation`. A driver's verifier is an evaluator whose
+            // §2.5: the RUN tier, never `cur_step.isolation`. A driver's evaluator is an evaluator whose
             // confinement follows from its ROLE, not from whichever step happened to run last —
-            // otherwise a verifier asked after a `Isolation::None` step runs unconfined, and one asked
+            // otherwise an evaluator asked after a `Isolation::None` step runs unconfined, and one asked
             // after a hardened step inherits deny paths it exists to read and execute.
             let isolation = st.cfg.run_isolation().strongest(self.iso_seen.get());
             let base = st.ext.get::<RLTState>().git.iso_base.clone();
             (
-                (st.ruler, st.verifier_model.clone(), st.cfg.verifier.agent.clone()),
-                j.timeout.unwrap_or(st.verifier_timeout),
+                (st.ruler, st.evaluator_model.clone(), st.cfg.evaluator.agent.clone()),
+                j.timeout.unwrap_or(st.evaluator_timeout),
                 st.session,
                 step,
                 isolation,
@@ -1264,10 +1264,10 @@ impl Relentless {
             )
         };
         let kind = self.resolve_kind(&j.kind);
-        // an unknown own agent is a failed verdict, recorded like any other (resume counts the call).
-        let (verdict, usage, agent) = match verifier_ruler(j, run_ruler) {
+        // an unknown own agent is a failed evaluation, recorded like any other (resume counts the call).
+        let (evaluation, usage, agent) = match evaluator_ruler(j, run_ruler) {
             Ok((ruler, model, effort, agent)) => {
-                let once = || crate::core::verifier::run(
+                let once = || crate::core::evaluator::run(
                     &kind,
                     &j.name,
                     &self.dir,
@@ -1281,75 +1281,75 @@ impl Relentless {
                     src,
                     Some(&iso_base),
                 );
-                // a verifier that failed to RUN (a spawn error, a ruler that didn't answer) has graded nothing:
+                // an evaluator that failed to RUN (a spawn error, a ruler that didn't answer) has graded nothing:
                 // asked once more before its error stands; the second call's spend counts too
-                let (mut verdict, first) = once();
+                let (mut evaluation, first) = once();
                 let mut usage: Vec<crate::usage::Usage> = first.into_iter().collect();
-                if let Some(error) = verdict.error() {
-                    eprintln!("  verifier `{}` failed to run, asked once more: {error}", j.name);
+                if let Some(error) = evaluation.error() {
+                    eprintln!("  evaluator `{}` failed to run, asked once more: {error}", j.name);
                     let (again, more) = once();
                     usage.extend(more);
-                    verdict = again;
+                    evaluation = again;
                 }
-                (verdict, usage, agent)
+                (evaluation, usage, agent)
             }
-            Err(e) => (Verdict::failed(format!("verifier `{}`: {e}", j.name)), vec![], String::new()),
+            Err(e) => (Evaluation::failed(format!("evaluator `{}`: {e}", j.name)), vec![], String::new()),
         };
-        // an observe-only verifier counts as met; the record says what it really said
-        let verdict = crate::core::verifier::counted(j, verdict);
-        // §5.6: verifier spend counts against the ceilings — and against the RULER's per-agent tally.
+        // an observe-only evaluator counts as met; the record says what it really said
+        let evaluation = crate::core::evaluator::counted(j, evaluation);
+        // §5.6: evaluator spend counts against the ceilings — and against the RULER's per-agent tally.
         {
             let mut st = started.st.borrow_mut();
             st.charge_ruler_as(&agent, &usage);
-            // …and the VERDICT reaches the snapshot, not just the spend. Charging alone was the whole
-            // of this block, which is why a driver run published `verifiers: []` to every reader while
-            // its verifiers ran. `publish()` leaves `dash.verifiers` alone when the engine has none, so
+            // …and the EVALUATION reaches the snapshot, not just the spend. Charging alone was the whole
+            // of this block, which is why a driver run published `evaluators: []` to every reader while
+            // its evaluators ran. `publish()` leaves `dash.evaluators` alone when the engine has none, so
             // this upsert is what the TUI, the web BFF and Progress actually render.
-            Self::publish_verdict(&mut st.dash.verifiers, &j.name, &kind, &verdict);
-            // verified in THIS session's scratch, so the evidence is kept now, not at the gate.
-            crate::features::evidence::keep(&mut st, Some(session), &[(j.name.clone(), verdict.clone())], isolation);
+            Self::publish_evaluation(&mut st.dash.evaluators, &j.name, &kind, &evaluation);
+            // verified in THIS session's scratch, so the evidence is kept now, not at the attempt.
+            crate::features::evidence::keep(&mut st, Some(session), &[(j.name.clone(), evaluation.clone())], isolation);
             st.dash.pos = self.label_path();
             st.publish();
         }
-        // …and the call is recorded, carrying ITS OWN spend. A verifier failing to record is not a
-        // reason to fail the verifier — the verdict is real and the driver should get it — but the
+        // …and the call is recorded, carrying ITS OWN spend. An evaluator failing to record is not a
+        // reason to fail the evaluator — the evaluation is real and the driver should get it — but the
         // ledger is then short one row, so say so loudly rather than resume against it silently.
-        if let Err(e) = self.record(CallRecord::Verify {
+        if let Err(e) = self.record(CallRecord::Evaluate {
             ord: self.ord.get(),
             label: self.label_path(),
-            verifier: j.name.clone(),
-            verdict: verdict.clone(),
+            evaluator: j.name.clone(),
+            evaluation: evaluation.clone(),
             tokens: usage.iter().map(|u| u.tokens.output_or_zero()).sum(),
             cost: usage.iter().filter_map(|u| u.cost_usd).sum(),
             ts: crate::util::now_epoch(),
         }) {
-            eprintln!("  ⚠ could not record verifier `{}` in the call ledger — resume will re-run it: {e}", j.name);
+            eprintln!("  ⚠ could not record evaluator `{}` in the call ledger — resume will re-run it: {e}", j.name);
         }
-        verdict
+        evaluation
     }
 
-    /// Upsert one driver verdict into the published verifier scoreboard, keeping the run-lifetime LATEST
-    /// per verifier — the same shape `verifiers_from_engine` produces for the YAML path, so every reader
+    /// Upsert one driver evaluation into the published evaluator scoreboard, keeping the run-lifetime LATEST
+    /// per evaluator — the same shape `evaluators_from_engine` produces for the YAML path, so every reader
     /// (TUI, web BFF, `rlt status`) renders both paths through one code path and one wire format.
     ///
-    /// `delta` is computed against the value this verifier published last, which is why the row is
-    /// updated in place rather than pushed: a driver asks the same verifier many times across a run.
+    /// `delta` is computed against the value this evaluator published last, which is why the row is
+    /// updated in place rather than pushed: a driver asks the same evaluator many times across a run.
     /// `in_dod`/`invariant` are FALSE by construction — a driver declares no DoD and no invariants;
     /// it decides it is done by returning.
-    fn publish_verdict(views: &mut Vec<crate::state::VerifierView>, name: &str, kind: &VerifierKind, v: &Verdict) {
+    fn publish_evaluation(views: &mut Vec<crate::state::EvaluatorView>, name: &str, kind: &EvaluatorKind, v: &Evaluation) {
         let prev = views.iter().find(|p| p.name == name).and_then(|p| p.value);
         let delta = match (v.value, prev) {
             (Some(now), Some(was)) => now - was,
             _ => 0.0,
         };
-        let row = crate::state::VerifierView {
+        let row = crate::state::EvaluatorView {
             name: name.to_string(),
             verified: true,
             kind: kind.tag().to_string(),
             in_dod: false,
             invariant: false,
-            // a driver has no `Lifecycle` machine (that is the engine's), so the state IS the verdict:
-            // errored verifiers read `pending` because they measured nothing, not because they passed.
+            // a driver has no `Lifecycle` machine (that is the engine's), so the state IS the evaluation:
+            // errored evaluators read `pending` because they measured nothing, not because they passed.
             state: match (v.error.is_some(), v.met) {
                 (true, _) => "pending",
                 (false, true) => "met",
@@ -1370,64 +1370,64 @@ impl Relentless {
         }
     }
 
-    /// A driver-constructed [`VerifierKind`] with its paths resolved against the project dir.
+    /// A driver-constructed [`EvaluatorKind`] with its paths resolved against the project dir.
     ///
-    /// The constructors (`Verifier::rubric`/`script`) take the path VERBATIM, because a driver builds
-    /// its verifiers above `Relentless::open` (the chain is self-consuming, so it must) and cannot yet know
+    /// The constructors (`Evaluator::rubric`/`script`) take the path VERBATIM, because a driver builds
+    /// its evaluators above `Relentless::open` (the chain is self-consuming, so it must) and cannot yet know
     /// the project root. A rubric's `inputs:` frontmatter is read here, at the same point.
-    fn resolve_kind(&self, kind: &VerifierKind) -> VerifierKind {
+    fn resolve_kind(&self, kind: &EvaluatorKind) -> EvaluatorKind {
         match kind {
-            VerifierKind::Script { path } => VerifierKind::Script { path: self.dir.join(path) },
-            VerifierKind::Llm { path, .. } => crate::core::verifiers::kind_for(&self.dir.join(path)),
-            VerifierKind::Native { f } => VerifierKind::Native { f: f.clone() },
+            EvaluatorKind::Script { path } => EvaluatorKind::Script { path: self.dir.join(path) },
+            EvaluatorKind::Llm { path, .. } => crate::core::evaluators::kind_for(&self.dir.join(path)),
+            EvaluatorKind::Native { f } => EvaluatorKind::Native { f: f.clone() },
             // a driver's scoring definition FILE is relative to the project dir, like its scripts.
-            VerifierKind::Score(s) => match &s.definition {
-                crate::metrics::spec::Definition::File(p) if p.is_relative() => VerifierKind::Score(Box::new(
-                    crate::metrics::ScoreVerifier { definition: crate::metrics::spec::Definition::File(self.dir.join(p)), ..(**s).clone() },
+            EvaluatorKind::Score(s) => match &s.definition {
+                crate::metrics::spec::Definition::File(p) if p.is_relative() => EvaluatorKind::Score(Box::new(
+                    crate::metrics::ScoreEvaluator { definition: crate::metrics::spec::Definition::File(self.dir.join(p)), ..(**s).clone() },
                 )),
                 _ => kind.clone(),
             },
-            VerifierKind::Metric(_) | VerifierKind::Command(_) => kind.clone(),
+            EvaluatorKind::Metric(_) | EvaluatorKind::Command(_) => kind.clone(),
         }
     }
 }
 
-/// The lazy per-step verdict store, shared by `Relentless::verifier()` and by every `VerifierCtx` a native verifier
+/// The lazy per-step evaluation store, shared by `Relentless::evaluator()` and by every `EvaluatorCtx` a native evaluator
 /// receives — one memoization, one answer.
 ///
 /// It owns the recursion stack rather than `Relentless` because a nested ask goes through the SAME
-/// instance: the ctx holds `&dyn VerifierSource`, so `ctx.met(&other)` re-enters here with the stack
+/// instance: the ctx holds `&dyn EvaluatorSource`, so `ctx.met(&other)` re-enters here with the stack
 /// intact.
 struct Lazy<'a> {
     rlt: &'a Relentless,
     asking: Locked<Vec<String>>,
 }
 
-impl VerifierSource for Lazy<'_> {
-    fn verdict_for(&self, j: &Verifier) -> Verdict {
-        if let Some(v) = self.rlt.verdicts.borrow().get(&j.name) {
+impl EvaluatorSource for Lazy<'_> {
+    fn evaluation_for(&self, j: &Evaluator) -> Evaluation {
+        if let Some(v) = self.rlt.evaluations.borrow().get(&j.name) {
             return v.clone();
         }
-        // ⛔ Recursion is REFUSED, not overflowed: a verifier that asks for itself (directly or round
-        // a cycle) names the cycle in its own verdict.
+        // ⛔ Recursion is REFUSED, not overflowed: an evaluator that asks for itself (directly or round
+        // a cycle) names the cycle in its own evaluation.
         if self.asking.borrow().iter().any(|n| n == &j.name) {
             let mut path = self.asking.borrow().clone();
             path.push(j.name.clone());
-            return Verdict::failed(format!("verifier recursion: {}", path.join(" → ")));
+            return Evaluation::failed(format!("evaluator recursion: {}", path.join(" → ")));
         }
         self.asking.borrow_mut().push(j.name.clone());
-        let verdict = self.rlt.run_verifier(j, self);
+        let evaluation = self.rlt.run_evaluator(j, self);
         self.asking.borrow_mut().pop();
-        self.rlt.observe_pre_step(&j.name, &verdict);
-        // ⚠ THE CACHE IS POPULATED WHETHER THE VERDICT WAS RUN OR REPLAYED. A ledger hit that skipped
+        self.rlt.observe_pre_step(&j.name, &evaluation);
+        // ⚠ THE CACHE IS POPULATED WHETHER THE EVALUATION WAS RUN OR REPLAYED. A ledger hit that skipped
         // the cache would let a second ask in the same step reach the ledger AGAIN and consume a
         // second ordinal — every later call would then answer from the wrong record, silently, by
         // one. Memoization and the ledger have to agree on what counts as ONE call.
-        self.rlt.verdicts.borrow_mut().insert(j.name.clone(), verdict.clone());
-        // …and into the span, so `gate()` sees every verdict asked for since the last gate — which
-        // is the whole reason `gate()` exists (a gate inside `step()` could not see a lazy ask).
-        self.rlt.span.borrow_mut().insert(j.name.clone(), verdict.clone());
-        verdict
+        self.rlt.evaluations.borrow_mut().insert(j.name.clone(), evaluation.clone());
+        // …and into the span, so `attempt()` sees every evaluation asked for since the last attempt — which
+        // is the whole reason `attempt()` exists (an attempt inside `step()` could not see a lazy ask).
+        self.rlt.span.borrow_mut().insert(j.name.clone(), evaluation.clone());
+        evaluation
     }
 }
 
@@ -1441,7 +1441,7 @@ impl Relentless {
     /// # Why opt-in does not weaken the moat
     ///
     /// The moat is about the **worker**, which cannot reach any of this — `rlt/private/` is carved
-    /// out of its writable set, so it can neither forge a verdict nor raise its own budget. The
+    /// out of its writable set, so it can neither forge an evaluation nor raise its own budget. The
     /// driver is a binary the operator compiled; it could always have written different `.limits()`
     /// or not run rlt at all.
     ///
@@ -1497,7 +1497,7 @@ impl Relentless {
                 return Err(self.end_now(started, RunOutcome::Halt, format!("wall_time: {wall:.0}s/{max:.0}s"), "abort:wall_time"));
             }
         }
-        // ⚠ `work_time` is what makes an indefinite `hil_*` block survivable: ceilings keep firing
+        // ⚠ `work_time` is what makes an indefinite `gate_*` block survivable: ceilings keep firing
         // while blocked, so a run whose only ceiling is `wall_time` dies on an overnight question.
         if let Some(max) = limits.work_time {
             if work >= max {
@@ -1573,7 +1573,7 @@ impl Relentless {
     /// delivery.
     ///
     /// ⚠ These return `()`, so they can SET the latch but cannot RETURN the ceiling: the stop lands
-    /// at the next `step()`/`gate()`/`check_limits()`/`block()`. That is still strictly better than
+    /// at the next `step()`/`attempt()`/`check_limits()`/`block()`. That is still strictly better than
     /// nothing — the bus is drained and `rlt stop` is *seen* — but it does not interrupt a driver
     /// that logs and then sleeps for an hour. Only a returning call could.
     fn note(&self, level: &str, msg: &str) {
@@ -1620,17 +1620,17 @@ impl Relentless {
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════
-    // hil_* — the human-in-the-loop calls (`internal/HUMAN_LOOP.md` §4.5)
+    // gate_* — the human-in-the-loop calls (`internal/HUMAN_LOOP.md` §4.5)
     //
     // THREE calls, one behaviour: **block until a human answers.** No timeout, no default, no
     // ending the run. The stopping in an earlier design existed only to avoid holding a process
     // open, which is an aesthetic worry rather than a cost — an idle rlt process spends no tokens
     // and no money, and waiting is cheaper than the machinery that avoids waiting.
     //
-    // ⛔ THE WORKER CANNOT REACH THESE. `rlt hil` records an ask and exits; only a driver author,
+    // ⛔ THE WORKER CANNOT REACH THESE. `rlt gate` records an ask and exits; only a driver author,
     // at a call site they wrote, can make the loop wait. With no bound on the wait that asymmetry
     // is the ONLY thing standing between this feature and the interactive agent rlt replaces — so
-    // do not add a `--wait` to `rlt hil`, and do not give the loop file a `hil` key.
+    // do not add a `--wait` to `rlt gate`, and do not give the loop file a `gate` key.
     //
     // Two things make an indefinite wait safe rather than reckless:
     //   · `rlt stop` / Ctrl-C interrupt it — the bus is drained on every poll (verified on the wire);
@@ -1642,18 +1642,18 @@ impl Relentless {
     ///
     /// The base form. `options` is a **closed set**: it is recorded with the ask, so `rlt send
     /// answer` refuses anything not on the list and re-prints it, and this call cannot hand you a
-    /// value you did not offer. That boundary check is the reason `hil_choose` exists next to
-    /// [`Relentless::hil_input`], which cannot have one.
-    pub fn hil_choose(&self, question: &str, options: &[&str]) -> Result<usize, Fatal> {
+    /// value you did not offer. That boundary check is the reason `gate_choose` exists next to
+    /// [`Relentless::gate_input`], which cannot have one.
+    pub fn gate_choose(&self, question: &str, options: &[&str]) -> Result<usize, Fatal> {
         let _call = self.enter();
         if options.len() < 2 {
             return Err(Fatal::Other(anyhow::anyhow!(
-                "hil_choose needs at least two options (got {}) — a question with one answer is not a question",
+                "gate_choose needs at least two options (got {}) — a question with one answer is not a question",
                 options.len()
             )));
         }
         let opts: Vec<String> = options.iter().map(|s| s.to_string()).collect();
-        let answer = self.hil(AskCase::Choose, question, Some(opts.clone()))?;
+        let answer = self.gate(AskCase::Choose, question, Some(opts.clone()))?;
         // The CLI validated it, so a miss here means a hand-edited ledger. Fall back to a hard error
         // rather than to index 0: silently picking the first option is how a "no" becomes a "yes".
         opts.iter().position(|o| o == &answer).ok_or_else(|| {
@@ -1661,33 +1661,33 @@ impl Relentless {
         })
     }
 
-    /// Ask a human a yes/no question. Sugar for a two-option [`Relentless::hil_choose`].
+    /// Ask a human a yes/no question. Sugar for a two-option [`Relentless::gate_choose`].
     ///
     /// Carries most real usage, which is why it has a name: authorize a deploy, confirm a real-world
     /// change was made, hand a failed task over. A `false` is a legitimate outcome, not an error —
     /// the human said no, and a workflow that asked should handle it.
-    pub fn hil_bool(&self, question: &str) -> Result<bool, Fatal> {
+    pub fn gate_bool(&self, question: &str) -> Result<bool, Fatal> {
         let _call = self.enter();
-        Ok(self.hil(AskCase::Bool, question, Some(vec!["yes".into(), "no".into()]))? == "yes")
+        Ok(self.gate(AskCase::Bool, question, Some(vec!["yes".into(), "no".into()]))? == "yes")
     }
 
     /// Ask a human for a value. Returns what they typed, verbatim.
     ///
-    /// ⚠ An OPEN answer set: rlt cannot validate free text, so **pair it with a verifier** — ask, check,
+    /// ⚠ An OPEN answer set: rlt cannot validate free text, so **pair it with an evaluator** — ask, check,
     /// re-ask with the failure in the question. `examples/` shows the loop.
     ///
     /// ⛔ **Never route a secret through this.** The value would land in `asks.jsonl`, in the next
     /// session's `INSTRUCTIONS.md`, in `run.log`, and — because the bus is files on disk — in
     /// `rlt/private/bus/in/`. Ask the human to put the credential where credentials go and confirm
-    /// with [`Relentless::hil_bool`] instead: **an answer may NAME a secret, never CONTAIN one.**
-    pub fn hil_input(&self, question: &str) -> Result<String, Fatal> {
+    /// with [`Relentless::gate_bool`] instead: **an answer may NAME a secret, never CONTAIN one.**
+    pub fn gate_input(&self, question: &str) -> Result<String, Fatal> {
         let _call = self.enter();
-        self.hil(AskCase::Input, question, None)
+        self.gate(AskCase::Input, question, None)
     }
 
     /// The open asks a human still owes an answer to, oldest first.
     ///
-    /// Exists for the WORKER's asks, which a driver cannot otherwise see: `rlt hil` records and
+    /// Exists for the WORKER's asks, which a driver cannot otherwise see: `rlt gate` records and
     /// exits, so the id is minted somewhere this driver never was. Without a reader, a question the
     /// worker asked is invisible to the flow that has to react to it.
     ///
@@ -1699,15 +1699,15 @@ impl Relentless {
     }
 
     /// The shared body: record the ask, page the human, wait for the ledger to carry an answer.
-    fn hil(&self, case: AskCase, question: &str, options: Option<Vec<String>>) -> Result<String, Fatal> {
+    fn gate(&self, case: AskCase, question: &str, options: Option<Vec<String>>) -> Result<String, Fatal> {
         let started = self.ready()?;
 
         // REPLAY. A recorded answer is returned verbatim, so a resumed run does not ask a human the
-        // same question twice. ⚠ Only reachable for an ask BEFORE the last kept gate — `truncate_to_base`
+        // same question twice. ⚠ Only reachable for an ask BEFORE the last kept attempt — `truncate_to_base`
         // drops what follows it — which is why the ledger is keyed by ask id: the fix for the rest is
         // to read `asks.jsonl` instead of the call ledger, and it stays a few lines away.
-        if let Some(CallRecord::Hil { answer, .. }) = self.replayed(started, "hil")? {
-            eprintln!("  [resume] ord {} · hil — answered {answer:?} already, not asking again", self.ord.get());
+        if let Some(CallRecord::Gate { answer, .. }) = self.replayed(started, "gate")? {
+            eprintln!("  [resume] ord {} · gate — answered {answer:?} already, not asking again", self.ord.get());
             self.skip();
             return Ok(answer);
         }
@@ -1747,14 +1747,14 @@ impl Relentless {
         }
 
         // ⚠ THE ONE PLACEMENT RULE. `step()` only STAGES — work sits on a session branch until a
-        // gate lands it — so a human who edits the tree while a span is open collides with staged
+        // attempt lands it — so a human who edits the tree while a span is open collides with staged
         // work. rlt knows when that is, so it warns; it does not refuse, because most asks (a
         // decision, a choice) touch nothing at all.
         let span_open = started.st.borrow_mut().ext.get::<RLTState>().git.span_tip.is_some();
         if span_open {
             eprintln!(
                 "  ⚠ blocking with STAGED work on a session branch. If the human is going to touch \
-                 the tree, `gate()` FIRST — their edits will collide with the open span."
+                 the tree, `attempt()` FIRST — their edits will collide with the open span."
             );
         }
 
@@ -1762,7 +1762,7 @@ impl Relentless {
             let mut st = started.st.borrow_mut();
             crate::features::notify::driver_ping(&mut st, "block", &format!("[{id}] {question}"));
         }
-        eprintln!("  [hil {id}] {question}");
+        eprintln!("  [gate {id}] {question}");
         match &options {
             Some(o) => eprintln!("      answer: `rlt answer {id} <{}>`", o.join("|")),
             None => eprintln!("      answer: `rlt answer {id} \"<value>\"`"),
@@ -1791,9 +1791,9 @@ impl Relentless {
             st.publish();
         };
         let waited = crate::util::now_epoch().saturating_sub(wait_from);
-        eprintln!("  [hil {id}] answered {answer:?} after {waited}s");
+        eprintln!("  [gate {id}] answered {answer:?} after {waited}s");
 
-        self.record(CallRecord::Hil {
+        self.record(CallRecord::Gate {
             ord: self.ord.get(),
             label: self.label_path(),
             case,
@@ -1832,7 +1832,7 @@ impl Relentless {
         let _call = self.enter();
         let started = self.ready()?;
         // A recorded block replays as a no-op — it was already answered. ⚠ This is only reachable
-        // for a block BEFORE the last kept gate: `truncate_to_base` drops everything after it, so a
+        // for a block BEFORE the last kept attempt: `truncate_to_base` drops everything after it, so a
         // block answered later in the run is dropped with the rest and WILL ask again, with the
         // original answer unrecoverable. That cost is real, which is why the truncate prints it.
         if self.replayed(started, "note:block")?.is_some() {
@@ -1935,8 +1935,8 @@ impl Relentless {
     ///
     /// ⚠ It also enforces the CONSISTENCY CHECK, which is the whole reason a record carries a label
     /// path. Fast-forward is sound only if the resumed driver is the same driver in the same place:
-    /// ordinals alone would happily answer `rlt.verifier(&security)` with a recorded `rlt.verifier(&lint)`
-    /// verdict if the flow had changed, and the run would proceed on a fabricated result. A mismatch
+    /// ordinals alone would happily answer `rlt.evaluator(&security)` with a recorded `rlt.evaluator(&lint)`
+    /// evaluation if the flow had changed, and the run would proceed on a fabricated result. A mismatch
     /// is therefore a HARD error naming both sides — never a silent re-execution, because "the
     /// driver changed" and "the ledger is stale" are the operator's call, not rlt's.
     fn replayed(&self, started: &Started, want: &str) -> Result<Option<CallRecord>, Fatal> {
@@ -2019,14 +2019,14 @@ impl Relentless {
         &self.dir
     }
 
-    /// THE UNGATED-SPAN WARNING this run would print if it ended now, or `None` if everything the
-    /// driver staged has been gated.
+    /// THE UNATTEMPTED-SPAN WARNING this run would print if it ended now, or `None` if everything the
+    /// driver staged has been attempted.
     ///
     /// Deliberately NOT one of the eleven calls, and it exists for one reason: "is the run about to
     /// tell the operator their work is stranded, and does it name the right branch" is a question
     /// only the run's own git state can answer, and a test that rebuilt the sentence from its own
     /// idea of the branch names would assert nothing.
-    pub fn ungated_span(&self) -> Option<String> {
+    pub fn unattempted_span(&self) -> Option<String> {
         let _call = self.enter();
         let started = self.started.get()?;
         let mut st = started.st.borrow_mut();
@@ -2076,7 +2076,7 @@ impl Relentless {
     /// How many worker sessions this run has launched. `0` before the first `step()`.
     ///
     /// Deliberately NOT one of the eleven calls: a driver reads per-step numbers off
-    /// [`StepOutcome`] and the run's own view off [`Relentless::summary`]. It exists because "did the latch
+    /// [`AtomOutcome`] and the run's own view off [`Relentless::summary`]. It exists because "did the latch
     /// really stop the pipeline" is a question only the counter can answer.
     pub fn sessions(&self) -> u32 {
         let _call = self.enter();
@@ -2176,7 +2176,7 @@ impl Relentless {
         // that silently skips a report, and nothing else can be holding this borrow here.
         let Some(mut st) = started.st.try_borrow_mut() else { return };
 
-        // the ungated span, named, with the command that lands it. ⛔ Never auto-merged (rlt must not
+        // the unattempted span, named, with the command that lands it. ⛔ Never auto-merged (rlt must not
         // make a call it was not given) and never auto-rolled-back (discarding an overnight run over a
         // late regression is far worse than keeping it).
         crate::features::finalize::report_stranded_span(&mut st);
@@ -2207,7 +2207,7 @@ impl Relentless {
         if let Err(e) = started.report.finish(&report) {
             eprintln!("  ⚠ rlt: cannot write {}: {e}", crate::paths::report_json(&st.dir).display());
         }
-        crate::core::verifier::sweep_scratch(&st.dir);
+        crate::core::evaluator::sweep_scratch(&st.dir);
         if self.fork_of.is_some() {
             // the last record of a fork's own ledger: a settled fork replays whole on a resume (see `CallRecord::Settled`)
             let _ = crate::core::calls::append(&self.dir, &CallRecord::Settled {
@@ -2217,11 +2217,11 @@ impl Relentless {
     }
 }
 
-/// The ruler an rubric verifier asks: its own agent, model and effort ([`Verifier::agent`] …) where it names
-/// them, else the run's. A verifier with its own agent and no model gets that agent's default verifier model.
+/// The ruler an rubric evaluator asks: its own agent, model and effort ([`Evaluator::agent`] …) where it names
+/// them, else the run's. An evaluator with its own agent and no model gets that agent's default evaluator model.
 /// Returns the backend, model, effort and the agent's name (what its spend is charged to).
-fn verifier_ruler(
-    j: &Verifier,
+fn evaluator_ruler(
+    j: &Evaluator,
     (ruler, model, agent): (&'static dyn crate::backend::AgentBackend, String, String),
 ) -> anyhow::Result<(&'static dyn crate::backend::AgentBackend, String, String, String)> {
     let Some(own) = &j.ruler else { return Ok((ruler, model, String::new(), agent)) };
@@ -2235,7 +2235,7 @@ fn verifier_ruler(
 }
 
 /// Whether the step's agent can start a worker without the operator's own settings; says so when it can't.
-fn leaves_out_user_settings(name: &str, step: &Step) -> bool {
+fn leaves_out_user_settings(name: &str, step: &Atom) -> bool {
     let can = match &step.agent {
         Agent::Custom(b) => b.capabilities().supports_project_settings_only,
         a => crate::backend::for_name(a.name()).is_ok_and(|b| b.capabilities().supports_project_settings_only),
@@ -2248,7 +2248,7 @@ fn leaves_out_user_settings(name: &str, step: &Step) -> bool {
 
 /// The run's worker arguments, then those that limit the worker to the step's tools; says so where its agent
 /// can't.
-fn worker_args(run: &[String], name: &str, step: &Step) -> Vec<String> {
+fn worker_args(run: &[String], name: &str, step: &Atom) -> Vec<String> {
     let mut args = run.to_vec();
     let Some(tools) = &step.tools else { return args };
     let limits = match &step.agent {
@@ -2263,7 +2263,7 @@ fn worker_args(run: &[String], name: &str, step: &Step) -> Vec<String> {
 }
 
 /// Whether the step's agent can add text to its system prompt; says so when it can't.
-fn takes_system_prompt(name: &str, step: &Step) -> bool {
+fn takes_system_prompt(name: &str, step: &Atom) -> bool {
     let can = match &step.agent {
         Agent::Custom(b) => b.capabilities().supports_system_prompt,
         a => crate::backend::for_name(a.name()).is_ok_and(|b| b.capabilities().supports_system_prompt),
@@ -2277,7 +2277,7 @@ fn takes_system_prompt(name: &str, step: &Step) -> bool {
 /// The agent session a step starts from — its id and whether to fork it — or `None` for a fresh
 /// one, saying why when the step asked for a session (A-33). A session belongs to the agent that
 /// ran it, and only a backend that can resume (or fork) can start from it.
-fn resume_of(name: &str, step: &Step) -> Option<(String, bool)> {
+fn resume_of(name: &str, step: &Atom) -> Option<(String, bool)> {
     let (session, fork) = step.resume.as_ref()?;
     let agent = step.agent.name();
     let caps = match &step.agent {
@@ -2308,38 +2308,38 @@ mod tests {
         (tmp, rlt)
     }
 
-    /// A-25: an rubric verifier without its own ruler asks the run's; with its own model the run's agent;
-    /// with its own agent that agent (its default verifier model unless named), charged to it.
+    /// A-25: an rubric evaluator without its own ruler asks the run's; with its own model the run's agent;
+    /// with its own agent that agent (its default evaluator model unless named), charged to it.
     #[test]
-    fn an_llm_verifier_picks_its_own_ruler() {
+    fn an_llm_evaluator_picks_its_own_ruler() {
         let claude = crate::backend::for_name("claude").unwrap();
         let run = || (claude, "run-model".to_string(), "claude".to_string());
-        let rubric = || Verifier::rubric("r", "r.md");
-        let (b, m, e, a) = verifier_ruler(&rubric(), run()).unwrap();
+        let rubric = || Evaluator::rubric("r", "r.md");
+        let (b, m, e, a) = evaluator_ruler(&rubric(), run()).unwrap();
         assert_eq!((b.name(), m.as_str(), e.as_str(), a.as_str()), ("claude", "run-model", "", "claude"));
-        let (b, m, e, _) = verifier_ruler(&rubric().model("own").effort(crate::driver::Effort::High), run()).unwrap();
+        let (b, m, e, _) = evaluator_ruler(&rubric().model("own").effort(crate::driver::Effort::High), run()).unwrap();
         assert_eq!((b.name(), m.as_str(), e.as_str()), ("claude", "own", "high"));
         let codex = crate::backend::for_name("codex").unwrap();
-        let (b, m, _, a) = verifier_ruler(&rubric().agent(Agent::Codex), run()).unwrap();
+        let (b, m, _, a) = evaluator_ruler(&rubric().agent(Agent::Codex), run()).unwrap();
         assert_eq!((b.name(), m.as_str(), a.as_str()), ("codex", codex.default_summary_model(), "codex"));
         let mut unknown = rubric();
-        unknown.ruler = Some(crate::core::model::VerifierRuler { agent: Some("nope".into()), ..Default::default() });
-        assert!(verifier_ruler(&unknown, run()).is_err());
+        unknown.ruler = Some(crate::core::model::EvaluatorRuler { agent: Some("nope".into()), ..Default::default() });
+        assert!(evaluator_ruler(&unknown, run()).is_err());
     }
 
-    /// The ruler builders set exactly the fields YAML's `verifier:` block sets, and nothing is set
+    /// The ruler builders set exactly the fields YAML's `evaluator:` block sets, and nothing is set
     /// until asked: the defaults stay `RelentlessConfig::default()`'s.
     #[test]
-    fn the_ruler_builders_set_the_verifier_block() {
+    fn the_ruler_builders_set_the_evaluator_block() {
         let (_tmp, rlt) = open();
-        let untouched = RelentlessConfig::default().verifier;
-        assert_eq!((rlt.cfg.verifier.agent.as_str(), rlt.cfg.verifier.model.as_deref()), (untouched.agent.as_str(), None));
-        assert_eq!(rlt.cfg.verifier.timeout, untouched.timeout);
+        let untouched = RelentlessConfig::default().evaluator;
+        assert_eq!((rlt.cfg.evaluator.agent.as_str(), rlt.cfg.evaluator.model.as_deref()), (untouched.agent.as_str(), None));
+        assert_eq!(rlt.cfg.evaluator.timeout, untouched.timeout);
 
-        let rlt = rlt.verifier_agent(Agent::Codex).verifier_model("gpt-cheap").verifier_timeout(900);
-        assert_eq!(rlt.cfg.verifier.agent, "codex");
-        assert_eq!(rlt.cfg.verifier.model.as_deref(), Some("gpt-cheap"));
-        assert_eq!(rlt.cfg.verifier.timeout, 900);
+        let rlt = rlt.evaluator_agent(Agent::Codex).evaluator_model("gpt-cheap").evaluator_timeout(900);
+        assert_eq!(rlt.cfg.evaluator.agent, "codex");
+        assert_eq!(rlt.cfg.evaluator.model.as_deref(), Some("gpt-cheap"));
+        assert_eq!(rlt.cfg.evaluator.timeout, 900);
         assert_eq!(rlt.custom_ruler, None);
     }
 
@@ -2349,15 +2349,15 @@ mod tests {
     fn a_custom_ruler_is_refused_at_boot_and_a_built_in_one_clears_it() {
         let (_tmp, rlt) = open();
         let custom = Agent::Custom(Arc::new(crate::backend::claude::Claude));
-        let rlt = rlt.verifier_agent(Agent::Codex).verifier_agent(custom.clone());
-        assert_eq!(rlt.cfg.verifier.agent, "codex", "the refused agent never reaches the config");
+        let rlt = rlt.evaluator_agent(Agent::Codex).evaluator_agent(custom.clone());
+        assert_eq!(rlt.cfg.evaluator.agent, "codex", "the refused agent never reaches the config");
         let err = rlt.check_limits().unwrap_err().to_string();
         assert!(err.contains("Agent::Custom(`claude`)") && err.contains("built-in agent"), "{err}");
         assert!(rlt.started.get().is_none(), "nothing booted");
 
         let (_tmp, rlt) = open();
-        let rlt = rlt.verifier_agent(custom).verifier_agent(Agent::Copilot);
-        assert_eq!((rlt.custom_ruler.as_deref(), rlt.cfg.verifier.agent.as_str()), (None, "copilot"));
+        let rlt = rlt.evaluator_agent(custom).evaluator_agent(Agent::Copilot);
+        assert_eq!((rlt.custom_ruler.as_deref(), rlt.cfg.evaluator.agent.as_str()), (None, "copilot"));
     }
 
     /// The resolved step's role pair: the step's own when it sets either form, else the defaults' —
@@ -2368,25 +2368,25 @@ mod tests {
         std::fs::create_dir_all(tmp.path().join("rlt/roles")).unwrap();
         std::fs::write(tmp.path().join("rlt/roles/tester.md"), "you are a tester\n").unwrap();
         rlt.cfg.defaults.role_prompt = Some("you are the default".into());
-        let role = |s: &Step| {
+        let role = |s: &Atom| {
             let r = rlt.resolve(s).unwrap();
             (r.role_prompt, r.role_prompt_file)
         };
 
-        assert_eq!(role(&Step::new("a")), (Some("you are the default".into()), None));
-        assert_eq!(role(&Step::new("b").role_prompt("you are a reviewer")), (Some("you are a reviewer".into()), None));
-        assert_eq!(role(&Step::new("c").role_prompt_file("roles/tester.md")), (None, Some("roles/tester.md".into())));
+        assert_eq!(role(&Atom::new("a")), (Some("you are the default".into()), None));
+        assert_eq!(role(&Atom::new("b").role_prompt("you are a reviewer")), (Some("you are a reviewer".into()), None));
+        assert_eq!(role(&Atom::new("c").role_prompt_file("roles/tester.md")), (None, Some("roles/tester.md".into())));
     }
 
     /// A step carrying both role forms, or a role file that cannot be read, is refused before it runs.
     #[test]
     fn a_bad_step_role_prompt_is_refused() {
         let (_tmp, rlt) = open();
-        let mut both = Step::new("a").role_prompt("inline");
+        let mut both = Atom::new("a").role_prompt("inline");
         both.role_prompt_file = Some("roles/r.md".into());
         let err = rlt.resolve(&both).unwrap_err().to_string();
         assert!(err.contains("are alternatives"), "{err}");
-        let err = rlt.resolve(&Step::new("b").role_prompt_file("roles/gone.md")).unwrap_err().to_string();
+        let err = rlt.resolve(&Atom::new("b").role_prompt_file("roles/gone.md")).unwrap_err().to_string();
         assert!(err.contains("cannot read"), "{err}");
     }
 

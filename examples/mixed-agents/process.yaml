@@ -16,12 +16,12 @@ phases:
   - id: fix
     name: Fix add
     kind: agent
-    review: true                       # a second agent grades the result against verifiers/fix-review.md
-    verifiers: [verifiers/tests.sh]       # a script verifier: its last line is {"met": …, "rationale": …}
+    review: true                       # a second agent grades the result against evaluators/fix-review.md
+    evaluators: [evaluators/tests.sh]       # a script evaluator: its last line is {"met": …, "rationale": …}
     settings: { inputs: [task.md, cp-fix-decisions.md], outputs: [add.py] }
   - id: cp-fix
     name: Fix approved
-    kind: checkpoint
+    kind: gate
     doc: add.py                        # what the human reads
-    question: "{{ cp.cp-fix }}: approve {{ step.fix }}?"
+    question: "{{ gate.cp-fix }}: approve {{ step.fix }}?"
     owner: fix

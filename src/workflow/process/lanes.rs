@@ -35,7 +35,7 @@ pub(super) struct Ended {
     pub(super) result: Result<(), String>,
     /// a stop ended it (resumable), not a failure
     pub(super) stopped: bool,
-    pub(super) reentry: Option<crate::workflow::task_force::Reentry>,
+    pub(super) reentry: Option<crate::workflow::repair::Reentry>,
     pub(super) spent: bool,
     pub(super) redirects: Vec<files::Redirect>,
     pub(super) state_seed: Vec<(std::path::PathBuf, u64)>,
@@ -158,7 +158,7 @@ fn lane_reason(lane: &Lane) -> Option<String> {
 
 fn finish(p: &Proc, step: &Step, (lanes, todo): (&[Lane], &[usize]), results: Vec<Option<Ended>>, services: &Arc<Shared>, forward: &Forwarder)
           -> Result<(), Fatal> {
-    let (mut clean, mut failure, mut reentry, mut spent) = (true, None::<String>, None::<crate::workflow::task_force::Reentry>, false);
+    let (mut clean, mut failure, mut reentry, mut spent) = (true, None::<String>, None::<crate::workflow::repair::Reentry>, false);
     for (n, result) in results.into_iter().enumerate() {
         let lane = &lanes[todo[n]];
         let Some(ended) = result else {
@@ -201,10 +201,10 @@ fn finish(p: &Proc, step: &Step, (lanes, todo): (&[Lane], &[usize]), results: Ve
     forward.finished();
     p.flush()?;
     if let Some(r) = reentry {
-        crate::workflow::task_force::ask_reentry_from_lanes(r);
+        crate::workflow::repair::ask_reentry_from_lanes(r);
     }
     if spent {
-        crate::workflow::task_force::limit_spent_from_lanes();
+        crate::workflow::repair::limit_spent_from_lanes();
     }
     if let Some(why) = services.stop_reason() {
         if services.ceiling_hit().is_some() {
@@ -222,7 +222,7 @@ fn finish(p: &Proc, step: &Step, (lanes, todo): (&[Lane], &[usize]), results: Ve
 }
 
 /// Of two re-entry requests, the one whose step comes first in the process.
-fn earlier(p: &Proc, a: crate::workflow::task_force::Reentry, b: crate::workflow::task_force::Reentry) -> crate::workflow::task_force::Reentry {
+fn earlier(p: &Proc, a: crate::workflow::repair::Reentry, b: crate::workflow::repair::Reentry) -> crate::workflow::repair::Reentry {
     let at = |step: &str| p.list.iter().position(|s| s.id == step || s.number.as_deref() == Some(step)).unwrap_or(usize::MAX);
     if at(&b.0) < at(&a.0) { b } else { a }
 }
@@ -280,7 +280,7 @@ fn lane_body(env: &Env, lane: &Lane, job: &Job, services: &Arc<Shared>) -> Ended
         ended.redirects = redirects;
         steps(env, lane, job, &spec, (services, existed))
     });
-    let (reentry, spent) = crate::workflow::task_force::take_requests();
+    let (reentry, spent) = crate::workflow::repair::take_requests();
     (ended.reentry, ended.spent) = (reentry, spent);
     if let Err(e) = outcome {
         ended.stopped = matches!(e, Fatal::Ended(RunOutcome::Stopped | RunOutcome::Disk));
@@ -306,10 +306,10 @@ pub(super) fn steps(env: &Env, lane: &Lane, job: &Job, spec: &Process, (services
         .user_settings(spec.user_settings)
         .user_env(spec.user_env.clone())
         .on_regression(if spec.on_regression == "rollback" { crate::driver::OnRegression::Rollback } else { crate::driver::OnRegression::Annotate })
-        .verifier_timeout(spec.verifier.timeout)
+        .evaluator_timeout(spec.evaluator.timeout)
         .min_free_disk(spec.min_free_disk.unwrap_or_default());
     rlt = rlt.system_prompt(standing::text(spec.run.system_prompt.as_ref(), standing::SYSTEM, env.home)?);
-    let force = run::task_force(spec, env.home, &lane.dir, env.vars, env.roles)?;
+    let force = run::repair(spec, env.home, &lane.dir, env.vars, env.roles)?;
     let init = Init { spec: spec.clone(), list: env.list.to_vec(), home: env.home.to_path_buf(), settings: env.settings.clone(),
                       vars: env.vars.clone(), roles: env.roles.cloned(), force };
     let p = Proc::new_lane(rlt, env.run.clone(), init, (env.phase.clone(), env.begun));

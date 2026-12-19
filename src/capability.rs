@@ -15,7 +15,7 @@
 //! agents surveyed (Claude, Codex, Copilot) **only Claude reports dollars at all**: Codex reports
 //! none, Copilot reports a credit multiplier that is not USD.
 //!
-//! The same trap applies to `over_budget` (needs output tokens), rubric verifiers and the summarizer
+//! The same trap applies to `over_budget` (needs output tokens), rubric evaluators and the summarizer
 //! (need a read-only one-shot call — which all three agents can do, each by its own mechanism),
 //! and `effort:`. (`resume_sessions` is gone entirely — a per-agent session id can't cross a mixed
 //! sequence, so `deny_unknown_fields` refuses the key at PARSE time now, §7.3.)
@@ -25,7 +25,7 @@
 //! **A capability the agent lacks must never degrade into a quiet no-op.**
 
 use crate::core::config::RelentlessConfig;
-use crate::core::model::{Verifier, VerifierKind};
+use crate::core::model::{Evaluator, EvaluatorKind};
 use crate::problem::{self, Problem};
 use anyhow::Result;
 use std::path::Path;
@@ -45,13 +45,13 @@ pub struct Assessment {
 }
 
 /// Check the config + resolved run-set against EVERY agent the sequence names (§7.3). The
-/// one-shot demands (rubric verifiers + summarizer) fall on the RULER; the token/cost/effort demands fall
+/// one-shot demands (rubric evaluators + summarizer) fall on the RULER; the token/cost/effort demands fall
 /// on each STEP's worker backend. Returns an error listing EVERY problem at once.
 ///
 /// A capability the agent lacks must never degrade into a quiet no-op: a guard that never fires is
 /// worse than no guard.
-pub fn check(cfg: &RelentlessConfig, verifiers: &[Verifier], dir: &Path) -> Result<()> {
-    let a = assess(cfg, verifiers, dir);
+pub fn check(cfg: &RelentlessConfig, evaluators: &[Evaluator], dir: &Path) -> Result<()> {
+    let a = assess(cfg, evaluators, dir);
     if !a.unknown_agents.is_empty() {
         anyhow::bail!(problem::render(&a.unknown_agents));
     }
@@ -78,29 +78,29 @@ pub fn check(cfg: &RelentlessConfig, verifiers: &[Verifier], dir: &Path) -> Resu
 /// [`check`]'s findings, collected rather than rendered — what `rlt check` and `rlt doctor --json`
 /// report. Never fails: an agent that does not resolve is itself a finding. `dir` is the PROJECT
 /// dir, which relative `context:` paths resolve against.
-pub fn assess(cfg: &RelentlessConfig, verifiers: &[Verifier], dir: &Path) -> Assessment {
+pub fn assess(cfg: &RelentlessConfig, evaluators: &[Evaluator], dir: &Path) -> Assessment {
     let mut a = Assessment::default();
-    // ── the run-level confinement policy: context dirs, credentials, the verifiers' image ──
+    // ── the run-level confinement policy: context dirs, credentials, the evaluators' image ──
     a.problems.extend(crate::isolation::run::resolve(cfg, dir).1);
     // ── one-shot demands land on the RULER (§7.3) ──
     match cfg.ruler_backend() {
         Ok(ruler) => {
-            let uses_llm_verifier = verifiers.iter().any(|j| matches!(j.kind, VerifierKind::Llm { .. }));
-            // an rubric verifier's one-shot is confined like the worker — behind the allow-list too
-            if let (true, Some(allow)) = (uses_llm_verifier, allow_list(cfg)) {
+            let uses_llm_evaluator = evaluators.iter().any(|j| matches!(j.kind, EvaluatorKind::Llm { .. }));
+            // an rubric evaluator's one-shot is confined like the worker — behind the allow-list too
+            if let (true, Some(allow)) = (uses_llm_evaluator, allow_list(cfg)) {
                 if let Some(m) = crate::isolation::egress::endpoint_problem(ruler, &allow) {
                     a.problems.push(Problem::new("isolation_policy.network.allow", format!("the ruler: {m}")));
                 }
             }
             let uses_summarizer = cfg.summary.enabled;
-            if (uses_llm_verifier || uses_summarizer) && !ruler.capabilities().supports_one_shot {
+            if (uses_llm_evaluator || uses_summarizer) && !ruler.capabilities().supports_one_shot {
                 a.problems.push(Problem::new(
                     "roles.ruler.agent",
                     format!(
                         "the ruler `{}` cannot make a tools-off one-shot call, which {} need.\n      \
-                         fix: use script verifiers + `summary.enabled: false`, or a ruler that supports it",
+                         fix: use script evaluators + `summary.enabled: false`, or a ruler that supports it",
                         ruler.name(),
-                        if uses_llm_verifier { "rubric verifiers / the summarizer" } else { "the summarizer" },
+                        if uses_llm_evaluator { "rubric evaluators / the summarizer" } else { "the summarizer" },
                     ),
                 ));
             }
@@ -111,8 +111,8 @@ pub fn assess(cfg: &RelentlessConfig, verifiers: &[Verifier], dir: &Path) -> Ass
     for step_name in cfg.steps.keys() {
         step_demands(cfg, step_name, &mut a);
     }
-    // ── the verifiers marked `observe` or `guard` ──
-    let (problems, warnings) = crate::guard::findings(cfg, verifiers);
+    // ── the evaluators marked `observe` or `inline` ──
+    let (problems, warnings) = crate::inline::findings(cfg, evaluators);
     a.problems.extend(problems);
     a.warnings.extend(warnings);
     // ── what an allow-list does NOT cover is said out loud, never left to be discovered ──
@@ -120,7 +120,7 @@ pub fn assess(cfg: &RelentlessConfig, verifiers: &[Verifier], dir: &Path) -> Ass
         uncovered_by_allow_list(cfg, &mut a.warnings);
     }
     // ── the container images: each has the CLI it must run, and the engine sees what is mounted ──
-    let (images, found) = crate::isolation::probe::assess(cfg, verifiers, dir);
+    let (images, found) = crate::isolation::probe::assess(cfg, evaluators, dir);
     a.images = images;
     for p in found {
         problem::push_unique(&mut a.problems, p);
@@ -158,11 +158,11 @@ fn uncovered_by_allow_list(cfg: &RelentlessConfig, warnings: &mut Vec<Problem>) 
 
 /// The agents whose CLI must be on the HOST's PATH, each at the first key that names it: every
 /// agent of a step that does not run in a container, and the ruler when anything it runs stays on
-/// the host (the summarizer always does; rubric verifiers do unless the run's verifiers are containerized).
+/// the host (the summarizer always does; rubric evaluators do unless the run's evaluators are containerized).
 /// A container step's agent is the image's business instead ([`crate::isolation::probe`]).
-pub fn host_agents(cfg: &RelentlessConfig, verifiers: &[Verifier]) -> Vec<(String, String)> {
+pub fn host_agents(cfg: &RelentlessConfig, evaluators: &[Evaluator]) -> Vec<(String, String)> {
     use crate::isolation::Isolation::Container;
-    let llm = verifiers.iter().any(|j| matches!(j.kind, VerifierKind::Llm { .. }));
+    let llm = evaluators.iter().any(|j| matches!(j.kind, EvaluatorKind::Llm { .. }));
     let ruler_on_host = cfg.summary.enabled || (llm && cfg.run_isolation() != Container);
     let step_on_host = |name: &str| {
         // a project with no steps (a Rust driver's): the defaults are what it runs.
@@ -171,7 +171,7 @@ pub fn host_agents(cfg: &RelentlessConfig, verifiers: &[Verifier]) -> Vec<(Strin
     };
     crate::check::agent_sites(cfg)
         .into_iter()
-        .filter(|(_, name)| step_on_host(name) || (ruler_on_host && &cfg.verifier.agent == name))
+        .filter(|(_, name)| step_on_host(name) || (ruler_on_host && &cfg.evaluator.agent == name))
         .collect()
 }
 
@@ -255,7 +255,7 @@ fn step_demands(cfg: &RelentlessConfig, step_name: &str, a: &mut Assessment) {
         }
     }
     // Blast-radius isolation: `sandbox` needs an OS wrapper (bwrap / sandbox-exec) for EVERY
-    // agent — §2.4, rlt never delegates its jail — so this is no longer gated on
+    // agent — §2.4, rlt never delegates its jail — so this is no longer attempted on
     // `self_sandboxes()`. If no wrapper is available on this host, refuse at startup rather
     // than let the run discover it: `worker.rs` would fail every session at spawn, and the
     // alternative (a silent downgrade to `none`) is a worker that thinks it is confined and is
@@ -305,8 +305,8 @@ fn step_demands(cfg: &RelentlessConfig, step_name: &str, a: &mut Assessment) {
         )));
     }
     // Protected paths (`write_deny`): a pattern this tier cannot enforce in the kernel is
-    // REFUSED here rather than silently left to the gate alone; under `none` it is a warning,
-    // because there the gate check is the whole mechanism and says so.
+    // REFUSED here rather than silently left to the attempt alone; under `none` it is a warning,
+    // because there the attempt check is the whole mechanism and says so.
     let deny_at = at("write_deny", !body.write_deny.is_empty(), !cfg.defaults.write_deny.is_empty());
     match crate::protect::check_step(step_name, step.isolation, &step.write_deny) {
         Err(found) => a.problems.extend(found.into_iter().map(|m| Problem::new(deny_at.clone(), m))),
@@ -347,7 +347,7 @@ fn guard_at(cfg: &RelentlessConfig, limit_set: bool, key: &str, term: &str) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::model::{Verifier, VerifierKind, Lifecycle};
+    use crate::core::model::{Evaluator, EvaluatorKind, Lifecycle};
 
     fn cfg_yaml(body: &str) -> RelentlessConfig {
         let mut cfg: RelentlessConfig = serde_yaml::from_str(body).expect("test config parse");
@@ -355,39 +355,39 @@ mod tests {
         cfg
     }
 
-    /// A resolved script verifier in the DoD-set — the common case.
-    fn script_verifier(name: &str) -> Verifier {
-        Verifier {
+    /// A resolved script evaluator in the DoD-set — the common case.
+    fn script_evaluator(name: &str) -> Evaluator {
+        Evaluator {
             name: name.into(),
-            kind: VerifierKind::Script { path: format!("{name}.sh").into() },
+            kind: EvaluatorKind::Script { path: format!("{name}.sh").into() },
             invariant: false,
             in_dod: true,
             timeout: None,
             ruler: None,
             state: Lifecycle::Pending,
-            last_verdict: None,
+            last_evaluation: None,
             ever_met: false,
             observe: false,
             yield_after: None,
-            guard: None,
+            inline: None,
         }
     }
 
-    /// A resolved LLM (`.md`) verifier — the one that demands a tools-off one-shot call on the RULER.
-    fn llm_verifier(name: &str) -> Verifier {
-        Verifier {
+    /// A resolved LLM (`.md`) evaluator — the one that demands a tools-off one-shot call on the RULER.
+    fn llm_evaluator(name: &str) -> Evaluator {
+        Evaluator {
             name: name.into(),
-            kind: VerifierKind::Llm { path: format!("{name}.md").into(), inputs: vec![] },
+            kind: EvaluatorKind::Llm { path: format!("{name}.md").into(), inputs: vec![] },
             invariant: false,
             in_dod: true,
             timeout: None,
             ruler: None,
             state: Lifecycle::Pending,
-            last_verdict: None,
+            last_evaluation: None,
             ever_met: false,
             observe: false,
             yield_after: None,
-            guard: None,
+            inline: None,
         }
     }
 
@@ -408,7 +408,7 @@ mod tests {
              roles: { worker: { agent: codex }, ruler: { agent: claude } }\nsummary: { enabled: false }\nsteps: { work: {} }\n\
              sequence: { steps: [work], limits: { cost: 5.0 } }\n",
         );
-        let err = check(&cfg, &[script_verifier("g")], Path::new(".")).unwrap_err().to_string();
+        let err = check(&cfg, &[script_evaluator("g")], Path::new(".")).unwrap_err().to_string();
         assert!(err.contains("limits.cost"), "must name the offending key:\n{err}");
         assert!(err.contains("spending real money"), "must say what breaks:\n{err}");
         assert!(err.contains("codex"), "must name the agent:\n{err}");
@@ -424,7 +424,7 @@ mod tests {
              roles: { worker: { agent: copilot }, ruler: { agent: claude } }\nsummary: { enabled: false }\nsteps: { work: {} }\n\
              sequence: { steps: [work], limits: { cost: 5.0 } }\n",
         );
-        check(&cfg, &[script_verifier("g")], Path::new("."))
+        check(&cfg, &[script_evaluator("g")], Path::new("."))
             .expect("copilot self-caps (--max-ai-credits), so an inert dollar guard only warns");
     }
 
@@ -435,10 +435,10 @@ mod tests {
         let yaml = |iso: &str| cfg_yaml(&format!(
             "roles: {{ worker: {{ agent: opencode }}, ruler: {{ agent: claude }} }}\ndefaults: {{ isolation: {iso} }}\n\
              summary: {{ enabled: false }}\nsteps: {{ work: {{}} }}\nsequence: {{ steps: [work] }}\n"));
-        let err = check(&yaml("sandbox"), &[script_verifier("g")], Path::new(".")).unwrap_err().to_string();
+        let err = check(&yaml("sandbox"), &[script_evaluator("g")], Path::new(".")).unwrap_err().to_string();
         assert!(err.contains("opencode") && err.contains("shared background server"), "{err}");
         assert!(err.contains("isolation: sandbox"), "must name the tier:\n{err}");
-        check(&yaml("none"), &[script_verifier("g")], Path::new(".")).expect("under none nothing is claimed to be confined");
+        check(&yaml("none"), &[script_evaluator("g")], Path::new(".")).expect("under none nothing is claimed to be confined");
     }
 
     /// REGRESSION: a pair of keys each individually legal but MUTUALLY exclusive must be refused.
@@ -452,7 +452,7 @@ mod tests {
              roles: { worker: { agent: copilot, model: auto, effort: high }, ruler: { agent: claude } }\nsummary: { enabled: false }\nsteps: { work: {} }\n\
              sequence: { steps: [work] }\n",
         );
-        let err = check(&bad, &[script_verifier("g")], Path::new(".")).unwrap_err().to_string();
+        let err = check(&bad, &[script_evaluator("g")], Path::new(".")).unwrap_err().to_string();
         assert!(err.contains("model: auto"), "must name the offending pair:\n{err}");
         assert!(err.contains("0 tokens"), "must say what actually breaks:\n{err}");
 
@@ -462,27 +462,27 @@ mod tests {
              roles: { worker: { agent: copilot, model: auto, effort: \"\" }, ruler: { agent: claude } }\nsummary: { enabled: false }\nsteps: { work: {} }\n\
              sequence: { steps: [work] }\n",
         );
-        check(&auto_no_effort, &[script_verifier("g")], Path::new(".")).expect("`auto` with no effort is the default, and works");
+        check(&auto_no_effort, &[script_evaluator("g")], Path::new(".")).expect("`auto` with no effort is the default, and works");
 
         let named_model_with_effort = cfg_yaml(
             "\
              roles: { worker: { agent: copilot, model: claude-sonnet-4.5, effort: high }, ruler: { agent: claude } }\nsummary: { enabled: false }\nsteps: { work: {} }\n\
              sequence: { steps: [work] }\n",
         );
-        check(&named_model_with_effort, &[script_verifier("g")], Path::new(".")).expect("a concrete model may carry an effort");
+        check(&named_model_with_effort, &[script_evaluator("g")], Path::new(".")).expect("a concrete model may carry an effort");
     }
 
-    /// §7.3: the one-shot demand (an rubric verifier / the summarizer) lands on the RULER, not the worker.
+    /// §7.3: the one-shot demand (an rubric evaluator / the summarizer) lands on the RULER, not the worker.
     /// The exact config the old code wrongly refused: a Codex worker with a Claude ruler and an
-    /// `.md` verifier. The one-shot host is the ruler (claude), so this must be ACCEPTED — the old
+    /// `.md` evaluator. The one-shot host is the ruler (claude), so this must be ACCEPTED — the old
     /// check demanded it of the worker and refused a perfectly valid config.
     #[test]
-    fn an_llm_verifier_demand_lands_on_the_ruler_not_the_worker() {
+    fn an_llm_evaluator_demand_lands_on_the_ruler_not_the_worker() {
         let cfg = cfg_yaml(
             "\
              roles: { worker: { agent: codex }, ruler: { agent: claude } }\nsummary: { enabled: true }\nsteps: { work: {} }\nsequence: { steps: [work] }\n",
         );
-        check(&cfg, &[llm_verifier("rubric")], Path::new(".")).expect("the ruler (claude) hosts the one-shot; the codex worker is irrelevant");
+        check(&cfg, &[llm_evaluator("rubric")], Path::new(".")).expect("the ruler (claude) hosts the one-shot; the codex worker is irrelevant");
     }
 
     /// Claude can do everything, so a full-featured config must pass cleanly.
@@ -493,7 +493,7 @@ mod tests {
              roles: { worker: { agent: claude, effort: max }, ruler: { agent: claude } }\nsummary: { enabled: true }\nsteps: { work: {} }\n\
              sequence: { steps: [work], limits: { cost: 5.0, tokens: 10 } }\n",
         );
-        check(&cfg, &[llm_verifier("rubric"), script_verifier("build")], Path::new(".")).expect("claude does it all");
+        check(&cfg, &[llm_evaluator("rubric"), script_evaluator("build")], Path::new(".")).expect("claude does it all");
     }
 
     /// A config that asks for nothing special runs on ANY agent, however limited.
@@ -503,7 +503,7 @@ mod tests {
             "\
              roles: { worker: { agent: codex }, ruler: { agent: claude } }\nsummary: { enabled: false }\nsteps: { work: {} }\nsequence: { steps: [work] }\n",
         );
-        check(&cfg, &[script_verifier("g")], Path::new(".")).expect("nothing demanded, nothing refused");
+        check(&cfg, &[script_evaluator("g")], Path::new(".")).expect("nothing demanded, nothing refused");
     }
 
     /// §7.3: the check is PER STEP. A mixed sequence — a claude step (reports dollars) and a codex
@@ -517,14 +517,14 @@ mod tests {
              steps: { plan: {}, build: { role: build } }\n\
              sequence: { steps: [plan, build], limits: { cost: 5.0 } }\n",
         );
-        let err = check(&cfg, &[script_verifier("g")], Path::new(".")).unwrap_err().to_string();
+        let err = check(&cfg, &[script_evaluator("g")], Path::new(".")).unwrap_err().to_string();
         assert!(err.contains("build"), "must name the codex STEP:\n{err}");
         assert!(err.contains("codex"), "must name the agent:\n{err}");
         assert!(!err.contains("step `plan`"), "the claude step reports dollars — it must NOT be flagged:\n{err}");
     }
 
     fn problem_paths(cfg: &RelentlessConfig) -> Vec<String> {
-        assess(cfg, &[script_verifier("g")], Path::new(".")).problems.into_iter().map(|p| p.path).collect()
+        assess(cfg, &[script_evaluator("g")], Path::new(".")).problems.into_iter().map(|p| p.path).collect()
     }
 
     /// Every finding is located at the key an operator would edit: the step body when it sets the
@@ -565,13 +565,13 @@ mod tests {
     fn an_unknown_agent_is_located_and_check_bails_with_it_alone() {
         // `roles:` refuses an unknown agent at load; set past it, the agents are found where the roles put them
         let mut cfg = cfg_yaml("roles: { w: { agent: claude } }\nsteps: { w: { role: w } }\n");
-        cfg.verifier.agent = "robot".into();
+        cfg.evaluator.agent = "robot".into();
         cfg.steps.get_mut("w").unwrap().agent = Some("droid".into());
         let a = assess(&cfg, &[], Path::new("."));
         let at: Vec<&str> = a.unknown_agents.iter().map(|p| p.path.as_str()).collect();
         assert_eq!(at, ["roles.ruler.agent", "roles.w.agent"]);
         let mut cfg = cfg_yaml("");
-        cfg.verifier.agent = "robot".into();
+        cfg.evaluator.agent = "robot".into();
         let err = check(&cfg, &[], Path::new(".")).unwrap_err().to_string();
         assert!(err.starts_with("unknown agent `robot`"), "{err}");
     }

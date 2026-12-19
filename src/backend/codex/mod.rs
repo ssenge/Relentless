@@ -42,7 +42,7 @@ use events::{clean, result_event, think, tool, tool_result};
 /// API key), which rlt cannot know. Codex already picks a model appropriate to the account; an
 /// operator who wants a specific one sets the role's `model:` explicitly.
 pub const DEFAULT_MODEL: &str = "";
-/// The summarizer/verifier model. EMPTY on purpose: Codex must not be handed a model name (a hard
+/// The summarizer/evaluator model. EMPTY on purpose: Codex must not be handed a model name (a hard
 /// 400 on a ChatGPT account), so the flag is omitted entirely and Codex picks its own.
 pub const DEFAULT_SUMMARY_MODEL: &str = "";
 
@@ -65,11 +65,11 @@ impl AgentBackend for Codex {
             reports_cost_usd: false,
             // `codex exec resume <SESSION_ID>`, id from thread.started.thread_id.
             supports_resume: true,
-            // no flag to branch a session off another: `Step::fork` starts fresh here.
+            // no flag to branch a session off another: `Atom::fork` starts fresh here.
             supports_fork: false,
             // not verified on the wire yet: workers load the operator's settings.
             supports_project_settings_only: false,
-            supports_stop_guard: false,
+            supports_inline: false,
             supports_system_prompt: false,
             // YES — not via a flag (`codex exec` has none) but via the `-c model_reasoning_effort=`
             // config override, which is verified to work. See `effort_arg` for the level mapping.
@@ -77,14 +77,14 @@ impl AgentBackend for Codex {
             // YES — best-effort, exactly as it is for Claude. Codex has no error KIND (its
             // ThreadErrorEvent is just `{message: String}`), so a rate limit is only recognisable
             // from the text. That is also true of Claude, whose detector is a substring match on
-            // the same kind of prose. Scanning is tightly gated to the TERMINAL failure events
+            // the same kind of prose. Scanning is tightly attempted to the TERMINAL failure events
             // (turn.failed / bare error), never tool output, so a command that merely prints "429"
             // cannot trip a false backoff.
             detects_rate_limits: true,
-            // YES — via `--sandbox read-only`, which is the property a verifier actually needs.
+            // YES — via `--sandbox read-only`, which is the property an evaluator actually needs.
             //
-            // The requirement was never "tools must be absent". It is "the verifier must not be able
-            // to MODIFY the artifact it is grading" — a verifier SHOULD read the repo; that is its
+            // The requirement was never "tools must be absent". It is "the evaluator must not be able
+            // to MODIFY the artifact it is grading" — an evaluator SHOULD read the repo; that is its
             // job. Read-only is exactly that, and it is enforced by the sandbox rather than by
             // hoping the model behaves. (Claude gets the same property a different way: its
             // one-shot call omits `--dangerously-skip-permissions`, so tool execution is denied.)
@@ -339,13 +339,13 @@ impl AgentBackend for Codex {
     ///
     /// # trust boundary
     /// Two things are defended, mirroring what Claude's one-shot does:
-    /// - **`--sandbox read-only`** — the verifier can inspect the repo (its job) but cannot modify the
+    /// - **`--sandbox read-only`** — the evaluator can inspect the repo (its job) but cannot modify the
     ///   artifact it is grading. Enforced by the sandbox, not by asking the model nicely.
     /// - **`--ignore-user-config --ignore-rules`** — do NOT load `AGENTS.md` or any repo rules. The
-    ///   worker writes those files, so loading them would let the worker reconfigure its own verifier.
+    ///   worker writes those files, so loading them would let the worker reconfigure its own evaluator.
     ///   This is Codex's equivalent of Claude's `--setting-sources user`.
     ///
-    /// `--ephemeral` keeps a verifier call from polluting the resumable-session history.
+    /// `--ephemeral` keeps an evaluator call from polluting the resumable-session history.
     fn one_shot(
         &self,
         prompt: &str,
@@ -361,9 +361,9 @@ impl AgentBackend for Codex {
             .arg("exec")
             .arg("--json")
             .arg("--sandbox")
-            .arg("read-only") // CANNOT write — the verifier's core guarantee
+            .arg("read-only") // CANNOT write — the evaluator's core guarantee
             .arg("--skip-git-repo-check")
-            .arg("--ignore-user-config") // the worker must not steer its own verifier
+            .arg("--ignore-user-config") // the worker must not steer its own evaluator
             .arg("--ignore-rules")
             .arg("--ephemeral");
         if !model.is_empty() {
@@ -376,8 +376,8 @@ impl AgentBackend for Codex {
         for kv in super::overrides::codex_config() {
             command.arg("-c").arg(kv);
         }
-        // the schema goes as a file; shortcut: a containerized verifier cannot read a host file, so it goes
-        // without one (the verdict parser stays tolerant) — mount it if Codex verifiers ever run in containers
+        // the schema goes as a file; shortcut: a containerized evaluator cannot read a host file, so it goes
+        // without one (the evaluation parser stays tolerant) — mount it if Codex evaluators ever run in containers
         let schema_file = match schema {
             Some(text) if isolation != crate::isolation::Isolation::Container => Some(schema_file(text)?),
             _ => None,
@@ -392,7 +392,7 @@ impl AgentBackend for Codex {
             command.current_dir(dir);
         }
         // Wrapped like every other backend (§2.4) — this used to no-op for Codex on the grounds
-        // that `--sandbox read-only` already confines the verifier more tightly. That is Codex's own
+        // that `--sandbox read-only` already confines the evaluator more tightly. That is Codex's own
         // report of its own flag; rlt's outer jail is not conditional on it.
         let out = self
             .confine_one_shot(command, cwd, isolation)
@@ -464,7 +464,7 @@ fn effort_arg(effort: &str) -> Option<&'static str> {
 /// Did a TERMINAL failure event report a rate/usage limit?
 ///
 /// Codex has no error kind — `ThreadErrorEvent` is `{message: String}` — so text is all there is.
-/// This is exactly what Claude's detector does with its own prose. Gated to the terminal failure
+/// This is exactly what Claude's detector does with its own prose. Attempted to the terminal failure
 /// events only, so a tool that merely PRINTS "429" cannot trip a false 30-minute backoff.
 fn rate_limited(v: &Value, ty: &str) -> bool {
     let text = match ty {
@@ -478,7 +478,7 @@ fn rate_limited(v: &Value, ty: &str) -> bool {
 /// The model's ANSWER from a `--json` stream: the LAST `agent_message` item. Codex emits its
 /// reasoning and progress as separate items; the final agent_message is the reply. Falls back to
 /// the raw bytes so a schema change degrades to "pass the text through" rather than to an empty
-/// verdict (a verifier that silently returns nothing would read as "not met").
+/// evaluation (an evaluator that silently returns nothing would read as "not met").
 fn last_agent_message(stdout: &[u8]) -> String {
     let text = String::from_utf8_lossy(stdout);
     let last = text

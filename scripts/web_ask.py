@@ -1,6 +1,6 @@
 """Isolated browser check: can a human ANSWER an open ask from the web UI?
 
-Self-contained — it builds its own project, mints a real ask through `rlt hil`, starts its own
+Self-contained — it builds its own project, mints a real ask through `rlt gate`, starts its own
 `rlt serve` and SvelteKit app on free ports, and drives Chromium. Nothing is shared with the other
 web fixtures, so it cannot perturb them (an earlier version of the API check did exactly that).
 
@@ -20,14 +20,14 @@ _ap = argparse.ArgumentParser()
 _ap.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
 ROOT = Path(_ap.parse_args().root)
 RLT  = ROOT / "target/debug/rlt"
-P    = Path(os.environ.get("TMPDIR", "/tmp")) / f"rlt-webask.{os.getpid()}"; subprocess.run(["rm","-rf",str(P)]); (P/"rlt/verifiers").mkdir(parents=True)
+P    = Path(os.environ.get("TMPDIR", "/tmp")) / f"rlt-webask.{os.getpid()}"; subprocess.run(["rm","-rf",str(P)]); (P/"rlt/evaluators").mkdir(parents=True)
 (P/"bin").mkdir()
 
 def port():
     s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
 
 # a project whose goal never closes, so a session always runs
-(P/"rlt/verifiers/never.sh").write_text('#!/bin/sh\nprintf %s \'{"met":false}\'\n'); os.chmod(P/"rlt/verifiers/never.sh", 0o755)
+(P/"rlt/evaluators/never.sh").write_text('#!/bin/sh\nprintf %s \'{"met":false}\'\n'); os.chmod(P/"rlt/evaluators/never.sh", 0o755)
 (P/"rlt/loop.yaml").write_text(
     "roles: { worker: { agent: claude, model: fake } }\nsteps: { worker: {} }\n"
     "sequence: { steps: [worker], done_if: \"never\" }\nsummary: { enabled: false }\n")
@@ -42,7 +42,7 @@ env = {**os.environ, "PATH": f"{P}/bin:{os.environ['PATH']}"}
 run = lambda *a: subprocess.run([str(RLT), *a], cwd=P, env=env, capture_output=True, text=True)
 
 # the worker asks; the loop promotes it
-run("hil", "choose", "Which store for billing?", "--option", "postgres", "--option", "sqlite")
+run("gate", "choose", "Which store for billing?", "--option", "postgres", "--option", "sqlite")
 run("run", "rlt/loop.yaml", "--max-sessions", "1")
 ledger = (P/"rlt/private/asks.jsonl").read_text()
 ask_id = re.search(r'"id":"([a-f0-9]+)"', ledger).group(1)

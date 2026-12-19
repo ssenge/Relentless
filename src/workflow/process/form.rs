@@ -1,4 +1,4 @@
-//! The `template` verifier (A-38 3.9): a document filled in from a template. Met when the document has the template's
+//! The `template` evaluator (A-38 3.9): a document filled in from a template. Met when the document has the template's
 //! headings in the template's order (a heading's level and text; the template's placeholders in a heading match any
 //! text), no section is empty, and nothing of the template is left: its placeholders, an HTML comment, an instruction
 //! line (a `> Instruction:` line, or a blockquote line the template has). The rationale names the first three problems
@@ -9,7 +9,7 @@ use std::path::Path;
 
 use regex::Regex;
 
-use crate::core::model::Verdict;
+use crate::core::model::Evaluation;
 
 /// The placeholder pattern of a declaration that names none.
 pub const PLACEHOLDER: &str = r"<[^<>\n]{1,120}>";
@@ -116,7 +116,7 @@ fn leftovers(doc: &str, template: &str, placeholder: &Regex) -> Vec<String> {
     out
 }
 
-/// The verdict's rationale: the first three problems, and how many more.
+/// The evaluation's rationale: the first three problems, and how many more.
 pub fn rationale(problems: &[String], doc: &str, sections: usize) -> String {
     if problems.is_empty() {
         return format!("{doc} follows the template ({sections} sections)");
@@ -125,17 +125,17 @@ pub fn rationale(problems: &[String], doc: &str, sections: usize) -> String {
     format!("{doc}: {}{}", problems.iter().take(3).cloned().collect::<Vec<_>>().join("; "), if more > 0 { format!(" (and {more} more)") } else { String::new() })
 }
 
-/// The verifier's verdict on `doc` (relative to `project`) against the template file.
-pub fn verdict(project: &Path, doc: &str, template: &Path, placeholder: &str) -> Verdict {
+/// The evaluator's evaluation on `doc` (relative to `project`) against the template file.
+pub fn evaluation(project: &Path, doc: &str, template: &Path, placeholder: &str) -> Evaluation {
     let Ok(text) = std::fs::read_to_string(project.join(doc)) else {
-        return Verdict::binary(false).with_rationale(format!("{doc} is missing"));
+        return Evaluation::binary(false).with_rationale(format!("{doc} is missing"));
     };
     let Ok(wanted) = std::fs::read_to_string(template) else {
-        return Verdict::binary(false).with_rationale(format!("the template {} can't be read", template.display()));
+        return Evaluation::binary(false).with_rationale(format!("the template {} can't be read", template.display()));
     };
     match problems(&text, &wanted, placeholder) {
-        Ok(found) => Verdict::binary(found.is_empty()).with_rationale(rationale(&found, doc, sections(&wanted))),
-        Err(e) => Verdict::binary(false).with_rationale(e),
+        Ok(found) => Evaluation::binary(found.is_empty()).with_rationale(rationale(&found, doc, sections(&wanted))),
+        Err(e) => Evaluation::binary(false).with_rationale(e),
     }
 }
 
@@ -174,21 +174,21 @@ mod tests {
         assert!(said.starts_with("doc.md: ") && said.contains("(and "), "{said}");
     }
 
-    /// The verdict reads the document of the project and the template file: missing either is unmet, a placeholder pattern
+    /// The evaluation reads the document of the project and the template file: missing either is unmet, a placeholder pattern
     /// that doesn't compile too.
     #[test]
-    fn the_verdict_reads_the_document_and_the_template() {
+    fn the_evaluation_reads_the_document_and_the_template() {
         let dir = tempfile::tempdir().unwrap();
         let (template, doc) = (dir.path().join("form.md"), dir.path().join("report.md"));
-        assert!(verdict(dir.path(), "report.md", &template, PLACEHOLDER).rationale().ends_with("is missing"));
+        assert!(evaluation(dir.path(), "report.md", &template, PLACEHOLDER).rationale().ends_with("is missing"));
         std::fs::write(&doc, "# Report\n\n## One\n\n<fill in>\n").unwrap();
-        assert!(verdict(dir.path(), "report.md", &template, PLACEHOLDER).rationale().contains("can't be read"));
+        assert!(evaluation(dir.path(), "report.md", &template, PLACEHOLDER).rationale().contains("can't be read"));
         std::fs::write(&template, "# Report\n\n## One\n\n<fill in>\n").unwrap();
-        let bad = verdict(dir.path(), "report.md", &template, PLACEHOLDER);
+        let bad = evaluation(dir.path(), "report.md", &template, PLACEHOLDER);
         assert!(!bad.met() && bad.rationale().contains("placeholder left: <fill in>"), "{}", bad.rationale());
         std::fs::write(&doc, "# Report\n\n## One\n\nDone.\n").unwrap();
-        assert!(verdict(dir.path(), "report.md", &template, PLACEHOLDER).met());
-        assert!(!verdict(dir.path(), "report.md", &template, "(").met());
+        assert!(evaluation(dir.path(), "report.md", &template, PLACEHOLDER).met());
+        assert!(!evaluation(dir.path(), "report.md", &template, "(").met());
     }
 
     /// A blockquote line the template has is an instruction too; a parent section with only subsections isn't empty;

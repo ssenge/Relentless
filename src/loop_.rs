@@ -8,8 +8,8 @@
 //! ```text
 //!   INJECT  next step from the sequence → state + steering → the worker's prompt
 //!   RUN     the fresh worker for THIS step's (agent, model, effort) — the ONE stochastic step
-//!   VERIFY  rlt runs the run-set verifiers itself, externally, against the (staged) filesystem
-//!   GATE    keep / roll back / stage the span · check done_if / abort_if · repeat
+//!   EVALUATE  rlt runs the run-set evaluators itself, externally, against the (staged) filesystem
+//!   ATTEMPT    keep / roll back / stage the span · check done_if / abort_if · repeat
 //! ```
 //!
 //! The sequence repeats from the top forever until `done_if` fires (exit 0) or `abort_if` fires
@@ -63,7 +63,7 @@ pub fn opening(session: u32, step: &str, news: Option<&str>) -> String {
 /// string; `{{STATE}}` is filled with the step's state path when composed.
 pub const EXIT_FOOTER: &str = include_str!("../plugin/scaffold/exit_footer.md");
 
-/// The footer of a session whose step keeps no working memory (`Step::memory(false)`): no forward
+/// The footer of a session whose step keeps no working memory (`Atom::memory(false)`): no forward
 /// state, no wiki.
 pub const EXIT_FOOTER_NO_MEMORY: &str = include_str!("../plugin/scaffold/exit_footer_no_memory.md");
 
@@ -75,7 +75,7 @@ pub fn keeps_memory(ctx: &LoopState) -> bool {
 
 // ── the lifecycle registry (HOOK_REDESIGN §3.1/§5) ────────────────────────────────────────────
 // Handlers are `.add()`ed to hook points in code and dispatched in order by the loop — the seed of
-// "every task is a hook". rlt's own tasks (pick/compose/verifiers/gate/memory) are handlers too; only
+// "every task is a hook". rlt's own tasks (pick/compose/evaluators/attempt/memory) are handlers too; only
 // the true scheduler control flow (over_max_sessions, worker_is_broken, the phase emits) stays core.
 //
 // The context a handler receives is the whole `LoopState` (§8: the context IS the run/session
@@ -113,7 +113,7 @@ use crate::registry::run_pre_start;
 
 // LaunchWorker moved to `crate::features::run::LaunchWorker`.
 
-// ── on_verify handlers = the old VERIFY stage, decomposed (HOOK_REDESIGN §4) ───────────────────────
+// ── on_evaluate handlers = the old EVALUATE stage, decomposed (HOOK_REDESIGN §4) ───────────────────────
 
 
 
@@ -122,11 +122,11 @@ use crate::registry::run_pre_start;
 
 
 
-// ── on_gate handlers = the old GATE keep/rollback (HOOK_REDESIGN §4) ───────────────────────────────
+// ── on_attempt handlers = the old ATTEMPT keep/rollback (HOOK_REDESIGN §4) ───────────────────────────────
 
 
 
-// ── on_session_end handlers = the old GATE tail (HOOK_REDESIGN §4) ─────────────────────────────────
+// ── on_session_end handlers = the old ATTEMPT tail (HOOK_REDESIGN §4) ─────────────────────────────────
 
 // The LLM summarizer moved to `crate::features::summary::Summarize` — rlt's first feature relocated
 // out of the core as a plugin, reaching the core only through the public API.
@@ -182,11 +182,11 @@ impl Drop for StopHooks {
     }
 }
 
-/// Removes the project's verifier scratch when the run ends, on every exit ([`crate::core::verifier::sweep_scratch`]).
+/// Removes the project's evaluator scratch when the run ends, on every exit ([`crate::core::evaluator::sweep_scratch`]).
 pub(crate) struct SweepScratch(pub(crate) PathBuf);
 impl Drop for SweepScratch {
     fn drop(&mut self) {
-        crate::core::verifier::sweep_scratch(&self.0);
+        crate::core::evaluator::sweep_scratch(&self.0);
     }
 }
 
@@ -305,8 +305,8 @@ fn run_reported(
     let _policy = crate::isolation::run::register(&cfg, dir)?;
     let max_sessions_flag = opts.max_sessions;
     let ruler = cfg.ruler_backend()?;
-    let verifier_model = cfg.verifier_model(ruler);
-    let verifier_timeout = cfg.verifier.timeout;
+    let evaluator_model = cfg.evaluator_model(ruler);
+    let evaluator_timeout = cfg.evaluator.timeout;
 
     // rlt's built-in hook registration (HOOK_REDESIGN §5) — EVERY lifecycle point, no exceptions,
     // including the `pre_start` git preconditions below and on_start (now) / on_stop (Drop guard).
@@ -320,7 +320,7 @@ fn run_reported(
     let mut boot = Bootstrap { dir, cfg: &cfg, resume: opts.resume, iso_base: None };
     run_pre_start(&lifecycle.pre_start, &mut boot)?;
     let iso_base = boot.iso_base.expect("ResolveIsoBase set iso_base");
-    // what the verifiers grade against: a `scope: changed` metric verifier measures the changes since it.
+    // what the evaluators grade against: a `scope: changed` metric evaluator measures the changes since it.
     eng.base = Some(iso_base.clone());
 
     for h in &lifecycle.on_start {
@@ -328,7 +328,7 @@ fn run_reported(
     }
     // on_stop moves into the Drop guard so it fires on any exit incl. panic (its dispatcher).
     let _stop_hooks = StopHooks { handlers: std::mem::take(&mut lifecycle.on_stop) };
-    // declared after the stop hooks, so it drops first: the verifiers' scratch goes before `on_stop` fires.
+    // declared after the stop hooks, so it drops first: the evaluators' scratch goes before `on_stop` fires.
     let _sweep = SweepScratch(dir.to_path_buf());
 
     // A queue does not outlive the workflow it was meant for. Anything left in `in/` was sent to a
@@ -401,8 +401,8 @@ fn run_reported(
         lane: None,
         cfg,
         ruler,
-        verifier_model,
-        verifier_timeout,
+        evaluator_model,
+        evaluator_timeout,
         dir: dir.to_path_buf(),
         config_base: config_base.to_path_buf(),
         eng,
@@ -474,7 +474,7 @@ fn drive(st: &mut LoopState, lifecycle: &Lifecycle, resume: Option<&crate::featu
 
     // ── the deterministic outer loop, one step at a time ──
     loop {
-        // A SIGTERM that landed while no worker was running (the baseline pass, a verifier, a hook)
+        // A SIGTERM that landed while no worker was running (the baseline pass, an evaluator, a hook)
         // killed nothing, so nothing returned early: without this check the next session would
         // launch and run to completion before the signal was noticed.
         if crate::os::signals::interrupted() {
@@ -506,7 +506,7 @@ fn drive(st: &mut LoopState, lifecycle: &Lifecycle, resume: Option<&crate::featu
 /// be re-plumbed correctly in a second place and would rot out of sync.
 ///
 /// The decision of what an `End` MEANS belongs to the caller, so both are returned rather than acted
-/// on. ⚠ The per-hook asymmetry is deliberate and load-bearing: `on_gate` and `on_session_end` honour
+/// on. ⚠ The per-hook asymmetry is deliberate and load-bearing: `on_attempt` and `on_session_end` honour
 /// only `End::Stop` and DROP a `NextSession`, because at those points the session's remaining work
 /// (Finalize) must still run — a uniform "NextSession ⇒ next lap" would skip it. That asymmetry is
 /// resolved HERE, so no caller can get it wrong.
@@ -525,19 +525,19 @@ pub(crate) fn step_once(st: &mut LoopState, lc: &Lifecycle) -> Result<StepEnd> {
     if let Some(e) = st.worker_is_broken() {
         return Err(e);
     }
-    // the test hook for "rlt itself fails during VERIFY" (`report::fault_point`); debug builds only.
+    // the test hook for "rlt itself fails during EVALUATE" (`report::fault_point`); debug builds only.
     #[cfg(debug_assertions)]
-    crate::report::fault_point("verify")?;
+    crate::report::fault_point("evaluate")?;
     // rate-limited: incomplete session — go round again. Ceiling tripped during backoff → Halt.
-    if let Some(end) = run_hook(&lc.on_verify, st)? {
+    if let Some(end) = run_hook(&lc.on_evaluate, st)? {
         return Ok(StepEnd::ended(end));
     }
-    // ⚠ The outcome is snapshotted HERE, while the values still exist: `GateKeepRollback`
+    // ⚠ The outcome is snapshotted HERE, while the values still exist: `AttemptKeepRollback`
     // `take()`s `scratch.staged` and `CheckRunStop` `take()`s `scratch.res`, and `landed` cannot be
     // reconstructed from what is left (BUILD.md §3.4 item 6).
     let staged = StepStaging::capture(st);
-    // GATE keep/rollback → poison-pill Halt short-circuits here (CeilingPoisonGuard).
-    if let Some(End::Stop(outcome)) = run_hook(&lc.on_gate, st)? {
+    // ATTEMPT keep/rollback → poison-pill Halt short-circuits here (CeilingPoisonGuard).
+    if let Some(End::Stop(outcome)) = run_hook(&lc.on_attempt, st)? {
         return Ok(StepEnd::ended(End::Stop(outcome)));
     }
     // session-end work (shell hook, summary, memory fold) then the run-stop check (CheckRunStop).
@@ -556,9 +556,9 @@ pub(crate) fn step_once(st: &mut LoopState, lc: &Lifecycle) -> Result<StepEnd> {
 /// only one of.
 pub(crate) struct StepEnd {
     pub end: Option<End>,
-    /// `None` when the step never reached VERIFY — an early `Stop`/`NextSession` means nothing
+    /// `None` when the step never reached EVALUATE — an early `Stop`/`NextSession` means nothing
     /// landed anywhere and there is no honest `Landing` to report.
-    pub outcome: Option<crate::driver::StepOutcome>,
+    pub outcome: Option<crate::driver::AtomOutcome>,
 }
 
 impl StepEnd {
@@ -567,11 +567,11 @@ impl StepEnd {
     }
 }
 
-/// The per-step values that do not survive the GATE, captured between VERIFY and GATE.
+/// The per-step values that do not survive the ATTEMPT, captured between EVALUATE and ATTEMPT.
 struct StepStaging {
     step: String,
     session: u32,
-    verdicts: Vec<(String, crate::core::model::Verdict)>,
+    evaluations: Vec<(String, crate::core::model::Evaluation)>,
     tokens: u64,
     cost: f64,
     secs: u64,
@@ -586,7 +586,7 @@ struct StepStaging {
 impl StepStaging {
     fn capture(st: &mut LoopState) -> StepStaging {
         let agent = st.cur_step.as_ref().map(|s| s.agent.clone()).unwrap_or_default();
-        let (verdicts, staged, secs, exit, agent_session, attempts) = {
+        let (evaluations, staged, secs, exit, agent_session, attempts) = {
             let sc = st.scratch.get::<RLTScratch>();
             let (secs, exit) = sc
                 .outcome
@@ -595,13 +595,13 @@ impl StepStaging {
                 .unwrap_or((0, -1));
             let session = sc.outcome.as_ref().and_then(|o| o.session_id.clone());
             let agent_session = session.map(|id| crate::driver::AgentSession { agent, id });
-            let verdicts = sc.res.as_ref().map(|r| r.fresh_verdicts.clone()).unwrap_or_default();
-            (verdicts, sc.staged.clone(), secs, exit, agent_session, sc.outcome.as_ref().map_or(1, |o| o.attempts.max(1)))
+            let evaluations = sc.res.as_ref().map(|r| r.fresh_evaluations.clone()).unwrap_or_default();
+            (evaluations, sc.staged.clone(), secs, exit, agent_session, sc.outcome.as_ref().map_or(1, |o| o.attempts.max(1)))
         };
         StepStaging {
             step: st.cur_step.as_ref().map(|s| s.name.clone()).unwrap_or_default(),
             session: st.session,
-            verdicts,
+            evaluations,
             tokens: st.tokens_spent,
             cost: st.cost_spent,
             secs,
@@ -614,29 +614,29 @@ impl StepStaging {
         }
     }
 
-    fn finish(self, st: &mut LoopState) -> crate::driver::StepOutcome {
+    fn finish(self, st: &mut LoopState) -> crate::driver::AtomOutcome {
         use crate::driver::Landing;
         let rolled_back = st.scratch.get::<RLTScratch>().rolled_back;
         let landed = match &self.staged {
-            // a verified step whose merge was staged: the gate either kept it (it is on base now) or
+            // a verified step whose merge was staged: the attempt either kept it (it is on base now) or
             // discarded it.
             Some((_, crate::git::StagedSession::Staged)) if !rolled_back => Landing::Base,
             Some((_, crate::git::StagedSession::Staged)) => Landing::RolledBack,
             // Vetoed / NoChanges / Conflict / CheckoutFailed — nothing merged (and, but for
-            // NoChanges, whose verdicts already describe base, `GateKeepRollback` restored base
+            // NoChanges, whose evaluations already describe base, `AttemptKeepRollback` restored base
             // truth). No work landed anywhere.
             Some(_) => Landing::Nothing,
-            // no merge was staged: the driver/`skip_verifiers` path. The span tip says whether this
+            // no merge was staged: the driver/`stage_only` path. The span tip says whether this
             // session's branch joined the open span or was discarded (a red_file veto); a session
             // that committed nothing joined it but brought nothing.
             None if self.on_span && !self.span_empty => Landing::Span,
             None => Landing::Nothing,
         };
-        crate::driver::StepOutcome {
+        crate::driver::AtomOutcome {
             step: self.step,
             session: self.session,
             landed,
-            verdicts: self.verdicts,
+            evaluations: self.evaluations,
             tokens: self.tokens,
             cost: self.cost,
             secs: self.secs,
@@ -693,7 +693,7 @@ mod tests {
     }
 
     /// The registry reads as HIGH-LEVEL FEATURES — one (or a couple) per lifecycle phase — so a human
-    /// understands the loop's structure at a glance (Inject / Run / Verify / Gate / Finalize …). And
+    /// understands the loop's structure at a glance (Inject / Run / Verify / Attempt / Finalize …). And
     /// EVERY lifecycle point is a registry hook: an empty list here means a lifecycle task escaped the
     /// registry. Each feature's internal step order is source-visible in `with_hooks` and dispatched
     /// verbatim by `run_hook` (grouping changed no behavior).
@@ -706,8 +706,8 @@ mod tests {
         assert_eq!(names(&l.background), ["BackgroundSpawn"]);
         assert_eq!(names(&l.on_session_start), ["Inject"]);
         assert_eq!(names(&l.on_run), ["Run"]);
-        assert_eq!(names(&l.on_verify), ["Verify"]);
-        assert_eq!(names(&l.on_gate), ["Gate"]);
+        assert_eq!(names(&l.on_evaluate), ["Verify"]);
+        assert_eq!(names(&l.on_attempt), ["Attempt"]);
         assert_eq!(names(&l.on_session_end), ["Finalize"]);
         assert_eq!(names(&l.on_stop), ["on_stop"]);
         assert_eq!(l.pre_start.len(), 1); // GitSetup (the PreStart protocol carries no name())

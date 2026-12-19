@@ -1,4 +1,4 @@
-//! The content-hash snapshot behind the gate check: every filesystem entry a `write_deny` pattern
+//! The content-hash snapshot behind the attempt check: every filesystem entry a `write_deny` pattern
 //! covers — tracked, untracked AND gitignored — fingerprinted before the worker runs and compared
 //! after it, plus the restore that puts a violated path back.
 //!
@@ -177,7 +177,7 @@ pub fn diff(before: &Snapshot, after: &Snapshot) -> Vec<String> {
 /// the worker's link too, and a later write through that link would change the oracle again.
 ///
 /// Errors are HARD. A violation that cannot be undone leaves a weakened oracle on disk for the next
-/// session's verifiers, which is the outcome this whole feature exists to prevent.
+/// session's evaluators, which is the outcome this whole feature exists to prevent.
 pub fn restore(root: &Path, before: &Snapshot, changed: &[String], store: &Path) -> Result<()> {
     // deepest first: clear what is in the way (an appeared tree, a file now standing where a
     // directory was), so the recreation pass below finds the ground empty.

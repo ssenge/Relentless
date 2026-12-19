@@ -2,7 +2,7 @@
 //! of its own, on a branch of its own and a thread of its own, and are joined into the run's branch in item order.
 //!
 //! * [`worktree`]: the worktrees and the names of a lane's branches;
-//! * [`services`]: what lanes share (the stop flag, the rate-limit gate, the run's spend and its ceilings, the views);
+//! * [`services`]: what lanes share (the stop flag, the rate-limit barrier, the run's spend and its ceilings, the views);
 //! * [`schedule`]: launching up to `max` lanes, supervising them, forwarding the operator's commands to them;
 //! * [`join`]: merging a finished lane's branch into the run's, in item order.
 

@@ -1,10 +1,10 @@
-//! Verifier GROUPS (`sequence.groups`, k-of-n aggregates, the gate's net group rule), the
+//! Evaluator GROUPS (`sequence.groups`, k-of-n aggregates, the attempt's net group rule), the
 //! `merge_requires_improvement` merge rule and the session that changes nothing (`no_changes`) —
 //! end to end, on both front ends.
 //!
 //! The YAML half drives the real `rlt` binary with a fake `claude` whose sessions follow a PLAN: one
 //! shell line per session, run in the project, then committed. The plan sits OUTSIDE the project so
-//! a rollback cannot restore it. The driver half drives the real facade, with verifiers whose verdict
+//! a rollback cannot restore it. The driver half drives the real facade, with evaluators whose evaluation
 //! is a function of how many sessions' work is in the tree.
 
 mod common;
@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
 
-use relentless::core::model::Verdict;
-use relentless::core::verdicts::{append, rows_for, Outcome};
+use relentless::core::model::Evaluation;
+use relentless::core::evaluations::{append, rows_for, Outcome};
 use relentless::prelude::*;
 
 fn write(dir: &Path, name: &str, content: &str) -> PathBuf {
@@ -34,8 +34,8 @@ fn chmod_x(p: &Path) {
     fs::set_permissions(p, perms).unwrap();
 }
 
-fn write_verifier(dir: &Path, name: &str, body: &str) {
-    chmod_x(&write(dir, &format!("rlt/verifiers/{name}.sh"), body));
+fn write_evaluator(dir: &Path, name: &str, body: &str) {
+    chmod_x(&write(dir, &format!("rlt/evaluators/{name}.sh"), body));
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -95,10 +95,10 @@ fn write_cfg(dir: &Path, seq: &str) {
     );
 }
 
-/// Verifiers `names`, each met iff its letter is in `state.txt`.
-fn letter_verifiers(dir: &Path, names: &[&str]) {
+/// Evaluators `names`, each met iff its letter is in `state.txt`.
+fn letter_evaluators(dir: &Path, names: &[&str]) {
     for j in names {
-        write_verifier(dir, j, &format!("#!/bin/sh\ngrep -q {j} state.txt && echo '{{\"met\":true}}' || echo '{{\"met\":false}}'\n"));
+        write_evaluator(dir, j, &format!("#!/bin/sh\ngrep -q {j} state.txt && echo '{{\"met\":true}}' || echo '{{\"met\":false}}'\n"));
     }
 }
 
@@ -115,18 +115,18 @@ fn run(dir: &Path, path: &str, sessions: &str) -> (Option<i32>, String) {
     (out.status.code(), combined)
 }
 
-/// Per session, the outcome the gate stamped on `verifier`'s row.
-fn outcomes(dir: &Path, verifier: &str) -> Vec<(Option<u32>, Outcome)> {
-    rows_for(dir, verifier, false).into_iter().map(|r| (r.session, r.outcome)).collect()
+/// Per session, the outcome the attempt stamped on `evaluator`'s row.
+fn outcomes(dir: &Path, evaluator: &str) -> Vec<(Option<u32>, Outcome)> {
+    rows_for(dir, evaluator, false).into_iter().map(|r| (r.session, r.outcome)).collect()
 }
 
-/// THE A-4 ACCEPTANCE ROW: `done_if: "count_met(qs) >= 2"` over three verifiers does not pass with one
+/// THE A-4 ACCEPTANCE ROW: `done_if: "count_met(qs) >= 2"` over three evaluators does not pass with one
 /// met (session 1) and passes with two (session 2).
 #[test]
 fn k_of_n_passes_with_two_of_three_and_not_with_one() {
     let (_tmp, dir, path) = planned_project(&["echo a > state.txt", "echo ab > state.txt", "echo abc > state.txt"]);
     write(&dir, "state.txt", "\n");
-    letter_verifiers(&dir, &["a", "b", "c"]);
+    letter_evaluators(&dir, &["a", "b", "c"]);
     write_cfg(&dir, "  groups:\n    qs: [\"a\", \"b\", \"c\"]\n  done_if: \"count_met(qs) >= 2\"\n");
     commit_base(&dir);
 
@@ -139,7 +139,7 @@ fn k_of_n_passes_with_two_of_three_and_not_with_one() {
     );
 }
 
-/// The gate's GROUP rule: a member swap inside a `done_if` group (a lost, b gained) is not a
+/// The attempt's GROUP rule: a member swap inside a `done_if` group (a lost, b gained) is not a
 /// regression and is kept; a net loss is rolled back. The same plan with the members named one by
 /// one rolls the swap back — that difference is the rule.
 #[test]
@@ -147,7 +147,7 @@ fn a_swap_inside_a_group_is_kept_and_a_net_loss_is_rolled_back() {
     let plan = ["echo b > state.txt", "echo x > state.txt"];
     let (_tmp, dir, path) = planned_project(&plan);
     write(&dir, "state.txt", "a\n");
-    letter_verifiers(&dir, &["a", "b", "c"]);
+    letter_evaluators(&dir, &["a", "b", "c"]);
     write_cfg(&dir, "  groups:\n    qs: [\"a\", \"b\", \"c\"]\n  done_if: \"count_met(qs) >= 3\"\n");
     commit_base(&dir);
 
@@ -160,10 +160,10 @@ fn a_swap_inside_a_group_is_kept_and_a_net_loss_is_rolled_back() {
     );
     assert_eq!(git(&dir, &["show", "main:state.txt"]), "b", "the swap landed, the loss did not");
 
-    // the contrast: the same members, named one by one, are each held to the per-verifier rule.
+    // the contrast: the same members, named one by one, are each held to the per-evaluator rule.
     let (_tmp2, dir2, path2) = planned_project(&plan);
     write(&dir2, "state.txt", "a\n");
-    letter_verifiers(&dir2, &["a", "b", "c"]);
+    letter_evaluators(&dir2, &["a", "b", "c"]);
     write_cfg(&dir2, "  done_if: \"a AND b AND c\"\n");
     commit_base(&dir2);
     let (_, combined) = run(&dir2, &path2, "1");
@@ -175,7 +175,7 @@ fn a_swap_inside_a_group_is_kept_and_a_net_loss_is_rolled_back() {
 fn a_group_in_abort_if_aborts_on_its_count() {
     let (_tmp, dir, path) = planned_project(&["echo c > state.txt", "echo cd > state.txt"]);
     write(&dir, "state.txt", "\n");
-    letter_verifiers(&dir, &["goal", "c", "d"]);
+    letter_evaluators(&dir, &["goal", "c", "d"]);
     write_cfg(&dir, "  groups:\n    alarms: [\"c\", \"d\"]\n  done_if: \"goal\"\n  abort_if: \"all_goals(alarms)\"\n");
     commit_base(&dir);
 
@@ -188,12 +188,12 @@ fn a_group_in_abort_if_aborts_on_its_count() {
 #[test]
 fn an_unknown_member_or_group_refuses_at_startup_listing_the_valid_names() {
     let (_tmp, dir, path) = planned_project(&["echo nope > touched.txt"]);
-    letter_verifiers(&dir, &["a", "b"]);
+    letter_evaluators(&dir, &["a", "b"]);
     write_cfg(&dir, "  groups:\n    qs: [\"a\", \"ghost\"]\n  done_if: \"count_met(qs) >= 1\"\n");
     commit_base(&dir);
     let (code, combined) = run(&dir, &path, "1");
     assert_eq!(code, Some(1), "{combined}");
-    assert!(combined.contains("ghost") && combined.contains("available verifiers") && combined.contains("a, b"), "{combined}");
+    assert!(combined.contains("ghost") && combined.contains("available evaluators") && combined.contains("a, b"), "{combined}");
 
     write_cfg(&dir, "  groups:\n    qs: [\"a\", \"b\"]\n  done_if: \"count_met(quality) >= 1\"\n");
     let (code, combined) = run(&dir, &path, "1");
@@ -214,7 +214,7 @@ fn a_reformat_only_session_is_not_merged_with_the_option_and_merged_without() {
     let plan = ["echo reformatted > fmt.txt", "touch feature.txt"];
     let setup = |on: bool| {
         let (tmp, dir, path) = planned_project(&plan);
-        write_verifier(&dir, "feature", "#!/bin/sh\n[ -f feature.txt ] && echo '{\"met\":true}' || echo '{\"met\":false}'\n");
+        write_evaluator(&dir, "feature", "#!/bin/sh\n[ -f feature.txt ] && echo '{\"met\":true}' || echo '{\"met\":false}'\n");
         let opt = if on { "  merge_requires_improvement: true\n" } else { "" };
         write_cfg(&dir, &format!("  done_if: \"feature\"\n  abort_if: \"rollbacks >= 1\"\n{opt}"));
         commit_base(&dir);
@@ -250,8 +250,8 @@ fn a_reformat_only_session_is_not_merged_with_the_option_and_merged_without() {
 fn a_ratchet_improvement_beyond_tolerance_counts_and_noise_does_not() {
     let (_tmp, dir, path) = planned_project(&["echo 9.8 > metric.txt", "echo 9 > metric.txt"]);
     write(&dir, "metric.txt", "10\n");
-    write_verifier(&dir, "cc", "#!/bin/sh\nprintf '{\"met\":true,\"value\":%s}\\n' \"$(cat metric.txt)\"\n");
-    write_verifier(&dir, "feature", "#!/bin/sh\necho '{\"met\":false}'\n");
+    write_evaluator(&dir, "cc", "#!/bin/sh\nprintf '{\"met\":true,\"value\":%s}\\n' \"$(cat metric.txt)\"\n");
+    write_evaluator(&dir, "feature", "#!/bin/sh\necho '{\"met\":false}'\n");
     write_cfg(
         &dir,
         "  done_if: \"feature\"\n  merge_requires_improvement: true\n  ratchet:\n    cc: { direction: \"down\", tolerance: 0.5 }\n",
@@ -272,7 +272,7 @@ fn a_ratchet_improvement_beyond_tolerance_counts_and_noise_does_not() {
 #[test]
 fn a_no_improvement_streak_aborts_on_consecutive_no_improvements() {
     let (_tmp, dir, path) = planned_project(&["echo 1 > fmt.txt", "echo 2 > fmt.txt", "echo 3 > fmt.txt"]);
-    write_verifier(&dir, "feature", "#!/bin/sh\necho '{\"met\":false}'\n");
+    write_evaluator(&dir, "feature", "#!/bin/sh\necho '{\"met\":false}'\n");
     write_cfg(
         &dir,
         "  done_if: \"feature\"\n  merge_requires_improvement: true\n  abort_if: \"rollbacks >= 1 OR consecutive_no_improvements >= 2\"\n",
@@ -286,61 +286,61 @@ fn a_no_improvement_streak_aborts_on_consecutive_no_improvements() {
     assert_eq!(relentless::core::ratchet::load(&dir).unwrap().rollbacks, 0);
 }
 
-/// `stalled` (the shipped library verifier) counts a `no_improvement` session as a step in which
+/// `stalled` (the shipped library evaluator) counts a `no_improvement` session as a step in which
 /// nothing moved: three of them in a row read as a stall. Rolled-back rows still count for nothing.
 #[test]
 fn stalled_counts_no_improvement_sessions_as_steps_where_nothing_moved() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    let stalled = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin/verifiers/stalled.sh");
-    let verifier = |dir: &Path| -> serde_json::Value {
+    let stalled = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin/evaluators/stalled.sh");
+    let evaluator = |dir: &Path| -> serde_json::Value {
         let out = Command::new("bash").arg(&stalled).env("RLT_PROJECT_DIR", dir).output_bounded().unwrap();
         serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stdout)))
     };
     let row = |s: u32, v: f64, o: Outcome| {
-        append(dir, Some(s), "w", &[("cov".to_string(), Verdict::binary(false).with_value(v))], o).unwrap();
+        append(dir, Some(s), "w", &[("cov".to_string(), Evaluation::binary(false).with_value(v))], o).unwrap();
     };
     row(1, 10.0, Outcome::Merged);
     row(2, 99.0, Outcome::RolledBack);
     row(3, 11.0, Outcome::NoImprovement);
-    assert_eq!(verifier(dir)["met"], false, "two qualifying steps are not enough history");
+    assert_eq!(evaluator(dir)["met"], false, "two qualifying steps are not enough history");
     row(4, 12.0, Outcome::NoImprovement);
-    assert_eq!(verifier(dir)["met"], true, "merged + two no_improvement steps: nothing moved");
+    assert_eq!(evaluator(dir)["met"], true, "merged + two no_improvement steps: nothing moved");
 }
 
 /// `stalled` counts a `no_changes` session as a step with its OWN readings — they are base's, since
-/// nothing was merged or discarded. Flat readings are a stall; a verifier that moved on one (a step
+/// nothing was merged or discarded. Flat readings are a stall; an evaluator that moved on one (a step
 /// whose output is gitignored worker state) is progress.
 #[test]
 fn stalled_counts_no_changes_sessions_with_their_own_readings() {
-    let stalled = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin/verifiers/stalled.sh");
-    let verifier = |dir: &Path| -> serde_json::Value {
+    let stalled = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin/evaluators/stalled.sh");
+    let evaluator = |dir: &Path| -> serde_json::Value {
         let out = Command::new("bash").arg(&stalled).env("RLT_PROJECT_DIR", dir).output_bounded().unwrap();
         serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stdout)))
     };
     let row = |dir: &Path, s: u32, v: f64, o: Outcome| {
-        append(dir, Some(s), "w", &[("spec".to_string(), Verdict::binary(false).with_value(v))], o).unwrap();
+        append(dir, Some(s), "w", &[("spec".to_string(), Evaluation::binary(false).with_value(v))], o).unwrap();
     };
 
     let idle = tempfile::tempdir().unwrap();
     row(idle.path(), 1, 10.0, Outcome::NoChanges);
     row(idle.path(), 2, 10.0, Outcome::NoChanges);
-    assert_eq!(verifier(idle.path())["met"], false, "two steps are not enough history");
+    assert_eq!(evaluator(idle.path())["met"], false, "two steps are not enough history");
     row(idle.path(), 3, 10.0, Outcome::NoChanges);
-    assert_eq!(verifier(idle.path())["met"], true, "three idle sessions, nothing moved: a stall");
+    assert_eq!(evaluator(idle.path())["met"], true, "three idle sessions, nothing moved: a stall");
 
     let state_only = tempfile::tempdir().unwrap();
     row(state_only.path(), 1, 10.0, Outcome::Merged);
     row(state_only.path(), 2, 50.0, Outcome::NoChanges);
     row(state_only.path(), 3, 50.0, Outcome::NoChanges);
-    assert_eq!(verifier(state_only.path())["met"], false, "`spec` moved on a no-change session: progress");
+    assert_eq!(evaluator(state_only.path())["met"], false, "`spec` moved on a no-change session: progress");
 }
 
 /// A project whose idle worker changes NOTHING git-visible, `.home/` ignored too so rlt's own
 /// library install cannot be swept onto session 1.
 fn idle_project(plan: &[&str], seq: &str) -> (tempfile::TempDir, PathBuf, String) {
     let (tmp, dir, path) = planned_project(plan);
-    write_verifier(&dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0}'\n");
+    write_evaluator(&dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0}'\n");
     write_cfg(&dir, seq);
     write(&dir, ".gitignore", "rlt/state/\nrlt/private/\n.obsidian/\n.home/\n");
     git(&dir, &["add", "-A"]);
@@ -348,8 +348,8 @@ fn idle_project(plan: &[&str], seq: &str) -> (tempfile::TempDir, PathBuf, String
     (tmp, dir, path)
 }
 
-/// THE BUG: a worker that believes it is finished while a verifier stays unmet changes nothing, every
-/// session. Those sessions used to count for nothing — not for `stalled`, not for any gate term — so
+/// THE BUG: a worker that believes it is finished while an evaluator stays unmet changes nothing, every
+/// session. Those sessions used to count for nothing — not for `stalled`, not for any attempt term — so
 /// `abort_if: stalled` idled forever. Now each is a `no_changes` step: `stalled` turns met once it
 /// sees three, and the run aborts.
 #[test]
@@ -375,8 +375,8 @@ fn an_idle_worker_is_a_stall_and_abort_if_stalled_ends_the_run() {
     );
 }
 
-/// The unfakeable bound on the same streak: `consecutive_no_changes` is the gate's own count, and
-/// a kept gate resets it.
+/// The unfakeable bound on the same streak: `consecutive_no_changes` is the attempt's own count, and
+/// a kept attempt resets it.
 #[test]
 fn an_idle_streak_aborts_on_consecutive_no_changes_counted_from_the_last_keep() {
     let (_tmp, dir, path) = idle_project(
@@ -430,9 +430,9 @@ exit 0
     root
 });
 
-/// A driver project with three verifiers over `n` = the number of sessions in the tree: `even` (met
+/// A driver project with three evaluators over `n` = the number of sessions in the tree: `even` (met
 /// iff n is even), `odd` (met iff n is odd) and `any` (met iff n >= 1).
-fn driver_project() -> (tempfile::TempDir, Verifier, Verifier, Verifier) {
+fn driver_project() -> (tempfile::TempDir, Evaluator, Evaluator, Evaluator) {
     LazyLock::force(&ENV);
     let tmp = tempfile::tempdir().unwrap();
     for args in [&["init", "-q", "-b", "main"][..], &["config", "user.email", "t@t"], &["config", "user.name", "t"]] {
@@ -441,25 +441,25 @@ fn driver_project() -> (tempfile::TempDir, Verifier, Verifier, Verifier) {
     git(tmp.path(), &["commit", "-q", "--allow-empty", "-m", "rlt baseline"]);
     let n = "n=$(cat work.log 2>/dev/null | wc -l | tr -d ' ')";
     for (name, test) in [("even", "[ $((n % 2)) -eq 0 ]"), ("odd", "[ $((n % 2)) -eq 1 ]"), ("any", "[ \"$n\" -ge 1 ]")] {
-        write_verifier(
+        write_evaluator(
             tmp.path(),
             name,
             &format!("#!/bin/sh\n{n}\n{test} && printf '{{\"met\":true,\"value\":%s}}\\n' \"$n\" || printf '{{\"met\":false,\"value\":%s}}\\n' \"$n\"\n"),
         );
     }
-    let j = |n: &str| Verifier::script(n, format!("rlt/verifiers/{n}.sh"));
+    let j = |n: &str| Evaluator::script(n, format!("rlt/evaluators/{n}.sh"));
     (tmp, j("even"), j("odd"), j("any"))
 }
 
-fn work() -> Step {
-    Step::new("implement").model("fake").prompt("do a chunk")
+fn work() -> Atom {
+    Atom::new("implement").model("fake").prompt("do a chunk")
 }
 
-/// `rlt.group()` counts k-of-n, and at the gate a member asked ONLY through the group is verified with
+/// `rlt.group()` counts k-of-n, and at the attempt a member asked ONLY through the group is verified with
 /// it, net: the even/odd swap of the second session is kept. Asked by name, the same swap is a
-/// per-verifier regression and is rolled back.
+/// per-evaluator regression and is rolled back.
 #[test]
-fn a_driver_group_counts_k_of_n_and_its_gate_verifiers_the_group_net() {
+fn a_driver_group_counts_k_of_n_and_its_attempt_evaluators_the_group_net() {
     let (tmp, even, odd, any) = driver_project();
     let q = Group::new("q", [even.clone(), odd.clone(), any.clone()]);
     let rlt = Relentless::open(tmp.path()).unwrap();
@@ -468,78 +468,78 @@ fn a_driver_group_counts_k_of_n_and_its_gate_verifiers_the_group_net() {
     assert!(!before.at_least(2) && before.any() && !before.all());
     rlt.step(&work()).unwrap();
     assert!(rlt.group(&q).at_least(2), "n=1: odd + any");
-    assert_eq!(rlt.gate().unwrap(), GateOutcome::Kept);
+    assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept);
     rlt.step(&work()).unwrap();
     let after = rlt.group(&q);
     assert_eq!(after.count_met(), 2, "n=2: even + any — odd lost, even gained");
-    assert_eq!(rlt.gate().unwrap(), GateOutcome::Kept, "a swap inside a group is not a regression");
+    assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept, "a swap inside a group is not a regression");
     drop(rlt);
 
     let (tmp, even, odd, _) = driver_project();
     let rlt = Relentless::open(tmp.path()).unwrap();
     rlt.step(&work()).unwrap();
-    rlt.verifier(&even);
-    rlt.verifier(&odd);
-    assert_eq!(rlt.gate().unwrap(), GateOutcome::Kept);
+    rlt.evaluator(&even);
+    rlt.evaluator(&odd);
+    assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept);
     rlt.step(&work()).unwrap();
-    rlt.verifier(&even);
-    rlt.verifier(&odd);
-    assert_eq!(rlt.gate().unwrap(), GateOutcome::RolledBack, "asked by name, `odd` regressed on its own");
+    rlt.evaluator(&even);
+    rlt.evaluator(&odd);
+    assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::RolledBack, "asked by name, `odd` regressed on its own");
 }
 
-/// `merge_requires_improvement` on the driver: a gate whose asked verifiers improved nothing is
-/// discarded as `NoImprovement` — not a rollback — while an improvement (a verifier unmet→met, or a
+/// `merge_requires_improvement` on the driver: an attempt whose asked evaluators improved nothing is
+/// discarded as `NoImprovement` — not a rollback — while an improvement (an evaluator unmet→met, or a
 /// ratchet beyond tolerance) is kept. Off, the same span is kept.
 #[test]
 fn a_driver_span_that_improves_nothing_is_not_merged() {
     let (tmp, _, _, any) = driver_project();
-    let size = Verifier::script("odd", "rlt/verifiers/odd.sh"); // its `value` is n — higher is better
+    let size = Evaluator::script("odd", "rlt/evaluators/odd.sh"); // its `value` is n — higher is better
     let rlt = Relentless::open(tmp.path()).unwrap().merge_requires_improvement(true).ratchet("odd", Ratchet::up(0.0));
-    rlt.verifier(&size); // the baseline: 0
+    rlt.evaluator(&size); // the baseline: 0
     rlt.step(&work()).unwrap();
-    rlt.verifier(&any);
-    assert_eq!(rlt.gate().unwrap(), GateOutcome::Kept, "`any` went unmet→met");
+    rlt.evaluator(&any);
+    assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept, "`any` went unmet→met");
     rlt.step(&work()).unwrap();
-    rlt.verifier(&any);
-    assert_eq!(rlt.gate().unwrap(), GateOutcome::NoImprovement, "`any` was met and is met");
-    let st = rlt.gate_state();
+    rlt.evaluator(&any);
+    assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::NoImprovement, "`any` was met and is met");
+    let st = rlt.attempt_state();
     assert_eq!((st.rollbacks, st.no_improvements), (0, 1), "not a rollback");
     assert_eq!(git(tmp.path(), &["show", "main:work.log"]).lines().count(), 1, "the span did not land");
     rlt.step(&work()).unwrap();
-    rlt.verifier(&size);
-    assert_eq!(rlt.gate().unwrap(), GateOutcome::Kept, "the ratchet moved the good way: 0 → 2");
+    rlt.evaluator(&size);
+    assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept, "the ratchet moved the good way: 0 → 2");
     drop(rlt);
 
     let (tmp, _, _, any) = driver_project();
     let rlt = Relentless::open(tmp.path()).unwrap();
     for _ in 0..2 {
         rlt.step(&work()).unwrap();
-        rlt.verifier(&any);
-        assert_eq!(rlt.gate().unwrap(), GateOutcome::Kept, "off by default");
+        rlt.evaluator(&any);
+        assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept, "off by default");
     }
 }
 
-/// A driver span that changes nothing git-visible: `gate()` has nothing to merge (`Nothing`), but the
-/// gate counts it — `no_changes` / `consecutive_no_changes`, the driver's unfakeable idle bound —
-/// and stamps its rows `no_changes`. A kept gate ends the streak.
+/// A driver span that changes nothing git-visible: `attempt()` has nothing to merge (`Nothing`), but the
+/// attempt counts it — `no_changes` / `consecutive_no_changes`, the driver's unfakeable idle bound —
+/// and stamps its rows `no_changes`. A kept attempt ends the streak.
 #[test]
-fn a_driver_span_that_changes_nothing_counts_as_a_no_change_gate() {
+fn a_driver_span_that_changes_nothing_counts_as_a_no_change_attempt() {
     let (tmp, _, _, any) = driver_project();
-    let idle = Step::new("idle").model("fake").prompt("IDLE: you are done, change nothing");
+    let idle = Atom::new("idle").model("fake").prompt("IDLE: you are done, change nothing");
     let rlt = Relentless::open(tmp.path()).unwrap();
     // the first session also carries rlt's own `.gitignore` entries, so it is never a no-change one.
     rlt.step(&work()).unwrap();
-    assert_eq!(rlt.gate().unwrap(), GateOutcome::Kept);
+    assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept);
     for _ in 0..2 {
         rlt.step(&idle).unwrap();
-        rlt.verifier(&any);
-        assert_eq!(rlt.gate().unwrap(), GateOutcome::Nothing, "nothing to merge");
+        rlt.evaluator(&any);
+        assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Nothing, "nothing to merge");
     }
-    let st = rlt.gate_state();
+    let st = rlt.attempt_state();
     assert_eq!((st.no_changes, st.consecutive_no_changes, st.rollbacks), (2, 2, 0));
     let tags: Vec<Outcome> = rows_for(tmp.path(), "any", false).into_iter().map(|r| r.outcome).collect();
     assert_eq!(tags, [Outcome::NoChanges, Outcome::NoChanges]);
     rlt.step(&work()).unwrap();
-    assert_eq!(rlt.gate().unwrap(), GateOutcome::Kept);
-    assert_eq!((rlt.gate_state().no_changes, rlt.gate_state().consecutive_no_changes), (2, 0));
+    assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept);
+    assert_eq!((rlt.attempt_state().no_changes, rlt.attempt_state().consecutive_no_changes), (2, 0));
 }

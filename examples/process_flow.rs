@@ -1,4 +1,4 @@
-//! The README's process workflow, in Rust: the same steps as `examples/hello/process.yaml` (an agent step with a verifier and a
+//! The README's process workflow, in Rust: the same steps as `examples/hello/process.yaml` (an agent step with an evaluator and a
 //! critic, then a human's approval), written with the building blocks the process runner itself is made of.
 //!
 //! Run it in a git repository that holds `add.py` and `tools.yaml` (copy `examples/hello/projects/demo`):
@@ -13,14 +13,14 @@ fn main() -> std::process::ExitCode {
 }
 
 fn drive() -> Result<(), Fatal> {
-    let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/hello");   // the workflow's prompts/ and verifiers/
+    let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/hello");   // the workflow's prompts/ and evaluators/
     let args: Vec<String> = std::env::args().skip(1).collect();
     let roles = Roles::load("tools.yaml".as_ref(), &["worker", "critic"])?;     // which agent works, which one reviews
     let flow = Flow::new(Relentless::open(".")?, Run::from_args(&args)?).history("reports/steps.jsonl");
 
     let fix = Task::new(roles.step("worker", "1 Fix add.py", home.join("prompts/fix.md").display().to_string()))
-        .check(Verifier::script("tests", home.join("verifiers/tests.sh")))       // must be met
-        .critic(roles.verifier("critic", "fix-review", home.join("verifiers/fix-review.md")))   // a second agent reviews
+        .check(Evaluator::script("tests", home.join("evaluators/tests.sh")))       // must be met
+        .critic(roles.evaluator("critic", "fix-review", home.join("evaluators/fix-review.md")))   // a second agent reviews
         .repairs(2);
     flow.task(&fix)?;
     flow.approval("2 Approve", "add.py", "Approve the fix to add.py?", "decisions.md", &[])?;   // a human decides

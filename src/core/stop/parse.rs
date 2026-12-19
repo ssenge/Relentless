@@ -9,13 +9,13 @@ use anyhow::{bail, Result};
 #[derive(Clone, Copy)]
 pub(super) enum Val {
     Bool(bool),
-    /// A VERIFIER's `met` bool. Distinct from `Bool` for exactly one reason: it is a TYPE ERROR to
+    /// A EVALUATOR's `met` bool. Distinct from `Bool` for exactly one reason: it is a TYPE ERROR to
     /// compare it against a number (`coverage >= 80`), because the bool→num coercion below makes
     /// that `1.0 >= 80.0` — silently always false. The coercion itself stays: run-level bools
     /// (`over_budget == 1`) rely on it.
     GoalBool(bool),
     Num(f64),
-    /// A verifier with no usable number: `.value`/`.max` on a verifier that hasn't run yet, errored, or
+    /// An evaluator with no usable number: `.value`/`.max` on an evaluator that hasn't run yet, errored, or
     /// emitted no number (`value: None`).
     /// Any comparison against it is **false** — see `parse_cmp`. Deliberately NOT NaN: a NaN
     /// operand hard-bails, and that `Err` is swallowed into `false` by `engine::eval_or_log`, so
@@ -47,7 +47,7 @@ impl Val {
         matches!(self, Val::GoalBool(_))
     }
     /// A boolean result that KEEPS the `GoalBool` tag if an operand carried it. NOT/AND/OR over a
-    /// verifier's `met` bool is still a verifier bool, so the type check in `parse_cmp` must still fire:
+    /// evaluator's `met` bool is still an evaluator bool, so the type check in `parse_cmp` must still fire:
     /// otherwise `NOT coverage >= 80` — the most natural way to write "coverage is below 80" —
     /// slips past `validate` and is silently always false, while `(coverage) >= 80` is caught.
     /// Same rule, every shape.
@@ -126,17 +126,17 @@ impl<'a> Parser<'a> {
                 (None, Some((what, n))) if left_literal => unreachable_count(&what, n, &op, left.as_num(), true)?,
                 _ => {}
             }
-            // THE TYPE CHECK. A bare verifier name is a `met` BOOL, and a bool has no ordering against
+            // THE TYPE CHECK. A bare evaluator name is a `met` BOOL, and a bool has no ordering against
             // a number: `coverage >= 80` coerces met→1.0 and is silently ALWAYS FALSE. `validate`
             // runs this at config load, so it is a startup error, not a run that never finishes.
             if matches!(left, Val::GoalBool(_)) || matches!(right, Val::GoalBool(_)) {
                 bail!(
-                    "a verifier's name is its `met` BOOL — comparing it to a number is always false. \
-                     Use the accessor: `verifier.value >= 80`, not `verifier >= 80`"
+                    "an evaluator's name is its `met` BOOL — comparing it to a number is always false. \
+                     Use the accessor: `evaluator.value >= 80`, not `evaluator >= 80`"
                 );
             }
-            // A verifier with no usable number (never ran, or errored) makes the comparison FALSE.
-            // `any_verifier_error` is what surfaces the error case — this must not error, because an
+            // An evaluator with no usable number (never ran, or errored) makes the comparison FALSE.
+            // `any_evaluator_error` is what surfaces the error case — this must not error, because an
             // Err is swallowed into `false` upstream and would look identical while hiding why.
             if matches!(left, Val::Missing) || matches!(right, Val::Missing) {
                 return Ok(Val::Bool(false));
@@ -144,9 +144,9 @@ impl<'a> Parser<'a> {
             let (l, r) = (left.as_num(), right.as_num());
             // A NaN operand makes EVERY comparison meaningless (and `!=` would return
             // true, silently inverting a guard). Fail loud rather than mislead — a
-            // verifier that emits a NaN value should surface as an error, not flip the loop.
+            // evaluator that emits a NaN value should surface as an error, not flip the loop.
             if l.is_nan() || r.is_nan() {
-                bail!("comparison with NaN in stop condition (a verifier likely emitted a non-finite value)");
+                bail!("comparison with NaN in stop condition (an evaluator likely emitted a non-finite value)");
             }
             let res = match op.as_str() {
                 "==" => l == r,
@@ -165,7 +165,7 @@ impl<'a> Parser<'a> {
     pub(super) fn parse_atom(&mut self) -> Result<Val> {
         match self.next().cloned() {
             Some(Tok::Num(n)) => Ok(Val::Num(n)),
-            // NOT preserves the GoalBool tag: `NOT coverage` is still a verifier's bool, so
+            // NOT preserves the GoalBool tag: `NOT coverage` is still an evaluator's bool, so
             // `NOT coverage >= 80` is still the always-false compare parse_cmp rejects.
             Some(Tok::Not) => {
                 let v = self.parse_atom()?;
@@ -227,7 +227,7 @@ impl<'a> Parser<'a> {
         }
         let scope = subset.map_or(Subset::Dod, |(_, s)| s);
 
-        // Dotted accessor: the ONLY way to read the number a verifier emitted. (The bare name is its
+        // Dotted accessor: the ONLY way to read the number an evaluator emitted. (The bare name is its
         // `met` bool — see `Val::GoalBool`.)
         if let Some((base, field)) = name.split_once('.') {
             return self.resolve_accessor(base, field);
@@ -280,76 +280,76 @@ impl<'a> Parser<'a> {
                 Some(t) => t > 0 && c.sessions_done >= t,
                 None => false, // no cap (0/unset) => never over
             }),
-            // "any verifier that RAN this step returned error". No verifier ran => false: a skipped
+            // "any evaluator that RAN this step returned error". No evaluator ran => false: a skipped
             // step reports no errors because there were none to have, not because it forgot.
-            "any_verifier_error" => Val::Bool(!c.verifier_errors.is_empty()),
-            // ── the gate's own history (`core::ratchet`) ─────────────────────────────────────
-            // Process-internal, like `over_iterations`: computed from what the GATE decided, in the
+            "any_evaluator_error" => Val::Bool(!c.evaluator_errors.is_empty()),
+            // ── the attempt's own history (`core::ratchet`) ─────────────────────────────────────
+            // Process-internal, like `over_iterations`: computed from what the ATTEMPT decided, in the
             // loop's memory — never read back from a file the worker can reach. So they are
-            // unfakeable on every tier and may sit in `abort_if`. No gate (a validate-only context)
-            // reads as a run that has gated nothing yet.
-            "rollbacks" => Val::Num(c.gate.map_or(0, |g| g.state.rollbacks) as f64),
-            "consecutive_rollbacks" => Val::Num(c.gate.map_or(0, |g| g.state.consecutive_rollbacks) as f64),
-            "no_improvements" => Val::Num(c.gate.map_or(0, |g| g.state.no_improvements) as f64),
-            "consecutive_no_improvements" => Val::Num(c.gate.map_or(0, |g| g.state.consecutive_no_improvements) as f64),
-            "no_changes" => Val::Num(c.gate.map_or(0, |g| g.state.no_changes) as f64),
-            "consecutive_no_changes" => Val::Num(c.gate.map_or(0, |g| g.state.consecutive_no_changes) as f64),
-            "oscillating" => Val::Bool(c.gate.is_some_and(|g| g.oscillating())),
-            "ratchet_regressed" => Val::Bool(c.gate.is_some_and(|g| g.state.ratchet_regressed())),
-            // otherwise: a verifier name -> its met bool. GoalBool, not Bool: comparing it to a number
+            // unfakeable on every tier and may sit in `abort_if`. No attempt (a validate-only context)
+            // reads as a run that has attempted nothing yet.
+            "rollbacks" => Val::Num(c.attempt.map_or(0, |g| g.state.rollbacks) as f64),
+            "consecutive_rollbacks" => Val::Num(c.attempt.map_or(0, |g| g.state.consecutive_rollbacks) as f64),
+            "no_improvements" => Val::Num(c.attempt.map_or(0, |g| g.state.no_improvements) as f64),
+            "consecutive_no_improvements" => Val::Num(c.attempt.map_or(0, |g| g.state.consecutive_no_improvements) as f64),
+            "no_changes" => Val::Num(c.attempt.map_or(0, |g| g.state.no_changes) as f64),
+            "consecutive_no_changes" => Val::Num(c.attempt.map_or(0, |g| g.state.consecutive_no_changes) as f64),
+            "oscillating" => Val::Bool(c.attempt.is_some_and(|g| g.oscillating())),
+            "ratchet_regressed" => Val::Bool(c.attempt.is_some_and(|g| g.state.ratchet_regressed())),
+            // otherwise: an evaluator name -> its met bool. GoalBool, not Bool: comparing it to a number
             // is a type error (`coverage >= 80`), while `over_budget == 1` stays legal.
-            other => match c.verifier_met(other) {
+            other => match c.evaluator_met(other) {
                 Some(b) => Val::GoalBool(b),
-                None => bail!("unknown verifier or aggregate `{other}` in condition"),
+                None => bail!("unknown evaluator or aggregate `{other}` in condition"),
             },
         };
         Ok(v)
     }
 
-    /// `verifier.value` / `verifier.max` — the NUMBER the verifier emitted, not its `met` bool.
+    /// `evaluator.value` / `evaluator.max` — the NUMBER the evaluator emitted, not its `met` bool.
     pub(super) fn resolve_accessor(&self, base: &str, field: &str) -> Result<Val> {
-        // The gate's numbers are TERMS, not verifiers, so they have no accessor. Refused with the
+        // The attempt's numbers are TERMS, not evaluators, so they have no accessor. Refused with the
         // spelling that works rather than aliased: one way to write each thing.
         if matches!(
             base,
             "rollbacks" | "consecutive_rollbacks" | "no_improvements" | "consecutive_no_improvements" | "no_changes"
                 | "consecutive_no_changes"
         ) {
-            bail!("`{base}` is a built-in number, not a verifier — compare it directly: `{base} >= 2`, not `{base}.{field}`");
+            bail!("`{base}` is a built-in number, not an evaluator — compare it directly: `{base} >= 2`, not `{base}.{field}`");
         }
-        let goal = match self.ctx.verifier(base) {
+        let goal = match self.ctx.evaluator(base) {
             Some(g) => g,
-            None => bail!("unknown verifier `{base}` in condition (in `{base}.{field}`)"),
+            None => bail!("unknown evaluator `{base}` in condition (in `{base}.{field}`)"),
         };
-        // `.ref` is the RATCHET's reference, not something the verifier emitted — so it is answered by
-        // the gate, and only for a verifier that has a ratchet.
+        // `.ref` is the RATCHET's reference, not something the evaluator emitted — so it is answered by
+        // the attempt, and only for an evaluator that has a ratchet.
         if field == "ref" {
-            return match self.ctx.gate.filter(|g| g.is_ratcheted(base)) {
+            return match self.ctx.attempt.filter(|g| g.is_ratcheted(base)) {
                 Some(g) => Ok(g.state.reference(base).map_or(Val::Missing, Val::Num)),
                 None => bail!("`{base}.ref` reads a ratchet reference, but `{base}` has no ratchet — add it under `sequence.ratchet`"),
             };
         }
-        // The FIELD NAME is checked before the verdict is read, and that order is load-bearing: at
-        // `validate` time no verifier has run, so a bad accessor would otherwise short-circuit to
+        // The FIELD NAME is checked before the evaluation is read, and that order is load-bearing: at
+        // `validate` time no evaluator has run, so a bad accessor would otherwise short-circuit to
         // `Missing` and sail through startup.
         match field {
             "value" | "max" => {}
-            // `.target` is NOT an accessor, deliberately: a verifier's target is presentational (it
+            // `.target` is NOT an accessor, deliberately: an evaluator's target is presentational (it
             // draws the progress bar). A threshold has ONE owner — the condition. Two would
             // silently disagree, and the loop would obey the one you weren't reading.
             "target" => bail!(
-                "`{base}.target` is not readable — a verifier's `target` is presentational only. \
+                "`{base}.target` is not readable — an evaluator's `target` is presentational only. \
                  Put the threshold in the condition itself: `{base}.value >= <n>`"
             ),
-            other => bail!("unknown accessor `{base}.{other}` — a verifier exposes `.value` and `.max` (and `.ref` when ratcheted)"),
+            other => bail!("unknown accessor `{base}.{other}` — an evaluator exposes `.value` and `.max` (and `.ref` when ratcheted)"),
         }
 
-        // No verdict yet, the verifier ERRORED, or it emitted no number => no usable number. `Missing`
-        // makes the comparison false; `any_verifier_error` is what tells you the verifier blew up. A real
+        // No evaluation yet, the evaluator ERRORED, or it emitted no number => no usable number. `Missing`
+        // makes the comparison false; `any_evaluator_error` is what tells you the evaluator blew up. A real
         // `Some(0.0)` is a MEASURED zero and stays a `Num`, so `coverage.value == 0` reads true and
         // is finally distinct from an absent number — the ceiling the old ponytail note flagged is
-        // lifted now that `Verdict.value`/`max` are `Option<f64>` (§5.2).
-        match goal.last_verdict.as_ref() {
+        // lifted now that `Evaluation.value`/`max` are `Option<f64>` (§5.2).
+        match goal.last_evaluation.as_ref() {
             Some(v) if v.error.is_none() => match if field == "value" { v.value } else { v.max } {
                 Some(n) => Ok(Val::Num(n)),
                 None => Ok(Val::Missing),

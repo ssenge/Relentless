@@ -11,12 +11,12 @@ roles:
   ruler: { agent: "claude" }
 
 defaults:
-  isolation: "container"            # the worker AND its verifiers run in containers
+  isolation: "container"            # the worker AND its evaluators run in containers
   image: "rlt-claude"
   write_deny: ["tests/oracles/**"]  # readable, never changed
 
-verifier:
-  image: "rlt-claude"               # the verifiers' image: it needs whatever your verifiers run
+evaluator:
+  image: "rlt-claude"               # the evaluators' image: it needs whatever your evaluators run
 
 context:
   - { path: "~/kb/architecture", as: "arch", mode: "ro" }   # /context/arch inside the container

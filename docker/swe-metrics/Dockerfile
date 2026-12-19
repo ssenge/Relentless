@@ -1,5 +1,5 @@
-# Reference VERIFIER image: swe-metrics and its pinned tools, for metric and score verifiers under
-# `isolation: container` (`verifier: { image: "rlt-swe-metrics" }`).
+# Reference EVALUATOR image: swe-metrics and its pinned tools, for metric and score evaluators under
+# `isolation: container` (`evaluator: { image: "rlt-swe-metrics" }`).
 #
 #   docker/swe-metrics/build.sh ~/src/swe-metrics            # → rlt-swe-metrics
 #
@@ -13,11 +13,11 @@
 #   - /bin/sh, git (`scope: changed`, the git history analyzer);
 #   - no credentials, no ENTRYPOINT, nothing that relies on a passwd entry — HOME is rlt's to set.
 #
-# `verifier.image` is the image EVERY verifier of the run uses: when the run also has script verifiers, add
-# their toolchain below (or start your own verifier image `FROM rlt-swe-metrics`).
+# `evaluator.image` is the image EVERY evaluator of the run uses: when the run also has script evaluators, add
+# their toolchain below (or start your own evaluator image `FROM rlt-swe-metrics`).
 #
 # trivy's vulnerability database is NOT baked in (it is ~1.5 GB and goes stale within a day): rlt
-# mounts the host's trivy cache read-only into the container (docs/WORKFLOW_FILES.md → "The swe-metrics verifiers' image").
+# mounts the host's trivy cache read-only into the container (docs/WORKFLOW_FILES.md → "The swe-metrics evaluators' image").
 FROM python:3.12-slim-bookworm
 
 # what scripts/install-tools.sh needs (curl, tar, unzip, xz, python3 with venv) and git.

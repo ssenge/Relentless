@@ -60,7 +60,7 @@ fn rows(dir: &Path) -> Vec<relentless::activity::Activity> {
 fn a_step_leaves_what_the_worker_did_in_the_activity_record() {
     let tmp = project();
     let dir = tmp.path();
-    Relentless::open(dir).unwrap().step(&Step::new("implement").model("fake").prompt("do a chunk")).unwrap();
+    Relentless::open(dir).unwrap().step(&Atom::new("implement").model("fake").prompt("do a chunk")).unwrap();
 
     let got = rows(dir);
     let kinds: Vec<&str> = got.iter().map(|a| a.kind.as_str()).collect();

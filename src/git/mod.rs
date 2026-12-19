@@ -96,7 +96,7 @@ pub fn current_branch(dir: &Path) -> Option<String> {
 /// state)? Untracked files are allowed (they carry across a checkout). rlt's `rlt/{state,private}/` runtime
 /// state (state.json/project.json/run.pid) churns every cycle and MUST NOT count as dirty —
 /// it's runtime, not project content (and gitignored). We exclude it via a pathspec. The
-/// pathspec excludes `rlt/state/**` and `rlt/private/**` (NOT `rlt`): the committed config + verifier
+/// pathspec excludes `rlt/state/**` and `rlt/private/**` (NOT `rlt`): the committed config + evaluator
 /// library under `rlt/` must still be checked, only the two runtime-state halves are churn.
 pub fn is_clean(dir: &Path) -> bool {
     // pathspec `:(exclude)rlt/{state,private}/**` drops rlt's runtime churn (BOTH halves of the
@@ -110,7 +110,7 @@ pub fn is_clean(dir: &Path) -> bool {
     .is_empty()
 }
 
-/// Is a merge in progress in `dir` (MERGE_HEAD present)? The rollback gate stages a merge with
+/// Is a merge in progress in `dir` (MERGE_HEAD present)? The rollback attempt stages a merge with
 /// `merge --no-ff --no-commit` and only finalizes it AFTER the (minutes-long) verifying phase — so
 /// a crash/Ctrl-C/kill in that window leaves the repo mid-merge. On the next run that makes
 /// `is_clean` false, which would silently disable isolation and let the next worker build on a
@@ -120,7 +120,7 @@ pub fn merge_in_progress(dir: &Path) -> bool {
     git(dir, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).0
 }
 
-/// If a leftover staged merge from a crashed rollback-gate cycle is present, abort it so the repo
+/// If a leftover staged merge from a crashed rollback-attempt cycle is present, abort it so the repo
 /// returns to a clean base. Only aborts an rlt-owned merge (one whose branch heads under the
 /// session branch prefix exist / whose MERGE_MSG names an rlt session) — a merge the USER started
 /// by hand is left untouched and reported. Call at loop startup, BEFORE the is_clean check.
@@ -180,8 +180,8 @@ pub fn discard_uncommitted_tracked(dir: &Path) -> bool {
     if dirty {
         // restore tracked files to HEAD of the (session) branch; pathspec form leaves untracked
         // files and can't over-reach into base — we are still ON the session branch here. The
-        // the excludes are the two runtime-state halves ONLY: the committed `rlt/` config + verifiers MUST be restored
-        // (a rolled-back session must not keep the worker's edits to the verifiers that graded it).
+        // the excludes are the two runtime-state halves ONLY: the committed `rlt/` config + evaluators MUST be restored
+        // (a rolled-back session must not keep the worker's edits to the evaluators that graded it).
         let _ = git(dir, &["checkout", "--", ".", ":(exclude)rlt/state/**", ":(exclude)rlt/private/**"]);
     }
     dirty
@@ -222,7 +222,7 @@ pub fn merge_no_ff(dir: &Path, branch: &str, message: &str) -> bool {
     true
 }
 
-/// Outcome of staging a merge (the first half of the rollback gate). `Staged` means the merge
+/// Outcome of staging a merge (the first half of the rollback attempt). `Staged` means the merge
 /// applied cleanly but is NOT yet committed — the caller must re-test the working tree and then
 /// call `commit_merge` (keep) or `abort_merge` (roll back). `Conflict` means the merge couldn't
 /// apply and was already aborted (nothing staged).
@@ -247,7 +247,7 @@ pub fn stage_merge(dir: &Path, branch: &str) -> StagedMerge {
     StagedMerge::Staged
 }
 
-/// Commit a previously-`stage_merge`d merge (the keep path of the rollback gate). Returns true on
+/// Commit a previously-`stage_merge`d merge (the keep path of the rollback attempt). Returns true on
 /// success. A real staged `--no-ff --no-commit` merge always leaves `MERGE_HEAD` + a staged tree,
 /// so a plain commit succeeds; the no-commits-to-merge case is filtered out earlier by
 /// `stage_session` (→ `NoChanges`) and never reaches here.
@@ -256,7 +256,7 @@ pub fn commit_merge(dir: &Path, message: &str) -> bool {
 }
 
 /// True when `branch` has no commits beyond `base` (`git rev-list --count base..branch == 0`) — a
-/// session where the worker committed nothing. Under the gate, merging such a branch is a no-op
+/// session where the worker committed nothing. Under the attempt, merging such a branch is a no-op
 /// (`Already up to date`) that leaves NOTHING staged, so it must be handled as `NoChanges` rather
 /// than a stageable merge (otherwise `commit_merge` fails and the old fallback ran `reset --hard`,
 /// which would destroy any uncommitted work in the tree).
@@ -265,7 +265,7 @@ pub fn branch_has_no_new_commits(dir: &Path, base: &str, branch: &str) -> bool {
     ok && out.trim() == "0"
 }
 
-/// Abort/roll back a staged (uncommitted) merge — the rollback path of the gate, used when the
+/// Abort/roll back a staged (uncommitted) merge — the rollback path of the attempt, used when the
 /// post-merge re-test regresses. Restores the working tree + index to the pre-merge base state.
 ///
 /// A `--no-ff --no-commit` merge that actually staged anything always leaves `MERGE_HEAD`, so
@@ -323,7 +323,7 @@ pub fn remove_file(dir: &Path, path: &str) {
 /// `rlt/` folder as an Obsidian vault — to visualize the LLM wiki — never commits Obsidian's config).
 /// Idempotent, order-independent. MIGRATION: runtime state used to live at `<project>/.rlt/`, so a
 /// pre-move project ignores that now-stale path — we DROP it rather than leave two contradictory
-/// lines. Only the two runtime-state dirs are ignored under `rlt/`: the committed config + verifiers must stay tracked.
+/// lines. Only the two runtime-state dirs are ignored under `rlt/`: the committed config + evaluators must stay tracked.
 /// Best-effort.
 pub fn ensure_rlt_gitignored(dir: &Path) {
     // FIRST, and unconditionally: the `.gitignore` below is a work-tree file a rollback can delete.
@@ -365,7 +365,7 @@ pub fn ensure_rlt_gitignored(dir: &Path) {
     let _ = std::fs::write(&gi, new);
     // also stop tracking runtime state if it was committed under the OLD layout (keeps files on
     // disk). Target `rlt/state` ONLY — `git rm --cached rlt` would untrack the whole committed
-    // config + verifier library, inverting the moat. (We do NOT untrack a `.obsidian/` a user chose to
+    // config + evaluator library, inverting the moat. (We do NOT untrack a `.obsidian/` a user chose to
     // commit — only ignore it going forward.)
     let _ = git(dir, &["rm", "-r", "--cached", "--quiet", "rlt/state"]);
 }

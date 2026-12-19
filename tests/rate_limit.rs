@@ -48,7 +48,7 @@ fn reset_in_an_hour() -> String {
     at.strftime("%H:%M").to_string()
 }
 
-/// A project on `main` with one committed file, the fake worker, a `finished` verifier and `seq` as
+/// A project on `main` with one committed file, the fake worker, a `finished` evaluator and `seq` as
 /// the sequence. `plan` is the worker's script, one word per session.
 fn project(seq: &[&str], plan: &[&str], extra_cfg: &str) -> Project {
     let tmp = tempfile::tempdir().unwrap();
@@ -92,13 +92,13 @@ printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"result":"
         ),
     );
     write(&dir.join("rlt/state/STATE.md"), "do work\n");
-    let verifier = dir.join("rlt/verifiers/finished.sh");
+    let evaluator = dir.join("rlt/evaluators/finished.sh");
     write(
-        &verifier,
+        &evaluator,
         "#!/bin/sh\nif [ -f finished ]; then echo '{\"met\":true,\"value\":1,\"max\":1,\"target\":1,\"rationale\":\"y\"}'; \
          else echo '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"n\"}'; fi\n",
     );
-    chmod_x(&verifier);
+    chmod_x(&evaluator);
     for args in [
         &["init", "-q", "-b", "main"][..],
         &["config", "user.email", "t@t"],
@@ -244,7 +244,7 @@ fn stop_during_the_wait_exits_5() {
 /// A-18.3 + A-18.4, the acceptance path: the rate-limited session's half-finished work goes to
 /// `refs/rlt/partial/<run>/<n>` and the tree is reset; SIGINT during the wait exits 5 with
 /// `outcome: stopped`; `rlt run --resume` continues the SAME run with session n+1, at the step after
-/// the last kept gate, and finishes.
+/// the last kept attempt, and finishes.
 #[test]
 fn sigint_during_the_wait_exits_5_and_resume_continues_with_the_next_session() {
     let p = project(&["first", "second"], &["work", "partial", "finish"], "");

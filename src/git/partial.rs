@@ -3,7 +3,7 @@
 //! A session that a rate limit or an operator cut short is INCOMPLETE: it is never verified, so it is
 //! never merged — but the work is the operator's, and leaving it in the tree strands it (the next
 //! session would sweep it into its own commit, and a new `rlt run` refuses a dirty tree). So it is
-//! committed to a ref outside every branch, and the tree goes back to the gated state.
+//! committed to a ref outside every branch, and the tree goes back to the attempted state.
 //!
 //! The commit is built through a THROWAWAY index (`GIT_INDEX_FILE`), so neither the real index nor
 //! any branch moves: the snapshot is a side effect on the ref namespace only.

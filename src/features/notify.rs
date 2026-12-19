@@ -2,7 +2,7 @@
 //!
 //! The two load-bearing rules, both enforced here:
 //!  1. **Notify ≠ block.** This handler ALWAYS returns [`Flow::Continue`]. A flagged loop keeps
-//!     running; the human is a side-channel, never a gate. That is the whole reason the feature is
+//!     running; the human is a side-channel, never an attempt. That is the whole reason the feature is
 //!     not just "put the detector in `abort_if`".
 //!  2. **A worker-authored reason must not become worker-authored CODE.** `{{reason}}` is routinely
 //!     written by the worker (the `blocked` detector reads `rlt/state/BLOCKED.md`), and delivery runs
@@ -54,14 +54,14 @@ fn template(cmd: &str, vars: &[(&str, String)]) -> String {
 /// Fire `notify.cmd` when `notify_if` is true (cooldown-debounced) or when `abort_if` is stopping the
 /// run (§8.5 — once, cooldown ignored, `{{reason}}` = the halt expression).
 ///
-/// Registered LAST on `on_gate`, after `GateKeepRollback`: a rolled-back session's verifying is undone
+/// Registered LAST on `on_attempt`, after `AttemptKeepRollback`: a rolled-back session's verifying is undone
 /// there, so running earlier would notify about work that no longer exists.
 pub struct NotifyOnStuck;
 
 impl Handler for NotifyOnStuck {
     fn run(&self, ctx: &mut LoopState) -> Result<Flow> {
         // `res` is still in scratch here — only `CheckRunStop` (on_session_end) takes it.
-        let res = ctx.scratch.get::<RLTScratch>().res.as_ref().expect("an on_verify handler set scratch.res");
+        let res = ctx.scratch.get::<RLTScratch>().res.as_ref().expect("an on_evaluate handler set scratch.res");
         let halting = res.halt;
         // read before `ctx` is re-borrowed mutably below
         let stopping = res.stop;
@@ -104,7 +104,7 @@ impl Handler for NotifyOnStuck {
 /// The §8.5 halt ping: fired ONCE when `abort_if` stops the run, ignoring (and not consuming) the
 /// cooldown, because a terminal event is not something to debounce.
 ///
-/// A free fn because there are TWO halt paths that can reach a configured `notify:` — the gate
+/// A free fn because there are TWO halt paths that can reach a configured `notify:` — the attempt
 /// (`NotifyOnStuck`, a mid-run abort) and the baseline pass (`setup::Baseline`, `abort_if` already
 /// true at launch). The baseline one is the likelier of the two in practice: a stale
 /// `rlt/state/BLOCKED.md` survives a crash, a reboot and a rollback, so the very config a user
@@ -119,9 +119,9 @@ pub(crate) fn halt_ping(ctx: &mut LoopState, halt_reason: Option<&str>) {
     }
     // §8.5 says `{{reason}} = halt_reason`, which is the raw expression. Kept — but a bare
     // `blocked OR over_iterations` tells a human nothing, and "stop + notify" (§4) exists precisely
-    // to tell them WHY. So append the winning verifier's rationale when the expression names one:
+    // to tell them WHY. So append the winning evaluator's rationale when the expression names one:
     // `blocked OR over_iterations — BLOCKED: need the prod key`. A ceiling-only expression names no
-    // verifier, so `notify_reason` echoes the expression back and the message stays exactly as §8.5
+    // evaluator, so `notify_reason` echoes the expression back and the message stays exactly as §8.5
     // specifies. Compare SANITIZED forms, using the very function `notify_reason` ends with: it
     // normalises whitespace, strips control chars AND caps the length, so a raw
     // `blocked  OR  over_iterations` — or an `abort_if` past the 400-char cap, where a
@@ -257,7 +257,7 @@ mod tests {
 
     use crate::core::config::RelentlessConfig;
     use crate::core::engine::{CycleResult, Engine};
-    use crate::core::model::{Verifier, VerifierKind, Lifecycle, Verdict};
+    use crate::core::model::{Evaluator, EvaluatorKind, Lifecycle, Evaluation};
     use crate::isolation::Isolation;
     use std::path::Path;
 
@@ -283,7 +283,7 @@ mod tests {
         std::fs::read_to_string(dir.join("pings.txt")).unwrap_or_default().lines().map(str::to_string).collect()
     }
 
-    /// An engine that names no verifier: `notify_if` is `None`, so the `CycleResult` these tests plant
+    /// An engine that names no evaluator: `notify_if` is `None`, so the `CycleResult` these tests plant
     /// in scratch is the only source of a reason — the handler's POLICY is isolated from the core's
     /// reason-picking, which `core::engine`'s own tests already cover.
     fn quiet_engine() -> Engine {
@@ -300,8 +300,8 @@ mod tests {
             clock: Default::default(),
             cfg: cfg.clone(),
             ruler: crate::backend::for_name("claude").unwrap(),
-            verifier_model: "m".into(),
-            verifier_timeout: 1,
+            evaluator_model: "m".into(),
+            evaluator_timeout: 1,
             dir: dir.to_path_buf(),
             config_base: dir.to_path_buf(),
             eng,
@@ -325,8 +325,8 @@ mod tests {
                 prompt: None,
                 role_prompt_file: None,
                 prompt_file: None,
-                skip_verifiers: false,
-                guards: vec![],
+                stage_only: false,
+                inline: vec![],
                 isolation: tier,
                 image: crate::isolation::DEFAULT_IMAGE.into(),
                 readonly: vec![],
@@ -354,7 +354,7 @@ mod tests {
         }
     }
 
-    /// Plant the cycle an on_verify handler would have left in scratch, then run ONE session's gate.
+    /// Plant the cycle an on_evaluate handler would have left in scratch, then run ONE session's attempt.
     fn cycle(st: &mut LoopState, session: u32, notify: Option<&str>, stop: bool, halt: Option<&str>) {
         st.session = session;
         st.scratch.get::<RLTScratch>().res = Some(CycleResult {
@@ -365,7 +365,7 @@ mod tests {
             ..CycleResult::default()
         });
         let flow = NotifyOnStuck.run(st).expect("delivery is best-effort — the handler never errors");
-        assert!(matches!(flow, Flow::Continue), "notify is PURE SIGNAL: it must never gate the loop");
+        assert!(matches!(flow, Flow::Continue), "notify is PURE SIGNAL: it must never attempt the loop");
     }
 
     /// KILLS `session - last >= cooldown` → `> cooldown` (§9, §12.10). The suppression half is
@@ -377,7 +377,7 @@ mod tests {
         let (tmp, cfg) = project(3, r#"printf "%s\n" {{session}} >> pings.txt"#);
         let mut st = state(&cfg, tmp.path(), quiet_engine(), Isolation::None);
         for s in 1..=5 {
-            cycle(&mut st, s, Some("verdicts are flat"), false, None);
+            cycle(&mut st, s, Some("evaluations are flat"), false, None);
         }
         assert_eq!(pings(tmp.path()), ["1", "4"], "fires at 1, silent through 3, REFIRES at 1+3 — not at 5");
 
@@ -385,13 +385,13 @@ mod tests {
         let (tmp0, cfg0) = project(0, r#"printf "%s\n" {{session}} >> pings.txt"#);
         let mut st0 = state(&cfg0, tmp0.path(), quiet_engine(), Isolation::None);
         for s in 1..=3 {
-            cycle(&mut st0, s, Some("verdicts are flat"), false, None);
+            cycle(&mut st0, s, Some("evaluations are flat"), false, None);
         }
         assert_eq!(pings(tmp0.path()), ["1", "2", "3"], "0 ⇒ no debounce at all");
     }
 
     /// KILLS both halves of §12.10's terminal-ping rule, neither of which any fixture combines with a
-    /// live `notify_if` today: (a) gating the halt branch on `cooled_down` drops the "your overnight
+    /// live `notify_if` today: (a) attempting the halt branch on `cooled_down` drops the "your overnight
     /// run gave up, here is why" page whenever a stuck ping happened recently — precisely when a halt
     /// is likeliest; (b) letting the halt CONSUME the debounce slides the next live ping a session
     /// late. In production a halt ends the run, so (b) is only observable at handler level — which is
@@ -400,11 +400,11 @@ mod tests {
     fn the_halt_ping_ignores_the_debounce_and_does_not_consume_it() {
         let (tmp, cfg) = project(3, r#"printf "%s:%s\n" {{session}} {{reason}} >> pings.txt"#);
         let mut st = state(&cfg, tmp.path(), quiet_engine(), Isolation::None);
-        cycle(&mut st, 1, Some("verdicts are flat"), false, None); // opens a 3-session debounce
+        cycle(&mut st, 1, Some("evaluations are flat"), false, None); // opens a 3-session debounce
         cycle(&mut st, 2, None, false, Some("over_iterations")); // …the halt fires straight through it
-        cycle(&mut st, 3, Some("verdicts are flat"), false, None); // still inside the ORIGINAL window
-        cycle(&mut st, 4, Some("verdicts are flat"), false, None); // 4 = 1+3 ⇒ due, if the halt stayed out
-        assert_eq!(pings(tmp.path()), ["1:verdicts are flat", "2:over_iterations", "4:verdicts are flat"]);
+        cycle(&mut st, 3, Some("evaluations are flat"), false, None); // still inside the ORIGINAL window
+        cycle(&mut st, 4, Some("evaluations are flat"), false, None); // 4 = 1+3 ⇒ due, if the halt stayed out
+        assert_eq!(pings(tmp.path()), ["1:evaluations are flat", "2:over_iterations", "4:evaluations are flat"]);
     }
 
     /// KILLS reading `res.notify` without `res.stop`, and KILLS evaluating the cooldown BEFORE that
@@ -482,33 +482,33 @@ mod tests {
         assert!(!escapes(Isolation::Sandbox), "a `sandbox` step's notify.cmd must not reach outside the jail");
     }
 
-    /// KILLS moving `NotifyOnStuck` ahead of `GateKeepRollback` in the on_gate registration. That
+    /// KILLS moving `NotifyOnStuck` ahead of `AttemptKeepRollback` in the on_attempt registration. That
     /// order is the entire justification for the placement (§12.6) and nothing observed it: swapping
     /// the two entries compiles and passes the whole suite. Dispatched through the REAL registry
     /// entry, so what is under test is the shipped order, not a hand-assembled list.
     ///
-    /// The scenario is a gate that discards the session (nothing staged ⇒ the `_` arm restores base
+    /// The scenario is an attempt that discards the session (nothing staged ⇒ the `_` arm restores base
     /// truth and rebuilds `res`). Notifying before that pages a human about work rlt is about to throw
     /// away AND consumes the debounce, so the genuine signal N sessions later is silenced too.
     #[test]
-    fn the_gate_pings_about_kept_truth_never_about_work_it_just_discarded() {
+    fn the_attempt_pings_about_kept_truth_never_about_work_it_just_discarded() {
         let (tmp, cfg) = project(0, r#"printf "%s\n" {{reason}} >> pings.txt"#);
         // an engine whose `notify_if` is true against RESTORED base truth …
-        let mut stuck = Verifier {
+        let mut stuck = Evaluator {
             name: "stuck".into(),
-            kind: VerifierKind::Script { path: "true".into() },
+            kind: EvaluatorKind::Script { path: "true".into() },
             invariant: false,
             in_dod: false,
             timeout: None,
             ruler: None,
             state: Lifecycle::Pending,
-            last_verdict: None,
+            last_evaluation: None,
             ever_met: false,
             observe: false,
             yield_after: None,
-            guard: None,
+            inline: None,
         };
-        stuck.apply(Verdict {
+        stuck.apply(Evaluation {
             met: true,
             value: Some(90.0),
             max: Some(100.0),
@@ -520,7 +520,7 @@ mod tests {
         });
         let eng = Engine::new(vec![stuck], Some("iterations > 999999".into()), None, Some("stuck.value >= 85".into())).unwrap();
         let mut st = state(&cfg, tmp.path(), eng, Isolation::None);
-        // … while the pre-gate cycle carries a reason derived from the session about to be discarded.
+        // … while the pre-attempt cycle carries a reason derived from the session about to be discarded.
         st.session = 1;
         st.scratch.get::<RLTScratch>().res = Some(CycleResult {
             notify: Some("DISCARDED — from the rolled-back session".into()),
@@ -528,8 +528,8 @@ mod tests {
         });
 
         let l = crate::registry::Lifecycle::with_hooks(&crate::core::config::Hooks::default(), tmp.path(), Isolation::None);
-        for h in &l.on_gate {
-            h.run(&mut st).expect("the gate ran");
+        for h in &l.on_attempt {
+            h.run(&mut st).expect("the attempt ran");
         }
 
         // ONE equality pins three things: the discarded reason never left the process (the ordering),

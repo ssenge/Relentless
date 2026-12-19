@@ -1,6 +1,6 @@
 //! Running a step's ladder (A-37): its tiers, first to last, each working on what the one
 //! before left and verified by the step's own checks and critic. The first tier that meets them ends it; an unmet one
-//! hands over to the next; the last one goes to the task force as a step always did. A re-entry with a note starts one
+//! hands over to the next; the last one goes to the repair as a step always did. A re-entry with a note starts one
 //! tier above the one the step reached.
 
 use anyhow::anyhow;
@@ -9,7 +9,7 @@ use super::exec::Ctx;
 use super::ladder::{AgentTier, Mode, TierSpec};
 use super::proc::Proc;
 use super::settings::StepSettings;
-use crate::core::model::{Verifier, Verdict};
+use crate::core::model::{Evaluator, Evaluation};
 use crate::driver::Fatal;
 use crate::workflow::{commit, Outcome, Task, When};
 
@@ -17,7 +17,7 @@ use crate::workflow::{commit, Outcome, Task, When};
 const NOT_APPLICABLE: &str = "n/a: ";
 /// Repair rounds of a `converge` tier that sets no `max`: it ends sooner when it stalls.
 const CONVERGE_MAX: usize = 8;
-/// The decider's picks at most, before the step goes to the task force.
+/// The decider's picks at most, before the step goes to the repair.
 pub const DECIDE_MAX: usize = 3;
 
 /// A step that runs as a ladder: its worker's task (`base`: the step, its sections and checks), its critic, its
@@ -25,7 +25,7 @@ pub const DECIDE_MAX: usize = 3;
 pub struct Ladder<'a> {
     pub ctx: &'a Ctx<'a>,
     pub base: Task,
-    pub critic: Option<Verifier>,
+    pub critic: Option<Evaluator>,
     pub settings: &'a StepSettings,
     pub repairs: usize,
 }
@@ -49,7 +49,7 @@ impl Proc {
                 self.record_tier(l, (i, tiers.len()), &outcome, tier);
             }
             match outcome {
-                // an agent tier that doesn't climb goes to the task force itself; a tool tier last in the ladder fails here
+                // an agent tier that doesn't climb goes to the repair itself; a tool tier last in the ladder fails here
                 Outcome::Unmet(why) if !climbs => return self.ladder_failed(l, &why),
                 // a tool that doesn't apply is no attempt the next tier should build on
                 Outcome::Unmet(why) if why.starts_with(NOT_APPLICABLE) => {}
@@ -57,7 +57,7 @@ impl Proc {
                 other => return Ok(other),
             }
         }
-        // the last tier doesn't climb: it goes to the task force itself, so a ladder never ends here
+        // the last tier doesn't climb: it goes to the repair itself, so a ladder never ends here
         Ok(Outcome::NotReached)
     }
 
@@ -89,7 +89,7 @@ impl Proc {
     }
 
     /// The `agent` tier (tier `at` of `of`): the decider picks each further attempt, at most `DECIDE_MAX`; after its last
-    /// pick, or when it stops, the step goes to the task force.
+    /// pick, or when it stops, the step goes to the repair.
     fn decide(&self, l: &Ladder, mut last: String, (at, of): (usize, usize)) -> Result<Outcome, Fatal> {
         let ok = super::decider::allowed(self, l);
         for k in 1..=DECIDE_MAX {
@@ -103,20 +103,20 @@ impl Proc {
         self.ladder_failed(l, &last)
     }
 
-    /// The step failed after its last tier: the task force may repair its cause in place, and when the step's checks are
+    /// The step failed after its last tier: the repair may repair its cause in place, and when the step's checks are
     /// met then, it is done.
     fn ladder_failed(&self, l: &Ladder, why: &str) -> Result<Outcome, Fatal> {
         self.recover(&l.ctx.label, why, &|| {
-            let verdict = self.verified(l);
-            Ok((!verdict.met()).then(|| verdict.rationale().to_string()))
+            let evaluation = self.verified(l);
+            Ok((!evaluation.met()).then(|| evaluation.rationale().to_string()))
         })?;
-        self.record(&l.ctx.label, "done", true, "met after the task force's repair in place");
+        self.record(&l.ctx.label, "done", true, "met after the repair in place");
         self.flush()?;
         Ok(Outcome::Done)
     }
 
     /// A tool tier: the tool changes the step's work (`ladder.tool_run`), the change is committed, and the step's
-    /// after-hooks and checks verifier it; met, the step is done without an agent session.
+    /// after-hooks and checks evaluator it; met, the step is done without an agent session.
     fn tool_tier(&self, l: &Ladder, tool: &str) -> Result<Outcome, Fatal> {
         let (ctx, label) = (l.ctx, l.ctx.label.as_str());
         let (Some(item), Some(spec)) = (&ctx.item, &self.shared.spec.ladder) else {
@@ -130,9 +130,9 @@ impl Proc {
         }
         let slug: String = tool.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
         let command = self.render(ctx, &spec.tool_run)?.replace("{tool}", tool);
-        // the item in the name: rlt memoizes a verdict by its verifier's name, and one item's run isn't another's
-        let verifier = self.verifier(ctx, Some(&format!("tool-tier-{}-{slug}", item.key)), &command)?;
-        let ran = self.verifier_now(&verifier);
+        // the item in the name: rlt memoizes an evaluation by its evaluator's name, and one item's run isn't another's
+        let evaluator = self.evaluator(ctx, Some(&format!("tool-tier-{}-{slug}", item.key)), &command)?;
+        let ran = self.evaluator_now(&evaluator);
         let commits = spec.tool_commits.iter().map(|p| self.render(ctx, p)).collect::<Result<Vec<_>, _>>()?;
         commit_existing(&self.project, &commits, &format!("{label}: {tool}"))?;
         if ran.met() && ran.value == Some(0.0) {
@@ -141,42 +141,42 @@ impl Proc {
         if !ran.met() {
             return Ok(Outcome::Unmet(format!("{tool}: {}", ran.rationale())));
         }
-        let verdict = self.verified(l);
-        if !verdict.met() {
-            return Ok(Outcome::Unmet(format!("after {tool} ({}): {}", ran.rationale(), verdict.rationale())));
+        let evaluation = self.verified(l);
+        if !evaluation.met() {
+            return Ok(Outcome::Unmet(format!("after {tool} ({}): {}", ran.rationale(), evaluation.rationale())));
         }
         if let Some(critic) = &l.critic {
             return self.reviewed(l, critic, &item.key);
         }
-        self.record(label, "done", true, &format!("{tool} alone: {}", verdict.rationale()));
+        self.record(label, "done", true, &format!("{tool} alone: {}", evaluation.rationale()));
         self.flush()?;
         Ok(Outcome::Done)
     }
 
-    /// rlt's verifier call on a verifier (the flow derefs to it; named apart from a step's own `verifier` here).
-    pub(super) fn verifier_now(&self, j: &Verifier) -> Verdict {
-        crate::driver::Relentless::verifier(self, j)
+    /// rlt's evaluator call on an evaluator (the flow derefs to it; named apart from a step's own `evaluator` here).
+    pub(super) fn evaluator_now(&self, j: &Evaluator) -> Evaluation {
+        crate::driver::Relentless::evaluator(self, j)
     }
 
     /// The tools' result, its checks met, before the step's critic too: a task with a script first that leaves nothing
-    /// to do, so the verifiers decide without a session when the critic agrees; a point it raises gets the worker's repair
+    /// to do, so the evaluators decide without a session when the critic agrees; a point it raises gets the worker's repair
     /// round, and an unmet end climbs on.
-    fn reviewed(&self, l: &Ladder, critic: &Verifier, unit: &str) -> Result<Outcome, Fatal> {
+    fn reviewed(&self, l: &Ladder, critic: &Evaluator, unit: &str) -> Result<Outcome, Fatal> {
         let done = self.wrapper(&format!("tool-tier-{unit}-done.sh"),
                                 r#"echo '{"met": true, "rationale": "the tools did it, and its checks hold"}'"#)?;
-        let task = l.base.clone().first(Verifier::script(format!("tool-tier-{unit}-done"), done.as_str()))
+        let task = l.base.clone().first(Evaluator::script(format!("tool-tier-{unit}-done"), done.as_str()))
             .critic(critic.clone()).repairs(0).climbs();
         self.task(&task)
     }
 
     /// The step's after-hooks, then its checks in order: the first unmet one, or the last met.
-    fn verified(&self, l: &Ladder) -> Verdict {
+    fn verified(&self, l: &Ladder) -> Evaluation {
         if let Err(why) = self.check(&l.ctx.label, When::After) {
-            return Verdict::binary(false).with_rationale(why);
+            return Evaluation::binary(false).with_rationale(why);
         }
-        let mut last = Verdict::binary(true).with_rationale("no check");
+        let mut last = Evaluation::binary(true).with_rationale("no check");
         for check in &l.base.checks {
-            last = self.verifier_now(check);
+            last = self.evaluator_now(check);
             if !last.met() {
                 break;
             }
@@ -200,7 +200,7 @@ impl Proc {
     }
 
     /// The worker's task on agent tier `r`: its model, effort and agent over the step's; its repair rounds; the critic
-    /// unless it runs `once`; the earlier attempt's verdict when there was one.
+    /// unless it runs `once`; the earlier attempt's evaluation when there was one.
     fn agent_task(&self, l: &Ladder, r: &AgentTier, last: Option<&str>, climbs: bool) -> Result<Task, Fatal> {
         let mut t = l.base.clone();
         let label = &l.ctx.label;
@@ -217,7 +217,7 @@ impl Proc {
         t.critic = if r.mode == Mode::Once { None } else { l.critic.clone() };
         if let Some(why) = last {
             t = t.section(format!("## An earlier attempt\n\nAn earlier attempt at this step ended unmet; its work is in \
-                place: continue from it, and change nothing that already holds. Its last verdict:\n\n{why}"));
+                place: continue from it, and change nothing that already holds. Its last evaluation:\n\n{why}"));
         }
         Ok(if climbs { t.climbs() } else { t })
     }

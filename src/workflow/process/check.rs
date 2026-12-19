@@ -118,7 +118,7 @@ impl Ctx<'_> {
         match s.kind {
             Kind::Script => self.opt_command(&at, s.run.as_deref(), in_each),
             Kind::Agent => self.agent(s, &at, in_each),
-            Kind::Checkpoint => self.checkpoint(s, &at, in_each),
+            Kind::Gate => self.gate(s, &at, in_each),
             Kind::Each => self.each(s, &at),
             Kind::Parallel => self.block(s, &at, in_each),
             Kind::Exam => self.exam(s, &at, in_each),
@@ -131,7 +131,7 @@ impl Ctx<'_> {
         let set = |names: &[(&str, bool)]| -> Vec<String> {
             names.iter().filter(|(_, on)| *on).map(|(n, _)| (*n).to_string()).collect()
         };
-        let mine = set(&[("run", s.run.is_some()), ("prompt", s.prompt.is_some()), ("verifiers", !s.checks.is_empty()),
+        let mine = set(&[("run", s.run.is_some()), ("prompt", s.prompt.is_some()), ("evaluators", !s.checks.is_empty()),
                          ("review", s.review.is_some()), ("repairs", s.repairs.is_some()), ("sections", !s.sections.is_empty()),
                          ("quality", s.quality), ("on_fail", s.on_fail.is_some()), ("prepare", s.prepare.is_some()),
                          ("doc", s.doc.is_some()), ("question", s.question.is_some()), ("owner", s.owner.is_some()),
@@ -142,11 +142,11 @@ impl Ctx<'_> {
                          ("findings_ids", s.findings_ids.is_some()), ("dispute", s.dispute.is_some())]);
         let takes: &[&str] = match s.kind {
             Kind::Script => &["run"],
-            Kind::Agent => &["prompt", "verifiers", "review", "repairs", "sections", "quality", "on_fail"],
-            Kind::Checkpoint => &["prepare", "doc", "question", "owner", "go_live"],
+            Kind::Agent => &["prompt", "evaluators", "review", "repairs", "sections", "quality", "on_fail"],
+            Kind::Gate => &["prepare", "doc", "question", "owner", "go_live"],
             Kind::Each => &["items", "parallel", "steps"],
             Kind::Parallel => &["parallel", "steps"],
-            Kind::Exam => &["verifiers", "examinee", "answers", "grader", "repairer", "rounds", "fresh", "findings_ids", "dispute", "repairs"],
+            Kind::Exam => &["evaluators", "examinee", "answers", "grader", "repairer", "rounds", "fresh", "findings_ids", "dispute", "repairs"],
             Kind::Outside | Kind::Planned => &[],
         };
         for key in mine.iter().filter(|k| !takes.contains(&k.as_str())) {
@@ -154,7 +154,7 @@ impl Ctx<'_> {
         }
         let needs: &[&str] = match s.kind {
             Kind::Script => &["run"],
-            Kind::Checkpoint => &["doc", "question"],
+            Kind::Gate => &["doc", "question"],
             Kind::Each => &["items", "steps"],
             Kind::Parallel => &["steps"],
             Kind::Exam => &["examinee", "answers", "grader", "repairer"],
@@ -183,7 +183,7 @@ impl Ctx<'_> {
         self.opt_command(at, s.on_fail.as_deref(), in_each);
     }
 
-    fn checkpoint(&mut self, s: &Step, at: &str, in_each: bool) {
+    fn gate(&mut self, s: &Step, at: &str, in_each: bool) {
         self.opt_command(at, s.prepare.as_deref(), in_each);
         if let Some(q) = &s.question {
             self.text(at, q, in_each);
@@ -194,12 +194,12 @@ impl Ctx<'_> {
         }
     }
 
-    /// A decision taken in a checkpoint's yes reaches its owner only as a change to what the owner reads: an owner with
+    /// A decision taken in a gate's yes reaches its owner only as a change to what the owner reads: an owner with
     /// declared inputs that don't cover the decisions file would be refreshed without a session and never see it.
     fn owner_reads_decisions(&mut self, at: &str, cp: &Step, owner: &str) {
         let Some(step) = find(&self.process.phases.iter().flat_map(|p| p.steps.iter()).collect::<Vec<_>>(), owner) else { return };
         let Some(inputs) = step.settings.as_ref().and_then(|s| s.inputs.as_ref()) else { return };
-        let decisions = super::checkpoint::decisions_file(&cp.id, cp.doc.as_deref().unwrap_or_default());
+        let decisions = super::gate::decisions_file(&cp.id, cp.doc.as_deref().unwrap_or_default());
         let covers = |entry: &str| match entry.split_once('*') {
             Some((pre, post)) => decisions.starts_with(pre) && decisions.ends_with(post),
             None => entry == decisions || (entry.ends_with('/') && decisions.starts_with(entry)),
@@ -233,7 +233,7 @@ impl Ctx<'_> {
         }
     }
 
-    /// What a parallel `each` or `parallel` step can't do: no lane without room, no human's yes inside a lane (a checkpoint
+    /// What a parallel `each` or `parallel` step can't do: no lane without room, no human's yes inside a lane (a gate
     /// ends the run until answered, and a lane has nobody to answer it), and nothing parallel inside a lane, which runs its
     /// steps in sequence (nesting is for a Rust driver's forks).
     fn parallel(&mut self, par: Option<&super::format::Parallel>, s: &Step, at: &str) {
@@ -252,8 +252,8 @@ impl Ctx<'_> {
         }
         walk(&s.steps, &mut inside);
         let what = if s.kind == Kind::Each { "`each`" } else { "step" };
-        for st in inside.iter().filter(|st| st.kind == Kind::Checkpoint) {
-            self.out.push(format!("step `{}`: a checkpoint inside a parallel {what} (`{}`): a lane has no one to answer it", st.id, s.id));
+        for st in inside.iter().filter(|st| st.kind == Kind::Gate) {
+            self.out.push(format!("step `{}`: a gate inside a parallel {what} (`{}`): a lane has no one to answer it", st.id, s.id));
         }
         for st in inside.iter().filter(|st| st.kind == Kind::Parallel || st.parallel.is_some()) {
             self.out.push(format!("step `{}`: parallel inside the parallel {what} `{}`: a lane runs its steps in sequence", st.id, s.id));
@@ -315,25 +315,25 @@ impl Ctx<'_> {
     fn checks(&mut self, at: &str, checks: &[Check], in_each: bool) {
         let mut names = BTreeSet::new();
         for c in checks {
-            match (c.verifier(), c.command()) {
-                (Some(j), _) if !self.process.verifiers.contains_key(j) => {
-                    self.out.push(format!("{at}: a check names the verifier `{j}`, which `verifiers:` doesn't declare"))
+            match (c.evaluator(), c.command()) {
+                (Some(j), _) if !self.process.evaluators.contains_key(j) => {
+                    self.out.push(format!("{at}: a check names the evaluator `{j}`, which `evaluators:` doesn't declare"))
                 }
                 (_, Some(command)) => self.command(at, command, in_each),
                 _ => {}
             }
-            let (observe, guard) = c.marks();
-            if observe && guard.is_some() {
-                self.out.push(format!("{at}: a check is observe-only or a stop guard, not both: an observe-only check never blocks"));
+            let (observe, inline) = c.marks();
+            if observe && inline.is_some() {
+                self.out.push(format!("{at}: a check is observe-only or an inline evaluator, not both: an observe-only check never blocks"));
             }
             match c.yield_after() {
                 Some(0) => self.out.push(format!("{at}: `yield_after: 0` would never decide: give it at least 1")),
                 Some(_) if observe => self.out.push(format!("{at}: a check is observe-only or yields, not both: an observe-only check never decides")),
                 _ => {}
             }
-            let declared = c.verifier().and_then(|j| self.process.verifiers.get(j));
-            if guard.is_some() && declared.is_some_and(|o| o.template.is_some()) {
-                self.out.push(format!("{at}: a `template:` verifier cannot be a stop guard: it is a closure of rlt's own process"));
+            let declared = c.evaluator().and_then(|j| self.process.evaluators.get(j));
+            if inline.is_some() && declared.is_some_and(|o| o.template.is_some()) {
+                self.out.push(format!("{at}: a `template:` evaluator cannot be an inline evaluator: it is a closure of rlt's own process"));
             }
             if c.last_only() && !in_each {
                 self.out.push(format!("{at}: `when: last` only means something inside an `each`"));
@@ -388,15 +388,15 @@ impl Ctx<'_> {
         }
         let found = super::declared::problems(p, &self.home);
         self.out.extend(found);
-        for (name, o) in &p.verifiers {
+        for (name, o) in &p.evaluators {
             if let Some(template) = &o.template {
-                self.file(&format!("verifiers.{name}"), "template.from", &template.from, &[]);
+                self.file(&format!("evaluators.{name}"), "template.from", &template.from, &[]);
             }
         }
         if let Some(file) = p.run.hooks.as_ref().and_then(|h| h.process.as_ref()) {
-            for name in super::hooks::verifier_names(&self.home.join(file)) {
-                if !p.verifiers.contains_key(&name) {
-                    self.out.push(format!("run.hooks.process: `{file}` names the verifier `{name}`, which `verifiers:` doesn't declare"));
+            for name in super::hooks::evaluator_names(&self.home.join(file)) {
+                if !p.evaluators.contains_key(&name) {
+                    self.out.push(format!("run.hooks.process: `{file}` names the evaluator `{name}`, which `evaluators:` doesn't declare"));
                 }
             }
         }
@@ -417,30 +417,30 @@ impl Ctx<'_> {
         for s in &p.run.brief.sections {
             self.section("run.brief", s, true);
         }
-        self.task_force();
+        self.repair();
     }
 
-    fn task_force(&mut self) {
-        let Some(tf) = &self.process.task_force else { return };
+    fn repair(&mut self) {
+        let Some(tf) = &self.process.repair else { return };
         if let Some(prompt) = &tf.prompt {
-            self.file("task_force", "prompt", prompt.file(), &[]);
+            self.file("repair", "prompt", prompt.file(), &[]);
         }
         for d in &tf.deny {
-            self.deny("task_force", d);
+            self.deny("repair", d);
         }
         for s in &tf.sections {
-            self.section("task_force", s, false);
+            self.section("repair", s, false);
         }
         for c in &tf.checks {
-            self.command("task_force.checks", c, false);
+            self.command("repair.checks", c, false);
         }
         for t in &tf.trust {
             if !self.ids.contains(&t.failed_in) {
-                self.out.push(format!("task_force.trust: `failed_in: {}` names no phase or step", t.failed_in));
+                self.out.push(format!("repair.trust: `failed_in: {}` names no phase or step", t.failed_in));
             }
-            self.step_ref("task_force.trust", "reenter", &t.reenter);
+            self.step_ref("repair.trust", "reenter", &t.reenter);
             for e in &t.except {
-                self.step_ref("task_force.trust", "except", e);
+                self.step_ref("repair.trust", "except", e);
             }
         }
     }
@@ -606,15 +606,15 @@ mod tests {
     }
 
     const GOOD: &str = "vars: { legacy: legacy }\nroles: { file: tools.yaml }\ndeny: { inputs: [task.md] }\n\
-        task_force: { prompt: prompts/tf.md, checks: [scripts/fix.sh], trust: [{ failed_in: verify, reenter: build }] }\n\
+        repair: { prompt: prompts/tf.md, checks: [scripts/fix.sh], trust: [{ failed_in: verify, reenter: build }] }\n\
         phases:\n- id: verify\n  name: Verify\n  steps:\n\
         \x20 - { id: build, name: Build, kind: agent, review: true, deny: [inputs, \"{{ legacy }}/**\"], checks: [scripts/check.sh] }\n\
         \x20 - { id: units, name: Units, kind: each, items: { file: plan.yaml }, steps: [\
         { id: merge, name: Merge, kind: script, run: \"scripts/merge.sh {{ item }} {{ item.scope }}\" }] }\n\
-        \x20 - { id: cp-build, name: OK, kind: checkpoint, prepare: scripts/doc.sh, doc: a.md, question: \"{{ cp.cp-build }}: ok?\", owner: build }\n";
+        \x20 - { id: cp-build, name: OK, kind: gate, prepare: scripts/doc.sh, doc: a.md, question: \"{{ gate.cp-build }}: ok?\", owner: build }\n";
 
     fn files() -> Vec<(&'static str, &'static str)> {
-        vec![("prompts/build.md", "Do {{ legacy }} for {{ step.build }}. ${{ github.sha }}"), ("verifiers/build-review.md", "review"),
+        vec![("prompts/build.md", "Do {{ legacy }} for {{ step.build }}. ${{ github.sha }}"), ("evaluators/build-review.md", "review"),
              ("prompts/tf.md", "tf"), ("scripts/check.sh", "x"), ("scripts/merge.sh", "x"), ("scripts/doc.sh", "x"), ("scripts/fix.sh", "x")]
     }
 
@@ -628,42 +628,42 @@ mod tests {
     /// Each kind of mistake is listed, with where it is.
     #[test]
     fn every_kind_of_mistake_is_listed() {
-        let bad = GOOD.replace("review: true", "review: verifiers/nope.md").replace("scripts/check.sh", "scripts/gone.sh")
+        let bad = GOOD.replace("review: true", "review: evaluators/nope.md").replace("scripts/check.sh", "scripts/gone.sh")
             .replace("reenter: build", "reenter: nobody").replace("owner: build", "owner: ghost")
             .replace("{{ item.scope }}", "{{ typo }}").replace("id: merge", "id: Merge")
             .replace("deny: [inputs,", "deny: [inputz,").replace("scripts/fix.sh", "scripts/nofix.sh");
         let dir = home(&files(), &bad);
         let problems = check(&dir.path().join("process.yaml")).join("\n");
-        for expect in ["review `verifiers/nope.md` is not a file", "command `scripts/gone.sh` is not a file",
+        for expect in ["review `evaluators/nope.md` is not a file", "command `scripts/gone.sh` is not a file",
                        "`reenter: nobody` names no step", "`owner: ghost` names no step", "unknown variable `{{ typo }}`",
-                       "step id `Merge`", "deny `inputz` is no list", "task_force.checks: command `scripts/nofix.sh` is not a file"] {
+                       "step id `Merge`", "deny `inputz` is no list", "repair.checks: command `scripts/nofix.sh` is not a file"] {
             assert!(problems.contains(expect), "missing {expect:?} in:\n{problems}");
         }
     }
 
-    /// Declared verifiers (A-38): a check names one the file declares, a hooks entry too; one it doesn't declare, a
-    /// badly shaped declaration and a hooks entry for a verifier nobody declared are each listed at where they are.
+    /// Declared evaluators (A-38): a check names one the file declares, a hooks entry too; one it doesn't declare, a
+    /// badly shaped declaration and a hooks entry for an evaluator nobody declared are each listed at where they are.
     #[test]
-    fn declared_verifiers_are_held_to_their_declarations() {
-        let declared = GOOD.replace("vars:", "verifiers: { tests: { command: pytest -q }, parse: { metric: { id: syntax.parse_errors }, max: 0 } }\nvars:")
-            .replace("checks: [scripts/check.sh]", "checks: [scripts/check.sh, { verifier: tests }, { verifier: parse, when: last }]")
+    fn declared_evaluators_are_held_to_their_declarations() {
+        let declared = GOOD.replace("vars:", "evaluators: { tests: { command: pytest -q }, parse: { metric: { id: syntax.parse_errors }, max: 0 } }\nvars:")
+            .replace("checks: [scripts/check.sh]", "checks: [scripts/check.sh, { evaluator: tests }, { evaluator: parse, when: last }]")
             .replace("phases:", "run: { hooks: { process: hooks.yaml } }\nphases:");
         let mut f = files();
-        f.push(("hooks.yaml", "step: { after: [{ verifier: parse }] }\n"));
+        f.push(("hooks.yaml", "step: { after: [{ evaluator: parse }] }\n"));
         let dir = home(&f, &declared);
         let found = check(&dir.path().join("process.yaml")).join("\n");
         assert!(found.contains("`when: last` only means something inside an `each`"), "{found}");
-        assert!(!found.contains("names the verifier"), "declared verifiers are known: {found}");
+        assert!(!found.contains("names the evaluator"), "declared evaluators are known: {found}");
 
-        let bad = declared.replace("{ verifier: tests }", "{ verifier: nobody }").replace("when: last", "when: x")
-            .replace("verifiers: {", "verifiers: { empty: {}, both: { command: x, metric: { id: a.b }, max: 1 }, form: { template: { doc: a.md, from: gone.md } },");
-        f.last_mut().unwrap().1 = "step: { after: [{ verifier: ghost }], before: [verifiers/x.py] }\n";
+        let bad = declared.replace("{ evaluator: tests }", "{ evaluator: nobody }").replace("when: last", "when: x")
+            .replace("evaluators: {", "evaluators: { empty: {}, both: { command: x, metric: { id: a.b }, max: 1 }, form: { template: { doc: a.md, from: gone.md } },");
+        f.last_mut().unwrap().1 = "step: { after: [{ evaluator: ghost }], before: [evaluators/x.py] }\n";
         let dir = home(&f, &bad);
         let found = check(&dir.path().join("process.yaml")).join("\n");
-        for expect in ["a check names the verifier `nobody`, which `verifiers:` doesn't declare",
-                       "verifiers.empty: declares none of `metric`, `score`, `command` or `template`", "verifiers.both: ",
-                       "verifiers.form",
-                       "`hooks.yaml` names the verifier `ghost`, which `verifiers:` doesn't declare"] {
+        for expect in ["a check names the evaluator `nobody`, which `evaluators:` doesn't declare",
+                       "evaluators.empty: declares none of `metric`, `score`, `command` or `template`", "evaluators.both: ",
+                       "evaluators.form",
+                       "`hooks.yaml` names the evaluator `ghost`, which `evaluators:` doesn't declare"] {
             assert!(found.contains(expect), "missing {expect:?} in:\n{found}");
         }
     }
@@ -677,7 +677,7 @@ mod tests {
         f[0].1 = "uses {{ step.typo }} and {{ nope }}";
         let dir = home(&f, &bad);
         let problems = check(&dir.path().join("process.yaml")).join("\n");
-        for expect in ["`prompt` doesn't belong to a Script step", "a Checkpoint step needs `doc`", "used twice",
+        for expect in ["`prompt` doesn't belong to a Script step", "a Gate step needs `doc`", "used twice",
                        "uses `{{ step.typo }}`", "uses `{{ nope }}`"] {
             assert!(problems.contains(expect), "missing {expect:?} in:\n{problems}");
         }

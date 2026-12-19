@@ -2,18 +2,18 @@
 //! two questions a container run cannot answer for itself until a session has already failed.
 //!
 //! 1. **Does the image have the CLI?** A worker step runs `claude`/`codex` inside its image, and the
-//!    verifiers' image runs the ruler's CLI for an rubric verifier and `swe-metrics` for a metric or score
-//!    verifier. Missing, every session dies at spawn.
+//!    evaluators' image runs the ruler's CLI for an rubric evaluator and `swe-metrics` for a metric or score
+//!    evaluator. Missing, every session dies at spawn.
 //! 2. **Can the engine see the paths rlt mounts?** A VM-backed engine (colima, lima) shares only
 //!    some host directories with its VM, and a bind of one it cannot see is not an error — the
-//!    container gets an EMPTY directory there. A worker in an empty project, or a verifier reading an
+//!    container gets an EMPTY directory there. A worker in an empty project, or an evaluator reading an
 //!    empty context, is a session that runs, reports success, and did nothing real.
 //!
 //! Both are refusals, located at the key that chose the image or the path ([`assess`]), so `rlt
 //! check` lists them and `rlt run` will not start. The facts also feed `rlt doctor --json`.
 
 use crate::core::config::RelentlessConfig;
-use crate::core::model::{Verifier, VerifierKind};
+use crate::core::model::{Evaluator, EvaluatorKind};
 use crate::problem::Problem;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -37,14 +37,14 @@ pub struct ImageFacts {
 struct Need {
     /// the config key that chose it first — where a failure to start it is reported.
     at: String,
-    /// each CLI it must have, with the key of what runs it there (a step's image, the verifiers').
+    /// each CLI it must have, with the key of what runs it there (a step's image, the evaluators').
     bins: Vec<(String, String)>,
 }
 
 /// Probe every image `cfg` runs in and report each problem at its key. Runs nothing when the config
 /// has no container tier or no engine answers (that refusal is the tier check's).
-pub fn assess(cfg: &RelentlessConfig, verifiers: &[Verifier], dir: &Path) -> (Vec<ImageFacts>, Vec<Problem>) {
-    let needs = needs(cfg, verifiers);
+pub fn assess(cfg: &RelentlessConfig, evaluators: &[Evaluator], dir: &Path) -> (Vec<ImageFacts>, Vec<Problem>) {
+    let needs = needs(cfg, evaluators);
     if needs.is_empty() || !super::container_available() {
         return (Vec::new(), Vec::new());
     }
@@ -90,10 +90,10 @@ pub fn missing_cli(at: &str, image: &str, bin: &str) -> Problem {
     ))
 }
 
-/// The config key that chose the verifiers' image — where its problems are reported.
-pub fn verifier_image_key(cfg: &RelentlessConfig) -> &'static str {
-    if cfg.verifier.image.is_some() {
-        "verifier.image"
+/// The config key that chose the evaluators' image — where its problems are reported.
+pub fn evaluator_image_key(cfg: &RelentlessConfig) -> &'static str {
+    if cfg.evaluator.image.is_some() {
+        "evaluator.image"
     } else if cfg.defaults.image.is_some() {
         "defaults.image"
     } else {
@@ -102,7 +102,7 @@ pub fn verifier_image_key(cfg: &RelentlessConfig) -> &'static str {
 }
 
 /// Every image the run starts a container from, with the CLIs it must have.
-fn needs(cfg: &RelentlessConfig, verifiers: &[Verifier]) -> BTreeMap<String, Need> {
+fn needs(cfg: &RelentlessConfig, evaluators: &[Evaluator]) -> BTreeMap<String, Need> {
     use super::Isolation::Container;
     let mut out: BTreeMap<String, Need> = BTreeMap::new();
     let mut add = |image: String, at: String, bin: Option<&str>| {
@@ -129,12 +129,12 @@ fn needs(cfg: &RelentlessConfig, verifiers: &[Verifier]) -> BTreeMap<String, Nee
         add(s.image.clone(), at, s.backend().ok().map(|b| b.bin()));
     }
     if cfg.run_isolation() == Container {
-        if let Ok(image) = cfg.verifier_image() {
-            let at = verifier_image_key(cfg);
-            let llm = verifiers.iter().any(|j| matches!(j.kind, VerifierKind::Llm { .. }));
+        if let Ok(image) = cfg.evaluator_image() {
+            let at = evaluator_image_key(cfg);
+            let llm = evaluators.iter().any(|j| matches!(j.kind, EvaluatorKind::Llm { .. }));
             let ruler = cfg.ruler_backend().ok().filter(|_| llm).map(|b| b.bin());
             add(image.clone(), at.into(), ruler);
-            let measured = verifiers.iter().any(|j| matches!(j.kind, VerifierKind::Metric(_) | VerifierKind::Score(_)));
+            let measured = evaluators.iter().any(|j| matches!(j.kind, EvaluatorKind::Metric(_) | EvaluatorKind::Score(_)));
             add(image, at.into(), measured.then_some(crate::metrics::measure::PROGRAM));
         }
     }
@@ -223,52 +223,52 @@ mod tests {
     }
 
     /// Each image once, with the CLIs it needs and the key that chose it: a container step's agent;
-    /// the ruler in the verifiers' image only when an rubric verifier exists.
+    /// the ruler in the evaluators' image only when an rubric evaluator exists.
     #[test]
     fn every_container_image_is_needed_with_its_clis_at_its_key() {
-        let c = cfg("roles: { b: { agent: codex } }\nsteps:\n  a: { isolation: container, image: \"x:1\" }\n  b: { role: b, isolation: container, image: \"x:1\" }\n  c: { isolation: sandbox }\nverifier: { image: \"j:1\" }\n");
+        let c = cfg("roles: { b: { agent: codex } }\nsteps:\n  a: { isolation: container, image: \"x:1\" }\n  b: { role: b, isolation: container, image: \"x:1\" }\n  c: { isolation: sandbox }\nevaluator: { image: \"j:1\" }\n");
         let n = needs(&c, &[]);
         assert_eq!(n.keys().collect::<Vec<_>>(), ["j:1", "x:1"]);
         let bins = |n: &Need| n.bins.iter().map(|(b, _)| b.clone()).collect::<Vec<_>>();
         assert_eq!(bins(&n["x:1"]), ["claude", "codex"]);
         assert_eq!(n["x:1"].at, "steps.a.image");
-        assert!(n["j:1"].bins.is_empty(), "no rubric verifier ⇒ the verifiers' image needs no CLI");
-        let llm = Verifier {
+        assert!(n["j:1"].bins.is_empty(), "no rubric evaluator ⇒ the evaluators' image needs no CLI");
+        let llm = Evaluator {
             name: "r".into(),
-            kind: VerifierKind::Llm { path: "r.md".into(), inputs: vec![] },
+            kind: EvaluatorKind::Llm { path: "r.md".into(), inputs: vec![] },
             invariant: false,
             in_dod: true,
             timeout: None,
             ruler: None,
             state: crate::core::model::Lifecycle::Pending,
-            last_verdict: None,
+            last_evaluation: None,
             ever_met: false,
             observe: false,
             yield_after: None,
-            guard: None,
+            inline: None,
         };
         assert_eq!(bins(&needs(&c, &[llm])["j:1"]), ["claude"]);
         assert!(needs(&cfg("steps: { a: { isolation: sandbox } }\n"), &[]).is_empty());
-        let metric = Verifier {
+        let metric = Evaluator {
             name: "cc".into(),
-            kind: VerifierKind::Metric(Box::new(crate::metrics::MetricVerifier::new("complexity.cyclomatic").max(10.0))),
+            kind: EvaluatorKind::Metric(Box::new(crate::metrics::MetricEvaluator::new("complexity.cyclomatic").max(10.0))),
             invariant: false,
             in_dod: true,
             timeout: None,
             ruler: None,
             state: crate::core::model::Lifecycle::Pending,
-            last_verdict: None,
+            last_evaluation: None,
             ever_met: false,
             observe: false,
             yield_after: None,
-            guard: None,
+            inline: None,
         };
-        assert_eq!(needs(&c, std::slice::from_ref(&metric))["j:1"].bins, [("swe-metrics".to_string(), "verifier.image".to_string())], "a metric verifier ⇒ swe-metrics in the verifiers' image");
-        // one image for the worker and the verifiers: each CLI is reported at the key of what runs it
-        let shared = cfg("defaults: { isolation: container, image: \"x:1\" }\nsteps: { a: {} }\nverifier: { image: \"x:1\" }\n");
+        assert_eq!(needs(&c, std::slice::from_ref(&metric))["j:1"].bins, [("swe-metrics".to_string(), "evaluator.image".to_string())], "a metric evaluator ⇒ swe-metrics in the evaluators' image");
+        // one image for the worker and the evaluators: each CLI is reported at the key of what runs it
+        let shared = cfg("defaults: { isolation: container, image: \"x:1\" }\nsteps: { a: {} }\nevaluator: { image: \"x:1\" }\n");
         let n = needs(&shared, &[metric]);
-        assert_eq!(n["x:1"].bins, [("claude".to_string(), "defaults.image".to_string()), ("swe-metrics".to_string(), "verifier.image".to_string())]);
-        assert_eq!(verifier_image_key(&c), "verifier.image");
+        assert_eq!(n["x:1"].bins, [("claude".to_string(), "defaults.image".to_string()), ("swe-metrics".to_string(), "evaluator.image".to_string())]);
+        assert_eq!(evaluator_image_key(&c), "evaluator.image");
     }
 
     #[test]

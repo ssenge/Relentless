@@ -18,30 +18,30 @@ fn failed(outcome: &SessionOutcome) -> bool {
     outcome.exit_code != Some(0) || outcome.killed_by_watchdog || outcome.timed_out
 }
 
-/// The flags that guard this session's stop, when the step has guard verifiers and its agent can run them: those of the step
-/// (a driver's `Step::guard`) and, on the YAML path, those of the run-set. A guard that cannot be set says why and the session
-/// runs without it: the gate is the contract, the guard only a nudge.
-fn guard_args(ctx: &mut LoopState, agent: &crate::backend::BackendRef, step: &crate::core::config::ResolvedStep) -> Vec<String> {
-    let mut verifiers = step.guards.clone();
-    if !step.skip_verifiers {
-        verifiers.extend(ctx.eng.verifiers.iter().filter(|v| v.guard.is_some()).cloned());
+/// The flags that run inline evaluators at this session's stop, when the step has inline evaluators and its agent can run them: those of the step
+/// (a driver's `Atom::inline`) and, on the YAML path, those of the run-set. An inline evaluator that cannot be set says why and the session
+/// runs without it: the attempt is the contract, the inline evaluator only a nudge.
+fn inline_args(ctx: &mut LoopState, agent: &crate::backend::BackendRef, step: &crate::core::config::ResolvedStep) -> Vec<String> {
+    let mut evaluators = step.inline.clone();
+    if !step.stage_only {
+        evaluators.extend(ctx.eng.evaluators.iter().filter(|v| v.inline.is_some()).cloned());
     }
-    if verifiers.is_empty() {
+    if evaluators.is_empty() {
         return vec![];
     }
-    if !agent.capabilities().supports_stop_guard {
-        eprintln!("  ⚠ step `{}` runs without its stop guard: agent `{}` has no stop hook", step.name, step.agent);
+    if !agent.capabilities().supports_inline {
+        eprintln!("  ⚠ step `{}` runs without its inline evaluator: agent `{}` has no stop hook", step.name, step.agent);
         return vec![];
     }
     // absolute: the hook runs from the agent's folder and reads the spec by this path
     let dir = std::fs::canonicalize(&ctx.dir).unwrap_or_else(|_| ctx.dir.clone());
-    let ruler = crate::guard::Ruler { agent: ctx.cfg.verifier.agent.clone(), model: ctx.verifier_model.clone(), effort: String::new() };
-    let defaults = crate::guard::Defaults { timeout: ctx.verifier_timeout, ruler };
+    let ruler = crate::inline::Ruler { agent: ctx.cfg.evaluator.agent.clone(), model: ctx.evaluator_model.clone(), effort: String::new() };
+    let defaults = crate::inline::Defaults { timeout: ctx.evaluator_timeout, ruler };
     let base = Some(ctx.ext.get::<RLTState>().git.iso_base.clone()).filter(|b| !b.is_empty());
-    let site = crate::guard::Site { base, container: step.isolation == crate::isolation::Isolation::Container };
-    let launched = crate::guard::plan(&verifiers, &dir, &defaults).and_then(|guards| crate::guard::launch(&guards, &dir, ctx.session, &site));
+    let site = crate::inline::Site { base, container: step.isolation == crate::isolation::Isolation::Container };
+    let launched = crate::inline::plan(&evaluators, &dir, &defaults).and_then(|planned| crate::inline::launch(&planned, &dir, ctx.session, &site));
     launched.unwrap_or_else(|why| {
-        eprintln!("  ⚠ step `{}` runs without its stop guard: {why}", step.name);
+        eprintln!("  ⚠ step `{}` runs without its stop inline: {why}", step.name);
         vec![]
     })
 }
@@ -94,8 +94,8 @@ impl Handler for LaunchWorker {
                 return Ok(Flow::Continue);
             }
         };
-        let guard = guard_args(ctx, &agent, &step);
-        step.worker_args.extend(guard);
+        let inline = inline_args(ctx, &agent, &step);
+        step.worker_args.extend(inline);
         let model = step.model(&*agent).to_string();
         let effort = step.effort(&*agent).to_string();
         let isolation = step.isolation;
@@ -118,7 +118,7 @@ impl Handler for LaunchWorker {
         if let Some(why) = crate::os::disk::run_shortfall(ctx.cfg.min_free_disk, &ctx.dir) {
             return Ok(Flow::Stop(ctx.disk_halt(&why)));
         }
-        // another lane's rate limit closes the gate for this agent: no session starts before it reopens
+        // another lane's rate limit closes the attempt for this agent: no session starts before it reopens
         if let Some((lane, key)) = &ctx.lane {
             lane.note_step(key, &step.name);
             lane.wait_rate(&step.agent);
@@ -177,11 +177,11 @@ impl Handler for LaunchWorker {
             outcome.usage.cost_usd.unwrap_or(0.0),
             ctx.cost_spent,
         );
-        if let Some(said) = crate::guard::summary(&ctx.dir, ctx.session) {
+        if let Some(said) = crate::inline::summary(&ctx.dir, ctx.session) {
             eprintln!("  🛡 {said}");
         }
-        // what a rubric guard's ruler spent in the hook counts against the ceilings, as a rubric verifier at the gate does
-        for (agent, usage) in crate::guard::spent(&ctx.dir, ctx.session) {
+        // what a rubric inline evaluator's ruler spent in the hook counts against the ceilings, as a rubric evaluator at the attempt does
+        for (agent, usage) in crate::inline::spent(&ctx.dir, ctx.session) {
             ctx.charge_ruler_as(&agent, &[usage]);
         }
         // warn (loudly) if the agent never touched its forward state file (§5.6 / OQ3).

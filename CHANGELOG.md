@@ -2,6 +2,29 @@
 
 Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; the entries below 0.1.0 keep the old names). Newest first; each entry names the config keys and interfaces it touches.
 
+## Unreleased
+
+### Changed
+- **The vocabulary of the rework (stage 1), everywhere and without aliases.** Old names are removed, not deprecated:
+  - verifier → **evaluator** (every kind: script, rubric, declared, metric, score, template, command): `Evaluator`,
+    `EvaluatorCtx`, `MetricEvaluator`, `ScoreEvaluator`, YAML `evaluators:` (declared) and `evaluator:` (run settings,
+    `evaluator_agent`/`_model`/`_timeout`/`_image`), `evaluator_cache`, `any_evaluator_error`, the `rlt/evaluators/` and
+    `~/.rlt/evaluators/` folders, `rlt evaluate <file> <name>` (was `rlt verify`), the loop stage `evaluate`.
+  - verdict → **evaluation**: `Evaluation`, `EvaluationRecord`, `rlt/private/evaluations.jsonl`; `met` and `value` stay.
+  - `skip_verifiers` → **`stage_only`**.
+  - stop guard → **inline evaluator**: `evaluators.<n>.inline`, `Atom::inline`, `Evaluator::inline`, the hidden
+    `rlt inline-hook --spec` (was `rlt guard`), `src/inline/`, `rlt/private/inline/`.
+  - keep-or-roll-back gate → **attempt**: `rlt.attempt()`, `AttemptOutcome`, `AttemptFailure`, `AttemptState`,
+    `rlt/private/attempt.json`, the call record and loop stage `attempt`. (`gate_regressions` stays until the `invariant:` block.)
+  - checkpoint → **gate**: process step `kind: gate`, gate labels `G<k>` (were `CP<k>`), template names `{{ gate.<id> }}`,
+    `rlt.gate_bool`/`gate_choose`/`gate_input` (were `hil_*`), the worker's `rlt gate bool|choose|input` (was `rlt hil`),
+    `GET /api/gate` (was `/api/checkpoint`).
+  - task force → **repair**: `repair:` in a process file, `RepairSpec`, the `repair` history kind, `defaults/repair.md`.
+    A step's own fix round, which shared the word, is now a **retry**: history kind `retry`, `retries` and the state
+    `retried` in the process report, the `retry` category of the profile.
+  - the driver's `Step` → **`Atom`**, `StepOutcome` → **`AtomOutcome`** (`rlt.step(&atom)` keeps its name).
+  - Schemas: `docs/schemas/report.v5.json` and `status.v3.json`; the older report and status schemas are deleted.
+
 ## 0.8.3 (2026-12-14)
 
 ### Added

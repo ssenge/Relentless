@@ -1,5 +1,5 @@
 <!-- OPEN HUMAN ASKS — the reply channel for a loop that is waiting on a person.
-     A `hil_*` call blocks with NO TIMEOUT, so a run waiting here waits indefinitely: this panel is
+     A `gate_*` call blocks with NO TIMEOUT, so a run waiting here waits indefinitely: this panel is
      most of the mitigation for "somebody forgot to answer". It therefore renders ABOVE everything
      else on the page and leads with the age, not the question — a blocked loop outranks a score.
      The ask arrives via `state.json.asks` (polled with the rest of the state); the answer goes back

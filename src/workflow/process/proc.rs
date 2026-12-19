@@ -1,5 +1,5 @@
 //! A run of a process (A-37): rlt's flow plus how this process's steps run: its settings, hooks
-//! around steps and phases, the verifier cache, the processes steps leave running, and the registries the flow's callbacks
+//! around steps and phases, the evaluator cache, the processes steps leave running, and the registries the flow's callbacks
 //! need (a step's key, its phase). What the interpreter ([`super::run`]) and the step kinds work through.
 
 use std::cell::RefCell;
@@ -13,8 +13,8 @@ use super::hooks::{self, Scope, When};
 use super::number::Numbered;
 use super::settings::Settings;
 use super::{bases, leftovers};
-use crate::core::model::{Verifier, VerifierKind};
-use crate::driver::{Relentless, Fatal, Step};
+use crate::core::model::{Evaluator, EvaluatorKind};
+use crate::driver::{Relentless, Fatal, Atom};
 use crate::workflow::{Flow, Roles, Run};
 
 /// What the flow's callbacks share with the run: they outlive the call that registered them, so they hold it by `Rc`.
@@ -32,7 +32,7 @@ pub struct Shared {
     pub ids: RefCell<HashMap<String, String>>,
     /// key → its phase's id
     pub phases: RefCell<HashMap<String, String>>,
-    /// key → what the task force's brief says the failed step keeps to
+    /// key → what the repair's brief says the failed step keeps to
     pub constraints: RefCell<HashMap<String, String>>,
     /// the phase the run is in
     pub phase: RefCell<Option<String>>,
@@ -48,7 +48,7 @@ pub struct Init {
     pub settings: Settings,
     pub vars: BTreeMap<String, String>,
     pub roles: Option<Roles>,
-    pub force: Option<Step>,
+    pub force: Option<Atom>,
 }
 
 /// A run of a process: rlt's flow, the process's settings and the registries.
@@ -70,7 +70,7 @@ impl Deref for Proc {
 }
 
 impl Proc {
-    /// The run on `rlt`, starting and ending as `run` says, with the process's callbacks and its task force.
+    /// The run on `rlt`, starting and ending as `run` says, with the process's callbacks and its repair.
     pub fn new(rlt: Relentless, run: Run, init: Init) -> Proc {
         Proc::build(rlt, run, init, None)
     }
@@ -86,7 +86,7 @@ impl Proc {
     }
 
     /// One lane of a parallel `each`: the run's engine instance in the lane's worktree. It starts in `phase` (the phase
-    /// the run was in at the `each`: its `pre` commands ran once, not once per lane), leaves the verdict cache the lanes
+    /// the run was in at the `each`: its `pre` commands ran once, not once per lane), leaves the evaluation cache the lanes
     /// share alone, and ends only the processes its own steps left running; `begun`: the run had come to its `--from`, so the
     /// lane's steps run whatever `--from` names.
     pub fn new_lane(rlt: Relentless, run: Run, init: Init, (phase, begun): (Option<String>, bool)) -> Proc {
@@ -101,7 +101,7 @@ impl Proc {
         let project = rlt.dir().to_path_buf();
         let spec = &init.spec;
         if lane.is_none() {
-            let _ = std::fs::remove_dir_all(crate::git::common_dir(&project).join("rlt-verdicts"));
+            let _ = std::fs::remove_dir_all(crate::git::common_dir(&project).join("rlt-evaluations"));
         }
         let roots = if lane.is_some() { leftovers::Roots::Spawned } else { leftovers::Roots::Process };
         let watch = spec.run.leftovers.then(|| {
@@ -120,16 +120,16 @@ impl Proc {
             flow = flow.history(h);
         }
         flow = flow.own(spec.run.own.clone());
-        if let (Some(tf), Some(force)) = (&spec.task_force, init.force) {
+        if let (Some(tf), Some(force)) = (&spec.repair, init.force) {
             flow = flow.on_failure(force, tf.max);
         }
         let s5 = Rc::clone(&shared);
-        if spec.task_force.as_ref().is_some_and(|tf| !tf.checks.is_empty()) {
-            flow = flow.fix_checks(move |f, name, base| super::exec::fix_verifiers(&s5, f, name, base));
+        if spec.repair.as_ref().is_some_and(|tf| !tf.checks.is_empty()) {
+            flow = flow.fix_checks(move |f, name, base| super::exec::fix_evaluators(&s5, f, name, base));
         }
         let order: Vec<String> = init.list.iter().filter(|s| s.number.is_some()).map(|s| s.id.clone()).collect();
         flow = flow.order(order);
-        let auto = init.settings.auto_approved("task-force", "", false);
+        let auto = init.settings.auto_approved("repair", "", false);
         let (s1, s2, s3, s4) = (Rc::clone(&shared), Rc::clone(&shared), Rc::clone(&shared), Rc::clone(&shared));
         let flow = flow
             .constraints(move |f, name| s1.constraints.borrow().get(&f.key_of(name)).cloned())
@@ -139,18 +139,18 @@ impl Proc {
         Proc { flow, shared, project, home: init.home, list: init.list, settings: init.settings, roles: init.roles }
     }
 
-    /// The check run through the verdict cache (`rlt cached`): the worker's self-check and the run's verifier run it on
+    /// The check run through the evaluation cache (`rlt cached`): the worker's self-check and the run's evaluator run it on
     /// the same content, and the second one is answered from the first.
-    pub fn cached(&self, check: &Verifier) -> Result<Verifier, Fatal> {
-        let VerifierKind::Script { path } = &check.kind else { return Ok(check.clone()) };
-        let Some(cache) = &self.shared.spec.run.verifier_cache else { return Ok(check.clone()) };
+    pub fn cached(&self, check: &Evaluator) -> Result<Evaluator, Fatal> {
+        let EvaluatorKind::Script { path } = &check.kind else { return Ok(check.clone()) };
+        let Some(cache) = &self.shared.spec.run.evaluator_cache else { return Ok(check.clone()) };
         let rlt = std::env::current_exe().map_err(|e| anyhow::anyhow!("finding rlt: {e}"))?;
         let ignore: String = cache.ignore.iter().map(|i| format!(" --ignore {}", super::exec::quote(i))).collect();
         let wrapper = self.wrapper(&format!("{}-cached.sh", check.name),
             &format!("{} cached{ignore} -- {}", super::exec::quote(&rlt.display().to_string()), path.display()))?;
-        // the wrapper stands in for the check, so the check's own marks (observe, yield, guard, its time limit) go with it
-        let mut cached = Verifier::script(check.name.clone(), wrapper.as_str());
-        (cached.observe, cached.guard, cached.timeout) = (check.observe, check.guard, check.timeout);
+        // the wrapper stands in for the check, so the check's own marks (observe, yield, inline, its time limit) go with it
+        let mut cached = Evaluator::script(check.name.clone(), wrapper.as_str());
+        (cached.observe, cached.inline, cached.timeout) = (check.observe, check.inline, check.timeout);
         cached.yield_after = check.yield_after.clone();
         Ok(cached)
     }
@@ -180,32 +180,32 @@ impl Proc {
     }
 }
 
-/// Whether the task force's proposal goes ahead without a human: a rule of `task_force.trust` matches the failed step
+/// Whether the repair's proposal goes ahead without a human: a rule of `repair.trust` matches the failed step
 /// (by its label) and the step to re-enter.
 fn trusted(shared: &Shared, failed: &str, at: &str) -> bool {
     let key = shared.keys.borrow().get(failed).cloned().unwrap_or_default();
     let id = shared.ids.borrow().get(&key).cloned().unwrap_or_default();
     let phase = shared.phases.borrow().get(&key).cloned().unwrap_or_default();
-    shared.spec.task_force.iter().flat_map(|tf| &tf.trust).any(|t| {
+    shared.spec.repair.iter().flat_map(|tf| &tf.trust).any(|t| {
         t.reenter == at && (t.failed_in == phase || t.failed_in == id) && !t.except.contains(&id)
     })
 }
 
 /// The hooks around step `name`.
-fn step_hooks(shared: &Shared, f: &Flow, name: &str, when: crate::workflow::When) -> Vec<Verifier> {
+fn step_hooks(shared: &Shared, f: &Flow, name: &str, when: crate::workflow::When) -> Vec<Evaluator> {
     let when = if when == crate::workflow::When::Before { When::Before } else { When::After };
     let key = f.key_of(name);
     let id = shared.ids.borrow().get(&key).cloned().unwrap_or_else(|| key.clone());
     let scope = Scope::Step { key: &key, id: &id };
     let commands = hook_commands(shared, &scope, when);
-    let mut verifiers = hooks::verifiers(f, &commands, &scope, when, &|n| declared_verifier(shared, n));
-    verifiers.extend(super::builtin::verifiers(shared, &key, &id, when));
-    verifiers
+    let mut evaluators = hooks::evaluators(f, &commands, &scope, when, &|n| declared_evaluator(shared, n));
+    evaluators.extend(super::builtin::evaluators(shared, &key, &id, when));
+    evaluators
 }
 
-/// The declared verifier of the process file a hooks entry names.
-fn declared_verifier(shared: &Shared, name: &str) -> Option<Verifier> {
-    super::declared::verifier(shared, name).ok()
+/// The declared evaluator of the process file a hooks entry names.
+fn declared_evaluator(shared: &Shared, name: &str) -> Option<Evaluator> {
+    super::declared::evaluator(shared, name).ok()
 }
 
 /// The hook commands of `scope`: the process's file's, then the project's.
@@ -233,13 +233,13 @@ fn starting(shared: &Shared, flow: &Flow, name: &str) -> Result<(), String> {
         super::exec::run_plain(shared, &c, &now)?;
     }
     let commands = hook_commands(shared, &Scope::Phase(&now), When::Before);
-    hooks::check(flow, name, &commands, &Scope::Phase(&now), When::Before, &|n| declared_verifier(shared, n))
+    hooks::check(flow, name, &commands, &Scope::Phase(&now), When::Before, &|n| declared_evaluator(shared, n))
 }
 
 /// The phase `id` leaves: its after-hooks and its `post` commands.
 fn leaving(shared: &Shared, flow: &Flow, name: &str, id: &str) -> Result<(), String> {
     let commands = hook_commands(shared, &Scope::Phase(id), When::After);
-    hooks::check(flow, name, &commands, &Scope::Phase(id), When::After, &|n| declared_verifier(shared, n))?;
+    hooks::check(flow, name, &commands, &Scope::Phase(id), When::After, &|n| declared_evaluator(shared, n))?;
     for c in phase_of(shared, id).map(|p| p.post.clone()).unwrap_or_default() {
         super::exec::run_plain(shared, &c, id)?;
     }

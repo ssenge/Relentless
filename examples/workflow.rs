@@ -2,7 +2,7 @@
 //!
 //! ✅ **THIS COMPILES.** It is a cargo example (`cargo build --example workflow`), which is what
 //! keeps it honest: it was the SPECIFICATION of the surface while the surface was being built, and
-//! now it is the acceptance test for it. It is not meant to be RUN as-is — it names verifier files and
+//! now it is the acceptance test for it. It is not meant to be RUN as-is — it names evaluator files and
 //! a project that do not exist here — but every call, every type and every signature below is the
 //! real one, checked by the compiler on every build.
 //!
@@ -11,24 +11,24 @@
 //! seconds), and nothing else. Rev 7 stands.
 //!
 //! REVISION 7 (2026-08-04). Rev 6 was the owner line-by-line review (one `Agent` enum — naked LLMs
-//! cut — all config in Rust, `rlt.gate()`); rev 7 applies the two audit rounds and the owner's YAML
-//! simplification: `with_*` Verdict setters (two methods cannot share a name — E0592),
-//! `GateOutcome::Failed`, no verifier-level `gate:`/`when:` ANYWHERE, `Opts { resume }` as the
+//! cut — all config in Rust, `rlt.attempt()`); rev 7 applies the two audit rounds and the owner's YAML
+//! simplification: `with_*` Evaluation setters (two methods cannot share a name — E0592),
+//! `AttemptOutcome::Failed`, no evaluator-level `attempt:`/`when:` ANYWHERE, `Opts { resume }` as the
 //! fast-forward opt-in. Six ideas; everything else follows.
 //!
 //!   1. NO NODE MODEL. Flow is `for` / `if` / `break` / labeled `continue`. No Stage, Sequence,
 //!      Action, Loop, guard or if_else — reinventing Rust's control flow as data was backwards.
-//!   2. `rlt.step(&s)?` RETURNS the step's outcome. `rlt.verifier(&j)` returns its verdict.
-//!   3. VERIFIERS ARE LAZY and memoized per step, so `&&` short-circuits into gating for free — and
+//!   2. `rlt.step(&s)?` RETURNS the step's outcome. `rlt.evaluator(&j)` returns its evaluation.
+//!   3. EVALUATORS ARE LAZY and memoized per step, so `&&` short-circuits into attempting for free — and
 //!      re-testing a condition costs nothing, which is what kills accumulator bools.
 //!   4. `&Relentless`, not `&mut Relentless`. Laziness means reads mutate a cache; interior mutability keeps that
 //!      out of the signature so `mut` never appears in user code.
 //!   5. THREE notification levels, because "tell me" and "I am stuck without you" are different.
-//!   6. `step()` ALWAYS STAGES; `rlt.gate()` closes the span. The driver says WHEN a keep/rollback
-//!      decision happens, the `on_regression` policy says WHAT it decides. A gate inside `step()`
-//!      could not work: lazy verifiers are consulted AFTER the step, so it had nothing to compare.
+//!   6. `step()` ALWAYS STAGES; `rlt.attempt()` closes the span. The driver says WHEN a keep/rollback
+//!      decision happens, the `on_regression` policy says WHAT it decides. An attempt inside `step()`
+//!      could not work: lazy evaluators are consulted AFTER the step, so it had nothing to compare.
 //!
-//! The API is: `Relentless::open` · `rlt.step()` · `rlt.verifier()` · `rlt.gate()` · `rlt.info/ask/block()`
+//! The API is: `Relentless::open` · `rlt.step()` · `rlt.evaluator()` · `rlt.attempt()` · `rlt.info/ask/block()`
 //! · `rlt.pos()`.
 //!
 //! NARRATIVE: add rate limiting to a public HTTP API. Nobody has decided how yet.
@@ -37,7 +37,7 @@
 use relentless::prelude::*;
 
 /// `main` is the ENTRY POINT ONLY: it reads the two knobs a run needs from outside (where, and how
-/// many cycles), opens the project, and hands off. Everything that IS the sample — steps, verifiers,
+/// many cycles), opens the project, and hands off. Everything that IS the sample — steps, evaluators,
 /// the flow — lives in [`drive`], so a harness can drive this exact driver against a scratch project
 /// (`scripts/samples_real.sh`) without a fork of it existing to drift from this one.
 ///
@@ -57,7 +57,7 @@ fn real_main() -> Result<(), Fatal> {
 
     // NO CONFIG FILE. A Rust driver configures EVERYTHING in Rust; a stray loop file is ignored.
     // The two paths are independent — half of the policy in YAML and half in code is the split-brain
-    // this design spent months avoiding. What the paths share is FILES, not config: `rlt/verifiers/*`,
+    // this design spent months avoiding. What the paths share is FILES, not config: `rlt/evaluators/*`,
     // `rlt/RLT.md`, `rlt/state/`.
     // RESUME. An overnight run that dies at hour six must not start again at hour zero: every
     // completed `rlt.*` call is in `rlt/private/calls.jsonl`, and with `resume` they are answered
@@ -65,7 +65,7 @@ fn real_main() -> Result<(), Fatal> {
     // it runs from the top and the `for` and `if` below walk it back to where it stopped, because
     // identical inputs produce identical branches.
     //
-    // ⚠ Only as far back as the last `gate()` that KEPT. Later calls re-execute, `block()` included.
+    // ⚠ Only as far back as the last `attempt()` that KEPT. Later calls re-execute, `block()` included.
     // That is why the `fs::write` at the bottom of this file is idempotent — see the note there.
     let resume = arg(3, "RLT_SAMPLE_RESUME").is_some();
     let rlt = Relentless::open_with(dir, Opts { resume })?   // no `mut` — see idea 4
@@ -74,12 +74,12 @@ fn real_main() -> Result<(), Fatal> {
         // (`wall_time`/`work_time` are `Limits` fields on the Rust path; in YAML they are condition
         // terms. Both are SECONDS: `wall_hours` was removed and its unit changed by 3600×.)
         // SECONDS, not hours, and `work_time` excludes time blocked on a human — see
-        // `docs/WORKFLOW_FILES.md` and `hil_*` in the API card at the bottom of this file.
+        // `docs/WORKFLOW_FILES.md` and `gate_*` in the API card at the bottom of this file.
         .limits(Limits { tokens: Some(40_000_000), cost: None, sessions: Some(400),
                          wall_time: Some(12.0 * 3600.0), work_time: None })
-        // What a regression MEANS, applied by `gate()`. `Annotate` (the default) always merges and
+        // What a regression MEANS, applied by `attempt()`. `Annotate` (the default) always merges and
         // tells the next session what regressed plus the SHA to revert to; `Rollback` discards the
-        // span. The driver says WHEN to gate; this says WHAT a failure means.
+        // span. The driver says WHEN to attempt; this says WHAT a failure means.
         .on_regression(OnRegression::Annotate);
 
     drive(&rlt, cycles)
@@ -102,21 +102,21 @@ fn model(default: &str, var: &str) -> String {
 /// things the caller decides. Read from here down as if it were `main`; it was, until the split.
 fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
     // ⛔ THERE IS NO `.abort_if()` / `.notify_if()` ON THE RUST PATH. They are condition STRINGS
-    // over verifiers, and this file already has verifiers and `if` — writing the same logic twice, once in
+    // over evaluators, and this file already has evaluators and `if` — writing the same logic twice, once in
     // Rust and once in a mini-language, is the thing this API exists to delete. Want to stop when a
-    // verifier says so? `if rlt.verifier(&x).met() { return Ok(()); }`. Want to page a human? `rlt.ask()`.
+    // evaluator says so? `if rlt.evaluator(&x).met() { return Ok(()); }`. Want to page a human? `rlt.ask()`.
     // Both are below, in Rust, where the compiler checks them. YAML keeps both keys — it has no `if`.
 
     // ═════════════════════════════════════════════════════════════════════════════════════════
     // STEPS — builders. Rust has no named or default arguments, so the options were builder,
     // struct literal or macro. The builder keeps the name first, drops `Some`/`.into()`/
     // `..Default::default()`, and keeps IDE completion and real error messages.
-    // `Step` is a serde struct underneath for every field YAML can express — that is what "one
+    // `Atom` is a serde struct underneath for every field YAML can express — that is what "one
     // struct, two constructors" means. The documented exception is `Agent::Custom(Arc<dyn ..>)`,
     // which cannot be `Deserialize`: the Rust builder is a superset, not a mirror.
     // ═════════════════════════════════════════════════════════════════════════════════════════
 
-    // TEMPLATES. `Step::template()` is an unnamed Step; `.create(name)` clones it into a real,
+    // TEMPLATES. `Atom::template()` is an unnamed Atom; `.create(name)` clones it into a real,
     // named step. This is YAML's `defaults:` block — except YAML has exactly ONE and Rust can have
     // as many families as the workflow has kinds of step.
     //
@@ -135,16 +135,16 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
     // listed. rlt warns when it sees `readonly`/`writable` on an unconfined step; it does not
     // silently pretend. (An earlier revision of this file omitted the tier here and then claimed the
     // deny was doing the work. It was not.)
-    let reading = Step::template()           // reads and writes prose; never touches source
+    let reading = Atom::template()           // reads and writes prose; never touches source
         .agent(Agent::Claude)
         .effort(Effort::High)
         .isolation(Isolation::Sandbox)
-        .readonly(["src/", "tests/", "rlt/verifiers/"]);
+        .readonly(["src/", "tests/", "rlt/evaluators/"]);
 
-    let sandboxed = Step::template()         // touches real source
+    let sandboxed = Atom::template()         // touches real source
         .agent(Agent::Claude)
         .isolation(Isolation::Sandbox)
-        .readonly(["tests/", "rlt/verifiers/"]);
+        .readonly(["tests/", "rlt/evaluators/"]);
 
     // Ideation, but it still needs a harness: the survey has to read the existing handler code and
     // write a file. What makes it cheap is the deny list, not a weaker agent.
@@ -172,7 +172,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
     // an agent's NATIVE sandbox on every tier — that flag disables the AGENT's confinement, never
     // rlt's, and on the `sandbox` tier the process still runs inside rlt's kernel jail. The moat was
     // never the agent's to hold.
-    let spec = Step::new("spec")
+    let spec = Atom::new("spec")
         .model(model("claude-sonnet-5", "RLT_SAMPLE_REVIEW_MODEL"))
         .isolation(Isolation::Sandbox)
         .prompt("Turn rlt/state/wiki/survey.md into an implementable spec at \
@@ -183,12 +183,12 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         // for the same reason a RUN can pin one (`RLT_SAMPLE_HEAVY_MODEL`), see `model()` above.
         .model(model("claude-opus-4-8[1m]", "RLT_SAMPLE_HEAVY_MODEL"))
         .effort(Effort::High)
-        // This step SHOULD add tests, so it re-grants that one deny. `rlt/verifiers/` stays denied —
+        // This step SHOULD add tests, so it re-grants that one deny. `rlt/evaluators/` stays denied —
         // which is the payoff of `writable` subtracting rather than replacing.
         .writable(["tests/"])
         .prompt("Implement rlt/state/wiki/spec.md. Add tests alongside.");
 
-    // Inherits `readonly(["tests/", "rlt/verifiers/"])` and does NOT re-grant it. The obvious way to
+    // Inherits `readonly(["tests/", "rlt/evaluators/"])` and does NOT re-grant it. The obvious way to
     // make a failing test pass is to delete it, and `fix` has no legitimate reason to touch
     // `tests/` — enforced by the kernel, not by the prompt below.
     let fix = sandboxed.create("fix")
@@ -199,55 +199,55 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         .prompt("Review the rate limiter for abuse: clock skew, distributed counters, \
                  burst handling. Fix what you find.");
 
-    let document = Step::new("document")   // no template: writes docs, touches no source
+    let document = Atom::new("document")   // no template: writes docs, touches no source
         .prompt("Document the rate limiter in docs/ and write a release note.");
 
     // ═════════════════════════════════════════════════════════════════════════════════════════
-    // VERIFIERS — three kinds, all lazy. Nothing is registered and nothing runs here.
+    // EVALUATORS — three kinds, all lazy. Nothing is registered and nothing runs here.
     //
-    // A verifier returns a VERDICT, not a number: `met: bool` + `value: Option<f64>` + max + target +
-    // rationale + evidence. `value` is optional because a BINARY verifier emits no number, and
+    // An evaluator returns a EVALUATION, not a number: `met: bool` + `value: Option<f64>` + max + target +
+    // rationale + evidence. `value` is optional because a BINARY evaluator emits no number, and
     // conflating "no number" with `0` is a bug rlt has already had once.
     // ═════════════════════════════════════════════════════════════════════════════════════════
 
     // RUBRIC — the .md file IS the prompt. Graded by the ruler; costs a model call.
-    let survey_good = Verifier::rubric("survey_good", "rlt/verifiers/survey_good.md");
-    let spec_sound  = Verifier::rubric("spec_sound",  "rlt/verifiers/spec_sound.md");
+    let survey_good = Evaluator::rubric("survey_good", "rlt/evaluators/survey_good.md");
+    let spec_sound  = Evaluator::rubric("spec_sound",  "rlt/evaluators/spec_sound.md");
 
     // SCRIPT — any executable. Cheap, deterministic, no model call.
-    let builds = Verifier::script("builds",     "rlt/verifiers/build.sh");
-    let lint   = Verifier::script("lint_clean", "rlt/verifiers/lint.sh");
-    let tests  = Verifier::script("tests_pass", "rlt/verifiers/tests.sh");
+    let builds = Evaluator::script("builds",     "rlt/evaluators/build.sh");
+    let lint   = Evaluator::script("lint_clean", "rlt/evaluators/lint.sh");
+    let tests  = Evaluator::script("tests_pass", "rlt/evaluators/tests.sh");
 
-    // 40 minutes of synthetic load. No `gate` field: laziness plus `&&` in the flow is what stops
+    // 40 minutes of synthetic load. No `attempt` field: laziness plus `&&` in the flow is what stops
     // it running on the ~55 steps where the build is still red.
-    let load = Verifier::script("load_ok", "rlt/verifiers/loadtest.sh")
+    let load = Evaluator::script("load_ok", "rlt/evaluators/loadtest.sh")
         // SECONDS. Earlier revisions of this file wrote `45 * MINUTES`; there is no such constant,
         // and adding one to the prelude to serve two call sites is a worse trade than `45 * 60`.
         .timeout(45 * 60);            // the run-level 300s default would kill it
 
-    // NATIVE — a Rust closure over a `VerifierCtx`. Reach for it when a check is genuinely easier or
-    // faster in Rust than in a script: no subprocess, no fork per verifier, and the compiler checks it.
+    // NATIVE — a Rust closure over a `EvaluatorCtx`. Reach for it when a check is genuinely easier or
+    // faster in Rust than in a script: no subprocess, no fork per evaluator, and the compiler checks it.
     //
-    // `VerifierCtx` offers `met/value/verdict/previous/history` over other verifiers, plus `session()`,
+    // `EvaluatorCtx` offers `met/value/evaluation/previous/history` over other evaluators, plus `session()`,
     // `step()`, `dir()`, `read()` and `diff()`. It offers NO clock, NO randomness, NO network and NO
-    // env — deliberately. A verifier that reads the wall clock returns a different verdict on replay,
+    // env — deliberately. An evaluator that reads the wall clock returns a different evaluation on replay,
     // and `--resume` fast-forward would then silently diverge from the run it claims to reproduce.
-    let p99 = Verifier::native("p99_ok", |c| {
-        // `c.scratch()` — the per-session directory verifiers may write, SHARED between them. That
-        // sharing is the point here: `load_ok` above measures and writes `bench.json`, this verifier
+    let p99 = Evaluator::native("p99_ok", |c| {
+        // `c.scratch()` — the per-session directory evaluators may write, SHARED between them. That
+        // sharing is the point here: `load_ok` above measures and writes `bench.json`, this evaluator
         // applies the threshold. It cannot be `rlt/state/bench.json` any more, because since §2.5 the
-        // project tree is read-only to a verifier — a verifier able to write the tree it grades can make
+        // project tree is read-only to an evaluator — an evaluator able to write the tree it grades can make
         // the code pass, which is the same hole as letting one declare its own writable set.
         let ms = std::fs::read_to_string(c.scratch().join("bench.json")).ok()
             .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
             .and_then(|v| v["p99_ms"].as_f64())
             .unwrap_or(f64::MAX);
-        // `Verdict::binary(met)` is the constructor twin of the shipped `Verdict::failed(err)`
+        // `Evaluation::binary(met)` is the constructor twin of the shipped `Evaluation::failed(err)`
         // (`model.rs:69`); `.with_value()`/`.with_rationale()` are setters on the way out — `with_`
         // prefixed because two inherent methods cannot share the reader's name (Rust has no method
         // overloading; E0592). Corrected in the 2026-08-04 final audit — see RUST_API §7.5.
-        Verdict::binary(ms <= 5.0).with_value(ms).with_rationale(format!("p99 {ms}ms"))
+        Evaluation::binary(ms <= 5.0).with_value(ms).with_rationale(format!("p99 {ms}ms"))
     });
 
     // ═════════════════════════════════════════════════════════════════════════════════════════
@@ -280,25 +280,25 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
             // hard pipeline failure (a broken worker) and, once `check_limits()` has latched, the
             // ceiling. Omitting it is a compiler warning, not silence — `Result` is `#[must_use]`.
             rlt.step(&survey)?;
-            // `value()` is `Option<f64>` — a BINARY verifier emits no number and flattening that to 0
+            // `value()` is `Option<f64>` — a BINARY evaluator emits no number and flattening that to 0
             // is a bug rlt has already shipped once. `value_or(d)` is the ONE helper that turns it
             // into an `f64`, and it makes the default the DRIVER's stated choice rather than a
             // fabrication. Here 0.0 is right: a rubric that produced no score is not a good survey.
-            if rlt.verifier(&survey_good).value_or(0.0) >= 85.0 {
+            if rlt.evaluator(&survey_good).value_or(0.0) >= 85.0 {
                 break;
             }
             rlt.info("survey still thin — trying a different angle");
         }
-        // Re-testing is FREE — the verdict is memoized for this step — so there is no accumulator
+        // Re-testing is FREE — the evaluation is memoized for this step — so there is no accumulator
         // bool and no `Status::Exhausted` variant. Just ask again.
-        if rlt.verifier(&survey_good).value_or(0.0) < 85.0 {
+        if rlt.evaluator(&survey_good).value_or(0.0) < 85.0 {
             rlt.ask("3 surveys and still thin. Any prior art you want me to start from?");
             continue 'cycle;
         }
 
         // ── DESIGN ─────────────────────────────────────────────────────────────────────────
         rlt.step(&spec)?;
-        let v = rlt.verifier(&spec_sound);
+        let v = rlt.evaluator(&spec_sound);
         if !v.met() {
             rlt.info(&format!("spec rejected: {}", v.rationale()));
             continue 'cycle;
@@ -307,7 +307,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         // ── BUILD — first cut, then grind to green ─────────────────────────────────────────
         // The step outcome is worth reading: it carries what the session cost and where the work
         // ended up. On the Rust path `landed` is normally `Span` — `step()` always stages, so `Base`
-        // is what a `gate()` produces, not a step — and `Nothing` means the session committed
+        // is what an `attempt()` produces, not a step — and `Nothing` means the session committed
         // nothing at all (empty or vetoed). That distinction is why `Landing` is an enum, not a bool.
         let r = rlt.step(&implement)?;
         // `{:?}`, not `{}` — `Landing` is a plain data enum (Debug/Clone/Copy/Serialize, §12.3) and
@@ -315,51 +315,51 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         // dashboard, the ledger and a driver's log all want different words for `Landing::Span`.
         rlt.log(&format!("implement: {} tokens, landed={:?}", r.tokens, r.landed));
 
-        if !rlt.verifier(&builds).met() {
+        if !rlt.evaluator(&builds).met() {
             rlt.info("implementation does not compile — starting over next cycle");
             continue 'cycle;
         }
         for _ in 0..8 {
             rlt.step(&fix)?;
-            if rlt.verifier(&tests).met() && rlt.verifier(&lint).met() {
+            if rlt.evaluator(&tests).met() && rlt.evaluator(&lint).met() {
                 break;
             }
         }
-        if !rlt.verifier(&tests).met() {
+        if !rlt.evaluator(&tests).met() {
             rlt.ask(&format!("build did not converge in cycle {c} — worth a different approach?"));
             continue 'cycle;
         }
 
         // Every `step()` above only STAGED: the work is committed on its session branch and nothing
-        // has merged. `gate()` closes that span and lets rlt decide keep-or-rollback over ALL
-        // verdicts consulted since the last gate, under the `on_regression` policy set in `main`.
+        // has merged. `attempt()` closes that span and lets rlt decide keep-or-rollback over ALL
+        // evaluations consulted since the last attempt, under the `on_regression` policy set in `main`.
         // The DRIVER says WHEN, the POLICY says WHAT — which is why there is no `rlt.rollback()`:
         // that would hoist a policy decision to the call site and make rlt's git handling manual.
         //
-        // ⚠ "GATE" USED TO MEAN TWO THINGS. Since 2026-08-04 it means only this one: the verifier-level
-        // `gate:` field was cut from YAML as well (owner simplification — all verifiers run after every
-        // step there), so `rlt.gate()` is the only gate in the design. Its question is "does the
-        // staged work LAND?", never "does this verifier run?" — that one is `&&`, used just below.
+        // ⚠ "ATTEMPT" USED TO MEAN TWO THINGS. Since 2026-08-04 it means only this one: the evaluator-level
+        // `attempt:` field was cut from YAML as well (owner simplification — all evaluators run after every
+        // step there), so `rlt.attempt()` is the only attempt in the design. Its question is "does the
+        // staged work LAND?", never "does this evaluator run?" — that one is `&&`, used just below.
         //
         // The outcome is worth matching on when the driver has something to say about it. `Failed`
         // is NOT `RolledBack`: a merge conflict is not a policy decision, the branch is still there,
-        // and the work is still gateable once a human resolves it.
+        // and the work is still attemptable once a human resolves it.
         // (`if let`, not `match` — the other three outcomes mean "rlt applied the policy", and there
         //  is nothing for the driver to add to Kept, RolledBack or Nothing.)
-        if let GateOutcome::Failed(why) = rlt.gate()? {
+        if let AttemptOutcome::Failed(why) = rlt.attempt()? {
             rlt.ask(&format!("cycle {c}: the span would not merge ({why:?}) — resolve and re-run?"));
             continue 'cycle;
         }
 
-        // ── HARDEN — and here is the gating, for free ──────────────────────────────────────
+        // ── HARDEN — and here is the attempting, for free ──────────────────────────────────────
         // `&&` short-circuits, so `load` (40 minutes) is only reached on a cycle where the build is
         // already green. Over 20 cycles that is ~40 minutes of load testing instead of ~40 hours.
-        // This is what a verifier's `gate:` FIELD was for — and since that field is now cut from YAML
-        // too, this short-circuit is the ONLY verifier-gating anywhere in the design. It is also the
+        // This is what an evaluator's `attempt:` FIELD was for — and since that field is now cut from YAML
+        // too, this short-circuit is the ONLY evaluator-attempting anywhere in the design. It is also the
         // sharpest reason to reach for the Rust path: a YAML project runs `load` after every step.
         rlt.step(&harden)?;
-        if !(rlt.verifier(&tests).met() && rlt.verifier(&load).met() && rlt.verifier(&p99).met()) {
-            rlt.ask("performance gate failed — ship anyway, or keep tuning?");
+        if !(rlt.evaluator(&tests).met() && rlt.evaluator(&load).met() && rlt.evaluator(&p99).met()) {
+            rlt.ask("performance attempt failed — ship anyway, or keep tuning?");
             continue 'cycle;
         }
 
@@ -370,7 +370,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         rlt.block("rate limiter is green and ready to tag. Approve the release?")?;
 
         rlt.step(&document)?;
-        rlt.gate()?;                       // second span: harden + document, same policy
+        rlt.attempt()?;                       // second span: harden + document, same policy
         // `?` on an io::Error inside `fn main() -> Result<(), Fatal>` works because `Fatal` carries
         // `From<std::io::Error>` (RUST_API §4.1). And this write is IDEMPOTENT on purpose: side
         // effects outside `rlt.*` re-execute on a fast-forward replay.
@@ -386,28 +386,28 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
 //   Relentless::open(dir).limits(..).on_regression(..).instructions(..) -> Relentless
 //                                            (takes &self everywhere after the builder chain)
 //   rlt.check_limits()                    -> Err(Fatal::Ended) if a ceiling is breached; opt-in
-//   rlt.step(&step)                       -> StepOutcome    { step, session, landed, verdicts,
+//   rlt.step(&step)                       -> AtomOutcome    { step, session, landed, evaluations,
 //                                                             tokens, cost, secs, exit }
-//   rlt.verifier(&verifier)                     -> Verdict        { met(), value(), value_or(d), max(),
+//   rlt.evaluator(&evaluator)                     -> Evaluation        { met(), value(), value_or(d), max(),
 //                                                             rationale() }
-//   rlt.gate()                            -> GateOutcome    { Kept | RolledBack | Nothing |
-//                                                             Failed(GateFailure) }
+//   rlt.attempt()                            -> AttemptOutcome    { Kept | RolledBack | Nothing |
+//                                                             Failed(AttemptFailure) }
 //   rlt.info(msg) / ask(msg) / block(msg) -> the three notification levels
 //   rlt.pos(label, max) / .update(i)      -> the breadcrumb for a hand-written loop
 //   rlt.log(msg) / rlt.summary()
-//   Step::new(name) / Step::template().create(name)
+//   Atom::new(name) / Atom::template().create(name)
 //        .agent().model().effort().isolation().readonly().writable().prompt()
-//   Verifier::rubric/script/native(..).timeout()      // no `.when()` — cut 2026-08-04 with YAML's
-//   Verdict::binary(met).with_value(n).with_rationale(s) — CONSTRUCTION, for a native verifier's return
+//   Evaluator::rubric/script/native(..).timeout()      // no `.when()` — cut 2026-08-04 with YAML's
+//   Evaluation::binary(met).with_value(n).with_rationale(s) — CONSTRUCTION, for a native evaluator's return
 //
-// ⚠ READER vs SETTER (corrected 2026-08-04): the reader is `value() -> Option<f64>` (a binary verifier
+// ⚠ READER vs SETTER (corrected 2026-08-04): the reader is `value() -> Option<f64>` (a binary evaluator
 //   emits no number; a fabricated `0` is a bug rlt has shipped once); the setters carry a `with_`
 //   prefix because two inherent methods CANNOT share a name in Rust (no overloading — E0592).
 //   Comparisons go through `value_or(d)` so the default is the driver's stated choice.
 //
 // PATH SPELLING IN `readonly`/`writable`: write directories with a TRAILING SLASH and spell them
 //   identically in both lists. `writable` SUBTRACTS from what `readonly` accumulated, so
-//   `writable(["rlt/verifiers"])` against `readonly(["rlt/verifiers/"])` subtracts nothing and the deny
+//   `writable(["rlt/evaluators"])` against `readonly(["rlt/evaluators/"])` subtracts nothing and the deny
 //   silently survives. rlt normalises before comparing — but a sample that relies on that is a
 //   sample that teaches the reader to.
 //
@@ -421,8 +421,8 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
 // THE WRITABLE SET, three levels
 //   ALWAYS DENIED, derived from cwd, NOT configurable: `rlt/private/` — rlt's own ledger, bus and
 //     pidfile. Derived inside `wrap()` so no call site can forget it; there is no knob to disable it.
-//   DENIED BY DEFAULT under `sandbox`, re-grantable: `rlt/verifiers/`. A step that legitimately authors
-//     verifiers says `.writable(["rlt/verifiers/"])`; no other step can reach them.
+//   DENIED BY DEFAULT under `sandbox`, re-grantable: `rlt/evaluators/`. A step that legitimately authors
+//     evaluators says `.writable(["rlt/evaluators/"])`; no other step can reach them.
 //   PER-STEP, opt-in: `.readonly([..])` adds denies (see the `sandboxed` template), `.writable([..])`
 //     re-grants (see `implement`). readonly ACCUMULATES down a template chain; writable subtracts.
 //   Same mechanism as the private carve-out — Seatbelt `(deny file-write* (subpath ..))`, bwrap
@@ -435,26 +435,26 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
 //                   ⚠ A driver that never calls `check_limits()` has no ceilings. Deliberate: the
 //                   driver is code you compiled, not the worker. The moat that is NOT optional is
 //                   the worker's — `rlt/private/` is carved out of its writable set, so it cannot
-//                   forge a verdict or raise its own budget no matter what it writes.
+//                   forge an evaluation or raise its own budget no matter what it writes.
 //   done_if         YAML-only. On the Rust path the driver decides it is done by returning.
 //   fast-forward    OPT-IN, via `Relentless::open_with(".", Opts { resume: true })` — rlt does not own the
 //                   driver's argv, so a driver forwards its own `--resume` flag there. Completed
-//                   `rlt.step()`/`verifier()`/`gate()` calls then replay from the ledger at zero cost.
-//                   This is why a native verifier gets no clock and no RNG — see `p99` above.
+//                   `rlt.step()`/`evaluator()`/`attempt()` calls then replay from the ledger at zero cost.
+//                   This is why a native evaluator gets no clock and no RNG — see `p99` above.
 //   on_regression   `.on_regression(..)`, also in Rust. `Annotate` (the default): a regressing
 //                   session still merges, and the next brief carries what regressed plus the commit
-//                   to revert to. Applied by `gate()`, never inside `step()`.
+//                   to revert to. Applied by `attempt()`, never inside `step()`.
 //
-// IF YOU NEVER CALL `gate()` — nothing is lost and nothing moves: every session is committed on its
+// IF YOU NEVER CALL `attempt()` — nothing is lost and nothing moves: every session is committed on its
 //   own branch and the span just keeps growing, so base never advances. rlt neither auto-merges (it
 //   was not given that call) nor auto-rolls-back (discarding an overnight run over one late
 //   regression is worse than keeping it) — it prints, at run end, the span tip and the one
 //   `git merge` that lands it.
 //
 // TWO CONSEQUENCES OF LAZINESS, worth knowing
-//   * The scoreboard shows only the verifiers a step actually consulted. Honest (nothing ran, so
-//     nothing to report) but the dashboard's verifier list varies between steps on the Rust path.
-//   * `&Relentless` works because the verdict cache lives behind interior mutability. The trade is that a
+//   * The scoreboard shows only the evaluators a step actually consulted. Honest (nothing ran, so
+//     nothing to report) but the dashboard's evaluator list varies between steps on the Rust path.
+//   * `&Relentless` works because the evaluation cache lives behind interior mutability. The trade is that a
 //     borrow conflict becomes a runtime panic rather than a compile error — fine single-threaded,
 //     and the alternative is `mut` on something that reads immutable.
 // ─────────────────────────────────────────────────────────────────────────────────────────────

@@ -33,7 +33,7 @@
         a file it <b class="w">writes or edits</b> lights its symbols orange. The light cools with a half-life of three minutes of the run's own time, and the line between two hot nodes glows.</p>
       <p>The right graph starts empty: a symbol <b>appears when its file is written</b>. The cursor, the ticker and the code below follow the agents.</p>
       <p>A legacy file that has a counterpart in the new code is tinted in the accent colour once the counterpart exists, and a curve joins the pair (when the process names the pairs).
-        In a live run a verifier's verdict flashes the files of its step: green met, amber not met.</p>
+        In a live run an evaluator's evaluation flashes the files of its step: green met, amber not met.</p>
     </section>
   </div>
 {/if}

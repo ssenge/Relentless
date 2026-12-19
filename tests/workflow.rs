@@ -17,7 +17,7 @@ static ENV: LazyLock<PathBuf> = LazyLock::new(|| {
     let (bin, home) = (root.join("bin"), root.join("home"));
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::create_dir_all(&home).unwrap();
-    // The worker: one line in work.log per session, unless the project says it is idle; a task force session
+    // The worker: one line in work.log per session, unless the project says it is idle; a repair session
     // writes its proposal to the file its brief names; a voice of a discussion only writes its position, which
     // disagrees while .git/rlt-disagreeing exists, and none while .git/rlt-silent does.
     write_exe(&bin.join("claude"), r#"#!/bin/sh
@@ -40,8 +40,8 @@ if [ -n "$position" ]; then
   exit 0
 fi
 if [ -n "$worker" ]; then cat rlt/private/INSTRUCTIONS.md >> .git/rlt-worker.args; { printf '%s' "$*" | tr '\n' ' '; echo; } >> .git/rlt-worker.argv; fi
-answer=$(grep -o '/[^ ]*task-force\.yaml' rlt/private/INSTRUCTIONS.md 2>/dev/null | tail -1)
-if [ -n "$answer" ] && [ -f task-force.answer ]; then cp task-force.answer "$answer"; rm task-force.answer; fi
+answer=$(grep -o '/[^ ]*repair\.yaml' rlt/private/INSTRUCTIONS.md 2>/dev/null | tail -1)
+if [ -n "$answer" ] && [ -f repair.answer ]; then cp repair.answer "$answer"; rm repair.answer; fi
 if [ -n "$worker" ] && [ ! -f .git/rlt-idle ]; then
   echo "session $$" >> work.log
   git add -A >/dev/null 2>&1
@@ -77,12 +77,12 @@ fn project(sessions_needed: usize) -> tempfile::TempDir {
     for args in [&["init", "-q", "-b", "main"][..], &["config", "user.email", "t@t"], &["config", "user.name", "t"]] {
         git(d, args);
     }
-    std::fs::create_dir_all(d.join("rlt/verifiers")).unwrap();
-    write_exe(&d.join("rlt/verifiers/check.sh"), &format!(
+    std::fs::create_dir_all(d.join("rlt/evaluators")).unwrap();
+    write_exe(&d.join("rlt/evaluators/check.sh"), &format!(
         "#!/bin/sh\nn=$(cat work.log 2>/dev/null | wc -l | tr -d ' ')\n\
          if [ \"$n\" -ge {sessions_needed} ]; then m=true; else m=false; fi\n\
          printf '{{\"met\": %s, \"rationale\": \"%s sessions\"}}\\n' $m $n\n"));
-    std::fs::write(d.join("rlt/verifiers/review.md"), "Is the work right?\n").unwrap();
+    std::fs::write(d.join("rlt/evaluators/review.md"), "Is the work right?\n").unwrap();
     git(d, &["add", "-A"]);
     git(d, &["commit", "-qm", "baseline"]);
     tmp
@@ -100,12 +100,12 @@ fn flow(dir: &Path, run: Run) -> Flow {
 
 /// An agent step named in the flow `name`, its worker step named after its role, as a driver names them.
 fn task(name: &str) -> Task {
-    Task::new(Step::new("builder").model("fake").prompt("Do the work.")).named(name)
-        .check(Verifier::script("check", "rlt/verifiers/check.sh"))
+    Task::new(Atom::new("builder").model("fake").prompt("Do the work.")).named(name)
+        .check(Evaluator::script("check", "rlt/evaluators/check.sh"))
 }
 
-fn critic() -> Verifier {
-    Verifier::rubric("review", "rlt/verifiers/review.md").agent(Agent::Codex)
+fn critic() -> Evaluator {
+    Evaluator::rubric("review", "rlt/evaluators/review.md").agent(Agent::Codex)
 }
 
 /// The kinds the history recorded for step `name`, in order.
@@ -129,11 +129,11 @@ fn a_failed_check_is_repaired_and_the_critic_runs_only_after_it() {
     let outcome = f.task(&task("1 Build").critic(critic()).repairs(2)).unwrap();
     f.flush().unwrap();
     assert_eq!(outcome, Outcome::Done);
-    assert_eq!(kinds(&f, "1 Build"), ["repair", "done"]);
+    assert_eq!(kinds(&f, "1 Build"), ["retry", "done"]);
     assert_eq!(critic_calls(tmp.path()).len(), 1, "the critic ran once, after the check was met");
     assert_eq!(git(tmp.path(), &["show", "main:work.log"]).lines().count(), 2, "both sessions' work landed");
     let briefs = std::fs::read_to_string(tmp.path().join(".git/rlt-worker.args")).unwrap();
-    assert!(briefs.contains("## How your result is reviewed") && briefs.contains("rlt/verifiers/check.sh"));
+    assert!(briefs.contains("## How your result is reviewed") && briefs.contains("rlt/evaluators/check.sh"));
     assert!(briefs.contains("## Review to address"), "the repair round got the check's rationale");
 }
 
@@ -146,7 +146,7 @@ fn a_critic_point_left_after_its_round_is_accepted_and_returned() {
     let outcome = f.task(&task("1 Build").critic(critic()).repairs(2)).unwrap();
     f.flush().unwrap();
     assert!(matches!(outcome, Outcome::Accepted(ref p) if p.contains("fix A")), "{outcome:?}");
-    assert_eq!(kinds(&f, "1 Build"), ["repair", "accepted", "done"]);
+    assert_eq!(kinds(&f, "1 Build"), ["retry", "accepted", "done"]);
     let calls = critic_calls(tmp.path());
     assert_eq!(calls.len(), 2);
     assert!(calls[1].contains("This is a re-review") && calls[1].contains("fix A"));
@@ -157,7 +157,7 @@ fn a_critic_point_left_after_its_round_is_accepted_and_returned() {
 }
 
 /// A task that climbs and ends unmet returns why to its caller, its work kept, instead of failing into
-/// the task force; the caller's next attempt continues from it.
+/// the repair; the caller's next attempt continues from it.
 #[test]
 fn a_climbing_task_that_ends_unmet_returns_why_with_its_work_kept() {
     let tmp = project(3);
@@ -168,7 +168,7 @@ fn a_climbing_task_that_ends_unmet_returns_why_with_its_work_kept() {
     let next = f.task(&task("1 Build").repairs(1).climbs()).unwrap();
     f.flush().unwrap();
     assert_eq!(next, Outcome::Done, "the next attempt continued from it: 3 sessions in all");
-    assert_eq!(kinds(&f, "1 Build"), ["unmet", "repair", "done"]);
+    assert_eq!(kinds(&f, "1 Build"), ["unmet", "retry", "done"]);
 }
 
 /// L8-P2: a ladder's next tier continues an attempt that ended unmet, so it still gets the note at `--from`; only a
@@ -190,11 +190,11 @@ fn the_next_attempt_after_an_unmet_one_keeps_the_note() {
 fn a_script_step_commits_and_an_unmet_condition_skips_without_a_session() {
     let tmp = project(1);
     let d = tmp.path();
-    write_exe(&d.join("rlt/verifiers/write.sh"), "#!/bin/sh\necho data > out.txt\necho '{\"met\": true, \"rationale\": \"wrote\"}'\n");
-    write_exe(&d.join("rlt/verifiers/never.sh"), "#!/bin/sh\necho '{\"met\": false, \"rationale\": \"no database\"}'\n");
+    write_exe(&d.join("rlt/evaluators/write.sh"), "#!/bin/sh\necho data > out.txt\necho '{\"met\": true, \"rationale\": \"wrote\"}'\n");
+    write_exe(&d.join("rlt/evaluators/never.sh"), "#!/bin/sh\necho '{\"met\": false, \"rationale\": \"no database\"}'\n");
     let f = flow(d, Run::default());
-    f.script_step("1 Write", &Verifier::script("write", "rlt/verifiers/write.sh")).unwrap();
-    assert!(!f.applies("2 Migrate", &Verifier::script("never", "rlt/verifiers/never.sh")).unwrap());
+    f.script_step("1 Write", &Evaluator::script("write", "rlt/evaluators/write.sh")).unwrap();
+    assert!(!f.applies("2 Migrate", &Evaluator::script("never", "rlt/evaluators/never.sh")).unwrap());
     f.flush().unwrap();
     assert_eq!(git(d, &["show", "main:out.txt"]), "data");
     assert_eq!((kinds(&f, "1 Write"), kinds(&f, "2 Migrate")), (vec!["tool".to_string()], vec!["skipped".to_string()]));
@@ -279,8 +279,8 @@ fn a_later_step_with_unchanged_inputs_refreshes_without_a_session() {
 fn a_step_whose_instructions_changed_is_told_how() {
     let tmp = project(1);
     let d = tmp.path();
-    let docs = |prompt: &str| Task::new(Step::new("writer").model("fake").prompt(prompt)).named("2 Docs")
-        .check(Verifier::script("check", "rlt/verifiers/check.sh")).inputs(["docs/"]);
+    let docs = |prompt: &str| Task::new(Atom::new("writer").model("fake").prompt(prompt)).named("2 Docs")
+        .check(Evaluator::script("check", "rlt/evaluators/check.sh")).inputs(["docs/"]);
     let f = flow(d, Run::default());
     assert_eq!(f.task(&task("1 Build")).unwrap(), Outcome::Done);
     assert_eq!(f.task(&docs("Write the docs.")).unwrap(), Outcome::Done);
@@ -353,39 +353,39 @@ fn a_flows_scratch_folder_is_removed_when_it_ends() {
     assert!(!dir.exists(), "{} is left", dir.display());
 }
 
-/// A-30: a failed step goes to the task force, which proposes an earlier step; a yes records the re-entry and ends
+/// A-30: a failed step goes to the repair, which proposes an earlier step; a yes records the re-entry and ends
 /// the run.
 #[test]
-fn the_task_force_proposes_an_earlier_step_and_a_yes_ends_the_run_for_the_reentry() {
+fn the_repair_proposes_an_earlier_step_and_a_yes_ends_the_run_for_the_reentry() {
     let tmp = project(9);
     let d = tmp.path();
-    std::fs::write(d.join("task-force.answer"), "reenter: '1'\ncause: step 1 built the wrong thing\nnote: build x\n").unwrap();
+    std::fs::write(d.join("repair.answer"), "reenter: '1'\ncause: step 1 built the wrong thing\nnote: build x\n").unwrap();
     let answered = answer_yes(d);
-    let force = Step::new("task-force").model("fake").prompt("Find the cause.");
+    let force = Atom::new("repair").model("fake").prompt("Find the cause.");
     let f = flow(d, Run::default()).on_failure(force, 3);
-    f.task(&Task::new(Step::new("1 Build").model("fake").prompt("Build."))).unwrap();
+    f.task(&Task::new(Atom::new("1 Build").model("fake").prompt("Build."))).unwrap();
     let err = f.task(&task("2 Test")).unwrap_err();
     answered.join().unwrap();
     assert!(matches!(err, Fatal::Ended(RunOutcome::Halt)), "{err:?}");
     let last = f.steps().entries().last().cloned().unwrap();
-    assert_eq!((last["kind"].as_str(), last["met"].as_bool()), (Some("task-force"), Some(true)));
+    assert_eq!((last["kind"].as_str(), last["met"].as_bool()), (Some("repair"), Some(true)));
     assert!(last["rationale"].as_str().unwrap().contains("re-enter at 1: build x"));
 }
 
 /// A proposal the driver trusts goes ahead without a human's yes: no ask, the re-entry recorded as trusted.
 #[test]
-fn a_trusted_task_force_proposal_goes_ahead_without_asking() {
+fn a_trusted_repair_proposal_goes_ahead_without_asking() {
     let tmp = project(9);
     let d = tmp.path();
-    std::fs::write(d.join("task-force.answer"), "reenter: '1'\ncause: step 1's script hid a failure\nnote: fix it\n").unwrap();
-    let force = Step::new("task-force").model("fake").prompt("Find the cause.");
+    std::fs::write(d.join("repair.answer"), "reenter: '1'\ncause: step 1's script hid a failure\nnote: fix it\n").unwrap();
+    let force = Atom::new("repair").model("fake").prompt("Find the cause.");
     let f = flow(d, Run::default()).on_failure(force, 3).trust(|failed, at| failed == "2 Test" && at == "1");
-    f.task(&Task::new(Step::new("1 Build").model("fake").prompt("Build."))).unwrap();
+    f.task(&Task::new(Atom::new("1 Build").model("fake").prompt("Build."))).unwrap();
     let err = f.task(&task("2 Test")).unwrap_err();
     assert!(matches!(err, Fatal::Ended(RunOutcome::Halt)), "{err:?}");
     assert!(relentless::core::asks::open(d).is_empty(), "no ask for a trusted proposal");
     let last = f.steps().entries().last().cloned().unwrap();
-    assert_eq!((last["kind"].as_str(), last["met"].as_bool()), (Some("task-force"), Some(true)));
+    assert_eq!((last["kind"].as_str(), last["met"].as_bool()), (Some("repair"), Some(true)));
     assert!(last["rationale"].as_str().unwrap().contains("re-enter at 1 (a proposal the driver trusts, no ask): fix it"));
 }
 
@@ -395,11 +395,11 @@ fn a_trusted_task_force_proposal_goes_ahead_without_asking() {
 fn a_driver_reenters_at_a_step_it_ran_and_not_at_one_it_didnt() {
     let tmp = project(1);
     let f = flow(tmp.path(), Run::default());
-    f.task(&Task::new(Step::new("1 Design").model("fake").prompt("Design."))).unwrap();
+    f.task(&Task::new(Atom::new("1 Design").model("fake").prompt("Design."))).unwrap();
     assert!(matches!(f.reenter("9", "x").unwrap_err(), Fatal::Other(_)), "no step 9 in this run");
-    assert!(matches!(f.reenter("1", "carry CP3's decision").unwrap_err(), Fatal::Ended(RunOutcome::Halt)));
+    assert!(matches!(f.reenter("1", "carry G3's decision").unwrap_err(), Fatal::Ended(RunOutcome::Halt)));
     let last = f.steps().entries().last().cloned().unwrap();
-    assert_eq!((last["kind"].as_str(), last["rationale"].as_str()), (Some("reentry"), Some("carry CP3's decision")));
+    assert_eq!((last["kind"].as_str(), last["rationale"].as_str()), (Some("reentry"), Some("carry G3's decision")));
 }
 
 /// Answers the first open yes/no ask with yes, from another thread, as an operator would.
@@ -412,17 +412,17 @@ fn answer_yes(dir: &Path) -> std::thread::JoinHandle<()> {
 }
 
 /// A condition flips with the world, not with the work: met when one step's work landed and unmet before the
-/// next, it is no regression, and the next step's work lands too (the gate held it once and rolled back).
+/// next, it is no regression, and the next step's work lands too (the attempt held it once and rolled back).
 #[test]
 fn a_condition_that_flips_between_steps_is_no_regression() {
     let tmp = project(1);
     let d = tmp.path();
-    write_exe(&d.join("rlt/verifiers/cond.sh"), "#!/bin/sh\nif [ -f cond.on ]; then m=true; else m=false; fi\n\
+    write_exe(&d.join("rlt/evaluators/cond.sh"), "#!/bin/sh\nif [ -f cond.on ]; then m=true; else m=false; fi\n\
                                              printf '{\"met\": %s, \"rationale\": \"cond\"}\\n' $m\n");
     git(d, &["add", "-A"]);
     git(d, &["commit", "-qm", "the condition"]);
     std::fs::write(d.join("cond.on"), "").unwrap();
-    let cond = Verifier::script("cond", "rlt/verifiers/cond.sh");
+    let cond = Evaluator::script("cond", "rlt/evaluators/cond.sh");
     let f = flow(d, Run::default());
     assert!(f.applies("1 Prepare", &cond).unwrap());
     assert_eq!(f.task(&task("2 Build")).unwrap(), Outcome::Done);
@@ -448,9 +448,9 @@ fn a_decision_a_step_doesnt_need_leaves_it_unchanged() {
     f.flush().unwrap();
     drop(f);
     std::fs::write(d.join("decisions.md"), "- keep the port\n- test as the clerk\n").unwrap();
-    git(d, &["commit", "-qam", "CP decided"]);
+    git(d, &["commit", "-qam", "gate decided"]);
     std::fs::write(d.join(".git/rlt-idle"), "").unwrap();
-    let run = Run { from: Some("1".into()), note: Some("CP decided: test as the clerk".into()), decided: true,
+    let run = Run { from: Some("1".into()), note: Some("gate decided: test as the clerk".into()), decided: true,
                     ..Run::default() };
     let f = flow(d, run);
     assert_eq!(f.task(&task("1 Design").inputs(["decisions.md"])).unwrap(), Outcome::Unchanged);
@@ -500,19 +500,19 @@ fn a_decision_outside_a_steps_inputs_needs_no_session() {
     assert_eq!(std::fs::read_to_string(d.join("work.log")).unwrap().lines().count(), sessions);
 }
 
-/// A-35: the task force repairs a failed step's cause in place; verified again and met, the step is done and the run
-/// goes on, recorded with what the task force changed.
+/// A-35: the repair fixes a failed step's cause in place; verified again and met, the step is done and the run
+/// goes on, recorded with what the repair changed.
 #[test]
-fn the_task_force_repairs_in_place_and_the_step_verified_again_goes_on() {
+fn a_repair_in_place_whose_step_is_met_again_goes_on() {
     let tmp = project(2);
     let d = tmp.path();
-    std::fs::write(d.join("task-force.answer"), "outcome: fixed\ncause: a tool was missing\nnote: installed it\n").unwrap();
-    let force = Step::new("task-force").model("fake").prompt("Find the cause.");
+    std::fs::write(d.join("repair.answer"), "outcome: fixed\ncause: a tool was missing\nnote: installed it\n").unwrap();
+    let force = Atom::new("repair").model("fake").prompt("Find the cause.");
     let f = flow(d, Run::default()).on_failure(force, 3);
-    assert_eq!(f.task(&task("1 Build")).unwrap(), Outcome::Done, "its check met after the task force's session");
+    assert_eq!(f.task(&task("1 Build")).unwrap(), Outcome::Done, "its check met after the repair's session");
     assert_eq!(f.task(&task("2 Test")).unwrap(), Outcome::Done, "the run went on");
     f.flush().unwrap();
-    let fixed = f.steps().entries().into_iter().find(|e| e["kind"] == "task-force").unwrap();
+    let fixed = f.steps().entries().into_iter().find(|e| e["kind"] == "repair").unwrap();
     assert_eq!(fixed["met"].as_bool(), Some(true));
     let why = fixed["rationale"].as_str().unwrap();
     assert!(why.starts_with("fixed in place (") && why.contains("work.log") && why.ends_with("a tool was missing: installed it"),
@@ -520,49 +520,49 @@ fn the_task_force_repairs_in_place_and_the_step_verified_again_goes_on() {
     assert!(relentless::core::asks::open(d).is_empty(), "a repair in place asks no one");
 }
 
-/// A-35: a repair in place the step's verifiers still don't meet is a new failure: the task force gets it again (here
+/// A-35: a repair in place the step's evaluators still don't meet is a new failure: the repair gets it again (here
 /// it has no answer the second time, and the run ends for a human).
 #[test]
-fn a_repair_in_place_still_unmet_goes_to_the_task_force_again() {
+fn a_repair_in_place_still_unmet_goes_to_the_repair_again() {
     let tmp = project(9);
     let d = tmp.path();
-    std::fs::write(d.join("task-force.answer"), "outcome: fixed\ncause: guessed\nnote: changed x\n").unwrap();
-    let force = Step::new("task-force").model("fake").prompt("Find the cause.");
+    std::fs::write(d.join("repair.answer"), "outcome: fixed\ncause: guessed\nnote: changed x\n").unwrap();
+    let force = Atom::new("repair").model("fake").prompt("Find the cause.");
     let f = flow(d, Run::default()).on_failure(force, 3);
     assert!(matches!(f.task(&task("1 Build")).unwrap_err(), Fatal::Ended(RunOutcome::Halt)));
-    let force: Vec<String> = f.steps().entries().iter().filter(|e| e["kind"] == "task-force")
+    let force: Vec<String> = f.steps().entries().iter().filter(|e| e["kind"] == "repair")
         .map(|e| e["rationale"].as_str().unwrap_or_default().to_string()).collect();
     assert_eq!(force.len(), 2, "{force:?}");
     assert!(force[0].contains("verified again: 2 sessions"), "{force:?}");
     assert!(force[1].starts_with("no re-entry: no answer"), "the second round: {force:?}");
 }
 
-/// The history the driver writes between two task-force rounds is the driver's, not a worker's: a task force
+/// The history the driver writes between two repair rounds is the driver's, not a worker's: a repair
 /// that may not write it (`write_deny`) keeps the first round's entry when the second round starts.
 #[test]
-fn the_history_written_between_two_task_force_rounds_is_kept() {
+fn the_history_written_between_two_repair_rounds_is_kept() {
     let tmp = project(9);
     let d = tmp.path();
-    std::fs::write(d.join("task-force.answer"), "outcome: fixed\ncause: guessed\nnote: changed x\n").unwrap();
-    let force = Step::new("task-force").model("fake").prompt("Find the cause.").write_deny(["reports/**"]);
+    std::fs::write(d.join("repair.answer"), "outcome: fixed\ncause: guessed\nnote: changed x\n").unwrap();
+    let force = Atom::new("repair").model("fake").prompt("Find the cause.").write_deny(["reports/**"]);
     let f = flow(d, Run::default()).history("reports/record.jsonl").on_failure(force, 3);
     assert!(matches!(f.task(&task("1 Build")).unwrap_err(), Fatal::Ended(RunOutcome::Halt)));
-    let force: Vec<String> = f.steps().entries().iter().filter(|e| e["kind"] == "task-force")
+    let force: Vec<String> = f.steps().entries().iter().filter(|e| e["kind"] == "repair")
         .map(|e| e["rationale"].as_str().unwrap_or_default().to_string()).collect();
     assert!(force.iter().any(|r| r.contains("verified again")), "the first round's entry survives: {force:?}");
     assert!(relentless::protect::read(d).is_empty(), "no violation: {:?}", relentless::protect::read(d));
 }
 
-/// A-35: past its limit, the task force gets no further round, and the run ends.
+/// A-35: past its limit, the repair gets no further round, and the run ends.
 #[test]
 fn a_repair_in_place_still_unmet_past_the_limit_ends_the_run() {
     let tmp = project(9);
     let d = tmp.path();
-    std::fs::write(d.join("task-force.answer"), "outcome: fixed\ncause: guessed\nnote: changed x\n").unwrap();
-    let force = Step::new("task-force").model("fake").prompt("Find the cause.");
+    std::fs::write(d.join("repair.answer"), "outcome: fixed\ncause: guessed\nnote: changed x\n").unwrap();
+    let force = Atom::new("repair").model("fake").prompt("Find the cause.");
     let f = flow(d, Run::default()).on_failure(force, 1);
     assert!(matches!(f.task(&task("1 Build")).unwrap_err(), Fatal::Ended(RunOutcome::Halt)));
-    let force: Vec<String> = f.steps().entries().iter().filter(|e| e["kind"] == "task-force")
+    let force: Vec<String> = f.steps().entries().iter().filter(|e| e["kind"] == "repair")
         .map(|e| e["rationale"].as_str().unwrap_or_default().to_string()).collect();
     assert_eq!(force.len(), 2, "one round, then the record that the limit is spent: {force:?}");
     assert!(force[1].starts_with("spent"), "the last entry says no restart mends it: {force:?}");
@@ -570,25 +570,25 @@ fn a_repair_in_place_still_unmet_past_the_limit_ends_the_run() {
     assert!(kept.contains("\"fixes\":1"), "the repair is kept for a restart: {kept}");
 }
 
-/// A step whose verifier fails to run is not graded: no repair round (a worker can't fix a verifier), and never met.
+/// A step whose evaluator fails to run is not graded: no repair round (a worker can't fix an evaluator), and never met.
 #[test]
-fn a_step_whose_verifier_fails_to_run_is_not_graded() {
+fn a_step_whose_evaluator_fails_to_run_is_not_graded() {
     let tmp = project(1);
     let d = tmp.path();
     let f = flow(d, Run::default());
-    let t = Task::new(Step::new("builder").model("fake").prompt("Do the work.")).named("1 Rules")
-        .check(Verifier::script("broken", "rlt/verifiers/missing.sh")).repairs(2);
+    let t = Task::new(Atom::new("builder").model("fake").prompt("Do the work.")).named("1 Rules")
+        .check(Evaluator::script("broken", "rlt/evaluators/missing.sh")).repairs(2);
     assert!(matches!(f.task(&t).unwrap_err(), Fatal::Ended(RunOutcome::Halt)));
     assert_eq!(std::fs::read_to_string(d.join("work.log")).unwrap().lines().count(), 1, "no repair session");
     assert!(!kinds(&f, "1 Rules").contains(&"done".to_string()));
 }
 
-/// The task force's brief carries what the failed step must keep to, as the driver says.
+/// The repair's brief carries what the failed step must keep to, as the driver says.
 #[test]
-fn the_task_force_brief_names_what_the_failed_step_must_keep_to() {
+fn the_repair_brief_names_what_the_failed_step_must_keep_to() {
     let tmp = project(9);
     let d = tmp.path();
-    let force = Step::new("task-force").model("fake").prompt("Find the cause.");
+    let force = Atom::new("repair").model("fake").prompt("Find the cause.");
     let f = flow(d, Run::default()).on_failure(force, 3)
         .constraints(|_, name| (name == "1 Build").then(|| "Only `src/**` is this unit's scope.".to_string()));
     assert!(f.task(&task("1 Build")).is_err());
@@ -596,17 +596,17 @@ fn the_task_force_brief_names_what_the_failed_step_must_keep_to() {
     assert!(briefs.contains("## What step 1 Build must keep to") && briefs.contains("Only `src/**`"), "{briefs}");
 }
 
-/// A-35: a script step that the task force repaired runs its script again, and lands when it is met.
+/// A-35: a script step that the repair repaired runs its script again, and lands when it is met.
 #[test]
 fn a_script_step_repaired_in_place_runs_its_script_again() {
     let tmp = project(1);
     let d = tmp.path();
-    std::fs::write(d.join("task-force.answer"), "outcome: fixed\ncause: no log\nnote: wrote one\n").unwrap();
-    let force = Step::new("task-force").model("fake").prompt("Find the cause.");
+    std::fs::write(d.join("repair.answer"), "outcome: fixed\ncause: no log\nnote: wrote one\n").unwrap();
+    let force = Atom::new("repair").model("fake").prompt("Find the cause.");
     let f = flow(d, Run::default()).on_failure(force, 3);
-    f.script_step("1 Count", &Verifier::script("check", "rlt/verifiers/check.sh")).unwrap();
+    f.script_step("1 Count", &Evaluator::script("check", "rlt/evaluators/check.sh")).unwrap();
     f.flush().unwrap();
-    assert_eq!(kinds(&f, "1 Count"), ["tool", "task-force", "tool"]);
+    assert_eq!(kinds(&f, "1 Count"), ["tool", "repair", "tool"]);
 }
 
 /// A-35: a check blocked by another step's result gets no repair round: the step fails at once.
@@ -614,13 +614,13 @@ fn a_script_step_repaired_in_place_runs_its_script_again() {
 fn a_blocked_check_fails_without_a_repair_round() {
     let tmp = project(1);
     let d = tmp.path();
-    write_exe(&d.join("rlt/verifiers/blocked.sh"),
+    write_exe(&d.join("rlt/evaluators/blocked.sh"),
               "#!/bin/sh\necho '{\"met\": false, \"blocked_by\": \"bindings.lock.yaml\", \"rationale\": \"no tool\"}'\n");
     git(d, &["add", "-A"]);
     git(d, &["commit", "-qm", "a blocked check"]);
     let f = flow(d, Run::default());
-    let t = Task::new(Step::new("builder").model("fake").prompt("Do the work.")).named("1 Rules")
-        .check(Verifier::script("blocked", "rlt/verifiers/blocked.sh")).repairs(2);
+    let t = Task::new(Atom::new("builder").model("fake").prompt("Do the work.")).named("1 Rules")
+        .check(Evaluator::script("blocked", "rlt/evaluators/blocked.sh")).repairs(2);
     assert!(matches!(f.task(&t).unwrap_err(), Fatal::Ended(RunOutcome::Halt)));
     assert_eq!(std::fs::read_to_string(d.join("work.log")).unwrap().lines().count(), 1, "no repair session");
 }

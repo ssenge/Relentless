@@ -35,11 +35,11 @@ pub struct Notify {
 pub struct GitIso {
     /// the resolved isolation base branch (set once at run start).
     pub iso_base: String,
-    /// this session's branch (cut by INJECT, resolved by GATE).
+    /// this session's branch (cut by INJECT, resolved by ATTEMPT).
     pub session_branch: Option<String>,
     /// the branch the NEXT session cuts off — the TIP of the staged span, or `None` = base (§5.7).
     pub span_tip: Option<String>,
-    /// staged span branches accumulated by `skip_verifiers` steps (for reporting on abort).
+    /// staged span branches accumulated by `stage_only` steps (for reporting on abort).
     pub span_branches: Vec<String>,
     /// the untracked files present right before this session's worker started — what a partial
     /// save's reset must leave in place (`features::partial`). `None` outside a session.
@@ -88,25 +88,25 @@ pub struct Inject {
 pub struct RLTScratch {
     /// `WriteInstructions` (on_session_start) → the RUN launch.
     pub prompt: Option<String>,
-    /// `PickStep` sets it from `cur_step.skip_verifiers`; `run_hook`'s predicate bypasses a handler that
+    /// `PickStep` sets it from `cur_step.stage_only`; `run_hook`'s predicate bypasses a handler that
     /// opts out of skip steps (`runs_on_skip()==false`).
-    pub skip_verifiers: bool,
-    /// `LaunchWorker` (on_run) → VERIFY/GATE.
+    pub stage_only: bool,
+    /// `LaunchWorker` (on_run) → EVALUATE/ATTEMPT.
     pub outcome: Option<SessionOutcome>,
-    /// `FloorFold` (on_verify) → the post-verifier refine fold in GATE.
+    /// `FloorFold` (on_evaluate) → the post-evaluator refine fold in ATTEMPT.
     pub mem_folded: bool,
-    /// `SnapshotGoals` (on_verify) → a rollback in GATE restores it.
+    /// `SnapshotGoals` (on_evaluate) → a rollback in ATTEMPT restores it.
     pub pre_cycle_goals: Vec<GoalRuntime>,
-    /// `StageSpan` (skip) XOR `RunVerifiers` (verified) → GATE; REWRITTEN by GATE on a rollback.
+    /// `StageSpan` (skip) XOR `RunEvaluators` (verified) → ATTEMPT; REWRITTEN by ATTEMPT on a rollback.
     pub res: Option<CycleResult>,
     /// `StageSpan` (skip) → the step's `Landing`: this session committed nothing. It is still staged,
-    /// so the gate counts the span as a no-change one; the step reports `Landing::Nothing`.
+    /// so the attempt counts the span as a no-change one; the step reports `Landing::Nothing`.
     pub span_empty: bool,
-    /// `StageMerge` (verified) → GATE's keep/rollback. `None` on a skip step.
+    /// `StageMerge` (verified) → ATTEMPT's keep/rollback. `None` on a skip step.
     pub staged: Option<(String, crate::git::StagedSession)>,
-    /// `GateKeepRollback` (on_gate) → `RefineFold`'s "session ROLLED BACK" prefix. Staged-!keep only.
+    /// `AttemptKeepRollback` (on_attempt) → `RefineFold`'s "session ROLLED BACK" prefix. Staged-!keep only.
     pub rolled_back: bool,
-    /// `GateKeepRollback` → `RefineFold`: the discard was `merge_requires_improvement`, not a
+    /// `AttemptKeepRollback` → `RefineFold`: the discard was `merge_requires_improvement`, not a
     /// regression (`rolled_back` is set too — the work is not on base either way).
     pub no_improvement: bool,
     /// `Summarize` (on_session_end) → `RefineFold`'s mechanical+summary source choice.

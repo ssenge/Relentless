@@ -7,7 +7,7 @@ export class Feed {
   events = $state([]);      // every event so far, in the order recorded
   map = $state(null);       // /api/map: {peek, before, after, trace}
   live = $state(null);      // /api/state: the run's dashboard (steps, asks, goals, tokens)
-  reviews = $state([]);     // the critics' last verdicts
+  reviews = $state([]);     // the critics' last evaluations
   error = $state('');
   loaded = $state(false);
   #next = 0;

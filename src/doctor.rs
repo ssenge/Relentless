@@ -34,7 +34,7 @@ pub fn run(dir: &Path, file: Option<&Path>) -> Result<()> {
 
     // are the /rlt:* skills where the worker agent looks? Reported, never failed. Report on the
     // WORKER agent specifically — NOT `agent_names().first()`, which sorts, so a codex-worker/
-    // claude-verifier config would misreport "claude" (the human invokes /rlt:* in the agent they
+    // claude-evaluator config would misreport "claude" (the human invokes /rlt:* in the agent they
     // drive the project with, i.e. the worker).
     let (proj, user) = (crate::skills::installed(&worker, dir, false), crate::skills::installed(&worker, dir, true));
     if proj || user {
@@ -67,7 +67,7 @@ fn host(fail: &mut u32) -> String {
     crate::skills::host_agent().or(installed.first().copied()).unwrap_or("claude").to_string()
 }
 
-/// What a loop file asks of the host: it parses, its agents are on PATH, its verifiers resolve, the agents can do what
+/// What a loop file asks of the host: it parses, its agents are on PATH, its evaluators resolve, the agents can do what
 /// it asks, its isolation tiers are available, its state file exists. The worker's agent, for the skills.
 fn loop_file(dir: &Path, config: &Path, fail: &mut u32) -> String {
     let base = crate::paths::inputs_base(config);
@@ -104,7 +104,7 @@ fn loop_file(dir: &Path, config: &Path, fail: &mut u32) -> String {
         }
     }
 
-    // 2b) a Codex verifier reads no config file: a provider only the user's Codex config names is missed (a warning)
+    // 2b) a Codex evaluator reads no config file: a provider only the user's Codex config names is missed (a warning)
     if agent_names.iter().any(|n| n == "codex") {
         if let Some(missed) = crate::backend::overrides::codex_provider_missed() {
             eprintln!("  ⚠ {missed}");
@@ -113,17 +113,17 @@ fn loop_file(dir: &Path, config: &Path, fail: &mut u32) -> String {
     let Some(c) = &cfg else { return RelentlessConfig::agent_name(config) };
 
     // 3) build the run-set engine + parse the sequence exactly as `rlt run` does — this resolves
-    //    every verifier name to a file, validates the sequence, and checks the done/abort expressions.
+    //    every evaluator name to a file, validates the sequence, and checks the done/abort expressions.
     match crate::loop_::assemble(c, &base, dir) {
         Ok(asm) => {
-            check(true, &format!("sequence + verifiers resolve ({} verifier(s))", asm.engine.verifiers.len()), "", fail);
+            check(true, &format!("sequence + evaluators resolve ({} evaluator(s))", asm.engine.evaluators.len()), "", fail);
             // 3b) the chosen agent(s) can do what the config asks.
-            match crate::capability::check(c, &asm.engine.verifiers, dir) {
+            match crate::capability::check(c, &asm.engine.evaluators, dir) {
                 Ok(()) => check(true, "the agent(s) can do everything this config asks", "", fail),
                 Err(e) => check(false, "the agent(s) support what this config asks", &format!("{e}"), fail),
             }
         }
-        Err(e) => check(false, "sequence + verifiers resolve", &format!("{e}"), fail),
+        Err(e) => check(false, "sequence + evaluators resolve", &format!("{e}"), fail),
     }
     tiers(c, fail);
 

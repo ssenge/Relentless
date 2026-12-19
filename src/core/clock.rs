@@ -5,7 +5,7 @@
 //! | term | meaning |
 //! |---|---|
 //! | `wall_time` | now − run start, human waiting **included**. A deadline. |
-//! | `human_wait_time` | time accumulated inside blocking `hil_*` calls, across resumes. |
+//! | `human_wait_time` | time accumulated inside blocking `gate_*` calls, across resumes. |
 //! | `work_time` | `wall_time − human_wait_time`. Time the loop was actually working. |
 //!
 //! # Why this is a file on disk and not an `Instant`
@@ -17,7 +17,7 @@
 //!
 //! # Why `work_time` has to exist as its own term
 //!
-//! Ceilings keep firing while a `hil_*` call is blocked — verified on the wire, not assumed. With an
+//! Ceilings keep firing while a `gate_*` call is blocked — verified on the wire, not assumed. With an
 //! e2e clock alone, one question asked at 23:00 and answered at 08:00 burns nine hours of a ceiling
 //! that was measuring the agent's effort, and a healthy run dies because a person slept. The
 //! condition grammar has comparisons but no arithmetic, so `wall_time - human_wait_time >= 28800`

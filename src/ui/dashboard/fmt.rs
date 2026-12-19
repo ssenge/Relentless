@@ -70,8 +70,8 @@ pub(super) fn phase_color(phase: &Phase) -> Color {
     match phase {
         Phase::Inject => Color::Blue,
         Phase::Run => Color::Green,
-        Phase::Verify => Color::Cyan,
-        Phase::Gate => Color::Magenta,
+        Phase::Evaluate => Color::Cyan,
+        Phase::Attempt => Color::Magenta,
         Phase::Backoff => Color::Yellow,
         Phase::Staging => Color::Yellow,
         Phase::Done => Color::Green,

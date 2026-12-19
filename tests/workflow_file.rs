@@ -10,13 +10,13 @@ use std::process::{Command, Output};
 const LOOP: &str = "steps: { w: {} }\nsequence: { steps: [w], done_if: g }\nsummary: { enabled: false }\n";
 const PROCESS: &str = "phases:\n- id: p\n  name: P\n  steps:\n  - { id: s, name: S, kind: script, run: s.sh }\n";
 
-/// A folder holding a loop file (with its verifier beside it) and a process file (with its script).
+/// A folder holding a loop file (with its evaluator beside it) and a process file (with its script).
 fn files() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
-    std::fs::create_dir_all(d.join("verifiers")).unwrap();
+    std::fs::create_dir_all(d.join("evaluators")).unwrap();
     std::fs::write(d.join("loop.yaml"), LOOP).unwrap();
-    std::fs::write(d.join("verifiers/g.sh"), "#!/bin/sh\necho '{\"met\":true}'\n").unwrap();
+    std::fs::write(d.join("evaluators/g.sh"), "#!/bin/sh\necho '{\"met\":true}'\n").unwrap();
     std::fs::write(d.join("process.yaml"), PROCESS).unwrap();
     std::fs::write(d.join("s.sh"), "#!/bin/sh\necho '{\"met\": true, \"rationale\": \"ran\"}'\n").unwrap();
     tmp
@@ -31,7 +31,7 @@ fn said(out: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
-/// `rlt check` checks either type: a loop's report, a process's verdict.
+/// `rlt check` checks either type: a loop's report, a process's evaluation.
 #[test]
 fn check_takes_either_type() {
     let tmp = files();
@@ -41,11 +41,11 @@ fn check_takes_either_type() {
     assert_eq!(report["config"], "loop.yaml", "{report}");
     assert!(report["problems"].as_array().unwrap().iter().all(|p| p["path"] != "sequence.done_if"), "g resolves beside the file: {report}");
     let out = rlt(d, &["check", "process.yaml"]);
-    let verdict: serde_json::Value = serde_json::from_str(String::from_utf8_lossy(&out.stdout).lines().last().unwrap()).unwrap();
-    assert_eq!(verdict["met"], true, "{}", said(&out));
+    let evaluation: serde_json::Value = serde_json::from_str(String::from_utf8_lossy(&out.stdout).lines().last().unwrap()).unwrap();
+    assert_eq!(evaluation["met"], true, "{}", said(&out));
 }
 
-/// `show` takes a process file, `plan` and `verify` a loop file; each refuses the other type, naming it.
+/// `show` takes a process file, `plan` and `evaluate` a loop file; each refuses the other type, naming it.
 #[test]
 fn a_command_of_one_type_refuses_a_file_of_the_other() {
     let tmp = files();
@@ -53,7 +53,7 @@ fn a_command_of_one_type_refuses_a_file_of_the_other() {
     for (args, want) in [
         (&["show", "loop.yaml", "--list"][..], "rlt show takes a process file; loop.yaml is a loop"),
         (&["plan", "process.yaml"][..], "rlt plan takes a loop file; process.yaml is a process"),
-        (&["verify", "process.yaml", "g"][..], "rlt verify takes a loop file; process.yaml is a process"),
+        (&["evaluate", "process.yaml", "g"][..], "rlt evaluate takes a loop file; process.yaml is a process"),
     ] {
         let out = rlt(d, args);
         assert!(!out.status.success() && said(&out).contains(want), "{args:?}: {}", said(&out));

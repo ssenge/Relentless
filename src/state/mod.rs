@@ -44,56 +44,56 @@ pub struct GoalView {
     pub weight: f64,
     pub delta: f64,          // change in value since last cycle (for ▲+N)
     pub rationale: String,
-    pub verifier_kind: String,  // "script" | "llm:<model>"
-    /// true when a `recheck: once_met` goal is latched — verifier no longer re-runs.
+    pub evaluator_kind: String,  // "script" | "llm:<model>"
+    /// true when a `recheck: once_met` goal is latched — evaluator no longer re-runs.
     #[serde(default)]
     pub latched: bool,
 }
 
-/// One verifier's view for the §7.4 per-verifier scoreboard — the successor to [`GoalView`].
+/// One evaluator's view for the §7.4 per-evaluator scoreboard — the successor to [`GoalView`].
 ///
 /// Three things the old `GoalView` could not say, that §7.4 requires:
-///   * `value`/`max` are `Option`: a *binary* verifier emits NO number and a *broken* verifier emits
+///   * `value`/`max` are `Option`: a *binary* evaluator emits NO number and a *broken* evaluator emits
 ///     nothing usable, so both are `None` — rendered `met`/`unmet`, NEVER a lying `0` (a real
 ///     measured `0.0` is a distinct, different thing).
 ///   * `met` is explicit, so a reader never has to infer it from the `state` string.
-///   * `error` carries a broken verifier's reason (`Some` ⇒ "I could not grade this", not "not met").
+///   * `error` carries a broken evaluator's reason (`Some` ⇒ "I could not grade this", not "not met").
 ///
-/// `in_dod` lets the reader mark a run-set-only control verifier (e.g. `stalled`) apart from the
+/// `in_dod` lets the reader mark a run-set-only control evaluator (e.g. `stalled`) apart from the
 /// DoD-set the aggregates range over (§5.3) — so "why we stalled" is surfaceable without polluting
-/// the `verifiers met/total` count.
+/// the `evaluators met/total` count.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
-pub struct VerifierView {
+pub struct EvaluatorView {
     pub name: String,
-    /// the verifier has produced a verdict (an error included). `state` cannot say this: an unmet
-    /// verifier measuring 0 stays `pending` in the lifecycle although it has run.
+    /// the evaluator has produced an evaluation (an error included). `state` cannot say this: an unmet
+    /// evaluator measuring 0 stays `pending` in the lifecycle although it has run.
     pub verified: bool,
     pub kind: String, // "script" | "llm"
     pub in_dod: bool,
     pub invariant: bool,
     pub state: String, // "pending"/"in_progress"/"met"/"regressed"
     pub met: bool,
-    /// numeric measure, or `None` for a binary/errored verifier — NOT `0` (§7.4).
+    /// numeric measure, or `None` for a binary/errored evaluator — NOT `0` (§7.4).
     pub value: Option<f64>,
     pub max: Option<f64>,
     pub target: f64,
     pub delta: f64,
     pub rationale: String,
-    /// set when the verifier itself failed to run (vs. a clean "not met").
+    /// set when the evaluator itself failed to run (vs. a clean "not met").
     pub error: Option<String>,
 }
 
-impl VerifierView {
-    /// Bridge a legacy [`GoalView`] into a verifier view, so a state.json written by a pre-§7.4 `rlt`
+impl EvaluatorView {
+    /// Bridge a legacy [`GoalView`] into an evaluator view, so a state.json written by a pre-§7.4 `rlt`
     /// still renders on the new scoreboard. Recovers the lost Option-ness from the goal type: a
     /// `binary` goal carried no real number, so `value`/`max` come back as `None`.
     fn from_goal(g: &GoalView) -> Self {
         let numeric = g.goal_type != "binary";
-        VerifierView {
+        EvaluatorView {
             name: g.id.clone(),
             verified: g.state != "pending",
-            kind: g.verifier_kind.clone(),
+            kind: g.evaluator_kind.clone(),
             in_dod: true, // the legacy `goals` set was DoD-only (state.rs filtered to `in_dod`).
             invariant: g.invariant,
             state: g.state.clone(),
@@ -140,7 +140,7 @@ pub struct DashboardState {
     /// the CURRENT step's name (§7.4) — empty before the first step / off-cycle. The step's AGENT
     /// is already in the session banner (the source-of-truth log, per the two-stream discipline
     /// above); a per-agent token/cost BREAKDOWN is deferred to the UI workflow — the aggregate
-    /// `tokens_spent`/`cost_spent` below already sum worker + verifier across agents (§5.6), so the
+    /// `tokens_spent`/`cost_spent` below already sum worker + evaluator across agents (§5.6), so the
     /// spend guards stay correct without it.
     pub step: String,
     /// the current step's AGENT and its resolved MODEL (§7.4). A mixed claude/codex run is
@@ -158,12 +158,12 @@ pub struct DashboardState {
     pub pos: String,
     pub stop_when: String,
     pub halt_when: String,
-    /// the isolation BASE branch this run merges into — the branch `gate()` stages onto and the one
+    /// the isolation BASE branch this run merges into — the branch `attempt()` stages onto and the one
     /// the run-end warning says is unchanged.
     ///
     /// It is RECORDED here for the next run, not for a reader: `base_branch` defaults to empty, so a
     /// run that starts with HEAD stranded on a crashed run's session branch would otherwise resolve
-    /// its base FROM that dead branch — every gate would merge into it, report `Kept`, and never
+    /// its base FROM that dead branch — every attempt would merge into it, report `Kept`, and never
     /// touch `main` while nothing warned (BUILD.md §3.9 rule 1). `GitSetup` reads this field back to
     /// recover the real base.
     pub iso_base: String,
@@ -188,11 +188,11 @@ pub struct DashboardState {
     pub goals_met: usize,
     pub goals_total: usize,
     pub goals: Vec<GoalView>,
-    /// the §7.4 per-verifier scoreboard — the successor to `goals` (Option value/max, explicit `met`,
-    /// broken-verifier `error`, and run-set verifiers like `stalled`). `goals` stays populated alongside
+    /// the §7.4 per-evaluator scoreboard — the successor to `goals` (Option value/max, explicit `met`,
+    /// broken-evaluator `error`, and run-set evaluators like `stalled`). `goals` stays populated alongside
     /// until every reader (the web UI still reads `goals`) has migrated; §7.1 forbids a bridge, so
     /// this is a superset window, not a translation layer.
-    pub verifiers: Vec<VerifierView>,
+    pub evaluators: Vec<EvaluatorView>,
     /// per-agent token + cost breakdown (§7.4); sums to `tokens_spent`/`cost_spent`. Empty on a
     /// single-agent run, or a state.json written before per-agent accounting existed.
     pub per_agent: BTreeMap<String, AgentUsage>,
@@ -212,7 +212,7 @@ pub struct DashboardState {
     /// delivered. `None` = the loop has never asked for a human this run.
     ///
     /// A FIELD, deliberately not a `Phase` variant: `phase` says WHERE the loop currently is, and
-    /// notify fires *inside* Gate — a `Phase::Notify` would overwrite `Gate` and tell every reader
+    /// notify fires *inside* Attempt — a `Phase::Notify` would overwrite `Attempt` and tell every reader
     /// the loop is somewhere it isn't. This is a flag that persists after the phase moves on, which
     /// is exactly what an operator glancing at the dashboard needs: not "it pinged for one instant"
     /// but "it is asking for you, and has been since session N".
@@ -220,7 +220,7 @@ pub struct DashboardState {
     pub notify_reason: String,
     /// OPEN HUMAN ASKS — questions a human still owes an answer to, oldest first.
     ///
-    /// With no timeout on a `hil_*` call, a forgotten ask hangs the run indefinitely. That is the
+    /// With no timeout on a `gate_*` call, a forgotten ask hangs the run indefinitely. That is the
     /// accepted cost of the design, and this field is most of the mitigation: `rlt status` and the
     /// web reader must show the question and how long it has been waiting, prominently, so "blocked
     /// on a human" is never a silent state.
@@ -296,14 +296,14 @@ impl DashboardState {
         crate::paths::state_json(dir)
     }
 
-    /// Snapshot the current verifier set from the engine into goal views. Only the DoD-set verifiers are
-    /// shown as goals; a run-set-only verifier (e.g. `stalled`) is machinery, not a goal.
+    /// Snapshot the current evaluator set from the engine into goal views. Only the DoD-set evaluators are
+    /// shown as goals; a run-set-only evaluator (e.g. `stalled`) is machinery, not a goal.
     pub fn goals_from_engine(eng: &Engine, prev: &[GoalView]) -> Vec<GoalView> {
-        eng.verifiers
+        eng.evaluators
             .iter()
             .filter(|g| g.in_dod)
             .map(|g| {
-                let value = g.last_verdict.as_ref().and_then(|v| v.value).unwrap_or(0.0);
+                let value = g.last_evaluation.as_ref().and_then(|v| v.value).unwrap_or(0.0);
                 let prev_value = prev.iter().find(|p| p.id == g.name).map(|p| p.value).unwrap_or(value);
                 GoalView {
                     id: g.name.clone(),
@@ -311,28 +311,28 @@ impl DashboardState {
                     state: state_str(g.state),
                     invariant: g.invariant,
                     value,
-                    max: g.last_verdict.as_ref().and_then(|v| v.max).unwrap_or(1.0),
-                    target: g.last_verdict.as_ref().map(|v| v.target).unwrap_or(1.0),
+                    max: g.last_evaluation.as_ref().and_then(|v| v.max).unwrap_or(1.0),
+                    target: g.last_evaluation.as_ref().map(|v| v.target).unwrap_or(1.0),
                     weight: 1.0,
                     delta: value - prev_value,
-                    rationale: g.last_verdict.as_ref().map(|v| v.rationale.clone()).unwrap_or_default(),
-                    verifier_kind: g.kind.tag().to_string(),
+                    rationale: g.last_evaluation.as_ref().map(|v| v.rationale.clone()).unwrap_or_default(),
+                    evaluator_kind: g.kind.tag().to_string(),
                     latched: false,
                 }
             })
             .collect()
     }
 
-    /// Snapshot the FULL verifier set (§7.4) into verify views — both the DoD-set AND the run-set, so a
-    /// control verifier like `stalled` (`in_dod: false`) is visible and the reader can surface "why we
+    /// Snapshot the FULL evaluator set (§7.4) into verify views — both the DoD-set AND the run-set, so a
+    /// control evaluator like `stalled` (`in_dod: false`) is visible and the reader can surface "why we
     /// stalled". Unlike [`Self::goals_from_engine`], this preserves the Option-ness of `value`/`max`:
-    /// a binary or broken verifier stays numberless on the wire, so the reader renders met/unmet rather
+    /// a binary or broken evaluator stays numberless on the wire, so the reader renders met/unmet rather
     /// than a fabricated `0`.
-    pub fn verifiers_from_engine(eng: &Engine, prev: &[VerifierView]) -> Vec<VerifierView> {
-        eng.verifiers
+    pub fn evaluators_from_engine(eng: &Engine, prev: &[EvaluatorView]) -> Vec<EvaluatorView> {
+        eng.evaluators
             .iter()
             .map(|g| {
-                let v = g.last_verdict.as_ref();
+                let v = g.last_evaluation.as_ref();
                 let value = v.and_then(|v| v.value);
                 // delta only where both this and the prior step carried a real number.
                 let prev_value = prev.iter().find(|p| p.name == g.name).and_then(|p| p.value);
@@ -340,7 +340,7 @@ impl DashboardState {
                     (Some(now), Some(was)) => now - was,
                     _ => 0.0,
                 };
-                VerifierView {
+                EvaluatorView {
                     name: g.name.clone(),
                     verified: v.is_some(),
                     kind: g.kind.tag().to_string(),
@@ -359,14 +359,14 @@ impl DashboardState {
             .collect()
     }
 
-    /// The per-verifier scoreboard the readers render (§7.4). Prefers the native `verifiers`; falls back
+    /// The per-evaluator scoreboard the readers render (§7.4). Prefers the native `evaluators`; falls back
     /// to mapping the legacy `goals` so a state.json written by a pre-§7.4 `rlt` still renders
     /// (the cross-version contract the whole struct is `#[serde(default)]` for).
-    pub fn verifier_views(&self) -> Vec<VerifierView> {
-        if !self.verifiers.is_empty() {
-            return self.verifiers.clone();
+    pub fn evaluator_views(&self) -> Vec<EvaluatorView> {
+        if !self.evaluators.is_empty() {
+            return self.evaluators.clone();
         }
-        self.goals.iter().map(VerifierView::from_goal).collect()
+        self.goals.iter().map(EvaluatorView::from_goal).collect()
     }
 
     /// Push one activity event onto the rolling tail, capping at [`RECENT_CAP`]

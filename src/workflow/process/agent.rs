@@ -1,6 +1,6 @@
 //! An agent step (A-37): its worker, its prompt and the sections of its brief, its checks and its
 //! critic, run as a ladder (one tier unless the settings say more), the critic's open point kept for the next
-//! checkpoint.
+//! gate.
 
 use std::path::PathBuf;
 
@@ -12,9 +12,9 @@ use super::proc::Proc;
 use super::settings::StepSettings;
 use super::tiers::Ladder;
 use super::{bases, inputs, rerun, standing};
-use crate::core::model::Verifier;
-use crate::driver::{Fatal, Step};
-use crate::metrics::{Scope, ScoreVerifier};
+use crate::core::model::Evaluator;
+use crate::driver::{Fatal, Atom};
+use crate::metrics::{Scope, ScoreEvaluator};
 use crate::workflow::{Outcome, Task};
 
 /// Repair rounds of a step that sets none.
@@ -41,13 +41,13 @@ impl Proc {
             step = step.prompt(format!("{text}\n\n{}", extras.join("\n\n")));
         }
         for check in &ctx.step.checks {
-            if let Some(j) = self.check_verifier(ctx, check)? {
+            if let Some(j) = self.check_evaluator(ctx, check)? {
                 checks.push(j);
             }
         }
         let rubric = self.rubric(ctx);
         let critic = match (&rubric, s.no_critic()) {
-            (Some(path), false) => Some(s.critic_of(roles.verifier("critic", &format!("{}-review", ctx.key), path.clone()))?),
+            (Some(path), false) => Some(s.critic_of(roles.evaluator("critic", &format!("{}-review", ctx.key), path.clone()))?),
             _ => None,
         };
         let mut base = self.build_task(ctx, &s.worker_of(step)?, &s)?.critic_context(self.critic_brief(ctx, &s)?);
@@ -65,9 +65,9 @@ impl Proc {
         }
     }
 
-    /// What a check that yielded left unmet goes to the next checkpoint's humans, under its own label; a check that is met again
+    /// What a check that yielded left unmet goes to the next gate's humans, under its own label; a check that is met again
     /// (or never yielded) leaves none.
-    fn yielded_points(&self, ctx: &Ctx, checks: &[Verifier]) -> Result<(), Fatal> {
+    fn yielded_points(&self, ctx: &Ctx, checks: &[Evaluator]) -> Result<(), Fatal> {
         for check in checks {
             let Some(y) = &check.yield_after else { continue };
             self.open_point(&format!("{} ({})", ctx.label, check.name), y.pending().as_deref())?;
@@ -115,26 +115,26 @@ impl Proc {
         Ok(out)
     }
 
-    /// A check as a verifier, through the step's names; none for one that only the last item of an `each` has.
-    fn check_verifier(&self, ctx: &Ctx, check: &Check) -> Result<Option<Verifier>, Fatal> {
+    /// A check as an evaluator, through the step's names; none for one that only the last item of an `each` has.
+    fn check_evaluator(&self, ctx: &Ctx, check: &Check) -> Result<Option<Evaluator>, Fatal> {
         if check.last_only() && !ctx.item.as_ref().is_some_and(|i| i.last) {
             return Ok(None);
         }
-        self.check_to_verifier(ctx, check).map(Some)
+        self.check_to_evaluator(ctx, check).map(Some)
     }
 
-    /// A check as a verifier: a declared verifier of the process file, or a command through the step's names.
-    pub fn check_to_verifier(&self, ctx: &Ctx, check: &Check) -> Result<Verifier, Fatal> {
-        self.unmarked_verifier(ctx, check).map(|v| check.marked(v))
+    /// A check as an evaluator: a declared evaluator of the process file, or a command through the step's names.
+    pub fn check_to_evaluator(&self, ctx: &Ctx, check: &Check) -> Result<Evaluator, Fatal> {
+        self.unmarked_evaluator(ctx, check).map(|v| check.marked(v))
     }
 
-    /// [`Self::check_to_verifier`] before the check's own marks (observe, guard).
-    fn unmarked_verifier(&self, ctx: &Ctx, check: &Check) -> Result<Verifier, Fatal> {
-        match (check.verifier(), check.command()) {
-            (Some(name), _) => super::declared::verifier(&self.shared, name)
+    /// [`Self::check_to_evaluator`] before the check's own marks (observe, inline).
+    fn unmarked_evaluator(&self, ctx: &Ctx, check: &Check) -> Result<Evaluator, Fatal> {
+        match (check.evaluator(), check.command()) {
+            (Some(name), _) => super::declared::evaluator(&self.shared, name)
                 .map_err(|e| anyhow!("{}: {e}", ctx.label).into()),
-            (_, Some(command)) => self.verifier(ctx, check.name(), command),
-            _ => Err(anyhow!("{}: a check runs a command or names a verifier", ctx.label).into()),
+            (_, Some(command)) => self.evaluator(ctx, check.name(), command),
+            _ => Err(anyhow!("{}: a check runs a command or names an evaluator", ctx.label).into()),
         }
     }
 
@@ -154,7 +154,7 @@ impl Proc {
     }
 
     /// The step as rlt runs it: its brief's standing sections, its script first, and what it reads.
-    fn build_task(&self, ctx: &Ctx, step: &Step, s: &StepSettings) -> Result<Task, Fatal> {
+    fn build_task(&self, ctx: &Ctx, step: &Atom, s: &StepSettings) -> Result<Task, Fatal> {
         let brief = &self.shared.spec.run.brief;
         let mut task = Task::new(step.clone()).named(&ctx.label);
         if let Some(spec) = &brief.inputs {
@@ -176,8 +176,8 @@ impl Proc {
             }
         }
         if let Some(command) = &s.first {
-            let verifier = self.verifier(ctx, Some(&format!("{}-first", ctx.key)), command)?;
-            task = task.first(self.cached(&verifier)?);
+            let evaluator = self.evaluator(ctx, Some(&format!("{}-first", ctx.key)), command)?;
+            task = task.first(self.cached(&evaluator)?);
         }
         if let Some(inputs) = &s.inputs {
             task = task.inputs(inputs.clone());
@@ -207,9 +207,9 @@ impl Proc {
     }
 
     /// The code-quality floor of what step `ctx` changes (`quality: true`, with the floor set in the settings): the
-    /// score of the files changed since the step's base, with the build's reports, through rlt's score verifier, and the
+    /// score of the files changed since the step's base, with the build's reports, through rlt's score evaluator, and the
     /// worker's guideline to it; none when no floor is set.
-    fn quality(&self, ctx: &Ctx) -> Result<Option<(Verifier, String)>, Fatal> {
+    fn quality(&self, ctx: &Ctx) -> Result<Option<(Evaluator, String)>, Fatal> {
         let q = self.settings.quality();
         let spec = &self.shared.spec.settings.quality;
         let (true, Some(definition), Some(version), Some(min)) = (ctx.step.quality, q.definition, q.version, q.min) else {
@@ -225,11 +225,11 @@ impl Proc {
         };
         let guide = super::guide::fill(&guide, &definition, &version);
         let scope = self.render(ctx, spec.scope.as_deref().unwrap_or("."))?;
-        let mut score = ScoreVerifier::new(&definition, &version).min(min).scope(Scope::ChangedIn { path: scope, since });
+        let mut score = ScoreEvaluator::new(&definition, &version).min(min).scope(Scope::ChangedIn { path: scope, since });
         if !reports.is_empty() {
             score = score.reports(reports);
         }
-        Ok(Some((Verifier::score(format!("quality-{}", ctx.key), score), guide)))
+        Ok(Some((Evaluator::score(format!("quality-{}", ctx.key), score), guide)))
     }
 }
 

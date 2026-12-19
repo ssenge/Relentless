@@ -1,5 +1,5 @@
 //! `{{ name }}` in a process file's strings (A-37 §4.6): the file's `vars`, the built-ins (`home`, `project`,
-//! `step.<id>`, `cp.<id>`), and inside an `each` the item's. Unlike a prompt's lenient rendering (a project's own
+//! `step.<id>`, `gate.<id>`), and inside an `each` the item's. Unlike a prompt's lenient rendering (a project's own
 //! `{{ a.b }}` stays), a name the file's strings don't know is an error: a command with a hole is the wrong command.
 
 use std::collections::BTreeMap;
@@ -36,7 +36,7 @@ fn is_name(s: &str) -> bool {
 }
 
 /// The variables of the process file: `vars_file` then `vars` (values may name `{{ home }}` and `{{ env.NAME }}`),
-/// then `home`, `project`, one `step.<id>`, `step.<id>.number`, `step.<id>.name` per step, `cp.<id>` per checkpoint and
+/// then `home`, `project`, one `step.<id>`, `step.<id>.number`, `step.<id>.name` per step, `gate.<id>` per gate and
 /// `phase.<id>`, `phase.<id>.number`, `phase.<id>.name` per phase.
 pub fn variables(process: &Process, list: &[Numbered], home: &std::path::Path, project: &str) -> Result<BTreeMap<String, String>, String> {
     let mut vars = BTreeMap::new();
@@ -72,8 +72,8 @@ pub fn variables(process: &Process, list: &[Numbered], home: &std::path::Path, p
         out.insert(format!("step.{}", s.id), label);
         out.insert(format!("step.{}.number", s.id), number);
         out.insert(format!("step.{}.name", s.id), s.name.clone());
-        if let Some(cp) = &s.cp {
-            out.insert(format!("cp.{}", s.id), cp.clone());
+        if let Some(gate) = &s.gate {
+            out.insert(format!("gate.{}", s.id), gate.clone());
         }
     }
     Ok(out)
@@ -99,7 +99,7 @@ fn render_env(text: &str, base: &BTreeMap<String, String>) -> Result<String, Str
 }
 
 /// The names a prompt or rubric file uses that the process can't fill in: its plain names and its `step.` and
-/// `cp.` names that aren't in `vars` (a project's own `{{ a.b }}` is none of the process's business).
+/// `gate.` names that aren't in `vars` (a project's own `{{ a.b }}` is none of the process's business).
 pub fn unknown_in_file(text: &str, vars: &BTreeMap<String, String>) -> Vec<String> {
     let mut found = vec![];
     let mut rest = text;
@@ -108,7 +108,7 @@ pub fn unknown_in_file(text: &str, vars: &BTreeMap<String, String>) -> Vec<Strin
         let Some(end) = after.find("}}") else { break };
         let name = after[..end].trim();
         let plain = is_name(name) && !name.contains('.');
-        let ours = ["step.", "cp.", "phase."].iter().any(|p| name.starts_with(p));
+        let ours = ["step.", "gate.", "phase."].iter().any(|p| name.starts_with(p));
         if is_name(name) && (plain || ours) && !vars.contains_key(name) {
             found.push(name.to_string());
         }
@@ -136,28 +136,28 @@ mod tests {
         assert_eq!(render("{{ 1x }} {{ a b }} {{ unclosed", &vars()).unwrap(), "{{ 1x }} {{ a b }} {{ unclosed");
     }
 
-    /// A prompt's own template language isn't ours; its plain names and the process's `step.` and `cp.` names are.
+    /// A prompt's own template language isn't ours; its plain names and the process's `step.` and `gate.` names are.
     #[test]
     fn a_file_is_checked_for_the_names_the_process_owns() {
-        let text = "{{ legacy }} {{ other }} {{ step.build }} {{ step.nope }} {{ cp.x }} ${{ github.sha }} {{ item.name }}";
-        assert_eq!(unknown_in_file(text, &vars()), ["cp.x", "other", "step.nope"]);
+        let text = "{{ legacy }} {{ other }} {{ step.build }} {{ step.nope }} {{ gate.x }} ${{ github.sha }} {{ item.name }}";
+        assert_eq!(unknown_in_file(text, &vars()), ["gate.x", "other", "step.nope"]);
     }
 
-    /// `home`, `project`, an `env.NAME` in a value, and the step and checkpoint names come with the file's vars.
+    /// `home`, `project`, an `env.NAME` in a value, and the step and gate names come with the file's vars.
     #[test]
     fn the_variables_hold_the_builtins_and_the_numbered_steps() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("layout.yaml"), "legacy: legacy\n").unwrap();
         let p = Process::parse("vars_file: layout.yaml\nvars: { tools: \"{{ home }}/tools\", mine: \"{{ env.RLT_NO_SUCH_VAR }}x\" }\n\
-            phases:\n- id: p\n  name: P\n  steps:\n  - { id: s, name: S, kind: script, run: x }\n  - { id: c, name: C, kind: checkpoint, prepare: p, doc: d, question: q }\n").unwrap();
+            phases:\n- id: p\n  name: P\n  steps:\n  - { id: s, name: S, kind: script, run: x }\n  - { id: c, name: C, kind: gate, prepare: p, doc: d, question: q }\n").unwrap();
         let list = super::super::number::number(&p);
         let v = variables(&p, &list, dir.path(), "/proj").unwrap();
         assert_eq!(v["legacy"], "legacy");
         assert_eq!(v["tools"], format!("{}/tools", dir.path().canonicalize().unwrap().display()), "{{ home }} is absolute");
         assert_eq!(v["mine"], "x", "an unset env name is empty");
-        assert_eq!((v["step.s"].as_str(), v["step.s.number"].as_str(), v["cp.c"].as_str(), v["project"].as_str()),
-                   ("1.1 S", "1.1", "CP1", "/proj"));
-        assert_eq!(v["step.c"], "1.2 CP1 C");
+        assert_eq!((v["step.s"].as_str(), v["step.s.number"].as_str(), v["gate.c"].as_str(), v["project"].as_str()),
+                   ("1.1 S", "1.1", "G1", "/proj"));
+        assert_eq!(v["step.c"], "1.2 G1 C");
         assert_eq!((v["phase.p"].as_str(), v["phase.p.number"].as_str(), v["phase.p.name"].as_str()), ("1 P", "1", "P"));
     }
 }

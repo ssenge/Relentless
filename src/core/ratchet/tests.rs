@@ -1,17 +1,17 @@
-//! The ratchet's rules and the gate history, pinned without a loop, a worker or a file.
+//! The ratchet's rules and the attempt history, pinned without a loop, a worker or a file.
 
 use super::*;
 
-fn val(v: f64) -> Verdict {
-    Verdict::binary(true).with_value(v)
+fn val(v: f64) -> Evaluation {
+    Evaluation::binary(true).with_value(v)
 }
 
-fn fresh(rows: &[(&str, Verdict)]) -> Vec<(String, Verdict)> {
+fn fresh(rows: &[(&str, Evaluation)]) -> Vec<(String, Evaluation)> {
     rows.iter().map(|(n, v)| (n.to_string(), v.clone())).collect()
 }
 
-fn gate(specs: &[(&str, Ratchet)]) -> Gate {
-    Gate::new(specs.iter().map(|(n, s)| (n.to_string(), s.clone())).collect(), DEFAULT_OSCILLATION_WINDOW)
+fn attempt(specs: &[(&str, Ratchet)]) -> Attempt {
+    Attempt::new(specs.iter().map(|(n, s)| (n.to_string(), s.clone())).collect(), DEFAULT_OSCILLATION_WINDOW)
 }
 
 fn sig(names: &[&str]) -> Vec<String> {
@@ -59,8 +59,8 @@ fn a_ratchet_that_cannot_mean_anything_is_refused() {
 /// tolerance is reported, not silently accepted.
 #[test]
 fn a_seed_wins_over_the_baseline_pass_and_drift_is_warned() {
-    let mut g = gate(&[("mutation", Ratchet::up(1.0).baseline(71.0))]);
-    assert_eq!(g.state.reference("mutation"), Some(71.0), "seeded before any verifier ran");
+    let mut g = attempt(&[("mutation", Ratchet::up(1.0).baseline(71.0))]);
+    assert_eq!(g.state.reference("mutation"), Some(71.0), "seeded before any evaluator ran");
 
     let quiet = g.seed(&fresh(&[("mutation", val(71.5))])).unwrap();
     assert!(quiet.is_empty(), "within tolerance is not drift: {quiet:?}");
@@ -69,33 +69,33 @@ fn a_seed_wins_over_the_baseline_pass_and_drift_is_warned() {
     assert!(drift[0].contains("drift"), "{drift:?}");
     assert_eq!(g.state.reference("mutation"), Some(71.0), "the seed stays the reference");
 
-    let errored = g.seed(&fresh(&[("mutation", Verdict::failed("boom"))])).unwrap();
+    let errored = g.seed(&fresh(&[("mutation", Evaluation::failed("boom"))])).unwrap();
     assert!(errored[0].contains("using the seed"), "{errored:?}");
 }
 
-/// Without a seed, the baseline pass measures the reference — and a verifier that cannot be measured
+/// Without a seed, the baseline pass measures the reference — and an evaluator that cannot be measured
 /// refuses the run instead of leaving the ratchet inert.
 #[test]
 fn without_a_seed_the_baseline_pass_sets_the_reference_or_refuses() {
-    let mut g = gate(&[("cc", Ratchet::down(0.0))]);
+    let mut g = attempt(&[("cc", Ratchet::down(0.0))]);
     assert_eq!(g.state.reference("cc"), None);
     g.seed(&fresh(&[("cc", val(12.0))])).unwrap();
     assert_eq!(g.state.reference("cc"), Some(12.0));
 
-    let mut g = gate(&[("cc", Ratchet::down(0.0))]);
-    let err = g.seed(&fresh(&[("cc", Verdict::binary(true))])).unwrap_err().to_string();
+    let mut g = attempt(&[("cc", Ratchet::down(0.0))]);
+    let err = g.seed(&fresh(&[("cc", Evaluation::binary(true))])).unwrap_err().to_string();
     assert!(err.contains("no `value`"), "{err}");
 
-    let mut g = gate(&[("cc", Ratchet::down(0.0))]);
-    let err = g.seed(&fresh(&[("cc", Verdict::failed("timeout"))])).unwrap_err().to_string();
+    let mut g = attempt(&[("cc", Ratchet::down(0.0))]);
+    let err = g.seed(&fresh(&[("cc", Evaluation::failed("timeout"))])).unwrap_err().to_string();
     assert!(err.contains("no `baseline:` seed"), "{err}");
 
-    // a numberless verifier is refused even WITH a seed: no gate could ever hold it.
-    let mut g = gate(&[("cc", Ratchet::down(0.0).baseline(3.0))]);
-    assert!(g.seed(&fresh(&[("cc", Verdict::binary(true))])).is_err());
+    // a numberless evaluator is refused even WITH a seed: no attempt could ever hold it.
+    let mut g = attempt(&[("cc", Ratchet::down(0.0).baseline(3.0))]);
+    assert!(g.seed(&fresh(&[("cc", Evaluation::binary(true))])).is_err());
 
-    // a verifier absent from the pass (the driver has none) is left alone.
-    let mut g = gate(&[("cc", Ratchet::down(0.0))]);
+    // an evaluator absent from the pass (the driver has none) is left alone.
+    let mut g = attempt(&[("cc", Ratchet::down(0.0))]);
     assert!(g.seed(&[]).unwrap().is_empty());
     assert_eq!(g.state.reference("cc"), None);
 }
@@ -103,78 +103,78 @@ fn without_a_seed_the_baseline_pass_sets_the_reference_or_refuses() {
 /// The driver's baseline: a pre-step ask sets the reference once; a seed is checked, not replaced.
 #[test]
 fn a_pre_step_ask_is_the_driver_baseline() {
-    let mut g = gate(&[("cc", Ratchet::down(0.0))]);
+    let mut g = attempt(&[("cc", Ratchet::down(0.0))]);
     assert!(g.observe_pre_step("cc", &val(5.0)).is_none());
     assert!(g.observe_pre_step("cc", &val(9.0)).is_none());
     assert_eq!(g.state.reference("cc"), Some(5.0), "the FIRST pre-step value is the baseline");
-    assert!(g.observe_pre_step("other", &val(1.0)).is_none(), "an unratcheted verifier is ignored");
+    assert!(g.observe_pre_step("other", &val(1.0)).is_none(), "an unratcheted evaluator is ignored");
 
-    let mut g = gate(&[("cc", Ratchet::down(0.0).baseline(5.0))]);
+    let mut g = attempt(&[("cc", Ratchet::down(0.0).baseline(5.0))]);
     assert!(g.observe_pre_step("cc", &val(8.0)).unwrap().contains("drift"));
     assert_eq!(g.state.reference("cc"), Some(5.0));
 
-    let mut g = gate(&[("cc", Ratchet::down(0.0))]);
-    let w = g.observe_pre_step("cc", &Verdict::binary(true)).unwrap();
+    let mut g = attempt(&[("cc", Ratchet::down(0.0))]);
+    let w = g.observe_pre_step("cc", &Evaluation::binary(true)).unwrap();
     assert!(w.contains("no `value`") && w.contains("ratchet regression"), "{w}");
 }
 
-/// `check` names the verifier with its old and new value; an errored or numberless ratcheted verifier
-/// never passes; an unratcheted verifier or one with no reference yet is never a ratchet regression.
+/// `check` names the evaluator with its old and new value; an errored or numberless ratcheted evaluator
+/// never passes; an unratcheted evaluator or one with no reference yet is never a ratchet regression.
 #[test]
-fn check_reports_verifier_old_and_new_and_never_passes_an_unmeasured_value() {
-    let g = gate(&[("cc", Ratchet::down(0.5).baseline(10.0)), ("cov", Ratchet::up(0.0))]);
+fn check_reports_evaluator_old_and_new_and_never_passes_an_unmeasured_value() {
+    let g = attempt(&[("cc", Ratchet::down(0.5).baseline(10.0)), ("cov", Ratchet::up(0.0))]);
     let regs = g.check(&fresh(&[("cc", val(11.0)), ("cov", val(1.0)), ("other", val(99.0))]));
-    assert_eq!(regs, vec![RatchetRegression { verifier: "cc".into(), from: Some(10.0), to: Some(11.0) }]);
+    assert_eq!(regs, vec![RatchetRegression { evaluator: "cc".into(), from: Some(10.0), to: Some(11.0) }]);
 
     assert!(g.check(&fresh(&[("cc", val(10.4))])).is_empty(), "within tolerance");
 
-    for unmeasured in [Verdict::failed("boom"), Verdict::binary(true), val(f64::NAN)] {
+    for unmeasured in [Evaluation::failed("boom"), Evaluation::binary(true), val(f64::NAN)] {
         let regs = g.check(&fresh(&[("cc", unmeasured.clone()), ("cov", unmeasured)]));
-        assert_eq!(regs.len(), 2, "an unmeasured ratcheted verifier never passes, reference or not");
+        assert_eq!(regs.len(), 2, "an unmeasured ratcheted evaluator never passes, reference or not");
         assert!(regs.iter().all(|r| r.to.is_none()));
     }
     assert_eq!(describe(&regs_of(&g)), vec!["ratchet `cc`: 10 → 12".to_string()]);
 }
 
-fn regs_of(g: &Gate) -> Vec<RatchetRegression> {
+fn regs_of(g: &Attempt) -> Vec<RatchetRegression> {
     g.check(&fresh(&[("cc", val(12.0))]))
 }
 
 /// The reference moves only on a KEEP, and only to a measured value.
 #[test]
 fn improving_moves_the_reference_and_a_rollback_does_not() {
-    let mut g = gate(&[("cc", Ratchet::down(0.5).baseline(10.0))]);
-    g.record(GateDecision::RolledBack, &fresh(&[("cc", val(12.0))]), &regs_of(&g), sig(&["cc"]));
+    let mut g = attempt(&[("cc", Ratchet::down(0.5).baseline(10.0))]);
+    g.record(AttemptDecision::RolledBack, &fresh(&[("cc", val(12.0))]), &regs_of(&g), sig(&["cc"]));
     assert_eq!(g.state.reference("cc"), Some(10.0), "a rolled-back value never becomes the reference");
     assert!(g.state.ratchet_regressed());
 
-    g.record(GateDecision::Kept, &fresh(&[("cc", val(8.0))]), &[], sig(&[]));
+    g.record(AttemptDecision::Kept, &fresh(&[("cc", val(8.0))]), &[], sig(&[]));
     assert_eq!(g.state.reference("cc"), Some(8.0), "the kept improvement is the new reference");
-    assert!(!g.state.ratchet_regressed(), "the latest gate regressed nothing");
+    assert!(!g.state.ratchet_regressed(), "the latest attempt regressed nothing");
 
-    g.record(GateDecision::Kept, &fresh(&[("cc", Verdict::failed("x"))]), &[], sig(&[]));
+    g.record(AttemptDecision::Kept, &fresh(&[("cc", Evaluation::failed("x"))]), &[], sig(&[]));
     assert_eq!(g.state.reference("cc"), Some(8.0), "an unmeasured keep leaves the reference alone");
 }
 
 #[test]
 fn rollbacks_count_and_consecutive_resets_on_a_keep() {
-    let mut g = Gate::default();
-    let f = fresh(&[("a", Verdict::binary(false))]);
-    g.record(GateDecision::RolledBack, &f, &[], sig(&["a"]));
-    g.record(GateDecision::Nothing, &f, &[], sig(&["a"]));
-    g.record(GateDecision::RolledBack, &f, &[], sig(&["a"]));
-    assert_eq!((g.state.rollbacks, g.state.consecutive_rollbacks), (2, 2), "a no-change gate neither breaks nor extends the streak");
-    g.record(GateDecision::Kept, &f, &[], sig(&["a"]));
+    let mut g = Attempt::default();
+    let f = fresh(&[("a", Evaluation::binary(false))]);
+    g.record(AttemptDecision::RolledBack, &f, &[], sig(&["a"]));
+    g.record(AttemptDecision::Nothing, &f, &[], sig(&["a"]));
+    g.record(AttemptDecision::RolledBack, &f, &[], sig(&["a"]));
+    assert_eq!((g.state.rollbacks, g.state.consecutive_rollbacks), (2, 2), "a no-change attempt neither breaks nor extends the streak");
+    g.record(AttemptDecision::Kept, &f, &[], sig(&["a"]));
     assert_eq!((g.state.rollbacks, g.state.consecutive_rollbacks), (2, 0));
 
-    // a gate with no verdicts still counts, but records no signature.
-    g.record(GateDecision::RolledBack, &[], &[], vec![]);
+    // an attempt with no evaluations still counts, but records no signature.
+    g.record(AttemptDecision::RolledBack, &[], &[], vec![]);
     assert_eq!(g.state.rollbacks, 3);
     assert_eq!(g.state.signatures.len(), 4);
 }
 
-fn history(sigs: &[&[&str]]) -> GateState {
-    GateState { signatures: sigs.iter().map(|s| sig(s)).collect(), ..GateState::default() }
+fn history(sigs: &[&[&str]]) -> AttemptState {
+    AttemptState { signatures: sigs.iter().map(|s| sig(s)).collect(), ..AttemptState::default() }
 }
 
 /// A→B→A trips it; A→A→A does not (that is a stall, not an oscillation); a monotonically
@@ -190,28 +190,28 @@ fn oscillating_is_a_b_a_within_the_window() {
     assert!(!history(&[]).oscillating(4));
 
     let old = history(&[&["a"], &["b"], &["c"], &["d"], &["e"], &["a"]]);
-    assert!(!old.oscillating(4), "the earlier `a` is five gates back");
+    assert!(!old.oscillating(4), "the earlier `a` is five attempts back");
     assert!(old.oscillating(5));
 }
 
 #[test]
-fn the_signature_is_failing_in_scope_verifiers_plus_ratchet_regressions() {
+fn the_signature_is_failing_in_scope_evaluators_plus_ratchet_regressions() {
     let f = fresh(&[
-        ("b", Verdict::binary(false)),
-        ("a", Verdict::failed("x")),
-        ("ok", Verdict::binary(true)),
-        ("detector", Verdict::binary(false)),
+        ("b", Evaluation::binary(false)),
+        ("a", Evaluation::failed("x")),
+        ("ok", Evaluation::binary(true)),
+        ("detector", Evaluation::binary(false)),
     ]);
-    let reg = [RatchetRegression { verifier: "cc".into(), from: Some(1.0), to: Some(2.0) }];
+    let reg = [RatchetRegression { evaluator: "cc".into(), from: Some(1.0), to: Some(2.0) }];
     assert_eq!(signature(&f, |n| n != "detector", &reg), sig(&["a", "b", "cc"]));
 }
 
 #[test]
 fn the_history_is_bounded() {
-    let mut g = Gate::default();
-    let f = fresh(&[("a", Verdict::binary(false))]);
+    let mut g = Attempt::default();
+    let f = fresh(&[("a", Evaluation::binary(false))]);
     for _ in 0..(HISTORY_CAP + 10) {
-        g.record(GateDecision::Nothing, &f, &[], sig(&["a"]));
+        g.record(AttemptDecision::Nothing, &f, &[], sig(&["a"]));
     }
     assert_eq!(g.state.signatures.len(), HISTORY_CAP);
 }
@@ -220,10 +220,10 @@ fn the_history_is_bounded() {
 fn the_state_round_trips_through_rlt_private() {
     let tmp = tempfile::tempdir().unwrap();
     assert!(load(tmp.path()).is_none(), "no file is no state, not a crash");
-    let mut g = gate(&[("cc", Ratchet::down(0.0).baseline(4.0))]);
-    g.record(GateDecision::RolledBack, &fresh(&[("cc", val(5.0))]), &regs_of(&g), sig(&["cc"]));
+    let mut g = attempt(&[("cc", Ratchet::down(0.0).baseline(4.0))]);
+    g.record(AttemptDecision::RolledBack, &fresh(&[("cc", val(5.0))]), &regs_of(&g), sig(&["cc"]));
     save(tmp.path(), &g.state).unwrap();
-    assert!(crate::paths::gate_json(tmp.path()).starts_with(crate::paths::private_dir(tmp.path())));
+    assert!(crate::paths::attempt_json(tmp.path()).starts_with(crate::paths::private_dir(tmp.path())));
     assert_eq!(load(tmp.path()), Some(g.state));
 }
 
@@ -240,10 +240,10 @@ fn improved_is_better_beyond_tolerance() {
     assert!(!up.improved(0.3, 0.1 + 0.2), "float noise is not an improvement");
 }
 
-/// The gate's list: only ratcheted verifiers with a reference and a graded number can improve.
+/// The attempt's list: only ratcheted evaluators with a reference and a graded number can improve.
 #[test]
-fn the_gate_lists_the_ratcheted_verifiers_that_improved() {
-    let mut g = gate(&[("cc", Ratchet::down(0.5)), ("cov", Ratchet::up(1.0)), ("fresh", Ratchet::up(0.0))]);
+fn the_attempt_lists_the_ratcheted_evaluators_that_improved() {
+    let mut g = attempt(&[("cc", Ratchet::down(0.5)), ("cov", Ratchet::up(1.0)), ("fresh", Ratchet::up(0.0))]);
     g.state.refs.insert("cc".into(), 10.0);
     g.state.refs.insert("cov".into(), 70.0);
     let rows = fresh(&[
@@ -253,52 +253,52 @@ fn the_gate_lists_the_ratcheted_verifiers_that_improved() {
         ("other", val(1.0)),                   // not ratcheted
     ]);
     assert_eq!(g.improved(&rows), vec!["cc".to_string()]);
-    assert!(g.improved(&fresh(&[("cc", Verdict::failed("boom"))])).is_empty(), "an error never improves");
+    assert!(g.improved(&fresh(&[("cc", Evaluation::failed("boom"))])).is_empty(), "an error never improves");
 }
 
-/// A `NoImprovement` gate is not a rollback: neither counter moves and no reference moves, but the
+/// A `NoImprovement` attempt is not a rollback: neither counter moves and no reference moves, but the
 /// signature is still recorded (the session still showed where the worker went).
 #[test]
-fn a_no_improvement_gate_counts_for_no_rollback_and_moves_no_reference() {
-    let mut g = gate(&[("cc", Ratchet::down(0.0).baseline(10.0))]);
-    g.record(GateDecision::RolledBack, &fresh(&[("cc", val(11.0))]), &[], sig(&["cc"]));
-    g.record(GateDecision::NoImprovement, &fresh(&[("cc", val(10.0))]), &[], sig(&[]));
+fn a_no_improvement_attempt_counts_for_no_rollback_and_moves_no_reference() {
+    let mut g = attempt(&[("cc", Ratchet::down(0.0).baseline(10.0))]);
+    g.record(AttemptDecision::RolledBack, &fresh(&[("cc", val(11.0))]), &[], sig(&["cc"]));
+    g.record(AttemptDecision::NoImprovement, &fresh(&[("cc", val(10.0))]), &[], sig(&[]));
     assert_eq!((g.state.rollbacks, g.state.consecutive_rollbacks), (1, 1), "neither extended nor broken");
     assert_eq!((g.state.no_improvements, g.state.consecutive_no_improvements), (1, 1));
     assert_eq!(g.state.reference("cc"), Some(10.0), "a no_improvement value never becomes the reference");
-    g.record(GateDecision::RolledBack, &fresh(&[("cc", val(11.0))]), &[], sig(&["cc"]));
+    g.record(AttemptDecision::RolledBack, &fresh(&[("cc", val(11.0))]), &[], sig(&["cc"]));
     assert_eq!(g.state.consecutive_no_improvements, 1, "a rollback does not break the no_improvement streak");
-    g.record(GateDecision::Kept, &fresh(&[("cc", val(9.0))]), &[], sig(&[]));
+    g.record(AttemptDecision::Kept, &fresh(&[("cc", val(9.0))]), &[], sig(&[]));
     assert_eq!((g.state.no_improvements, g.state.consecutive_no_improvements, g.state.consecutive_rollbacks), (1, 0, 0));
     assert_eq!(g.state.signatures.len(), 4);
 }
 
-/// A `NoChanges` gate (the worker changed nothing git-visible) counts in its own terms only: no
+/// A `NoChanges` attempt (the worker changed nothing git-visible) counts in its own terms only: no
 /// rollback, no reference moves, the other streaks are neither extended nor broken, and a kept
-/// gate ends its streak.
+/// attempt ends its streak.
 #[test]
-fn a_no_changes_gate_counts_in_its_own_terms_and_a_keep_resets_the_streak() {
-    let mut g = gate(&[("cc", Ratchet::down(0.0).baseline(10.0))]);
-    g.record(GateDecision::NoImprovement, &fresh(&[("cc", val(10.0))]), &[], sig(&[]));
-    g.record(GateDecision::NoChanges, &fresh(&[("cc", val(8.0))]), &[], sig(&[]));
-    g.record(GateDecision::RolledBack, &fresh(&[("cc", val(11.0))]), &[], sig(&["cc"]));
-    g.record(GateDecision::NoChanges, &fresh(&[("cc", val(8.0))]), &[], sig(&[]));
+fn a_no_changes_attempt_counts_in_its_own_terms_and_a_keep_resets_the_streak() {
+    let mut g = attempt(&[("cc", Ratchet::down(0.0).baseline(10.0))]);
+    g.record(AttemptDecision::NoImprovement, &fresh(&[("cc", val(10.0))]), &[], sig(&[]));
+    g.record(AttemptDecision::NoChanges, &fresh(&[("cc", val(8.0))]), &[], sig(&[]));
+    g.record(AttemptDecision::RolledBack, &fresh(&[("cc", val(11.0))]), &[], sig(&["cc"]));
+    g.record(AttemptDecision::NoChanges, &fresh(&[("cc", val(8.0))]), &[], sig(&[]));
     assert_eq!((g.state.no_changes, g.state.consecutive_no_changes), (2, 2), "a rollback does not break it");
     assert_eq!((g.state.rollbacks, g.state.consecutive_rollbacks), (1, 1), "not a rollback, nor a break");
     assert_eq!(g.state.consecutive_no_improvements, 1, "nor a break of the no_improvement streak");
     assert_eq!(g.state.reference("cc"), Some(10.0), "nothing merged, so no reference moves");
-    g.record(GateDecision::Nothing, &fresh(&[("cc", val(8.0))]), &[], sig(&[]));
+    g.record(AttemptDecision::Nothing, &fresh(&[("cc", val(8.0))]), &[], sig(&[]));
     assert_eq!(g.state.consecutive_no_changes, 2, "a veto or conflict is not a no-change session");
-    g.record(GateDecision::Kept, &fresh(&[("cc", val(9.0))]), &[], sig(&[]));
+    g.record(AttemptDecision::Kept, &fresh(&[("cc", val(9.0))]), &[], sig(&[]));
     assert_eq!((g.state.no_changes, g.state.consecutive_no_changes), (2, 0));
-    assert_eq!(g.state.signatures.len(), 6, "every verified gate still records where the worker was");
+    assert_eq!(g.state.signatures.len(), 6, "every verified attempt still records where the worker was");
 }
 
-/// A `mixed` verdict — its own tools moved in different directions — is never an improvement,
+/// A `mixed` evaluation — its own tools moved in different directions — is never an improvement,
 /// however far its number moved; it still regresses like any other.
 #[test]
-fn a_mixed_verdict_is_no_improvement_but_can_still_regress() {
-    let mut g = gate(&[("cc", Ratchet::down(0.0))]);
+fn a_mixed_evaluation_is_no_improvement_but_can_still_regress() {
+    let mut g = attempt(&[("cc", Ratchet::down(0.0))]);
     g.state.refs.insert("cc".into(), 10.0);
     let mut better = val(5.0);
     better.mixed = true;
@@ -308,9 +308,9 @@ fn a_mixed_verdict_is_no_improvement_but_can_still_regress() {
     assert_eq!(g.check(&fresh(&[("cc", worse)])).len(), 1, "…but a regression is still one");
 }
 
-/// A YAML ratchet may leave its direction to its verifier; a driver's always states one.
+/// A YAML ratchet may leave its direction to its evaluator; a driver's always states one.
 #[test]
-fn a_ratchet_cfg_resolves_with_the_verifiers_direction() {
+fn a_ratchet_cfg_resolves_with_the_evaluators_direction() {
     let cfg = RatchetCfg { direction: None, tolerance: 0.5, tolerance_pct: None, baseline: Some(3.0) };
     assert_eq!(cfg.resolve(None), None, "nobody states a direction");
     assert_eq!(cfg.resolve(Some(Direction::Down)), Some(Ratchet::down(0.5).baseline(3.0)));
@@ -321,33 +321,33 @@ fn a_ratchet_cfg_resolves_with_the_verifiers_direction() {
 }
 
 /// THE BASIS: a score's reference is stamped with its definition; a resumed state whose reference
-/// was taken under ANOTHER definition is reset — to what this gate already measured, else to none.
+/// was taken under ANOTHER definition is reset — to what this attempt already measured, else to none.
 #[test]
 fn a_reference_of_another_scoring_definition_is_reset_on_restore() {
     let bases = |b: &str| [("q".to_string(), b.to_string())].into_iter().collect::<BTreeMap<_, _>>();
-    let mut old = gate(&[("q", Ratchet::up(0.0)), ("cc", Ratchet::down(0.0))]).with_bases(bases("swe-default@1"));
+    let mut old = attempt(&[("q", Ratchet::up(0.0)), ("cc", Ratchet::down(0.0))]).with_bases(bases("swe-default@1"));
     old.seed(&fresh(&[("q", val(70.0)), ("cc", val(9.0))])).unwrap();
-    old.record(GateDecision::Kept, &fresh(&[("q", val(75.0)), ("cc", val(8.0))]), &[], sig(&[]));
+    old.record(AttemptDecision::Kept, &fresh(&[("q", val(75.0)), ("cc", val(8.0))]), &[], sig(&[]));
     assert_eq!(old.state.bases["q"], "swe-default@1", "stamped when kept");
     let persisted = old.state.clone();
 
     // the same definition: restored as it was.
-    let mut same = gate(&[("q", Ratchet::up(0.0)), ("cc", Ratchet::down(0.0))]).with_bases(bases("swe-default@1"));
+    let mut same = attempt(&[("q", Ratchet::up(0.0)), ("cc", Ratchet::down(0.0))]).with_bases(bases("swe-default@1"));
     assert!(same.restore(persisted.clone()).is_empty());
     assert_eq!(same.state.reference("q"), Some(75.0));
 
     // a changed definition, after a baseline pass under it: that measurement is the reference.
-    let mut changed = gate(&[("q", Ratchet::up(0.0)), ("cc", Ratchet::down(0.0))]).with_bases(bases("swe-default@2"));
+    let mut changed = attempt(&[("q", Ratchet::up(0.0)), ("cc", Ratchet::down(0.0))]).with_bases(bases("swe-default@2"));
     changed.seed(&fresh(&[("q", val(60.0)), ("cc", val(8.0))])).unwrap();
     let warned = changed.restore(persisted.clone());
     assert_eq!(warned.len(), 1, "{warned:?}");
     assert!(warned[0].contains("swe-default@1") && warned[0].contains("swe-default@2"), "{warned:?}");
     assert_eq!(changed.state.reference("q"), Some(60.0), "the incomparable 75 is gone");
-    assert_eq!(changed.state.reference("cc"), Some(8.0), "a verifier without a basis is restored as is");
+    assert_eq!(changed.state.reference("cc"), Some(8.0), "an evaluator without a basis is restored as is");
     assert_eq!(changed.state.bases["q"], "swe-default@2");
 
     // …and without a measurement of its own, no reference at all until the next keep.
-    let mut bare = gate(&[("q", Ratchet::up(0.0))]).with_bases(bases("swe-default@2"));
+    let mut bare = attempt(&[("q", Ratchet::up(0.0))]).with_bases(bases("swe-default@2"));
     bare.restore(persisted);
     assert_eq!(bare.state.reference("q"), None);
     assert!(bare.check(&fresh(&[("q", val(1.0))])).is_empty(), "nothing to regress against");

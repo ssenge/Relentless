@@ -89,8 +89,8 @@ fn sort_commands(cmds: Vec<Command>, deferred: &mut Vec<Command>) -> Option<Sign
     signal
 }
 
-/// The wait itself, as an `on_verify` step right after the worker. Plain rate limit →
-/// `SkipSession` (no verifying, no gate); a stop, an interrupt or a tripped ceiling → `Stop`.
+/// The wait itself, as an `on_evaluate` step right after the worker. Plain rate limit →
+/// `SkipSession` (no verifying, no attempt); a stop, an interrupt or a tripped ceiling → `Stop`.
 pub struct RateLimitBackoff;
 impl Handler for RateLimitBackoff {
     fn run(&self, ctx: &mut LoopState) -> Result<Flow> {
@@ -230,7 +230,7 @@ fn requeue(ctx: &LoopState, deferred: Vec<Command>) {
     }
 }
 
-/// Append one row to the wait ledger. An audit record, not gate state: a failed write is reported
+/// Append one row to the wait ledger. An audit record, not attempt state: a failed write is reported
 /// and the run goes on.
 fn append(ctx: &LoopState, row: &WaitRow) {
     use std::io::Write;

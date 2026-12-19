@@ -1,5 +1,5 @@
 //! The process runs' part of `rlt serve` (A-39): which project a request is about (`?p=` in a projects folder), start,
-//! resume and stop a run, make a new project from the process file's form, the checkpoints waiting for a human with
+//! resume and stop a run, make a new project from the process file's form, the gates waiting for a human with
 //! their documents, the decisions written with an answer, and the process's own facts merged into the run report.
 //!
 //! Each action is what a human does in the terminal (`rlt run <file> <project> [--resume]`, SIGTERM to the run,
@@ -10,7 +10,7 @@ use std::process::Command;
 
 use serde_json::{json, Value};
 
-use crate::workflow::process::checkpoint::decisions_file;
+use crate::workflow::process::gate::decisions_file;
 use crate::workflow::process::exec::absolutize_in;
 use crate::workflow::process::format::{Kind, Process, Step, UiSpec};
 use crate::workflow::process::{number::number, template};
@@ -183,26 +183,26 @@ pub fn create(root: &Path, file: &Path, body: &Value) -> Result<Value, Refused> 
     act(&root.join(name), Some(file), "start").map(|_| json!({"ok": true, "project": name}))
 }
 
-/// The checkpoints waiting for a human while a run is alive: each open ask whose question names a checkpoint's decisions
-/// file (rlt's approval question does), with the checkpoint's document, decisions so far and the open points.
+/// The gates waiting for a human while a run is alive: each open ask whose question names a gate's decisions
+/// file (rlt's approval question does), with the gate's document, decisions so far and the open points.
 pub fn waiting(project: &Path, file: Option<&Path>) -> Value {
     if crate::os::detach::live_pid(project).is_none() {
-        return json!({"checkpoints": []});
+        return json!({"gates": []});
     }
     let points = file.and_then(|f| spec(f).ok()).and_then(|p| p.run.open_points);
     let read = |rel: &str| std::fs::read_to_string(project.join(rel)).unwrap_or_default();
     let found: Vec<Value> = crate::core::asks::open(project).into_iter().filter_map(|a| {
-        let (id, doc, decisions) = file.and_then(|f| checkpoint_of(f, project, &a.question))?;
+        let (id, doc, decisions) = file.and_then(|f| gate_of(f, project, &a.question))?;
         Some(json!({"ask": a.id, "question": a.question, "step": id, "doc": doc, "document": read(&doc),
                     "decisions_file": decisions, "decisions": read(&decisions),
                     "open_points_file": points, "open_points": points.as_deref().map(read).unwrap_or_default()}))
     }).collect();
-    json!({"checkpoints": found})
+    json!({"gates": found})
 }
 
-/// The checkpoint whose decisions file `question` names: its id, its document and the decisions file, as the run
+/// The gate whose decisions file `question` names: its id, its document and the decisions file, as the run
 /// renders them.
-fn checkpoint_of(file: &Path, project: &Path, question: &str) -> Option<(String, String, String)> {
+fn gate_of(file: &Path, project: &Path, question: &str) -> Option<(String, String, String)> {
     let process = spec(file).ok()?;
     let list = number(&process);
     let home = file.parent().unwrap_or(Path::new("."));
@@ -211,7 +211,7 @@ fn checkpoint_of(file: &Path, project: &Path, question: &str) -> Option<(String,
     for p in &process.phases {
         collect(&p.steps, &mut steps);
     }
-    steps.into_iter().filter(|s| s.kind == Kind::Checkpoint).find_map(|s| {
+    steps.into_iter().filter(|s| s.kind == Kind::Gate).find_map(|s| {
         let doc = template::render(s.doc.as_deref()?, &vars).ok()?;
         let decisions = decisions_file(&s.id, &doc);
         question.contains(&format!("into {decisions}")).then(|| (s.id.clone(), doc, decisions))
@@ -226,8 +226,8 @@ fn collect<'a>(steps: &'a [Step], out: &mut Vec<&'a Step>) {
     }
 }
 
-/// Appends the humans' decisions to the decisions file of the checkpoint ask `ask` waits at, one list item per line,
-/// before the answer is given; refused for an ask that is no checkpoint's.
+/// Appends the humans' decisions to the decisions file of the gate ask `ask` waits at, one list item per line,
+/// before the answer is given; refused for an ask that is no gate's.
 pub fn decide(project: &Path, file: Option<&Path>, ask: &str, text: &str) -> Result<(), Refused> {
     let lines: Vec<String> = text.lines().filter(|l| !l.trim().is_empty())
         .map(|l| if l.starts_with('-') || l.starts_with('*') { l.to_string() } else { format!("- {l}") }).collect();
@@ -235,8 +235,8 @@ pub fn decide(project: &Path, file: Option<&Path>, ask: &str, text: &str) -> Res
         return Ok(());
     }
     let question = crate::core::asks::get(project, ask).map(|a| a.question).ok_or((404, format!("no ask {ask}")))?;
-    let (_, _, decisions) = file.and_then(|f| checkpoint_of(f, project, &question))
-        .ok_or((400, "decisions go with a checkpoint's ask only".to_string()))?;
+    let (_, _, decisions) = file.and_then(|f| gate_of(f, project, &question))
+        .ok_or((400, "decisions go with a gate's ask only".to_string()))?;
     let path = project.join(&decisions);
     let before = std::fs::read_to_string(&path).unwrap_or_default();
     let gap = if before.is_empty() || before.ends_with('\n') { "" } else { "\n" };
@@ -298,13 +298,13 @@ pub fn merge(report: &mut Value, facts: &Value) {
     }
 }
 
-/// The critics' last `count` verdicts (rlt names a step's critic `<step key>-review`), newest last: they review outside the
+/// The critics' last `count` evaluations (rlt names a step's critic `<step key>-review`), newest last: they review outside the
 /// session's activity, so the page shows them on their own.
 pub fn reviews(project: &Path, count: usize) -> Value {
-    let text = std::fs::read_to_string(crate::paths::verdicts_jsonl(project)).unwrap_or_default();
+    let text = std::fs::read_to_string(crate::paths::evaluations_jsonl(project)).unwrap_or_default();
     let rows: Vec<Value> = text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(|v| v["verifier"].as_str().is_some_and(|j| j.ends_with("-review")))
-        .map(|v| json!({"step": v["step"], "verifier": v["verifier"], "met": v["met"], "rationale": v["rationale"], "ts": v["ts"]}))
+        .filter(|v| v["evaluator"].as_str().is_some_and(|j| j.ends_with("-review")))
+        .map(|v| json!({"step": v["step"], "evaluator": v["evaluator"], "met": v["met"], "rationale": v["rationale"], "ts": v["ts"]}))
         .collect();
     json!({"reviews": rows[rows.len().saturating_sub(count)..]})
 }
@@ -314,16 +314,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_reviews_are_the_critics_last_verdicts() {
+    fn the_reviews_are_the_critics_last_evaluations() {
         let tmp = tempfile::tempdir().unwrap();
         assert_eq!(reviews(tmp.path(), 2), json!({"reviews": []}), "no ledger: none");
-        let file = crate::paths::verdicts_jsonl(tmp.path());
+        let file = crate::paths::evaluations_jsonl(tmp.path());
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        let row = |verifier: &str, met: bool| json!({"step": "s", "verifier": verifier, "met": met, "rationale": verifier, "ts": 1}).to_string();
+        let row = |evaluator: &str, met: bool| json!({"step": "s", "evaluator": evaluator, "met": met, "rationale": evaluator, "ts": 1}).to_string();
         let lines = [row("a-review", false), row("hook-x", true), row("b-review", true), row("c-review", false)];
         std::fs::write(&file, lines.join("\n") + "\nnot json\n").unwrap();
         let found = reviews(tmp.path(), 2)["reviews"].clone();
-        assert_eq!(found.as_array().unwrap().iter().map(|r| r["verifier"].as_str().unwrap()).collect::<Vec<_>>(), ["b-review", "c-review"]);
+        assert_eq!(found.as_array().unwrap().iter().map(|r| r["evaluator"].as_str().unwrap()).collect::<Vec<_>>(), ["b-review", "c-review"]);
         assert_eq!(found[1]["met"], false);
     }
 
@@ -372,7 +372,7 @@ mod tests {
     }
 
     #[test]
-    fn decisions_need_a_checkpoints_ask_and_become_list_items() {
+    fn decisions_need_a_gates_ask_and_become_list_items() {
         let tmp = tempfile::tempdir().unwrap();
         assert!(decide(tmp.path(), None, "x", " \n").is_ok(), "nothing written: nothing to check");
         assert_eq!(decide(tmp.path(), None, "x", "keep it").unwrap_err().0, 404);

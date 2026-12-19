@@ -24,14 +24,14 @@ use crate::util::now_epoch;
 /// expressible in safe Rust, so the lifetime parameter had to go. Reads still deref through.
 pub struct LoopState {
     pub cfg: RelentlessConfig,
-    /// the RULER — rubric verifiers + summarizer. Immutable across the run (§4).
+    /// the RULER — rubric evaluators + summarizer. Immutable across the run (§4).
     pub ruler: &'static dyn AgentBackend,
-    /// the ruler model (`verifier.model`, resolved).
-    pub verifier_model: String,
-    /// EVERY verifier's timeout (`verifier.timeout`).
-    pub verifier_timeout: u64,
+    /// the ruler model (`evaluator.model`, resolved).
+    pub evaluator_model: String,
+    /// EVERY evaluator's timeout (`evaluator.timeout`).
+    pub evaluator_timeout: u64,
     pub dir: PathBuf,
-    /// the workflow file's folder: prompt files, verifiers and metric definitions resolve there first.
+    /// the workflow file's folder: prompt files, evaluators and metric definitions resolve there first.
     /// Runtime state (the state file, the wiki, `rlt/private/`) stays in `<dir>/rlt/`.
     pub config_base: PathBuf,
 
@@ -72,7 +72,7 @@ pub struct LoopState {
     pub session: u32,
     pub tokens_spent: u64,
     pub cost_spent: f64,
-    /// per-agent token + cost tally (§7.4), attributed at each spend site (worker / ruler verifiers /
+    /// per-agent token + cost tally (§7.4), attributed at each spend site (worker / ruler evaluators /
     /// summarizer). Sums to `tokens_spent`/`cost_spent`; makes a mixed run's totals interpretable.
     pub per_agent: std::collections::BTreeMap<String, crate::state::AgentUsage>,
 
@@ -103,13 +103,13 @@ impl LoopState {
     /// about the same run (they did: `state.json` said `2/2` while `rlt history` said `0/0`).
     ///
     /// [`Engine::tally`] counts the DoD-set, which only the YAML path has; a driver decides it is done
-    /// by RETURNING and leaves `eng.verifiers` empty by construction. Falling back to the verifiers it
+    /// by RETURNING and leaves `eng.evaluators` empty by construction. Falling back to the evaluators it
     /// actually ASKED keeps the number honest — a vacuous `0/0` reads as "achieved nothing", not as
     /// "declared no DoD".
     fn tally(&self) -> (usize, usize) {
         match self.eng.tally() {
-            (_, 0) if !self.dash.verifiers.is_empty() => {
-                (self.dash.verifiers.iter().filter(|j| j.met).count(), self.dash.verifiers.len())
+            (_, 0) if !self.dash.evaluators.is_empty() => {
+                (self.dash.evaluators.iter().filter(|j| j.met).count(), self.dash.evaluators.len())
             }
             counted => counted,
         }
@@ -144,13 +144,13 @@ impl LoopState {
         self.ext.get::<crate::usage::Ledger>().record(session, &step, role, agent, u);
     }
 
-    /// Account every call the RULER made (rubric verifiers, the summarizer).
+    /// Account every call the RULER made (rubric evaluators, the summarizer).
     pub fn charge_ruler(&mut self, calls: &[crate::usage::Usage]) {
-        let ruler = self.cfg.verifier.agent.clone();
+        let ruler = self.cfg.evaluator.agent.clone();
         self.charge_ruler_as(&ruler, calls);
     }
 
-    /// [`Self::charge_ruler`] for a verifier that asked an agent of its own (`Verifier::agent`).
+    /// [`Self::charge_ruler`] for an evaluator that asked an agent of its own (`Evaluator::agent`).
     pub fn charge_ruler_as(&mut self, agent: &str, calls: &[crate::usage::Usage]) {
         for u in calls {
             self.charge_usage(crate::usage::Role::Ruler, agent, u);
@@ -178,15 +178,15 @@ impl LoopState {
             self.dash.step_model = cs.backend().map(|b| cs.model(b).to_string()).unwrap_or_default();
         }
         self.dash.goals = DashboardState::goals_from_engine(&self.eng, &self.dash.goals);
-        // ⚠ ONLY when the engine HAS verifiers. On the DRIVER path `eng.verifiers` is empty by construction
-        // — the run-set is built solely from YAML expressions (`assembly.rs`), and a driver's verifiers
-        // are `Verifier` VALUES in its own binary that it hands to `rlt.verifier(&j)` one at a time.
+        // ⚠ ONLY when the engine HAS evaluators. On the DRIVER path `eng.evaluators` is empty by construction
+        // — the run-set is built solely from YAML expressions (`assembly.rs`), and a driver's evaluators
+        // are `Evaluator` VALUES in its own binary that it hands to `rlt.evaluator(&j)` one at a time.
         // Rebuilding unconditionally here overwrote what the facade had just written with an empty
-        // vec, so the TUI rendered `(no verifiers in snapshot)`, the web BFF served `verifiers: []` and
-        // Progress read `0/0 · 0%` — all while the verifiers were demonstrably running and their
-        // verdicts were reaching `verdicts.jsonl`. The publisher, not the ledger, was the broken half.
-        if !self.eng.verifiers.is_empty() {
-            self.dash.verifiers = DashboardState::verifiers_from_engine(&self.eng, &self.dash.verifiers);
+        // vec, so the TUI rendered `(no evaluators in snapshot)`, the web BFF served `evaluators: []` and
+        // Progress read `0/0 · 0%` — all while the evaluators were demonstrably running and their
+        // evaluations were reaching `evaluations.jsonl`. The publisher, not the ledger, was the broken half.
+        if !self.eng.evaluators.is_empty() {
+            self.dash.evaluators = DashboardState::evaluators_from_engine(&self.eng, &self.dash.evaluators);
         }
         let (m, t) = self.tally();
         self.dash.goals_met = m;
@@ -228,8 +228,8 @@ impl LoopState {
             no_changes: tally.no_changes,
             staged_unmerged: staged,
         };
-        self.dash.detectors = crate::report::detectors(&self.eng.gate, &self.dash.verifiers);
-        self.dash.ratchet = crate::report::ratchets(&self.eng.gate);
+        self.dash.detectors = crate::report::detectors(&self.eng.attempt, &self.dash.evaluators);
+        self.dash.ratchet = crate::report::ratchets(&self.eng.attempt);
         self.dash.usage = self.ext.get::<crate::usage::Ledger>().summary();
     }
 

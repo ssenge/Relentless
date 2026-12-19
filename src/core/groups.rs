@@ -1,6 +1,6 @@
-//! Verifier GROUPS (`sequence.groups`) and the gate's PROGRESS rule over them.
+//! Evaluator GROUPS (`sequence.groups`) and the attempt's PROGRESS rule over them.
 //!
-//! A group is a NAME for a list of verifiers — `quality: [sonar, codescene, lizard]` — so the
+//! A group is a NAME for a list of evaluators — `quality: [sonar, codescene, lizard]` — so the
 //! aggregates can range over it: `count_met(quality) >= 2` is "two of three". The group carries no
 //! threshold; the condition owns it, exactly as it owns every other threshold.
 //!
@@ -10,20 +10,20 @@
 //! in the DoD-set, a group in `abort_if` / `notify_if` / an `until:` puts them in the run-set only.
 //! Every member of every group joins the run-set, named or not.
 //!
-//! # …except at the gate
+//! # …except at the attempt
 //!
-//! The gate's boolean rule ("a verifier that was met is now unmet") is per VERIFIER. For a verifier that is
-//! in the DoD-set ONLY because a `done_if` group holds it, the gate verifiers the GROUP instead: the
+//! The attempt's boolean rule ("an evaluator that was met is now unmet") is per EVALUATOR. For an evaluator that is
+//! in the DoD-set ONLY because a `done_if` group holds it, the attempt evaluators the GROUP instead: the
 //! group regressed when more of its members went met→unmet than unmet→met. That is what makes k-of-n
 //! worth having — tools disagree, so one of three flipping while another catches up is a swap, not a
 //! regression — while a group that lost ground net is still rolled back. A member that is ALSO named
-//! on its own (bare in `done_if`, or in `invariants`) is held to the per-verifier rule as well.
+//! on its own (bare in `done_if`, or in `invariants`) is held to the per-evaluator rule as well.
 //!
 //! The same counting decides "improved" for `sequence.merge_requires_improvement`: an individually
 //! verified goal went unmet→met, or a group gained ground net. [`assess`] computes both, for both
-//! front ends — the YAML gate and the driver's `gate()` differ only in the scope they hand it.
+//! front ends — the YAML attempt and the driver's `attempt()` differ only in the scope they hand it.
 
-use crate::core::model::Verdict;
+use crate::core::model::Evaluation;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The terms and keywords a group may not be called: the grammar would read them as something else
@@ -33,20 +33,20 @@ const RESERVED: &[&str] = &[
     "and", "or", "not", "AND", "OR", "NOT",
 ];
 
-/// The configured groups, plus what the gate needs to know about them.
+/// The configured groups, plus what the attempt needs to know about them.
 #[derive(Debug, Clone, Default)]
 pub struct Groups {
-    /// group name → member verifier names, as configured.
+    /// group name → member evaluator names, as configured.
     pub map: BTreeMap<String, Vec<String>>,
-    /// the groups `done_if` names — the ones the gate verifiers as a unit.
-    pub gated: BTreeSet<String>,
-    /// the verifiers `done_if` names bare, plus every invariant — held to the per-verifier rule even when a
-    /// gated group also holds them.
+    /// the groups `done_if` names — the ones the attempt evaluators as a unit.
+    pub attempted: BTreeSet<String>,
+    /// the evaluators `done_if` names bare, plus every invariant — held to the per-evaluator rule even when a
+    /// attempted group also holds them.
     pub direct: BTreeSet<String>,
 }
 
 /// No groups at all — what a context with none configured reads.
-static NONE: Groups = Groups { map: BTreeMap::new(), gated: BTreeSet::new(), direct: BTreeSet::new() };
+static NONE: Groups = Groups { map: BTreeMap::new(), attempted: BTreeSet::new(), direct: BTreeSet::new() };
 
 impl Groups {
     /// The empty set of groups, for contexts that have none.
@@ -69,14 +69,14 @@ impl Groups {
         self.map.keys().map(String::as_str).collect()
     }
 
-    /// Is `verifier` verified by the gate ONLY through a gated group (never on its own)?
-    pub fn group_only(&self, verifier: &str) -> bool {
-        !self.direct.contains(verifier) && self.gated.iter().any(|g| self.map.get(g).is_some_and(|m| m.iter().any(|n| n == verifier)))
+    /// Is `evaluator` verified by the attempt ONLY through an attempted group (never on its own)?
+    pub fn group_only(&self, evaluator: &str) -> bool {
+        !self.direct.contains(evaluator) && self.attempted.iter().any(|g| self.map.get(g).is_some_and(|m| m.iter().any(|n| n == evaluator)))
     }
 
-    /// The member lists of the gated groups — the group half of the gate's scope.
-    pub fn gated_members(&self) -> Vec<&[String]> {
-        self.gated.iter().filter_map(|g| self.members(g)).collect()
+    /// The member lists of the attempted groups — the group half of the attempt's scope.
+    pub fn attempted_members(&self) -> Vec<&[String]> {
+        self.attempted.iter().filter_map(|g| self.members(g)).collect()
     }
 }
 
@@ -93,7 +93,7 @@ pub fn problems(name: &str, members: &[String]) -> Vec<(String, String)> {
         out.push((at.clone(), format!("group name `{name}` is reserved by the condition grammar — pick another name")));
     }
     if members.is_empty() {
-        out.push((at.clone(), format!("group `{name}` is empty — an aggregate over no verifiers can never mean anything")));
+        out.push((at.clone(), format!("group `{name}` is empty — an aggregate over no evaluators can never mean anything")));
     }
     for (i, m) in members.iter().enumerate() {
         if members[..i].contains(m) {
@@ -103,22 +103,22 @@ pub fn problems(name: &str, members: &[String]) -> Vec<(String, String)> {
     out
 }
 
-/// What one gate made of its span: did it lose ground, did it gain any?
+/// What one attempt made of its span: did it lose ground, did it gain any?
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Progress {
-    /// the boolean regression rule fired (per verifier, or net over a group).
+    /// the boolean regression rule fired (per evaluator, or net over a group).
     pub regressed: bool,
-    /// something got better: a verifier went unmet→met, or a group gained ground net.
+    /// something got better: an evaluator went unmet→met, or a group gained ground net.
     pub improved: bool,
 }
 
-/// The boolean half of the gate over `fresh`, against `landed` (each verifier's last LANDED, graded
-/// `met`). `individual` says which verifiers are held one by one; `groups` are verified net, over the
-/// members that are NOT individual. An errored verdict counts for neither side — "could not grade"
-/// is not "not met", exactly as in the per-verifier rule — and neither does a VACUOUS one: met because
+/// The boolean half of the attempt over `fresh`, against `landed` (each evaluator's last LANDED, graded
+/// `met`). `individual` says which evaluators are held one by one; `groups` are verified net, over the
+/// members that are NOT individual. An errored evaluation counts for neither side — "could not grade"
+/// is not "not met", exactly as in the per-evaluator rule — and neither does a VACUOUS one: met because
 /// there was nothing to measure is not progress (and cannot be a regression).
 pub fn assess(
-    fresh: &[(String, Verdict)],
+    fresh: &[(String, Evaluation)],
     landed: &HashMap<String, bool>,
     individual: impl Fn(&str) -> bool,
     groups: &[&[String]],
@@ -149,15 +149,15 @@ pub fn assess(
 mod tests {
     use super::*;
 
-    fn v(met: bool) -> Verdict {
-        Verdict::binary(met)
+    fn v(met: bool) -> Evaluation {
+        Evaluation::binary(met)
     }
 
     fn landed(pairs: &[(&str, bool)]) -> HashMap<String, bool> {
         pairs.iter().map(|(n, m)| (n.to_string(), *m)).collect()
     }
 
-    fn fresh(pairs: &[(&str, bool)]) -> Vec<(String, Verdict)> {
+    fn fresh(pairs: &[(&str, bool)]) -> Vec<(String, Evaluation)> {
         pairs.iter().map(|(n, m)| (n.to_string(), v(*m))).collect()
     }
 
@@ -165,25 +165,25 @@ mod tests {
         ns.iter().map(|s| s.to_string()).collect()
     }
 
-    /// The per-verifier rule: met→unmet regresses, unmet→met (or never landed → met) improves.
+    /// The per-evaluator rule: met→unmet regresses, unmet→met (or never landed → met) improves.
     #[test]
-    fn an_individual_verifier_regresses_and_improves_one_by_one() {
+    fn an_individual_evaluator_regresses_and_improves_one_by_one() {
         let l = landed(&[("a", true), ("b", false)]);
         let p = assess(&fresh(&[("a", false), ("b", false)]), &l, |_| true, &[]);
         assert_eq!(p, Progress { regressed: true, improved: false });
         let p = assess(&fresh(&[("a", true), ("b", true)]), &l, |_| true, &[]);
         assert_eq!(p, Progress { regressed: false, improved: true });
         let p = assess(&fresh(&[("new", true)]), &l, |_| true, &[]);
-        assert!(p.improved, "a verifier with no landed row was never met, so met now is an improvement");
+        assert!(p.improved, "an evaluator with no landed row was never met, so met now is an improvement");
         let p = assess(&fresh(&[("a", true)]), &l, |_| true, &[]);
         assert_eq!(p, Progress::default(), "met → met is neither");
     }
 
-    /// An errored verdict is neither a loss nor a gain, on either rule.
+    /// An errored evaluation is neither a loss nor a gain, on either rule.
     #[test]
-    fn an_errored_verdict_counts_for_nothing() {
+    fn an_errored_evaluation_counts_for_nothing() {
         let l = landed(&[("a", true), ("q1", true)]);
-        let errs = vec![("a".to_string(), Verdict::failed("boom")), ("q1".to_string(), Verdict::failed("boom"))];
+        let errs = vec![("a".to_string(), Evaluation::failed("boom")), ("q1".to_string(), Evaluation::failed("boom"))];
         let q = names(&["q1"]);
         assert_eq!(assess(&errs, &l, |n| n == "a", &[&q]), Progress::default());
     }
@@ -232,16 +232,16 @@ mod tests {
         assert_eq!(p, vec![("sequence.groups.q[2]".into(), "group `q` lists `a` twice — it would be counted twice".into())]);
     }
 
-    /// `group_only` — the gate's question: is this verifier held only through a gated group?
+    /// `group_only` — the attempt's question: is this evaluator held only through an attempted group?
     #[test]
-    fn group_only_is_a_gated_member_not_named_directly() {
+    fn group_only_is_an_attempted_member_not_named_directly() {
         let mut g = Groups::from_map(BTreeMap::from([("q".to_string(), names(&["a", "b"])), ("r".to_string(), names(&["c"]))]));
-        g.gated.insert("q".into());
+        g.attempted.insert("q".into());
         g.direct.insert("b".into());
         assert!(g.group_only("a"));
         assert!(!g.group_only("b"), "named on its own too");
         assert!(!g.group_only("c"), "its group is not in done_if");
-        assert_eq!(g.gated_members(), vec![&names(&["a", "b"])[..]]);
+        assert_eq!(g.attempted_members(), vec![&names(&["a", "b"])[..]]);
         assert_eq!(g.names(), vec!["q", "r"]);
         assert!(Groups::none().members("q").is_none());
     }
@@ -250,7 +250,7 @@ mod tests {
     /// group no gain either.
     #[test]
     fn a_vacuous_met_is_neither_an_improvement_nor_a_gain() {
-        let mut vac = Verdict::binary(true);
+        let mut vac = Evaluation::binary(true);
         vac.vacuous = true;
         let fresh = vec![("new_cc".to_string(), vac)];
         let p = assess(&fresh, &landed(&[("new_cc", false)]), |_| true, &[]);

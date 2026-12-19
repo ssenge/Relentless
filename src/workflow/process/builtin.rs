@@ -1,5 +1,5 @@
 //! The checks rlt runs around every step when the process file asks (A-38): the inputs and outputs
-//! a step declares (`run.declared`), and the scripts it wrote (`run.scripts_runnable`). Each is a verifier whose verdict
+//! a step declares (`run.declared`), and the scripts it wrote (`run.scripts_runnable`). Each is an evaluator whose evaluation
 //! goes to the run record like any hook's; a worker runs it as its own check too.
 
 use std::collections::BTreeSet;
@@ -10,13 +10,13 @@ use super::format::{Phase, Step};
 use super::hooks::When;
 use super::proc::Shared;
 use super::template;
-use crate::core::model::{Verifier, Verdict};
+use crate::core::model::{Evaluator, Evaluation};
 
 /// A record entry with one of these kinds, met, is a step with a result.
 const RESULTS: [&str; 3] = ["done", "tool", "unchanged"];
 
 /// The built-in checks of step `key` (its id `id`) before or after it, as the process file asks for them.
-pub fn verifiers(shared: &Shared, key: &str, id: &str, when: When) -> Vec<Verifier> {
+pub fn evaluators(shared: &Shared, key: &str, id: &str, when: When) -> Vec<Evaluator> {
     let mut out = vec![];
     if shared.spec.run.declared {
         match when {
@@ -24,7 +24,7 @@ pub fn verifiers(shared: &Shared, key: &str, id: &str, when: When) -> Vec<Verifi
                 let written = written(shared);
                 let inputs: Vec<String> = declared(shared, key, id, false).into_iter().filter(|p| written.contains(p)).collect();
                 if !inputs.is_empty() {
-                    out.push(Verifier::native("declared-inputs", move |ctx| {
+                    out.push(Evaluator::native("declared-inputs", move |ctx| {
                         missing(ctx.dir(), &inputs, "inputs an earlier step wrote are missing", "")
                     }));
                 }
@@ -32,7 +32,7 @@ pub fn verifiers(shared: &Shared, key: &str, id: &str, when: When) -> Vec<Verifi
             When::After => {
                 let outputs = declared(shared, key, id, true);
                 if !outputs.is_empty() {
-                    out.push(Verifier::native("declared-outputs", move |ctx| {
+                    out.push(Evaluator::native("declared-outputs", move |ctx| {
                         missing(ctx.dir(), &outputs, "declared outputs missing", "; write them")
                     }));
                 }
@@ -41,18 +41,18 @@ pub fn verifiers(shared: &Shared, key: &str, id: &str, when: When) -> Vec<Verifi
     }
     if let (When::After, Some(notes)) = (when, &shared.spec.run.notes) {
         let (notes, id) = (notes.clone(), id.to_string());
-        out.push(Verifier::native("notes", move |ctx| {
+        out.push(Evaluator::native("notes", move |ctx| {
             let text = std::fs::read_to_string(ctx.dir().join(&notes)).unwrap_or_default();
             match super::standing::notes_problem(&text, &id) {
-                Some(problem) => Verdict::binary(false).with_rationale(problem),
-                None => Verdict::binary(true).with_rationale("the step's notes section is short enough"),
+                Some(problem) => Evaluation::binary(false).with_rationale(problem),
+                None => Evaluation::binary(true).with_rationale("the step's notes section is short enough"),
             }
         }));
     }
     if when == When::After && !shared.spec.run.scripts_runnable.is_empty() {
         let folders = shared.spec.run.scripts_runnable.iter().filter_map(|f| render(shared, f)).collect::<Vec<_>>();
         let key = key.to_string();
-        out.push(Verifier::native("scripts-runnable", move |ctx| runnable(ctx.dir(), &key, &folders)));
+        out.push(Evaluator::native("scripts-runnable", move |ctx| runnable(ctx.dir(), &key, &folders)));
     }
     out
 }
@@ -111,13 +111,13 @@ fn written(shared: &Shared) -> BTreeSet<String> {
 }
 
 /// Met when every path exists in the project; else the ones that don't.
-fn missing(project: &Path, paths: &[String], what: &str, advice: &str) -> Verdict {
+fn missing(project: &Path, paths: &[String], what: &str, advice: &str) -> Evaluation {
     let gone: Vec<&str> = paths.iter().map(String::as_str).filter(|p| !project.join(p).exists()).collect();
     if gone.is_empty() {
         let all = if what.starts_with("inputs") { "every input an earlier step wrote exists" } else { "every declared output exists" };
-        Verdict::binary(true).with_rationale(all)
+        Evaluation::binary(true).with_rationale(all)
     } else {
-        Verdict::binary(false).with_rationale(format!("{what}: {}{advice}", gone.join(", ")))
+        Evaluation::binary(false).with_rationale(format!("{what}: {}{advice}", gone.join(", ")))
     }
 }
 
@@ -184,12 +184,12 @@ fn problem(project: &Path, path: &str) -> Option<String> {
 }
 
 /// Met when every script step `key` wrote or changed under `folders` can run.
-fn runnable(project: &Path, key: &str, folders: &[String]) -> Verdict {
+fn runnable(project: &Path, key: &str, folders: &[String]) -> Evaluation {
     let found: Vec<String> = changed(project, key, folders).iter().filter_map(|p| problem(project, p)).collect();
     if found.is_empty() {
-        Verdict::binary(true).with_rationale(format!("every script the step wrote under {} can run", folders.join(", ")))
+        Evaluation::binary(true).with_rationale(format!("every script the step wrote under {} can run", folders.join(", ")))
     } else {
-        Verdict::binary(false).with_rationale(format!("scripts that can't run: {}", found.join("; ")))
+        Evaluation::binary(false).with_rationale(format!("scripts that can't run: {}", found.join("; ")))
     }
 }
 

@@ -2,7 +2,7 @@
 //! top level has `phases:`). A process is phases of steps, each step one of a closed set of kinds (a script, an agent's
 //! work verified by checks and a critic, a human's approval, a loop over a list, an exam), with its prompt, checks,
 //! critic and limits as data. The interpreter builds each entry into the block rlt already has ([`super::Flow`]); the
-//! YAML has no logic of its own. A step's identity is its id; its number and a checkpoint's name are computed from
+//! YAML has no logic of its own. A step's identity is its id; its number and a gate's name are computed from
 //! position.
 //!
 //! `rlt check <file>` validates the file; `rlt show <file> …` prints its numbered steps, its overview, a step's brief or
@@ -15,7 +15,7 @@ pub mod blocks;
 pub mod brief;
 pub mod cache;
 pub mod check;
-pub mod checkpoint;
+pub mod gate;
 pub mod exec;
 pub mod declared;
 pub mod decider;
@@ -109,16 +109,16 @@ fn positionals(args: &[String]) -> Vec<String> {
         .map(|(_, a)| a.clone()).collect()
 }
 
-/// `rlt check <process file>`: prints the problems one per line and a verdict JSON last; exit 1 when there are any.
+/// `rlt check <process file>`: prints the problems one per line and an evaluation JSON last; exit 1 when there are any.
 pub fn check_command(file: &Path) -> ExitCode {
     let problems = check::check(file);
     for p in &problems {
         eprintln!("{p}");
     }
-    let verdict = serde_json::json!({"met": problems.is_empty(),
+    let evaluation = serde_json::json!({"met": problems.is_empty(),
         "rationale": if problems.is_empty() { "the process file is sound".to_string() } else { problems.join("; ") },
         "problems": problems});
-    println!("{verdict}");
+    println!("{evaluation}");
     if problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }
 
@@ -130,7 +130,7 @@ mod tests {
     #[test]
     fn the_schema_names_the_kinds_and_refuses_unknown_keys() {
         let s = schema().to_string();
-        assert!(s.contains("\"checkpoint\"") && s.contains("\"phases\"") && s.contains("\"additionalProperties\":false"), "{s}");
+        assert!(s.contains("\"gate\"") && s.contains("\"phases\"") && s.contains("\"additionalProperties\":false"), "{s}");
     }
 
     /// The file and the project are the arguments that no flag takes, wherever the flags stand.

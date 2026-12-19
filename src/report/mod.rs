@@ -1,9 +1,9 @@
 //! The RUN REPORT — `rlt/private/report.json`, the one machine-readable answer to "how did it end".
 //!
 //! Before this existed, an embedding program had to piece the ending together from the exit code,
-//! `state.json`, `verdicts.jsonl` and `project.json` — all documented as INTERNAL, so any refactor of
+//! `state.json`, `evaluations.jsonl` and `project.json` — all documented as INTERNAL, so any refactor of
 //! rlt could break every wrapper. The report is the stable interface instead: versioned, published
-//! as a JSON Schema (`docs/schemas/report.v4.json`), written atomically, and written on EVERY ending
+//! as a JSON Schema (`docs/schemas/report.v5.json`), written atomically, and written on EVERY ending
 //! rlt can observe — done, aborted, stopped, an error, and a panic inside rlt itself.
 //!
 //! ```text
@@ -26,7 +26,7 @@ pub mod headless;
 mod live;
 pub mod status;
 
-pub use build::{from_state, record_baseline, record_gate, record_session, Tally};
+pub use build::{from_state, record_baseline, record_attempt, record_session, Tally};
 pub use crate::state::Waiting;
 pub use file::{amend_to_error, begin, begin_as, clear, log_line, last_written_on_this_thread, read_text, write, write_fallback, RunHandle};
 pub use live::{detectors, ratchets, Detectors, RatchetView};
@@ -57,7 +57,7 @@ pub fn fault_point(point: &str) -> anyhow::Result<()> {
 }
 
 /// The report format's version. Bump it on any change to the serialized shape (see module doc).
-pub const SCHEMA_VERSION: u32 = 4;
+pub const SCHEMA_VERSION: u32 = 5;
 
 /// How the run ended, as a consumer should act on it. Authoritative over the exit code.
 ///
@@ -72,7 +72,7 @@ pub enum Outcome {
     Aborted,
     /// an operator ended it: `rlt stop`, SIGTERM, SIGINT (exit 5).
     Stopped,
-    /// a fault inside rlt or its environment — not a verdict about the work (exit 1).
+    /// a fault inside rlt or its environment — not an evaluation about the work (exit 1).
     Error,
 }
 
@@ -130,8 +130,8 @@ pub struct Report {
     pub finished_at: u64,
     pub sessions: Sessions,
     pub time: Time,
-    /// every verifier the run consulted, by name.
-    pub verifiers: BTreeMap<String, VerifierEntry>,
+    /// every evaluator the run consulted, by name.
+    pub evaluators: BTreeMap<String, EvaluatorEntry>,
     pub result: RunResult,
     pub open_asks: Vec<OpenAsk>,
     pub paths: Paths,
@@ -155,7 +155,7 @@ pub struct Session {
     pub rlt_version: String,
     /// `project,local` (the operator's own settings left out) or `all`.
     pub setting_sources: String,
-    /// the keys of the operator's settings `env` block the Claude workers and verifiers got (`user_env`).
+    /// the keys of the operator's settings `env` block the Claude workers and evaluators got (`user_env`).
     pub user_env: Vec<String>,
 }
 
@@ -163,18 +163,18 @@ pub struct Session {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Sessions {
     pub total: u32,
-    /// sessions whose work a gate merged onto the base branch (a kept span counts every session in it).
+    /// sessions whose work an attempt merged onto the base branch (a kept span counts every session in it).
     pub merged: u32,
-    /// sessions whose work a gate discarded (regression rollback, a veto, a conflict).
+    /// sessions whose work an attempt discarded (regression rollback, a veto, a conflict).
     pub rolled_back: u32,
-    /// sessions a gate did not merge because nothing improved — not a regression (A-15).
+    /// sessions an attempt did not merge because nothing improved — not a regression (A-15).
     pub no_improvement: u32,
     /// sessions that changed nothing git-visible, so there was nothing to merge (an idle worker, or
     /// a step whose whole output is gitignored worker state). Defaults to 0 when read from a live
     /// state an older rlt wrote.
     #[serde(default)]
     pub no_changes: u32,
-    /// sessions staged on a span that no gate ever decided — the work is on `result.staged_branch`.
+    /// sessions staged on a span that no attempt ever decided — the work is on `result.staged_branch`.
     pub staged_unmerged: u32,
 }
 
@@ -186,38 +186,38 @@ pub struct Time {
     pub human_wait_time_s: f64,
 }
 
-/// One verifier: what it said last, what it said before any work (the baseline pass), and — for a
-/// ratcheted verifier — its ratchet.
+/// One evaluator: what it said last, what it said before any work (the baseline pass), and — for a
+/// ratcheted evaluator — its ratchet.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct VerifierEntry {
-    pub last: Option<VerdictView>,
-    /// `null` on the driver path, which has no baseline pass (its verifiers are lazy).
-    pub baseline: Option<VerdictView>,
-    /// `null` for a verifier that is not ratcheted.
+pub struct EvaluatorEntry {
+    pub last: Option<EvaluationView>,
+    /// `null` on the driver path, which has no baseline pass (its evaluators are lazy).
+    pub baseline: Option<EvaluationView>,
+    /// `null` for an evaluator that is not ratcheted.
     pub ratchet: Option<RatchetView>,
 }
 
-/// A verdict as the report states it: the verifier contract, with `evidence` naming rlt's KEPT copies
-/// rather than the paths the verifier declared (those pointed into a scratch that does not last).
+/// An evaluation as the report states it: the evaluator contract, with `evidence` naming rlt's KEPT copies
+/// rather than the paths the evaluator declared (those pointed into a scratch that does not last).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct VerdictView {
+pub struct EvaluationView {
     pub met: bool,
-    /// `null` when the verifier emitted no number (a binary verifier, or a broken one) — never a fake 0.
+    /// `null` when the evaluator emitted no number (a binary evaluator, or a broken one) — never a fake 0.
     pub value: Option<f64>,
     pub max: Option<f64>,
     pub target: f64,
     pub rationale: String,
-    /// set when the verifier could not grade at all, as distinct from "not met".
+    /// set when the evaluator could not grade at all, as distinct from "not met".
     pub error: Option<String>,
-    /// absolute paths of the evidence files rlt kept for this verdict, under `paths.evidence_dir`.
+    /// absolute paths of the evidence files rlt kept for this evaluation, under `paths.evidence_dir`.
     /// Omitted when none were kept.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<String>,
 }
 
-impl From<&crate::core::model::Verdict> for VerdictView {
-    fn from(v: &crate::core::model::Verdict) -> Self {
-        VerdictView {
+impl From<&crate::core::model::Evaluation> for EvaluationView {
+    fn from(v: &crate::core::model::Evaluation) -> Self {
+        EvaluationView {
             met: v.met,
             value: v.value,
             max: v.max,
@@ -234,9 +234,9 @@ impl From<&crate::core::model::Verdict> for VerdictView {
 pub struct RunResult {
     /// `null` when the run failed before it resolved one.
     pub base_branch: Option<String>,
-    /// the tip of `base_branch` after the last gate.
+    /// the tip of `base_branch` after the last attempt.
     pub final_commit: Option<String>,
-    /// the tip of a span no gate decided, if any: `git merge <it>` lands that work.
+    /// the tip of a span no attempt decided, if any: `git merge <it>` lands that work.
     pub staged_branch: Option<String>,
 }
 
@@ -256,10 +256,10 @@ pub struct OpenAsk {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Paths {
     pub report: String,
-    /// the per-gate verdict ledger. Its ROW FORMAT is internal; the path is given for auditing.
+    /// the per-attempt evaluation ledger. Its ROW FORMAT is internal; the path is given for auditing.
     pub ledger: String,
     pub log: String,
-    /// this run's kept verifier evidence (`rlt/private/evidence/<run_id>`); `null` when none was kept.
+    /// this run's kept evaluator evidence (`rlt/private/evidence/<run_id>`); `null` when none was kept.
     pub evidence_dir: Option<String>,
 }
 
@@ -307,7 +307,7 @@ mod tests {
     #[test]
     fn the_wire_format_spells_outcomes_and_absent_numbers_explicitly() {
         assert_eq!(serde_json::to_string(&Outcome::Aborted).unwrap(), "\"aborted\"");
-        let v = serde_json::to_value(VerdictView::default()).unwrap();
+        let v = serde_json::to_value(EvaluationView::default()).unwrap();
         assert!(v.get("value").is_some_and(|x| x.is_null()), "absent value must serialize as null: {v}");
     }
 }

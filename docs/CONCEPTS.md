@@ -8,7 +8,7 @@ the change is the wrong one.
 
 [Ralph](https://ghuntley.com/ralph/) is the insight that a *fresh* agent session in a deterministic outer loop beats one
 long conversation: no context rot, no drift, no "where were we". Relentless is that loop with the missing half added:
-**the agent never decides it is done.** Verifiers do, and the agent cannot run them.
+**the agent never decides it is done.** Evaluators do, and the agent cannot run them.
 
 *(A similar generate, verify, keep approach, as in evolutionary code search, was proposed years earlier outside the
 Ralph community by DeepMind's [AlphaCode](https://arxiv.org/abs/2203.07814) and its open-source variant
@@ -17,21 +17,21 @@ Ralph community by DeepMind's [AlphaCode](https://arxiv.org/abs/2203.07814) and 
 The loop has four stages:
 
 <p align="center">
-  <img src="../assets/loop.png" alt="The four stages of the rlt loop: INJECT, RUN, VERIFY, GATE, arranged in a circle" width="620">
+  <img src="../assets/loop.png" alt="The four stages of the rlt loop: INJECT, RUN, EVALUATE, ATTEMPT, arranged in a circle" width="620">
 </p>
 
 | Stage | What it does | Who runs it |
 |---|---|---|
 | **`INJECT`** | Builds the agent's prompt: your standing instruction, what past sessions learned, any steering you queued. | code |
 | **`RUN`** | Launches one **fresh** agent session (`claude -p`, `codex exec`, `copilot -p`). It edits files. It never decides whether it succeeded. | **the agent** |
-| **`VERIFY`** | `rlt` runs your **verifiers** itself. The agent is never asked to grade its own homework. | code |
-| **`GATE`** | Keeps or rolls back the work, checks `done_if`, carries state forward, or stops. | code |
+| **`EVALUATE`** | `rlt` runs your **evaluators** itself. The agent is never asked to grade its own homework. | code |
+| **`ATTEMPT`** | Keeps or rolls back the work, checks `done_if`, carries state forward, or stops. | code |
 
 Three of the four stages are deterministic code; only `RUN` is a stochastic coding agent. Because the agent never runs
-`VERIFY`, it can't fake the gate that decides it is done.
+`EVALUATE`, it can't fake the evaluation that decides it is done.
 
-**Your verifiers are that gate: your Definition of Done, made executable.** You compose them into one expression,
-`done_if`, that says exactly what *done* means. Good verifiers are built on quantifiable goals: "`solve(Y)` returns `X`",
+**Your evaluators decide every attempt: your Definition of Done, made executable.** You compose them into one expression,
+`done_if`, that says exactly what *done* means. Good evaluators are built on quantifiable goals: "`solve(Y)` returns `X`",
 "18 of 28 benchmarks pass", "`f(x)` runs in under 200 ms", "the report scores at least 85 % against this rubric", or any
 boolean combination (`done_if: "solves AND fast_enough"`). A vague Definition of Done such as "make the code nicer" gives
 an LLM-based assessment far too much slack, and is easily gamed.
@@ -53,14 +53,14 @@ it never hallucinates a decision.
 
 A **loop is the degenerate graph**: one node, one back-edge, one condition. Generalise it and the transitions become
 explicit: which step runs next may depend on what the last one produced. That buys four things a fixed cycle cannot
-express: **conditional work** (skip a step a verdict made pointless), **cost control** (order checks cheap to expensive
+express: **conditional work** (skip a step an evaluation made pointless), **cost control** (order checks cheap to expensive
 and short-circuit), **recovery paths** (three flat laps: step back, try another approach, escalate to a human), and
 **bounds that respond to what the run learned** rather than constants chosen up front.
 
 In Relentless that is the [Rust driver](RUST_API.md), and the cost lever is not rhetorical:
 
 ```rust
-if rlt.verifier(&tests).met() && rlt.verifier(&load).met() { rlt.gate()?; }
+if rlt.evaluator(&tests).met() && rlt.evaluator(&load).met() { rlt.attempt()?; }
 ```
 
 `&&` short-circuits, so the 40-minute load test never runs on a red build. In a loop file's run-set it would execute
@@ -80,8 +80,8 @@ for control flow already exist.
 
 So the whole orchestration (steps, topology, checks, Definition of Done) is **committed source**: a **compiled Rust
 program you can unit-test**, with any control flow, or a workflow file for the two simple cases YAML supports, a loop
-(`rlt/loop.yaml` plus `rlt/verifiers/*`) and a process (phases of steps and checkpoints). A prompt in someone's terminal history is not reproducible; this is. It is
-also why the verifiers are incorruptible: they are committed, so a run that tampers with one is rolled back to the
+(`rlt/loop.yaml` plus `rlt/evaluators/*`) and a process (phases of steps and gates). A prompt in someone's terminal history is not reproducible; this is. It is
+also why the evaluators are incorruptible: they are committed, so a run that tampers with one is rolled back to the
 version in git.
 
 **Why "workflows" and not "agents".** The agents stay agents: stochastic, swappable, doing the work inside one step. It

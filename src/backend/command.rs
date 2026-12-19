@@ -16,7 +16,7 @@
 //!
 //! It is honest: it sets the capability flags it is given, shows each output line on the dashboard, and the exit code
 //! decides success. It cannot give usage accounting (unless the lines carry it), resume (unless told), or rate-limit
-//! detection without a pattern, and it is no ruler: it makes no read-only one-shot call, so rubric verifiers and the
+//! detection without a pattern, and it is no ruler: it makes no read-only one-shot call, so rubric evaluators and the
 //! summarizer stay on claude, codex or copilot.
 
 use super::{stream, AgentBackend, Capabilities, OneShot, SessionReport, SessionSpec};

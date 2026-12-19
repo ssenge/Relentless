@@ -2,31 +2,31 @@
 
 use super::*;
 use crate::core::groups::Groups;
-use crate::core::model::{Verifier, VerifierKind, Lifecycle, Verdict};
+use crate::core::model::{Evaluator, EvaluatorKind, Lifecycle, Evaluation};
 
-/// A verifier that has never been evaluated (no verdict). The state `validate` sees at startup.
+/// An evaluator that has never been evaluated (no evaluation). The state `validate` sees at startup.
 /// `in_dod: true` everywhere — the old `Goal` had no run-set/DoD-set split and every goal
-/// counted toward the aggregates, so these verifiers must range under `count_met`/`met_fraction`.
-fn unverified(id: &str, invariant: bool) -> Verifier {
-    Verifier {
+/// counted toward the aggregates, so these evaluators must range under `count_met`/`met_fraction`.
+fn unverified(id: &str, invariant: bool) -> Evaluator {
+    Evaluator {
         name: id.into(),
-        kind: VerifierKind::Script { path: "true".into() },
+        kind: EvaluatorKind::Script { path: "true".into() },
         invariant,
         in_dod: true,
         timeout: None,
         ruler: None,
         state: Lifecycle::Pending,
-        last_verdict: None,
+        last_evaluation: None,
         ever_met: false,
         observe: false,
         yield_after: None,
-        guard: None,
+        inline: None,
     }
 }
 
-fn g(id: &str, met: bool, invariant: bool) -> Verifier {
+fn g(id: &str, met: bool, invariant: bool) -> Evaluator {
     let mut goal = unverified(id, invariant);
-    goal.apply(Verdict {
+    goal.apply(Evaluation {
         met,
         value: Some(if met { 1.0 } else { 0.0 }),
         max: Some(1.0),
@@ -39,25 +39,25 @@ fn g(id: &str, met: bool, invariant: bool) -> Verifier {
     goal
 }
 
-fn regressed(id: &str, invariant: bool) -> Verifier {
+fn regressed(id: &str, invariant: bool) -> Evaluator {
     let mut goal = g(id, true, invariant);
     // flip to not-met -> regressed
-    goal.apply(Verdict { met: false, value: Some(0.0), max: Some(1.0), target: 1.0, rationale: String::new(), evidence: vec![], error: None, mixed: false, vacuous: false, blocked_by: None, observed: None });
+    goal.apply(Evaluation { met: false, value: Some(0.0), max: Some(1.0), target: 1.0, rationale: String::new(), evidence: vec![], error: None, mixed: false, vacuous: false, blocked_by: None, observed: None });
     assert!(goal.regressed());
     goal
 }
 
-fn ev(expr: &str, goals: &[Verifier]) -> bool {
-    evaluate(expr, &StopContext::from_verifiers(goals)).unwrap()
+fn ev(expr: &str, goals: &[Evaluator]) -> bool {
+    evaluate(expr, &StopContext::from_evaluators(goals)).unwrap()
 }
 
-fn ev_run(expr: &str, goals: &[Verifier], tokens: u64, budget: Option<u64>, hours: f64) -> bool {
+fn ev_run(expr: &str, goals: &[Evaluator], tokens: u64, budget: Option<u64>, hours: f64) -> bool {
     let ctx = StopContext {
         tokens_spent: tokens,
         budget_total: budget,
         wall_secs: hours * 3600.0,
         human_wait_secs: 0.0,
-        ..StopContext::from_verifiers(goals)
+        ..StopContext::from_evaluators(goals)
     };
     evaluate(expr, &ctx).unwrap()
 }
@@ -72,7 +72,7 @@ fn work_time_excludes_human_wait_so_a_slow_human_does_not_blow_an_effort_ceiling
     let ctx = |wall: f64, waited: f64| StopContext {
         wall_secs: wall,
         human_wait_secs: waited,
-        ..StopContext::from_verifiers(&goals)
+        ..StopContext::from_evaluators(&goals)
     };
 
     // 10h e2e, 9h of it waiting for a person to wake up.
@@ -81,7 +81,7 @@ fn work_time_excludes_human_wait_so_a_slow_human_does_not_blow_an_effort_ceiling
     assert!(
         !evaluate("work_time >= 28800", &overnight).unwrap(),
         "an EFFORT ceiling must NOT be consumed by a human who was asleep — this is the whole \
-         reason an indefinite hil_* block is survivable"
+         reason an indefinite gate_* block is survivable"
     );
     assert!(evaluate("human_wait_time >= 32400", &overnight).unwrap());
 
@@ -101,7 +101,7 @@ fn work_time_excludes_rate_limit_waiting_too() {
         wall_secs: 5.0 * 3600.0,
         human_wait_secs: 3600.0,
         rate_limit_wait_secs: 4.0 * 3600.0,
-        ..StopContext::from_verifiers(&goals)
+        ..StopContext::from_evaluators(&goals)
     };
     assert!(evaluate("wall_time >= 18000", &ctx).unwrap(), "a deadline counts every second");
     assert!(!evaluate("work_time > 0", &ctx).unwrap(), "neither wait is effort");
@@ -109,31 +109,31 @@ fn work_time_excludes_rate_limit_waiting_too() {
     assert!(!evaluate("human_wait_time > 3600", &ctx).unwrap());
 }
 
-/// `wall_hours` is REMOVED, not aliased. It must fail the parser as an unknown verifier name rather
+/// `wall_hours` is REMOVED, not aliased. It must fail the parser as an unknown evaluator name rather
 /// than silently resolving to a number in the wrong unit — a 3600x mistake is worse than an error.
 #[test]
 fn the_removed_wall_hours_term_is_not_a_silent_alias() {
     let goals = [g("a", false, false)];
-    let ctx = StopContext::from_verifiers(&goals);
-    // It is now an ordinary identifier, so it resolves as a VERIFIER name — and there is no such verifier.
+    let ctx = StopContext::from_evaluators(&goals);
+    // It is now an ordinary identifier, so it resolves as a EVALUATOR name — and there is no such evaluator.
     assert!(
         evaluate("wall_hours >= 8", &ctx).is_err(),
         "`wall_hours` must not evaluate to anything; the unit changed and a silent read is a trap"
     );
     assert!(
-        crate::core::stop::verifier_names("wall_hours >= 8").unwrap().contains(&"wall_hours".to_string()),
-        "it is reported as an unknown VERIFIER name, which is what makes rlt hard-error at startup"
+        crate::core::stop::evaluator_names("wall_hours >= 8").unwrap().contains(&"wall_hours".to_string()),
+        "it is reported as an unknown EVALUATOR name, which is what makes rlt hard-error at startup"
     );
 }
 
 #[test]
 fn nan_comparison_is_an_error_not_a_silent_invert() {
     // wall_hours = NaN: `wall_hours >= 8` must ERROR, not silently return false/true.
-    let ctx = StopContext { wall_secs: f64::NAN, ..StopContext::from_verifiers(&[]) };
+    let ctx = StopContext { wall_secs: f64::NAN, ..StopContext::from_evaluators(&[]) };
     assert!(evaluate("wall_time >= 28800", &ctx).is_err());
     assert!(evaluate("wall_time != 0", &ctx).is_err()); // the dangerous `!=` case
     // infinity is well-defined for ordering and must NOT error
-    let ctx2 = StopContext { tokens_spent: 5, ..StopContext::from_verifiers(&[]) };
+    let ctx2 = StopContext { tokens_spent: 5, ..StopContext::from_evaluators(&[]) };
     assert!(!ev_run_ctx(&ctx2, "tokens_spent > budget_total")); // budget_total = inf when unset
 }
 
@@ -162,7 +162,7 @@ fn over_cost_guard() {
     let cost = |spent: f64, limit: Option<f64>| StopContext {
         cost_spent: spent,
         cost_limit: limit,
-        ..StopContext::from_verifiers(&goals)
+        ..StopContext::from_evaluators(&goals)
     };
     // under the dollar cap → not over
     assert!(!evaluate("over_cost", &cost(3.50, Some(5.0))).unwrap());
@@ -182,7 +182,7 @@ fn over_iterations_guard() {
     let iter = |done: u32, max: Option<u32>| StopContext {
         sessions_done: done,
         max_sessions: max,
-        ..StopContext::from_verifiers(&goals)
+        ..StopContext::from_evaluators(&goals)
     };
     // below the cap → not over
     assert!(!evaluate("over_iterations", &iter(3, Some(5))).unwrap());
@@ -210,7 +210,7 @@ fn all_three_ceilings_compose_in_one_halt() {
         cost_limit: Some(5.0),
         sessions_done,
         max_sessions: Some(20),
-        ..StopContext::from_verifiers(&goals)
+        ..StopContext::from_evaluators(&goals)
     };
     // nothing tripped yet → keep going
     assert!(!evaluate(expr, &base(1.0, 1)).unwrap());
@@ -228,23 +228,23 @@ fn all_goals() {
 
 #[test]
 fn aggregates_range_over_the_dod_set_not_the_run_set() {
-    // THE quantifier split (§5.3): `stalled` is a run-set-only verifier (named in an `until:`/
+    // THE quantifier split (§5.3): `stalled` is a run-set-only evaluator (named in an `until:`/
     // `notify_if` condition, so in_dod:false) and is UNMET; `feature` is in the DoD-set and met.
     // If the aggregates ranged
     // over the run-set, `done_if: all_goals` could not fire until `stalled` was met — i.e. the
     // loop would "succeed" only once it got stuck. They must range over the DoD-set, so:
     let feature = g("feature", true, false); // in_dod:true (via the helper)
     let mut stalled = g("stalled", false, false);
-    stalled.in_dod = false; // run-set only — a condition verifier, never a goal
-    let verifiers = [feature, stalled];
+    stalled.in_dod = false; // run-set only — a condition evaluator, never a goal
+    let evaluators = [feature, stalled];
 
-    // all_goals ignores the unmet run-set-only verifier → the DoD (just `feature`) is fully met.
-    assert!(ev("all_goals", &verifiers), "all_goals ranges over the DoD-set only");
+    // all_goals ignores the unmet run-set-only evaluator → the DoD (just `feature`) is fully met.
+    assert!(ev("all_goals", &evaluators), "all_goals ranges over the DoD-set only");
     // count_met / total / met_fraction likewise ignore it.
-    assert!(ev("count_met >= 1", &verifiers) && !ev("count_met >= 2", &verifiers));
-    assert!(ev("met_fraction >= 1.0", &verifiers), "1/1 of the DoD-set, not 1/2 of the run-set");
-    // but the BARE name still reads the run-set verifier's (unmet) met bool — an `if` can see it.
-    assert!(!ev("stalled", &verifiers), "the bare name reads stalled's own met state");
+    assert!(ev("count_met >= 1", &evaluators) && !ev("count_met >= 2", &evaluators));
+    assert!(ev("met_fraction >= 1.0", &evaluators), "1/1 of the DoD-set, not 1/2 of the run-set");
+    // but the BARE name still reads the run-set evaluator's (unmet) met bool — an `if` can see it.
+    assert!(!ev("stalled", &evaluators), "the bare name reads stalled's own met state");
 }
 
 #[test]
@@ -266,14 +266,14 @@ fn statistical() {
 
 #[test]
 fn invariants_subset_rejected_on_unsupported_aggregates() {
-    // weighted_fraction / a bare verifier must NOT silently accept-and-ignore the subset
-    assert!(evaluate("weighted_fraction(invariants) >= 0.5", &StopContext::from_verifiers(&[])).is_err());
+    // weighted_fraction / a bare evaluator must NOT silently accept-and-ignore the subset
+    assert!(evaluate("weighted_fraction(invariants) >= 0.5", &StopContext::from_evaluators(&[])).is_err());
     let goals = [g("a", true, true), g("b", false, false)];
-    let err = format!("{:#}", evaluate("a(invariants)", &StopContext::from_verifiers(&goals)).unwrap_err());
+    let err = format!("{:#}", evaluate("a(invariants)", &StopContext::from_evaluators(&goals)).unwrap_err());
     assert!(err.contains("does not take a subset"), "{err}");
     // count_met / any_regressed / all_goals DO support it — all_goals(invariants) is "every
     // invariant met", whatever the rest of the DoD-set says.
-    assert!(evaluate("count_met(invariants) >= 1", &StopContext::from_verifiers(&goals)).is_ok());
+    assert!(evaluate("count_met(invariants) >= 1", &StopContext::from_evaluators(&goals)).is_ok());
     assert!(ev("all_goals(invariants) AND NOT all_goals", &goals));
 }
 
@@ -293,16 +293,16 @@ fn compound_with_guard() {
 
 #[test]
 fn unknown_identifier_is_error() {
-    assert!(evaluate("frobnicate", &StopContext::from_verifiers(&[])).is_err());
-    assert!(evaluate("goal_x", &StopContext::from_verifiers(&[g("goal_y", true, false)])).is_err());
+    assert!(evaluate("frobnicate", &StopContext::from_evaluators(&[])).is_err());
+    assert!(evaluate("goal_x", &StopContext::from_evaluators(&[g("goal_y", true, false)])).is_err());
 }
 
 // ---------------- dotted accessors ----------------
 
-/// A verifier that ran and emitted a number.
-fn scored(id: &str, value: f64, max: f64) -> Verifier {
+/// An evaluator that ran and emitted a number.
+fn scored(id: &str, value: f64, max: f64) -> Evaluator {
     let mut goal = unverified(id, false);
-    goal.apply(Verdict {
+    goal.apply(Evaluation {
         met: value >= max,
         value: Some(value),
         max: Some(max),
@@ -315,17 +315,17 @@ fn scored(id: &str, value: f64, max: f64) -> Verifier {
     goal
 }
 
-/// A verifier that FAILED TO RUN — no usable number.
-fn errored(id: &str) -> Verifier {
+/// An evaluator that FAILED TO RUN — no usable number.
+fn errored(id: &str) -> Evaluator {
     let mut goal = unverified(id, false);
-    goal.apply(Verdict::failed("verifier exploded"));
+    goal.apply(Evaluation::failed("evaluator exploded"));
     goal
 }
 
 #[test]
-fn dotted_accessor_reads_the_verifiers_number() {
+fn dotted_accessor_reads_the_evaluators_number() {
     // THE BUG THIS FIXES: `coverage` is a bool, so `coverage >= 80` was `1.0 >= 80.0` — always
-    // false. `coverage.value` is the number the verifier actually emitted.
+    // false. `coverage.value` is the number the evaluator actually emitted.
     let goals = [scored("coverage", 87.0, 100.0)];
     assert!(ev("coverage.value >= 80", &goals));
     assert!(!ev("coverage.value >= 90", &goals));
@@ -333,13 +333,13 @@ fn dotted_accessor_reads_the_verifiers_number() {
     // the bare name still means `met` (87 < 100 → not met), and still composes as a bool
     assert!(!ev("coverage", &goals));
     assert!(ev("NOT coverage", &goals));
-    // a met verifier: bare name true, and the number is still readable
+    // a met evaluator: bare name true, and the number is still readable
     let done = [scored("coverage", 100.0, 100.0)];
     assert!(ev("coverage AND coverage.value >= 80", &done));
 }
 
 #[test]
-fn bare_verifier_name_compared_to_a_number_is_a_startup_error() {
+fn bare_evaluator_name_compared_to_a_number_is_a_startup_error() {
     // The headline fix: this used to parse, evaluate `1.0 >= 80.0`, and be silently always false.
     let goals = [unverified("coverage", false)];
     assert!(validate("coverage >= 80", &goals).is_err());
@@ -349,7 +349,7 @@ fn bare_verifier_name_compared_to_a_number_is_a_startup_error() {
     assert!(validate("coverage.value >= 80", &goals).is_ok());
     // ...but the bool→num coercion is STILL load-bearing for run-level terms. Do not regress it.
     assert!(validate("over_budget == 1", &goals).is_ok());
-    assert!(evaluate("over_budget == 0", &StopContext::from_verifiers(&goals)).unwrap());
+    assert!(evaluate("over_budget == 0", &StopContext::from_evaluators(&goals)).unwrap());
 }
 
 #[test]
@@ -367,7 +367,7 @@ fn the_type_check_survives_not_and_or() {
     // so does a NOT/OR over them.
     assert!(validate("NOT over_budget == 1", &goals).is_ok());
     assert!(validate("(over_budget OR over_cost) == 0", &goals).is_ok());
-    // a verifier bool still COMPOSES as a bool — it is only comparing it to a number that is out.
+    // an evaluator bool still COMPOSES as a bool — it is only comparing it to a number that is out.
     assert!(validate("NOT coverage", &goals).is_ok());
     assert!(validate("coverage AND NOT lint", &goals).is_ok());
     assert!(validate("NOT coverage AND coverage.value >= 80", &goals).is_ok());
@@ -375,21 +375,21 @@ fn the_type_check_survives_not_and_or() {
 
 #[test]
 fn target_accessor_is_rejected_at_startup() {
-    // a verifier's `target` is presentational; the threshold belongs in the condition.
+    // an evaluator's `target` is presentational; the threshold belongs in the condition.
     let goals = [scored("coverage", 87.0, 100.0)];
     assert!(validate("coverage.target >= 80", &goals).is_err());
     assert!(validate("coverage.value >= coverage.target", &goals).is_err());
-    // any other accessor is a startup error too — note this must fire with NO verdict present,
+    // any other accessor is a startup error too — note this must fire with NO evaluation present,
     // which is exactly the state `validate` runs in.
     assert!(validate("coverage.rationale == 1", &[unverified("coverage", false)]).is_err());
     assert!(validate("coverage.value", &[unverified("coverage", false)]).is_ok());
-    // unknown verifier behind an accessor
+    // unknown evaluator behind an accessor
     assert!(validate("nope.value >= 1", &goals).is_err());
 }
 
 #[test]
 fn accessor_with_no_usable_number_makes_the_comparison_false() {
-    // A verifier that errored has no number. The comparison is FALSE — never an Err (an Err is
+    // An evaluator that errored has no number. The comparison is FALSE — never an Err (an Err is
     // swallowed into `false` by engine::eval_or_log anyway, but silently) and never NaN (which
     // hard-bails). Crucially `!=` must ALSO be false, or a guard silently inverts.
     let goals = [errored("coverage")];
@@ -397,7 +397,7 @@ fn accessor_with_no_usable_number_makes_the_comparison_false() {
     assert!(!ev("coverage.value < 80", &goals));
     assert!(!ev("coverage.value != 80", &goals));
     assert!(!ev("coverage.value == 0", &goals));
-    // same for a verifier that has not run yet (this is the startup state)
+    // same for an evaluator that has not run yet (this is the startup state)
     let fresh = [unverified("coverage", false)];
     assert!(!ev("coverage.value >= 80", &fresh));
     assert!(!ev("coverage.value != 80", &fresh));
@@ -405,8 +405,8 @@ fn accessor_with_no_usable_number_makes_the_comparison_false() {
 
 #[test]
 fn a_measured_zero_is_distinct_from_no_number() {
-    // The capability `Option<f64>` buys us: a verifier that emitted `value: 0` is a MEASURED zero,
-    // so `coverage.value == 0` is TRUE. A verifier that emitted NO number has no usable value, so
+    // The capability `Option<f64>` buys us: an evaluator that emitted `value: 0` is a MEASURED zero,
+    // so `coverage.value == 0` is TRUE. An evaluator that emitted NO number has no usable value, so
     // the SAME comparison is FALSE — Missing, not a smuggled 0.0. Before Option, both were 0.0
     // and indistinguishable.
     let measured_zero = [scored("coverage", 0.0, 100.0)];
@@ -414,9 +414,9 @@ fn a_measured_zero_is_distinct_from_no_number() {
     assert!(ev("coverage.value < 1", &measured_zero));
     assert!(!ev("coverage.value >= 1", &measured_zero));
 
-    // a genuine (non-errored) verdict that carries no number at all
+    // a genuine (non-errored) evaluation that carries no number at all
     let mut numberless = unverified("coverage", false);
-    numberless.apply(Verdict {
+    numberless.apply(Evaluation {
         met: true, value: None, max: None, target: 1.0,
         rationale: String::new(), evidence: vec![], error: None,
         mixed: false, vacuous: false, blocked_by: None, observed: None,
@@ -424,7 +424,7 @@ fn a_measured_zero_is_distinct_from_no_number() {
     let numberless = [numberless];
     assert!(!ev("coverage.value == 0", &numberless));
     assert!(!ev("coverage.value >= 0", &numberless));
-    // the bare name still reads its `met` bool — a numberless verdict is not a broken one.
+    // the bare name still reads its `met` bool — a numberless evaluation is not a broken one.
     assert!(ev("coverage", &numberless));
 }
 
@@ -441,23 +441,23 @@ fn float_literals_survive_the_dotted_lexer() {
     assert!(ev("coverage.value >= .5", &[scored("coverage", 0.9, 1.0)]));
 }
 
-// ---------------- any_verifier_error ----------------
+// ---------------- any_evaluator_error ----------------
 
 #[test]
-fn any_verifier_error_is_true_only_when_a_verifier_that_ran_errored() {
+fn any_evaluator_error_is_true_only_when_an_evaluator_that_ran_errored() {
     let goals = [g("a", true, false)];
-    // no verifier errored this step
-    assert!(!evaluate("any_verifier_error", &StopContext::from_verifiers(&goals)).unwrap());
-    // a verifier that RAN this step errored
+    // no evaluator errored this step
+    assert!(!evaluate("any_evaluator_error", &StopContext::from_evaluators(&goals)).unwrap());
+    // an evaluator that RAN this step errored
     let errs = vec!["coverage".to_string()];
-    let ctx = StopContext { verifier_errors: &errs, ..StopContext::from_verifiers(&goals) };
-    assert!(evaluate("any_verifier_error", &ctx).unwrap());
+    let ctx = StopContext { evaluator_errors: &errs, ..StopContext::from_evaluators(&goals) };
+    assert!(evaluate("any_evaluator_error", &ctx).unwrap());
     // composes into a real abort guard
-    assert!(evaluate("all_goals OR any_verifier_error", &ctx).unwrap());
-    // NOT stale: the set is per-step, so a step where no verifier ran is false even though the
-    // goal's own last_verdict may still carry an old error.
+    assert!(evaluate("all_goals OR any_evaluator_error", &ctx).unwrap());
+    // NOT stale: the set is per-step, so a step where no evaluator ran is false even though the
+    // goal's own last_evaluation may still carry an old error.
     let stale = [errored("coverage")];
-    assert!(!evaluate("any_verifier_error", &StopContext::from_verifiers(&stale)).unwrap());
+    assert!(!evaluate("any_evaluator_error", &StopContext::from_evaluators(&stale)).unwrap());
 }
 
 // ---------------- tokenizer robustness ----------------
@@ -468,96 +468,96 @@ fn non_ascii_input_errors_instead_of_panicking() {
     // mid-character and PANIC. Expressions come straight from user YAML.
     for expr in ["cöverage", "all_goals ✓", "goal_ä.value >= 1", "count_met ≥ 3"] {
         assert!(
-            evaluate(expr, &StopContext::from_verifiers(&[])).is_err(),
+            evaluate(expr, &StopContext::from_evaluators(&[])).is_err(),
             "`{expr}` must error, not panic"
         );
     }
 }
 
-// ---------------- the gate's own terms (`core::ratchet`) ----------------
+// ---------------- the attempt's own terms (`core::ratchet`) ----------------
 
-/// A gate with `cc` ratcheted (down, reference 10) and the given history.
-fn gate_with(rollbacks: u32, consecutive: u32, signatures: &[&[&str]], regressed: bool) -> crate::core::ratchet::Gate {
-    use crate::core::ratchet::{Gate, Ratchet, RatchetRegression};
-    let mut gate = Gate::new([("cc".to_string(), Ratchet::down(0.5).baseline(10.0))].into(), 4);
-    gate.state.rollbacks = rollbacks;
-    gate.state.consecutive_rollbacks = consecutive;
-    gate.state.signatures = signatures.iter().map(|s| s.iter().map(|n| n.to_string()).collect()).collect();
+/// An attempt with `cc` ratcheted (down, reference 10) and the given history.
+fn attempt_with(rollbacks: u32, consecutive: u32, signatures: &[&[&str]], regressed: bool) -> crate::core::ratchet::Attempt {
+    use crate::core::ratchet::{Attempt, Ratchet, RatchetRegression};
+    let mut attempt = Attempt::new([("cc".to_string(), Ratchet::down(0.5).baseline(10.0))].into(), 4);
+    attempt.state.rollbacks = rollbacks;
+    attempt.state.consecutive_rollbacks = consecutive;
+    attempt.state.signatures = signatures.iter().map(|s| s.iter().map(|n| n.to_string()).collect()).collect();
     if regressed {
-        gate.state.last_ratchet = vec![RatchetRegression { verifier: "cc".into(), from: Some(10.0), to: Some(12.0) }];
+        attempt.state.last_ratchet = vec![RatchetRegression { evaluator: "cc".into(), from: Some(10.0), to: Some(12.0) }];
     }
-    gate
+    attempt
 }
 
-fn ev_gate(expr: &str, goals: &[Verifier], gate: &crate::core::ratchet::Gate) -> bool {
-    evaluate(expr, &StopContext { gate: Some(gate), ..StopContext::from_verifiers(goals) }).unwrap()
+fn ev_attempt(expr: &str, goals: &[Evaluator], attempt: &crate::core::ratchet::Attempt) -> bool {
+    evaluate(expr, &StopContext { attempt: Some(attempt), ..StopContext::from_evaluators(goals) }).unwrap()
 }
 
 /// `rollbacks` / `consecutive_rollbacks` are NUMBERS and `oscillating` / `ratchet_regressed` are
-/// BOOLS, read from the gate — the same shapes `iterations` and `over_iterations` have.
+/// BOOLS, read from the attempt — the same shapes `iterations` and `over_iterations` have.
 #[test]
-fn the_gate_terms_read_the_gate_state() {
+fn the_attempt_terms_read_the_attempt_state() {
     let goals = [g("a", false, false), g("cc", true, false)];
-    let quiet = gate_with(0, 0, &[&["a"], &["a"]], false);
-    assert!(ev_gate("rollbacks == 0 AND consecutive_rollbacks == 0", &goals, &quiet));
-    assert!(!ev_gate("oscillating OR ratchet_regressed", &goals, &quiet));
+    let quiet = attempt_with(0, 0, &[&["a"], &["a"]], false);
+    assert!(ev_attempt("rollbacks == 0 AND consecutive_rollbacks == 0", &goals, &quiet));
+    assert!(!ev_attempt("oscillating OR ratchet_regressed", &goals, &quiet));
 
-    let busy = gate_with(3, 2, &[&["a"], &["b"], &["a"]], true);
-    assert!(ev_gate("rollbacks >= 2", &goals, &busy));
-    assert!(ev_gate("consecutive_rollbacks >= 2 AND NOT (consecutive_rollbacks >= 3)", &goals, &busy));
-    assert!(ev_gate("oscillating", &goals, &busy));
-    assert!(ev_gate("ratchet_regressed", &goals, &busy));
+    let busy = attempt_with(3, 2, &[&["a"], &["b"], &["a"]], true);
+    assert!(ev_attempt("rollbacks >= 2", &goals, &busy));
+    assert!(ev_attempt("consecutive_rollbacks >= 2 AND NOT (consecutive_rollbacks >= 3)", &goals, &busy));
+    assert!(ev_attempt("oscillating", &goals, &busy));
+    assert!(ev_attempt("ratchet_regressed", &goals, &busy));
 
-    // with no gate behind the context: a run that has gated nothing.
+    // with no attempt behind the context: a run that has attempted nothing.
     assert!(ev("rollbacks == 0 AND NOT oscillating AND NOT ratchet_regressed", &goals));
 }
 
-/// `<verifier>.ref` is the ratchet reference — a number, comparable like `.value`, and refused on a
-/// verifier that has no ratchet, at validate time.
+/// `<evaluator>.ref` is the ratchet reference — a number, comparable like `.value`, and refused on a
+/// evaluator that has no ratchet, at validate time.
 #[test]
-fn dot_ref_reads_the_ratchet_reference_and_only_on_a_ratcheted_verifier() {
+fn dot_ref_reads_the_ratchet_reference_and_only_on_a_ratcheted_evaluator() {
     let goals = [g("a", false, false), g("cc", true, false)];
-    let gate = gate_with(0, 0, &[], false);
-    assert!(ev_gate("cc.ref == 10", &goals, &gate));
-    assert!(ev_gate("cc.ref <= 10.5", &goals, &gate));
-    assert!(validate_with("cc.ref > 1", &goals, Some(&gate), Groups::none()).is_ok());
+    let attempt = attempt_with(0, 0, &[], false);
+    assert!(ev_attempt("cc.ref == 10", &goals, &attempt));
+    assert!(ev_attempt("cc.ref <= 10.5", &goals, &attempt));
+    assert!(validate_with("cc.ref > 1", &goals, Some(&attempt), Groups::none()).is_ok());
 
-    let err = format!("{:#}", validate_with("a.ref > 1", &goals, Some(&gate), Groups::none()).unwrap_err());
+    let err = format!("{:#}", validate_with("a.ref > 1", &goals, Some(&attempt), Groups::none()).unwrap_err());
     assert!(err.contains("has no ratchet"), "{err}");
-    assert!(validate("cc.ref > 1", &goals).is_err(), "no gate ⇒ no ratchet ⇒ refused");
+    assert!(validate("cc.ref > 1", &goals).is_err(), "no attempt ⇒ no ratchet ⇒ refused");
 
     // ratcheted but no reference yet ⇒ Missing ⇒ every comparison false, never an error.
-    let mut unset = gate_with(0, 0, &[], false);
+    let mut unset = attempt_with(0, 0, &[], false);
     unset.state.refs.clear();
-    assert!(!ev_gate("cc.ref >= 0", &goals, &unset));
-    assert!(!ev_gate("cc.ref < 0", &goals, &unset));
+    assert!(!ev_attempt("cc.ref >= 0", &goals, &unset));
+    assert!(!ev_attempt("cc.ref < 0", &goals, &unset));
 }
 
 /// The requirement's `rollbacks.value >= 2` spelling is REFUSED with the one that works — a built-in
 /// number has no accessor, and an alias would be a second way to write the same thing.
 #[test]
-fn a_gate_number_has_no_accessor_and_says_how_to_write_it() {
+fn an_attempt_number_has_no_accessor_and_says_how_to_write_it() {
     let err = format!("{:#}", validate("rollbacks.value >= 2", &[]).unwrap_err());
     assert!(err.contains("`rollbacks >= 2`"), "{err}");
     assert!(validate("consecutive_rollbacks.value >= 2", &[]).is_err());
-    // …and the terms are not verifier names: they never join the run-set.
+    // …and the terms are not evaluator names: they never join the run-set.
     assert_eq!(
-        verifier_names("rollbacks >= 2 OR consecutive_rollbacks >= 1 OR oscillating OR ratchet_regressed OR cc.ref > 1").unwrap(),
+        evaluator_names("rollbacks >= 2 OR consecutive_rollbacks >= 1 OR oscillating OR ratchet_regressed OR cc.ref > 1").unwrap(),
         vec!["cc".to_string()]
     );
 }
 
-// ── verifier groups (`sequence.groups`) ─────────────────────────────────────────────────────────────
+// ── evaluator groups (`sequence.groups`) ─────────────────────────────────────────────────────────────
 
 fn groups(pairs: &[(&str, &[&str])]) -> Groups {
     Groups::from_map(pairs.iter().map(|(g, m)| (g.to_string(), m.iter().map(|s| s.to_string()).collect())).collect())
 }
 
-fn ev_groups(expr: &str, goals: &[Verifier], gs: &Groups) -> bool {
-    evaluate(expr, &StopContext { groups: gs, ..StopContext::from_verifiers(goals) }).unwrap()
+fn ev_groups(expr: &str, goals: &[Evaluator], gs: &Groups) -> bool {
+    evaluate(expr, &StopContext { groups: gs, ..StopContext::from_evaluators(goals) }).unwrap()
 }
 
-/// THE ACCEPTANCE ROW: `count_met(qs) >= 2` over three verifiers passes with two met and fails with one
+/// THE ACCEPTANCE ROW: `count_met(qs) >= 2` over three evaluators passes with two met and fails with one
 /// — and the group's members are counted over the whole run-set, DoD-set or not.
 #[test]
 fn count_met_over_a_group_is_k_of_n() {
@@ -611,44 +611,44 @@ fn a_threshold_above_the_group_size_is_refused() {
     }
 }
 
-/// A subset argument names a group, never a verifier: it is not in `verifier_names` (so it is never
+/// A subset argument names a group, never an evaluator: it is not in `evaluator_names` (so it is never
 /// resolved to a file), and `subsets` returns it — once, and never `invariants`.
 #[test]
-fn a_group_in_subset_position_is_not_a_verifier_name() {
+fn a_group_in_subset_position_is_not_an_evaluator_name() {
     let expr = "count_met(quality) >= 2 AND build AND any_regressed(invariants) AND total(quality) == 3 AND all_goals(speed)";
-    assert_eq!(verifier_names(expr).unwrap(), vec!["build".to_string()]);
+    assert_eq!(evaluator_names(expr).unwrap(), vec!["build".to_string()]);
     assert_eq!(subsets(expr).unwrap(), vec!["quality".to_string(), "speed".to_string()]);
     // a bare name in parentheses is grouping, not a subset.
-    assert_eq!(verifier_names("(build) AND NOT (lint)").unwrap(), vec!["build".to_string(), "lint".to_string()]);
+    assert_eq!(evaluator_names("(build) AND NOT (lint)").unwrap(), vec!["build".to_string(), "lint".to_string()]);
     assert!(subsets("(build)").unwrap().is_empty());
 }
 
-/// `no_improvements` / `consecutive_no_improvements` read the gate like `rollbacks`, have no
+/// `no_improvements` / `consecutive_no_improvements` read the attempt like `rollbacks`, have no
 /// accessor, and never join the run-set.
 #[test]
-fn the_no_improvement_terms_read_the_gate_state() {
+fn the_no_improvement_terms_read_the_attempt_state() {
     let goals = [g("a", false, false)];
-    let mut gate = gate_with(0, 0, &[], false);
-    gate.state.no_improvements = 3;
-    gate.state.consecutive_no_improvements = 2;
-    assert!(ev_gate("no_improvements == 3 AND consecutive_no_improvements >= 2 AND rollbacks == 0", &goals, &gate));
-    assert!(ev("no_improvements == 0 AND consecutive_no_improvements == 0", &goals), "no gate ⇒ none");
+    let mut attempt = attempt_with(0, 0, &[], false);
+    attempt.state.no_improvements = 3;
+    attempt.state.consecutive_no_improvements = 2;
+    assert!(ev_attempt("no_improvements == 3 AND consecutive_no_improvements >= 2 AND rollbacks == 0", &goals, &attempt));
+    assert!(ev("no_improvements == 0 AND consecutive_no_improvements == 0", &goals), "no attempt ⇒ none");
     let err = format!("{:#}", validate("consecutive_no_improvements.value >= 2", &[]).unwrap_err());
     assert!(err.contains("`consecutive_no_improvements >= 2`"), "{err}");
-    assert!(verifier_names("no_improvements >= 1 OR consecutive_no_improvements >= 1").unwrap().is_empty());
+    assert!(evaluator_names("no_improvements >= 1 OR consecutive_no_improvements >= 1").unwrap().is_empty());
 }
 
-/// `no_changes` / `consecutive_no_changes` (sessions that changed nothing git-visible) read the gate
-/// like the other history numbers: no accessor, no verifier of that name, `0` before any gate.
+/// `no_changes` / `consecutive_no_changes` (sessions that changed nothing git-visible) read the attempt
+/// like the other history numbers: no accessor, no evaluator of that name, `0` before any attempt.
 #[test]
-fn the_no_changes_terms_read_the_gate_state() {
+fn the_no_changes_terms_read_the_attempt_state() {
     let goals = [g("a", false, false)];
-    let mut gate = gate_with(0, 0, &[], false);
-    gate.state.no_changes = 5;
-    gate.state.consecutive_no_changes = 3;
-    assert!(ev_gate("no_changes == 5 AND consecutive_no_changes >= 3 AND no_improvements == 0", &goals, &gate));
-    assert!(ev("no_changes == 0 AND consecutive_no_changes == 0", &goals), "no gate ⇒ none");
+    let mut attempt = attempt_with(0, 0, &[], false);
+    attempt.state.no_changes = 5;
+    attempt.state.consecutive_no_changes = 3;
+    assert!(ev_attempt("no_changes == 5 AND consecutive_no_changes >= 3 AND no_improvements == 0", &goals, &attempt));
+    assert!(ev("no_changes == 0 AND consecutive_no_changes == 0", &goals), "no attempt ⇒ none");
     let err = format!("{:#}", validate("consecutive_no_changes.value >= 2", &[]).unwrap_err());
     assert!(err.contains("`consecutive_no_changes >= 2`"), "{err}");
-    assert!(verifier_names("no_changes >= 1 OR consecutive_no_changes >= 1").unwrap().is_empty());
+    assert!(evaluator_names("no_changes >= 1 OR consecutive_no_changes >= 1").unwrap().is_empty());
 }

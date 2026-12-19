@@ -42,7 +42,7 @@ fn decide_merge_conflict_keeps_branch() {
     assert_eq!(decide_session(false, true, || false), SessionResolution::MergeConflict);
 }
 
-// ── rollback gate: real-git tests for stage_session / finalize_session ──────────────────────
+// ── rollback attempt: real-git tests for stage_session / finalize_session ──────────────────────
 use std::process::Command;
 
 fn git_t(dir: &Path, args: &[&str]) {
@@ -227,7 +227,7 @@ fn discard_uncommitted_tracked_leaves_untracked() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// Blocker 4: a merge stranded by a crash mid-rollback-gate (MERGE_HEAD present) must be
+/// Blocker 4: a merge stranded by a crash mid-rollback-attempt (MERGE_HEAD present) must be
 /// detected and aborted at startup so isolation isn't silently disabled.
 #[test]
 fn recover_stranded_merge_aborts_an_rlt_merge() {
@@ -294,7 +294,7 @@ fn ensure_rlt_gitignored_migrates_the_stale_dot_rlt_line() {
 ///
 /// `rlt/private/` is the load-bearing one: it is the NEWER entry, so every existing project reaches
 /// this branch, and the whole population of upgrading users would silently start committing rlt's
-/// private state (the verdict ledger, the bus, run.log) if the writer stopped at `has_state`. The
+/// private state (the evaluation ledger, the bus, run.log) if the writer stopped at `has_state`. The
 /// `.obsidian/` case is the same early-return bug, found earlier.
 #[test]
 fn ensure_rlt_gitignored_adds_the_missing_entries_to_an_already_migrated_project() {
@@ -322,7 +322,7 @@ fn ensure_rlt_gitignored_adds_the_missing_entries_to_an_already_migrated_project
 /// no committed `.gitignore`.
 ///
 /// The mechanism, end to end: `ensure_rlt_gitignored` writes an UNTRACKED `.gitignore`; session 1's
-/// auto-commit commits it on the session branch; checking base out for the gate and aborting the
+/// auto-commit commits it on the session branch; checking base out for the attempt and aborting the
 /// rolled-back merge then DELETE it from the work tree (it is tracked on the session branch and
 /// absent on base). From then on nothing ignored `rlt/private/`, and the next worker's own
 /// `git add -A` committed rlt's ledger onto its session branch. The entries live in the
@@ -348,7 +348,7 @@ fn rlt_ignore_entries_survive_a_rollback_on_a_base_without_a_gitignore() {
     std::fs::write(d.join("rlt/private/state.json"), "{}").unwrap();
     std::fs::write(d.join("f.txt"), "base\nregressing work\n").unwrap();
     assert!(auto_commit_tracked(&d, "rlt: session 1"));
-    // …and the gate rolls it back.
+    // …and the attempt rolls it back.
     assert_eq!(stage_session(&d, "main", "rlt/p/session-1", ".rlt_red"), StagedSession::Staged);
     finalize_session(&d, "rlt/p/session-1", 1, false);
     assert!(!d.join(".gitignore").exists(), "precondition: the rollback took the untracked .gitignore with it");

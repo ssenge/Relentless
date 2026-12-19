@@ -1,4 +1,4 @@
-//! The step history (A-27): one JSON line per event of a workflow run — what each step did, its verdict and
+//! The step history (A-27): one JSON line per event of a workflow run — what each step did, its evaluation and
 //! the commit its result stands on — so a driver can report on a run and a re-entry can go back to a step or
 //! refresh what came after it.
 
@@ -145,12 +145,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("rlt/private")).unwrap();
         std::fs::write(dir.path().join(DEFAULT), [
-            r#"{"step": "4.1 Gate profile", "kind": "done", "commit": "aaa"}"#,
-            r#"{"step": "4.1 Gate profile", "kind": "unchanged", "commit": "bbb"}"#,
-            r#"{"step": "4.5 CP3", "kind": "approval", "commit": "ccc"}"#,
+            r#"{"step": "4.1 Attempt profile", "kind": "done", "commit": "aaa"}"#,
+            r#"{"step": "4.1 Attempt profile", "kind": "unchanged", "commit": "bbb"}"#,
+            r#"{"step": "4.5 G3", "kind": "approval", "commit": "ccc"}"#,
         ].join("\n")).unwrap();
         let h = History::new(dir.path(), DEFAULT);
-        assert_eq!(h.last_commit("4.1 Gate profile", &["done", "unchanged"]).as_deref(), Some("bbb"));
+        assert_eq!(h.last_commit("4.1 Attempt profile", &["done", "unchanged"]).as_deref(), Some("bbb"));
         assert_eq!(h.last_commit("9.9 Nothing", &["done"]), None);
         assert!(h.is_approval("4.5") && !h.is_approval("4.1"));
     }
@@ -162,9 +162,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let h = History::new(dir.path(), "steps.jsonl");
         h.name_key("3.4 As-is architecture", "as-is-architecture");
-        h.name_key("3.5 CP1", "cp-assessment");
+        h.name_key("3.5 G1", "cp-assessment");
         h.defer("3.4 As-is architecture", "done", true, "ok");
-        h.defer("3.5 CP1", "approval", true, "yes");
+        h.defer("3.5 G1", "approval", true, "yes");
         h.flush().unwrap();
         assert_eq!(h.entries()[0]["id"], "as-is-architecture");
         assert!(h.is_approval("cp-assessment") && !h.is_approval("as-is-architecture"));

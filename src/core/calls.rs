@@ -8,18 +8,18 @@
 //! ## Why it lives in `rlt/private/`
 //! `paths.rs` states the rule: *if the worker writing it could change when the loop ends, what it
 //! may spend, or what rlt believes happened, it belongs here.* A worker able to append rows to this
-//! file could make rlt **skip work and fabricate verdicts** — strictly worse than the
-//! `verdicts.jsonl` hole the private split exists to close.
+//! file could make rlt **skip work and fabricate evaluations** — strictly worse than the
+//! `evaluations.jsonl` hole the private split exists to close.
 //!
-//! ## Relationship to `verdicts.jsonl`
+//! ## Relationship to `evaluations.jsonl`
 //!
-//! Different questions, both durable. `verdicts.jsonl` records what a GATE decided about a span —
-//! one row per verifier per gate, the record of what landed. This file records what the DRIVER asked
-//! for, at call time, in order. A verifier consulted three times in one span appears once per gate
+//! Different questions, both durable. `evaluations.jsonl` records what a ATTEMPT decided about a span —
+//! one row per evaluator per attempt, the record of what landed. This file records what the DRIVER asked
+//! for, at call time, in order. An evaluator consulted three times in one span appears once per attempt
 //! there and three times here.
 
-use crate::core::model::Verdict;
-use crate::driver::{GateOutcome, StepOutcome};
+use crate::core::model::Evaluation;
+use crate::driver::{AttemptOutcome, AtomOutcome};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -57,45 +57,45 @@ impl NoteLevel {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CallRecord {
-    Step { ord: u64, label: String, outcome: StepOutcome, ts: u64 },
-    /// ⛔ `tokens`/`cost` are on Verifier as well as on Step, and that is NOT redundancy. Verifiers spend:
+    Step { ord: u64, label: String, outcome: AtomOutcome, ts: u64 },
+    /// ⛔ `tokens`/`cost` are on Evaluator as well as on Step, and that is NOT redundancy. Evaluators spend:
     /// an LLM rubric is a real ruler call charged to the run counters. Restoring counters from the
-    /// last `Step` record alone would drop every verifier's bill on the floor, and `over_budget` would
+    /// last `Step` record alone would drop every evaluator's bill on the floor, and `over_budget` would
     /// gain that much fresh headroom on every resume — a laundered ceiling is a moat hole.
-    Verify { ord: u64, label: String, verifier: String, verdict: Verdict, tokens: u64, cost: f64, ts: u64 },
-    /// ⛔ REQUIRED, and not merely for symmetry: it is the truncate boundary. Without a Gate record
+    Evaluate { ord: u64, label: String, evaluator: String, evaluation: Evaluation, tokens: u64, cost: f64, ts: u64 },
+    /// ⛔ REQUIRED, and not merely for symmetry: it is the truncate boundary. Without a Attempt record
     /// [`truncate_to_base`] has no record kind to search for and the OD-12 rule is unimplementable
-    /// against its own schema — a resumed gate would re-execute a real merge.
+    /// against its own schema — a resumed attempt would re-execute a real merge.
     ///
-    /// `gate` is the gate's own state AS OF this gate (`core::ratchet`: the ratchet references, the
-    /// rollback counts, the oscillation history). A resume restores it from the last replayed gate,
-    /// which is exactly the truncation point — `rlt/private/gate.json` alone may be AHEAD of it, by
-    /// the rollbacks of gates that were dropped and will re-execute. Absent in a ledger written
-    /// before the ratchet existed; such a resume starts the gate state fresh.
-    Gate {
+    /// `attempt` is the attempt's own state AS OF this attempt (`core::ratchet`: the ratchet references, the
+    /// rollback counts, the oscillation history). A resume restores it from the last replayed attempt,
+    /// which is exactly the truncation point — `rlt/private/attempt.json` alone may be AHEAD of it, by
+    /// the rollbacks of attempts that were dropped and will re-execute. Absent in a ledger written
+    /// before the ratchet existed; such a resume starts the attempt state fresh.
+    Attempt {
         ord: u64,
         label: String,
-        outcome: GateOutcome,
+        outcome: AttemptOutcome,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        gate: Option<crate::core::ratchet::GateState>,
+        attempt: Option<crate::core::ratchet::AttemptState>,
         ts: u64,
     },
     Note { ord: u64, label: String, level: NoteLevel, msg: String, ts: u64 },
     /// A human ask and the answer it got (`internal/HUMAN_LOOP.md` §4.7).
     ///
-    /// ⛔ Recorded ONLY once answered. A `hil_*` that never got its answer did not complete, so a
+    /// ⛔ Recorded ONLY once answered. A `gate_*` that never got its answer did not complete, so a
     /// resume must ask again rather than walk past a decision no human made. The `answer` is what
     /// makes replay silent: re-asking a human the same question is the one resume cost that is paid
     /// by a person rather than by tokens.
-    Hil { ord: u64, label: String, case: crate::core::asks::AskCase, msg: String, answer: String, ts: u64 },
+    Gate { ord: u64, label: String, case: crate::core::asks::AskCase, msg: String, answer: String, ts: u64 },
     /// [`Relentless::fork`](crate::driver::Relentless::fork): the fork's name. Replayed, the fork finds its worktree or its
     /// saved ledger again by that name.
     Fork { ord: u64, label: String, name: String, ts: u64 },
     /// [`Relentless::merge`](crate::driver::Relentless::merge): the fork's work landed on `tip`. A boundary of a resume like a
-    /// kept gate: what was merged is on base, and is not merged again.
+    /// kept attempt: what was merged is on base, and is not merged again.
     Merge { ord: u64, label: String, name: String, tip: String, ts: u64 },
     /// The last record of a fork's own ledger, written when the fork ends merged or discarded. A boundary of a resume like a
-    /// kept gate: a settled fork replays everything it did, a discarded try's rolled-back steps included, with no agent call.
+    /// kept attempt: a settled fork replays everything it did, a discarded try's rolled-back steps included, with no agent call.
     Settled { ord: u64, label: String, how: String, ts: u64 },
 }
 
@@ -103,31 +103,31 @@ impl CallRecord {
     pub fn ord(&self) -> u64 {
         match self {
             CallRecord::Step { ord, .. }
-            | CallRecord::Verify { ord, .. }
-            | CallRecord::Gate { ord, .. }
+            | CallRecord::Evaluate { ord, .. }
+            | CallRecord::Attempt { ord, .. }
             | CallRecord::Note { ord, .. }
             | CallRecord::Fork { ord, .. }
             | CallRecord::Merge { ord, .. }
             | CallRecord::Settled { ord, .. }
-            | CallRecord::Hil { ord, .. } => *ord,
+            | CallRecord::Gate { ord, .. } => *ord,
         }
     }
 
     pub fn label(&self) -> &str {
         match self {
             CallRecord::Step { label, .. }
-            | CallRecord::Verify { label, .. }
-            | CallRecord::Gate { label, .. }
+            | CallRecord::Evaluate { label, .. }
+            | CallRecord::Attempt { label, .. }
             | CallRecord::Note { label, .. }
             | CallRecord::Fork { label, .. }
             | CallRecord::Merge { label, .. }
             | CallRecord::Settled { label, .. }
-            | CallRecord::Hil { label, .. } => label,
+            | CallRecord::Gate { label, .. } => label,
         }
     }
 
-    /// WHAT this call was, as the identity a resumed run must match: a step's step-name, a verifier's
-    /// verifier-name, `gate`, or `note:<level>`.
+    /// WHAT this call was, as the identity a resumed run must match: a step's step-name, an evaluator's
+    /// evaluator-name, `attempt`, or `note:<level>`.
     ///
     /// The level is part of a note's identity on purpose — an `info` that has become an `ask` is a
     /// changed control flow, and answering the second from the first would replay a `block()` as a
@@ -135,13 +135,13 @@ impl CallRecord {
     pub fn what(&self) -> String {
         match self {
             CallRecord::Step { outcome, .. } => outcome.step.clone(),
-            CallRecord::Verify { verifier, .. } => verifier.clone(),
-            CallRecord::Gate { .. } => "gate".into(),
+            CallRecord::Evaluate { evaluator, .. } => evaluator.clone(),
+            CallRecord::Attempt { .. } => "attempt".into(),
             CallRecord::Note { level, .. } => format!("note:{}", level.tag()),
             // ONE tag for all three calls, deliberately: the divergence check compares it, and a
-            // driver edited from `hil_bool` to `hil_choose` at the same call site is asking the same
+            // driver edited from `gate_bool` to `gate_choose` at the same call site is asking the same
             // human the same thing in a different shape — not a control-flow divergence.
-            CallRecord::Hil { .. } => "hil".into(),
+            CallRecord::Gate { .. } => "gate".into(),
             CallRecord::Fork { .. } => "fork".into(),
             CallRecord::Merge { .. } => "merge".into(),
             CallRecord::Settled { .. } => "settled".into(),
@@ -151,10 +151,10 @@ impl CallRecord {
     /// Spend to restore into the run counters when this record is fast-forwarded.
     ///
     /// A `Step`'s counters are CUMULATIVE as of that step (they are assigned, not added); a
-    /// `Verifier`'s are that verifier's own bill and accumulate on top. `None` = assign, `Some` = add.
+    /// `Evaluator`'s are that evaluator's own bill and accumulate on top. `None` = assign, `Some` = add.
     pub fn spend(&self) -> Option<(u64, f64)> {
         match self {
-            CallRecord::Verify { tokens, cost, .. } => Some((*tokens, *cost)),
+            CallRecord::Evaluate { tokens, cost, .. } => Some((*tokens, *cost)),
             _ => None,
         }
     }
@@ -162,7 +162,7 @@ impl CallRecord {
 
 /// Append one record, durably.
 ///
-/// Discipline copied verbatim from `verdicts::append`, including the reasoning: **a failed write is
+/// Discipline copied verbatim from `evaluations::append`, including the reasoning: **a failed write is
 /// a hard `Err`, never a swallow.** An un-fsynced record means work is redone (tolerable) or, far
 /// worse, an out-of-order ordinal (not). This is deliberately the opposite of `bus.rs::append_log`,
 /// which swallows everything — correct for an audit log, wrong for state the loop reads back.
@@ -219,19 +219,19 @@ pub fn truncate(dir: &Path) -> Result<()> {
     }
 }
 
-/// **The OD-12 rule, and it is not optional.** Drop every record after the last `Gate` that returned
-/// [`GateOutcome::Kept`], and return what survives.
+/// **The OD-12 rule, and it is not optional.** Drop every record after the last `Attempt` that returned
+/// [`AttemptOutcome::Kept`], and return what survives.
 ///
-/// # Why the boundary is a kept gate and nothing else
+/// # Why the boundary is a kept attempt and nothing else
 /// Fast-forward is sound only for a call whose effect LANDED ON BASE. Since `step()` always stages,
-/// every step's work sits on a per-run span branch until a gate lands it — and span state is per-run
+/// every step's work sits on a per-run span branch until an attempt lands it — and span state is per-run
 /// and rebuilt empty, so the ledger does not carry it. Replaying a staged step as "done" tells the
 /// next session that work exists which is in fact an orphaned ref: the exploration is silently gone,
 /// and it is then graded, merged and recorded as if it were there. That is not a lossy resume, it is
 /// a wrong one.
 ///
 /// So the resume rule is one sentence instead of a per-call predicate: **truncate back to the last
-/// gate that kept.**
+/// attempt that kept.**
 ///
 /// ⚠ It prints what it drops, because the cost is real and invisible otherwise: those calls
 /// re-execute, and an already-ANSWERED `block()` is among them, with the answer unrecoverable.
@@ -239,7 +239,7 @@ pub fn truncate_to_base(dir: &Path) -> Result<Vec<CallRecord>> {
     let all = load(dir)?;
     let keep = all
         .iter()
-        .rposition(|r| matches!(r, CallRecord::Gate { outcome: GateOutcome::Kept, .. } | CallRecord::Merge { .. } | CallRecord::Settled { .. }))
+        .rposition(|r| matches!(r, CallRecord::Attempt { outcome: AttemptOutcome::Kept, .. } | CallRecord::Merge { .. } | CallRecord::Settled { .. }))
         .map(|i| i + 1)
         .unwrap_or(0);
     if keep == all.len() {
@@ -247,7 +247,7 @@ pub fn truncate_to_base(dir: &Path) -> Result<Vec<CallRecord>> {
     }
     let dropped = &all[keep..];
     eprintln!(
-        "  [resume] dropping {} ledger record(s) after the last kept gate — they will RE-EXECUTE:",
+        "  [resume] dropping {} ledger record(s) after the last kept attempt — they will RE-EXECUTE:",
         dropped.len()
     );
     for r in dropped {
@@ -258,18 +258,18 @@ pub fn truncate_to_base(dir: &Path) -> Result<Vec<CallRecord>> {
     let human = dropped
         .iter()
         .filter(|r| {
-            matches!(r, CallRecord::Note { level: NoteLevel::Block, .. }) || matches!(r, CallRecord::Hil { .. })
+            matches!(r, CallRecord::Note { level: NoteLevel::Block, .. }) || matches!(r, CallRecord::Gate { .. })
         })
         .count();
     if human > 0 {
         eprintln!(
             "           ⚠ {human} of them ANSWERED a human ({}). Those questions will be asked \
-             AGAIN and the original answers are not recoverable — `gate()` before a `hil_*` call if \
+             AGAIN and the original answers are not recoverable — `attempt()` before a `gate_*` call if \
              that matters.",
             dropped
                 .iter()
                 .filter_map(|r| match r {
-                    CallRecord::Hil { answer, .. } => Some(answer.as_str()),
+                    CallRecord::Gate { answer, .. } => Some(answer.as_str()),
                     CallRecord::Note { level: NoteLevel::Block, .. } => Some("block"),
                     _ => None,
                 })
@@ -294,10 +294,10 @@ fn aside(path: &Path) -> std::path::PathBuf {
 fn kind_of(r: &CallRecord) -> &'static str {
     match r {
         CallRecord::Step { .. } => "step",
-        CallRecord::Verify { .. } => "verify",
-        CallRecord::Gate { .. } => "gate",
+        CallRecord::Evaluate { .. } => "evaluate",
+        CallRecord::Attempt { .. } => "attempt",
         CallRecord::Note { .. } => "note",
-        CallRecord::Hil { .. } => "hil",
+        CallRecord::Gate { .. } => "gate",
         CallRecord::Fork { .. } => "fork",
         CallRecord::Merge { .. } => "merge",
         CallRecord::Settled { .. } => "settled",
@@ -324,7 +324,7 @@ fn rewrite(dir: &Path, keep: &[CallRecord]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::driver::{GateFailure, Landing};
+    use crate::driver::{AttemptFailure, Landing};
 
     fn tmp(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("rlt-calls-{}-{name}", std::process::id()));
@@ -337,11 +337,11 @@ mod tests {
         CallRecord::Step {
             ord,
             label: format!("cycle {ord}/9"),
-            outcome: StepOutcome {
+            outcome: AtomOutcome {
                 step: name.into(),
                 session: ord as u32,
                 landed: Landing::Span,
-                verdicts: vec![],
+                evaluations: vec![],
                 tokens: ord * 100,
                 cost: 0.5,
                 secs: 1,
@@ -352,52 +352,52 @@ mod tests {
             ts: 1,
         }
     }
-    fn gate(ord: u64, outcome: GateOutcome) -> CallRecord {
-        CallRecord::Gate { ord, label: "g".into(), outcome, gate: None, ts: 1 }
+    fn attempt(ord: u64, outcome: AttemptOutcome) -> CallRecord {
+        CallRecord::Attempt { ord, label: "g".into(), outcome, attempt: None, ts: 1 }
     }
 
-    /// A merge and a settled fork are boundaries like a kept gate: what they landed or settled replays, what followed is dropped,
+    /// A merge and a settled fork are boundaries like a kept attempt: what they landed or settled replays, what followed is dropped,
     /// and the new records round-trip.
     #[test]
     fn a_merge_and_a_settled_record_are_boundaries_too() {
         let d = tmp("forkbounds");
         let fork = CallRecord::Fork { ord: 1, label: "l".into(), name: "1".into(), ts: 1 };
         let merge = CallRecord::Merge { ord: 2, label: "l".into(), name: "1".into(), tip: "abc".into(), ts: 1 };
-        for r in [step(0, "a"), fork, merge, step(3, "b"), gate(4, GateOutcome::RolledBack)] {
+        for r in [step(0, "a"), fork, merge, step(3, "b"), attempt(4, AttemptOutcome::RolledBack)] {
             append(&d, &r).unwrap();
         }
         let kept = truncate_to_base(&d).unwrap();
         assert_eq!(kept.iter().map(|r| r.what()).collect::<Vec<_>>(), ["a", "fork", "merge"]);
         let d = tmp("settled");
         let settled = CallRecord::Settled { ord: 2, label: "end".into(), how: "discarded".into(), ts: 1 };
-        for r in [step(0, "t"), gate(1, GateOutcome::RolledBack), settled] {
+        for r in [step(0, "t"), attempt(1, AttemptOutcome::RolledBack), settled] {
             append(&d, &r).unwrap();
         }
         assert_eq!(truncate_to_base(&d).unwrap().len(), 3, "a discarded try's rolled-back work replays: no agent call");
     }
 
-    /// The gate's state rides on its Gate record and survives the round trip; a record written
+    /// The attempt's state rides on its Attempt record and survives the round trip; a record written
     /// before the field existed still parses, with no state.
     #[test]
-    fn a_gate_record_carries_the_gate_state() {
-        let d = tmp("gatestate");
-        let state = crate::core::ratchet::GateState { rollbacks: 2, ..Default::default() };
-        let rec = CallRecord::Gate { ord: 0, label: "g".into(), outcome: GateOutcome::RolledBack, gate: Some(state.clone()), ts: 1 };
+    fn an_attempt_record_carries_the_attempt_state() {
+        let d = tmp("attemptstate");
+        let state = crate::core::ratchet::AttemptState { rollbacks: 2, ..Default::default() };
+        let rec = CallRecord::Attempt { ord: 0, label: "g".into(), outcome: AttemptOutcome::RolledBack, attempt: Some(state.clone()), ts: 1 };
         append(&d, &rec).unwrap();
         match &load(&d).unwrap()[0] {
-            CallRecord::Gate { gate, .. } => assert_eq!(gate.as_ref(), Some(&state)),
-            other => panic!("expected a gate record, got {other:?}"),
+            CallRecord::Attempt { attempt, .. } => assert_eq!(attempt.as_ref(), Some(&state)),
+            other => panic!("expected an attempt record, got {other:?}"),
         }
         let old: CallRecord =
-            serde_json::from_str(r#"{"kind":"gate","ord":1,"label":"g","outcome":"Kept","ts":1}"#).unwrap();
-        assert!(matches!(old, CallRecord::Gate { gate: None, .. }));
+            serde_json::from_str(r#"{"kind":"attempt","ord":1,"label":"g","outcome":"Kept","ts":1}"#).unwrap();
+        assert!(matches!(old, CallRecord::Attempt { attempt: None, .. }));
     }
 
     /// A ledger round-trips, in order, through a real file.
     #[test]
     fn records_round_trip_in_order() {
         let d = tmp("roundtrip");
-        for r in [step(0, "survey"), gate(1, GateOutcome::Kept), step(2, "implement")] {
+        for r in [step(0, "survey"), attempt(1, AttemptOutcome::Kept), step(2, "implement")] {
             append(&d, &r).unwrap();
         }
         let back = load(&d).unwrap();
@@ -435,17 +435,17 @@ mod tests {
     }
 
     /// ⛔ THE OD-12 RULE. Fast-forward is sound only for a call whose effect LANDED ON BASE, and
-    /// since `step()` always stages, that boundary is the last gate that KEPT. Everything after it
+    /// since `step()` always stages, that boundary is the last attempt that KEPT. Everything after it
     /// describes work parked on per-run span branches the ledger cannot carry — replaying it as
     /// "done" would tell the next session that orphaned refs are real work.
     #[test]
-    fn truncate_to_base_drops_everything_after_the_last_kept_gate() {
+    fn truncate_to_base_drops_everything_after_the_last_kept_attempt() {
         let d = tmp("od12");
         for r in [
             step(0, "a"),
-            gate(1, GateOutcome::Kept),      // ← the boundary
+            attempt(1, AttemptOutcome::Kept),      // ← the boundary
             step(2, "b"),
-            gate(3, GateOutcome::RolledBack), // NOT a boundary: nothing landed
+            attempt(3, AttemptOutcome::RolledBack), // NOT a boundary: nothing landed
             step(4, "c"),
         ] {
             append(&d, &r).unwrap();
@@ -456,36 +456,36 @@ mod tests {
         assert_eq!(load(&d).unwrap().len(), 2);
     }
 
-    /// A `Failed` gate is not a boundary either: nothing merged, so the span is still open.
+    /// A `Failed` attempt is not a boundary either: nothing merged, so the span is still open.
     #[test]
-    fn only_a_kept_gate_is_the_boundary() {
-        let d = tmp("failedgate");
-        for r in [step(0, "a"), gate(1, GateOutcome::Failed(GateFailure::Conflict)), step(2, "b")] {
+    fn only_a_kept_attempt_is_the_boundary() {
+        let d = tmp("failedattempt");
+        for r in [step(0, "a"), attempt(1, AttemptOutcome::Failed(AttemptFailure::Conflict)), step(2, "b")] {
             append(&d, &r).unwrap();
         }
-        assert!(truncate_to_base(&d).unwrap().is_empty(), "no kept gate ⇒ nothing is fast-forwardable");
+        assert!(truncate_to_base(&d).unwrap().is_empty(), "no kept attempt ⇒ nothing is fast-forwardable");
     }
 
-    /// With no gate at all the whole ledger is unusable — every step is still staged.
+    /// With no attempt at all the whole ledger is unusable — every step is still staged.
     #[test]
-    fn a_ledger_with_no_kept_gate_truncates_to_nothing() {
-        let d = tmp("nogate");
+    fn a_ledger_with_no_kept_attempt_truncates_to_nothing() {
+        let d = tmp("noattempt");
         append(&d, &step(0, "a")).unwrap();
         append(&d, &step(1, "b")).unwrap();
         assert!(truncate_to_base(&d).unwrap().is_empty());
         assert!(load(&d).unwrap().is_empty(), "the file is rewritten empty, not left stale");
     }
 
-    /// A verifier's spend rides on its OWN record. Restoring counters from `Step` records alone would
-    /// drop every verifier's bill and hand `over_budget` fresh headroom on every resume.
+    /// An evaluator's spend rides on its OWN record. Restoring counters from `Step` records alone would
+    /// drop every evaluator's bill and hand `over_budget` fresh headroom on every resume.
     #[test]
-    fn a_verifier_record_carries_its_own_spend() {
-        let d = tmp("verifierspend");
-        let j = CallRecord::Verify {
+    fn an_evaluator_record_carries_its_own_spend() {
+        let d = tmp("evaluatorspend");
+        let j = CallRecord::Evaluate {
             ord: 0,
             label: "cycle 1/2".into(),
-            verifier: "load_ok".into(),
-            verdict: Verdict::binary(true),
+            evaluator: "load_ok".into(),
+            evaluation: Evaluation::binary(true),
             tokens: 137_000,
             cost: 2.81,
             ts: 1,

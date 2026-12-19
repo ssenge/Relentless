@@ -10,7 +10,7 @@ use super::brief::{with_lead, with_section};
 use super::flow::Flow;
 use super::roles::Role;
 use super::task::Task;
-use crate::driver::{Fatal, Step};
+use crate::driver::{Fatal, Atom};
 
 /// Rounds in which the voices revise their positions: where they still disagree after them, the worker decides.
 const ROUNDS: usize = 3;
@@ -18,7 +18,7 @@ const ROUNDS: usize = 3;
 impl Flow {
     /// `step` with the discussion of its task by `t`'s voices in its brief; without voices, `step` as it is.
     /// The voices read the task as the worker does, with its sections, but not how it is reviewed.
-    pub(crate) fn discussed(&self, name: &str, step: &Step, t: &Task) -> Result<Step, Fatal> {
+    pub(crate) fn discussed(&self, name: &str, step: &Atom, t: &Task) -> Result<Atom, Fatal> {
         let voices = &t.voices;
         if voices.is_empty() {
             return Ok(step.clone());
@@ -45,7 +45,7 @@ impl Flow {
 
     /// One round: each voice in turn writes its position into `latest`, on its own when it has none yet, else
     /// after reading the others' latest: a voice answers the ones before it in this round, not a round late.
-    fn round(&self, name: &str, step: &Step, voices: &[Role], round: usize, latest: &mut Vec<PathBuf>)
+    fn round(&self, name: &str, step: &Atom, voices: &[Role], round: usize, latest: &mut Vec<PathBuf>)
              -> Result<(), Fatal> {
         for (i, voice) in voices.iter().enumerate() {
             let file = self.scratch(&format!("{}-position-{}-{round}.md", self.key_of(name), i + 1))?;
@@ -90,7 +90,7 @@ fn revised(me: usize, file: &Path, own: &Path, others: &[PathBuf]) -> String {
 }
 
 /// The task's step on `voice`'s agent, model and effort, named `name`.
-fn as_voice(step: &Step, voice: &Role, name: String) -> Step {
+fn as_voice(step: &Atom, voice: &Role, name: String) -> Atom {
     let mut session = step.clone().agent(voice.agent.clone()).effort(voice.effort);
     session.model = voice.model.clone();
     session.name = Some(name);
