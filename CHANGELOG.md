@@ -93,6 +93,26 @@ Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; t
   - The process check reads `{{ item }}` in an atom's `reads`/`writes` inside an `each` (they are rendered per item).
   - Examples: `mixed-agents` lists its `inputs:`; `parallel`, `parallel-steps` and `remote-session` declare their lanes'
     `writes`. The process shape's `rlt check` evaluation gains `warnings`.
+- **Refresh by read set (rework stage 6)**, the algebra's `refresh(s) = u_s + ¬u_s·s`: after a re-entry (`--from`, a repair's,
+  a gate's decision), every atom after the re-entry point that declares `reads`, has a last met result in the record, and
+  whose `reads` and declared `writes` are unchanged since that result's commit (committed or not, new and deleted files
+  too; rendered per `each` item) is not run: its postcondition is asked instead (an agent's and an exam's checks, as
+  conditions; a script's is its run, a gate's the humans' yes), and met, it is recorded **`refreshed`** and counts as met.
+  Otherwise it is recorded **`stale`** with why and runs as usual (reads changed: an agent adjusts its result to the diff;
+  postcondition unmet: its task whole). One rule for agents, scripts, exams and gates (`src/workflow/refresh.rs`,
+  `Flow::refreshing`/`refresh_check`; `docs/WORKFLOW_FILES.md`, "Re-entry and refresh"; `examples/refresh` with its
+  scenario). It replaces the old rules, not aliased:
+  - an agent with unchanged `inputs` was `unchanged` without asking its checks: now `refreshed` only when they hold
+    (`Outcome::Refreshed`; `Outcome::Unchanged` is now only a run again that changed nothing, its checks met);
+  - script steps always ran: now refreshed like any atom (`Flow::script_step(name, &script, ReadSet { reads, writes })`);
+  - an approval with unchanged inputs was recorded `approval` "unchanged since its approval": now `refreshed`;
+  - the re-entry atom itself always runs: re-entered with a decision (`--decided`) and its reads unchanged, it gets a
+    session with the decision leading its brief (it was skipped); the decision reaches it as the note, so `rlt check` no
+    longer requires a gate's owner to read the decisions file;
+  - a changed declared `writes` (someone else changed the result) reruns the atom; `Task::outputs` declares them.
+  - `rlt show --report map` and the web process page show the state `refreshed`; the timeline and profile list the
+    `refreshed` and `stale` lines. `git::unchanged_since` is replaced by `workflow::changed_since` (the working tree, the
+    changed files). The interpreter has no re-entry: it reruns.
 
 ## 0.8.3 (2026-12-14)
 

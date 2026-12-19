@@ -42,7 +42,7 @@ rlt show <file> --report <kind> <project>       # the process shape: what a run 
 | `--report-json` | loop | send every log line to `rlt/private/run.log` and print only the [run report](#the-run-report-rltprivatereportjson) when the run ends |
 | `--base-branch <branch>` | loop | the branch the sessions start from and merge into; overrides `session_isolation.base_branch`. Must name an existing commit. |
 | `--from <step>`, `--until <step>` | process | start at a step, stop after one ([Identity, numbers and names](#identity-numbers-and-names)) |
-| `--note <text>` \| `--note-file <file>` `[--decided]` | process | what a later step found wrong with the result of the step `--from` names: it leads that step's brief. `--decided`: the note is what humans decided at an approval, not a fault, and the step refreshes its result against it |
+| `--note <text>` \| `--note-file <file>` `[--decided]` | process | what a later step found wrong with the result of the step `--from` names: it leads that step's brief. `--decided`: the note is what humans decided at an approval, not a fault, and the step adjusts its result to it (unchanged where it doesn't concern it). The steps after it are [refreshed by their read set](#re-entry-and-refresh) |
 | `--reset` | process | with `--from`: take back what the run changed from that step on (the `run.own` files excepted) |
 | `--reentries <n>` | process | how often the repair already sent this run back (a restart carries the count on) |
 | `--scenario <scenario.yaml>… --projects <dir> [--keep]` | process | play the process with scripted agents ([Scenarios](#scenarios)) |
@@ -126,7 +126,7 @@ path (`workflow.do.seq[1]: `max` doesn't go with `seq` (it takes `id`, `name`, `
 | `precondition: [conditions]` | what must hold before it runs; one that does not hold keeps it from running and ends the run |
 | `postcondition: [conditions]` | what holds after it: its evaluators. An entry is an evaluator's name (declared under `evaluators:`, or a script evaluator), a script with its arguments (`"evaluators/unit.sh {{ item }}"`), or `{ run \| evaluator, name, when: last, observe, yield_after, inline }` (the loop engine reads conditions only) |
 | `invariant: { conditions, ratchet, no_regression, protected }` | what must keep holding while it runs, added to the run's `invariant` |
-| `reads: [pathspecs]` | what it reads (absent: everything) — a refresh with none of them changed needs no session |
+| `reads: [pathspecs]` | what it reads (absent: everything) — after a re-entry, an atom with none of them (nor its `writes`) changed and its postcondition met is [refreshed](#re-entry-and-refresh): it doesn't run |
 | `writes: [globs]` | what it may change (absent: everything); a change outside fails it like an unmet postcondition |
 | `max: n` | an agent's (or exam's) own bound: the rounds of work until its postcondition holds |
 
@@ -178,7 +178,7 @@ An atom's contract is checked wherever it runs — the loop engine, the process 
 | `invariant.ratchet` | a number may not get worse than when the atom started, beyond its tolerance (`direction` required on an atom and on the process runner) | as an unmet postcondition |
 | `invariant.no_regression` | the run's: work that makes a met evaluator unmet is rolled back; an atom's own `true` (loop engine) rolls back its regressing session even when the run's is `false` | rolled back |
 | `invariant.protected` | the paths no atom may change: the run's and the atom's together ([Protected paths](#protected-paths--invariantprotected-readonly-writable)) | restored and rolled back |
-| `reads` | recorded (for `rlt check`'s [wiring](#what-rlt-check-verifies-on-the-term) and a refresh); not enforced — `deny` narrows what an agent may see | — |
+| `reads` | recorded (for `rlt check`'s [wiring](#what-rlt-check-verifies-on-the-term) and a [refresh](#re-entry-and-refresh)); not enforced — `deny` narrows what an agent may see | — |
 
 The write check never counts what git ignores, rlt's own folder `rlt/`, or the `.gitignore` rlt keeps; on the process
 runner the run's own records (`run.history`, `run.notes`, `run.open_points`, `run.own`) are exempt too. Where an atom
@@ -2731,7 +2731,7 @@ Every atom has an `id` and optionally a `name`, and takes:
 |---|---|
 | `deny` | write-deny entries: a name of the top-level `deny:` or a glob |
 | `pre`, `post` | commands before the step and after it is done (neither for a skipped step or one before `--from`); a failure fails the step |
-| `reads`, `writes` | what it reads and writes (git pathspecs): a refresh whose `reads` didn't change is `unchanged` without a session; the hooks get its `writes` |
+| `reads`, `writes` | what it reads and writes (git pathspecs, `{{ item }}` filled in per item): after a re-entry, an atom whose read set didn't change is [refreshed](#re-entry-and-refresh); the hooks get its `writes` |
 | `constraints` | text for the repair's brief when this step fails, beside the step's rubric |
 | `meta` | free-form, ignored by rlt, handed through by `rlt show --list` (descriptions for docs and slides) and shown by `rlt show --overview`: a row per step with a `meta`, a column per key (`--columns` chooses and orders them; `--only-with <key>` keeps the steps that have it) |
 
@@ -2762,16 +2762,15 @@ after the step and the command unless `name` is given; every script check goes t
 brief is built). A step's own sections are appended to its task (the critic sees them); the run's `brief.sections`, the
 small input files and the project's note are the worker's only.
 
-**`agent`** — An agent step in order: a refresh whose `reads` didn't change is `unchanged` without a session;
-`first` does what it can; the worker's brief gets what is new first, then the task, the sections, the critic's
+**`agent`** — An agent step in order: after a re-entry, the [refresh check](#re-entry-and-refresh); `first` does what it can; the worker's brief gets what is new first, then the task, the sections, the critic's
 rubric and the postcondition; the postcondition, then the critic. A critic's point left after its round is kept for the next
 gate (`run.open_points`). `quality: true` adds rlt's score evaluator on the files changed since the step's base. `on_fail`
 runs when the step ends the run unmet, before the error goes on (a deployment it left up is taken down). One round of
 work after an unmet postcondition is recorded as `round`.
 
 **`gate`** — `prepare` writes `doc`; `question` asks about it. The humans write decisions into
-`<dir of doc>/<id>-decisions.md` first. A yes with new lines there re-enters `owner` with them as a decided note: the owner
-**must read that decisions file** among its `reads` (`rlt check` refuses otherwise). A gate in the project's
+`<dir of doc>/<id>-decisions.md` first. A yes with new lines there re-enters `owner` with them as a decided note, which leads
+the owner's brief. A gate in the project's
 `auto_approve` (by id, by `G<k>` name, or `all`, which never covers a `go_live` one) is approved by the run, its record
 saying what waits for the humans (`run.auto_note`).
 
@@ -2979,7 +2978,7 @@ ref made before rlt noted the step is not found.
   check, and `inline` on a `template:` evaluator. See [Observe-only evaluators](#observe-only-evaluators--observe) and
   [Inline evaluators](#inline-evaluators--inline).
 - **Declared reads and writes** (`run.declared: true`): before a step, every path it reads (`reads`) that an
-  earlier step of this run (a met `done`, `tool` or `unchanged` entry of the record) writes (`writes`) exists; after it,
+  earlier step of this run (a met `done`, `tool`, `unchanged` or `refreshed` entry of the record) writes (`writes`) exists; after it,
   every path it writes exists. Globs and paths with names only a step knows (`{{ item }}`) are left out, an instance of
   an `each`'s child takes its child's declaration. The evaluations are `declared-inputs` and `declared-outputs`, recorded as
   hooks are.
@@ -3135,11 +3134,44 @@ An ask no answer matches is answered no. `expect` checks the run: `record` (rege
 `{label:<id>}` is a step's label), `never`, `sessions` (`<agent> <role>` lines), `files` (path → regex), `exit`. Prints
 `PASS <name>` or `FAIL <name>: <what>` with the run's record and calls; exit 1 if any failed. Unix only.
 
+#### Re-entry and refresh
+
+A run **re-enters** at an atom with `--from <atom>` (with or without `--note`), when the repair proposes it and a human says
+yes, and when a gate's yes adds a decision (`--from <owner> --decided`). The re-entry atom always runs; the atoms before it
+don't. Every atom after it is **refreshed by its read set** — the algebra's `refresh(s) = u_s + ¬u_s·s`, where `u_s` is
+"what `s` reads is unchanged since `s` was last met":
+
+1. The atom declares `reads` (an atom without them reads everything and always runs; `defaults.reads` count for agent
+   atoms only, a script or an exam declares its own), this run gave no result of it yet,
+   the run is no `--reset`, and the record holds its last met result (`done`, `unchanged`, `tool`, `approval` or
+   `refreshed`): the commit that result stands on.
+2. Nothing under its `reads` **and its declared `writes`** differs between that commit and the project now: no file
+   changed, added or deleted, committed or not (`git diff <commit>` and the files git doesn't ignore). The paths are
+   rendered for the instance, so each item of an `each` is checked on its own. A changed `writes` means someone else changed
+   the atom's result since it was met (a later atom, a human): it is no longer the atom's own, so it runs again. Writes
+   it doesn't declare aren't watched; its postcondition is their only guard.
+3. Its postcondition holds now: an agent's or an exam's checks (asked as conditions; not the critic, not the hooks — its
+   result was reviewed when it was met); a script has none beyond its run (on the same reads it gives the same result);
+   a gate's is the humans' yes, which stands (a gate's read set is its `reads`, else its `doc`, plus the open points
+   when there are some). An agent whose instructions (its prompt file) changed since its result fails the check too.
+
+All three hold: the atom doesn't run, is recorded `refreshed`, and counts as met. One fails: the atom is recorded `stale`
+with why, then runs as usual — an agent whose reads changed gets them as a diff to adjust its result to (one that then
+changes nothing, its checks met, is `unchanged`), an agent whose postcondition no longer holds its task whole. So in a
+chain A → B → C (B reads A's output, C reads B's), re-entering at A with A's output unchanged refreshes B and C; with A's
+output changed B runs again, and C only when B's output changed. `rlt show <file> --report timeline <project>` lists the
+`refreshed` and `stale` lines; the map and the web process page show a refreshed atom as `refreshed`, one that ran again
+after a failed check as `again`. `examples/refresh` plays it with scripted agents.
+
+The Rust blocks (`Flow::task`, `Flow::script_step`, `Flow::approval`) apply the same rule. The interpreter
+(`Relentless::run_workflow`) has no re-entry: `--resume` replays its recorded calls, and a new run runs every atom.
+
 #### Exit codes and the record
 
 `0` done, `3` halted (an escalation, a human's no, a failed `--from`), `6` a step's repair limit is spent, `1` an
-error. The history is JSON lines of `{step, id, kind, met, rationale, at, commit}`; kinds include `done`, `unchanged`,
-`tool`, `skipped`, `approval`, `auto-approval`, `round` (a step's own round of work), `tier`, `n/a`, `repair`, `reentry`, `hook`.
+error. The history is JSON lines of `{step, id, kind, met, rationale, at, commit}`; kinds include `done`, `unchanged` (ran
+again over its result and changed nothing), `refreshed`, `stale` (a refresh check that failed: the step runs again), `tool`,
+`skipped`, `approval`, `auto-approval`, `round` (a step's own round of work), `tier`, `n/a`, `repair`, `reentry`, `hook`.
 
 ### When it isn't the right tool
 

@@ -9,7 +9,7 @@ use std::process::Command;
 use std::sync::LazyLock;
 
 use relentless::prelude::*;
-use relentless::workflow::{Flow, Outcome, Role, Run, Task};
+use relentless::workflow::{Flow, Outcome, ReadSet, Role, Run, Task};
 
 /// The one environment mutation in this binary: the fake agents' `bin/` on PATH and a throwaway HOME.
 static ENV: LazyLock<PathBuf> = LazyLock::new(|| {
@@ -193,7 +193,7 @@ fn a_script_step_commits_and_an_unmet_condition_skips_without_a_session() {
     write_exe(&d.join("rlt/evaluators/write.sh"), "#!/bin/sh\necho data > out.txt\necho '{\"met\": true, \"rationale\": \"wrote\"}'\n");
     write_exe(&d.join("rlt/evaluators/never.sh"), "#!/bin/sh\necho '{\"met\": false, \"rationale\": \"no database\"}'\n");
     let f = flow(d, Run::default());
-    f.script_step("1 Write", &Evaluator::script("write", "rlt/evaluators/write.sh")).unwrap();
+    f.script_step("1 Write", &Evaluator::script("write", "rlt/evaluators/write.sh"), ReadSet::default()).unwrap();
     assert!(!f.applies("2 Migrate", &Evaluator::script("never", "rlt/evaluators/never.sh")).unwrap());
     f.flush().unwrap();
     assert_eq!(git(d, &["show", "main:out.txt"]), "data");
@@ -227,8 +227,8 @@ fn a_run_until_a_step_not_built_ends_before_the_next_step_in_order() {
     assert!(matches!(f.runs("6.13 Security audit").unwrap_err(), Fatal::Ended(RunOutcome::GoalsMet)));
 }
 
-/// A-28 and A-29: an approval commits the humans' decisions; re-entered at it with the document unchanged,
-/// it stands without asking. Re-entered at a step, the steps before it don't run and it gets the note.
+/// A-28 and A-29: an approval commits the humans' decisions; re-entered before it with the document unchanged, it is
+/// refreshed: it stands without asking. Re-entered at a step, the steps before it don't run and it gets the note.
 #[test]
 fn an_unchanged_approval_stands_and_a_reentered_step_gets_its_note() {
     let tmp = project(1);
@@ -243,20 +243,21 @@ fn an_unchanged_approval_stands_and_a_reentered_step_gets_its_note() {
     answered.join().unwrap();
     assert_eq!(git(d, &["show", "main:decisions.md"]), "keep the port", "the decisions are committed");
     drop(f);
-    let run = Run { from: Some("2".into()), ..Run::default() };
-    let f = flow(d, run.clone());
-    f.task(&task("1 Build")).unwrap();
+    let f = flow(d, Run { from: Some("1".into()), ..Run::default() });
+    assert_eq!(f.task(&task("1 Build")).unwrap(), Outcome::Done);
     f.approval("2 CP", "plan.md", "Approve the plan?", "decisions.md", &[]).unwrap();
     f.flush().unwrap();
-    assert!(kinds(&f, "2 CP").last().is_some_and(|k| k == "approval"));
-    assert!(!d.join(".git/rlt-worker.args").exists(), "the step before `from` didn't run");
+    assert_eq!(kinds(&f, "2 CP"), ["approval", "refreshed"], "asked once, then refreshed");
     drop(f);
+    let sessions = std::fs::read_to_string(d.join("work.log")).unwrap().lines().count();
     let f = flow(d, Run { from: Some("3".into()), note: Some("use port 8080".into()), ..Run::default() });
+    assert_eq!(f.task(&task("1 Build")).unwrap(), Outcome::NotReached, "the step before `from` doesn't run");
+    assert_eq!(std::fs::read_to_string(d.join("work.log")).unwrap().lines().count(), sessions);
     assert_eq!(f.task(&task("3 Docs")).unwrap(), Outcome::Done);
     assert!(std::fs::read_to_string(d.join(".git/rlt-worker.args")).unwrap().contains("use port 8080"));
 }
 
-/// A-29: after a re-entry, a later step whose inputs didn't change since its result is unchanged, no session.
+/// A-29: after a re-entry, a later step whose inputs didn't change since its result, its checks met, is refreshed: no session.
 #[test]
 fn a_later_step_with_unchanged_inputs_refreshes_without_a_session() {
     let tmp = project(1);
@@ -269,8 +270,10 @@ fn a_later_step_with_unchanged_inputs_refreshes_without_a_session() {
     let sessions = std::fs::read_to_string(d.join("work.log")).unwrap().lines().count();
     let f = flow(d, Run { from: Some("1".into()), note: Some("again".into()), ..Run::default() });
     assert_eq!(f.task(&task("1 Build")).unwrap(), Outcome::Done);
-    assert_eq!(f.task(&task("2 Docs").inputs(["docs/"])).unwrap(), Outcome::Unchanged);
+    assert_eq!(f.task(&task("2 Docs").inputs(["docs/"])).unwrap(), Outcome::Refreshed);
     assert_eq!(std::fs::read_to_string(d.join("work.log")).unwrap().lines().count(), sessions + 1);
+    f.flush().unwrap();
+    assert_eq!(kinds(&f, "2 Docs"), ["done", "refreshed"]);
 }
 
 /// SR-P3: a step whose instructions changed since its result is told how, at its own `--from` and as a later step
@@ -299,7 +302,7 @@ fn a_step_whose_instructions_changed_is_told_how() {
     // told once: the result now stands on the new instructions, and the same call refreshes without a session
     let f = flow(d, Run { from: Some("1".into()), note: Some("again".into()), ..Run::default() });
     assert_eq!(f.task(&task("1 Build")).unwrap(), Outcome::Done);
-    assert_eq!(f.task(&docs("Write the docs.\nName every setting.")).unwrap(), Outcome::Unchanged);
+    assert_eq!(f.task(&docs("Write the docs.\nName every setting.")).unwrap(), Outcome::Refreshed);
 }
 
 /// A later step that names no inputs can't tell a refresh from a new task: after a re-entry it runs its task
@@ -455,7 +458,7 @@ fn a_decision_a_step_doesnt_need_leaves_it_unchanged() {
     let f = flow(d, run);
     assert_eq!(f.task(&task("1 Design").inputs(["decisions.md"])).unwrap(), Outcome::Unchanged);
     let brief = std::fs::read_to_string(d.join(".git/rlt-worker.args")).unwrap();
-    assert!(brief.contains("Since your last result") && brief.contains("test as the clerk"), "{brief}");
+    assert!(brief.contains("## Decided since your result") && brief.contains("test as the clerk"), "{brief}");
 }
 
 /// L8-P2: a step a re-entered run calls a second time (a loop's fix step, once per failure) is a new task, not a
@@ -477,7 +480,7 @@ fn a_step_called_again_in_a_reentered_run_is_a_new_task() {
     let f = flow(d, Run { from: Some("1".into()), note: Some("failed".into()), decided: true, ..Run::default() });
     assert_eq!(f.task(&task("1 Fix").inputs(["decisions.md"])).unwrap(), Outcome::Unchanged);
     let brief = std::fs::read_to_string(d.join(".git/rlt-worker.args")).unwrap();
-    assert!(brief.contains("Since your last result"), "the first call refreshes: {brief}");
+    assert!(brief.contains("## Decided since your result"), "the first call adjusts to the decision: {brief}");
     std::fs::remove_file(d.join(".git/rlt-idle")).unwrap();
     assert_eq!(f.task(&task("1 Fix").inputs(["decisions.md"])).unwrap(), Outcome::Done);
     let briefs = std::fs::read_to_string(d.join(".git/rlt-worker.args")).unwrap();
@@ -485,19 +488,53 @@ fn a_step_called_again_in_a_reentered_run_is_a_new_task() {
     assert!(!brief.contains("since your") && !brief.contains("Since your"), "the second call is a new task: {brief}");
 }
 
-/// A-35: a decision with none of the step's inputs changed needs no session at all.
+/// The re-entry step always runs: re-entered with a decision, its reads unchanged, it still gets a session, which tells
+/// whether the decision concerns its result (here not: it changes nothing and is unchanged).
 #[test]
-fn a_decision_outside_a_steps_inputs_needs_no_session() {
+fn the_reentry_step_runs_even_with_its_reads_unchanged() {
     let tmp = project(1);
     let d = tmp.path();
     let f = flow(d, Run::default());
     assert_eq!(f.task(&task("1 Design").inputs(["design.md"])).unwrap(), Outcome::Done);
     f.flush().unwrap();
     drop(f);
-    let sessions = std::fs::read_to_string(d.join("work.log")).unwrap().lines().count();
+    std::fs::write(d.join(".git/rlt-idle"), "").unwrap();
+    let briefs = || std::fs::read_to_string(d.join(".git/rlt-worker.args")).unwrap_or_default().matches("# Session ").count();
+    let before = briefs();
     let f = flow(d, Run { from: Some("1".into()), note: Some("decided".into()), decided: true, ..Run::default() });
     assert_eq!(f.task(&task("1 Design").inputs(["design.md"])).unwrap(), Outcome::Unchanged);
-    assert_eq!(std::fs::read_to_string(d.join("work.log")).unwrap().lines().count(), sessions);
+    assert_eq!(briefs(), before + 1, "a session ran");
+}
+
+/// After a re-entry, a later step whose reads are unchanged but whose postcondition no longer holds is not refreshed:
+/// recorded `stale` with why, it runs its task whole.
+#[test]
+fn a_later_step_whose_postcondition_no_longer_holds_runs_again() {
+    let tmp = project(1);
+    let d = tmp.path();
+    let f = flow(d, Run::default());
+    assert_eq!(f.task(&task("1 Build")).unwrap(), Outcome::Done);
+    assert_eq!(f.task(&task("2 Docs").inputs(["docs/"])).unwrap(), Outcome::Done);
+    f.flush().unwrap();
+    drop(f);
+    // the check now wants more sessions than ran: the docs' postcondition no longer holds
+    let sessions = std::fs::read_to_string(d.join("work.log")).unwrap().lines().count();
+    let more = |n: usize| Task::new(Atom::new("builder").model("fake").prompt("Do the work.")).named("2 Docs").inputs(["docs/"])
+        .check(Evaluator::script(format!("check-{n}"), format!("rlt/evaluators/check-{n}.sh")));
+    write_exe(&d.join(format!("rlt/evaluators/check-{}.sh", sessions + 2)), &format!(
+        "#!/bin/sh\nn=$(wc -l < work.log | tr -d ' ')\n[ \"$n\" -ge {} ] && echo '{{\"met\": true}}' || echo '{{\"met\": false, \"rationale\": \"too few\"}}'\n",
+        sessions + 2));
+    git(d, &["add", "-A"]);
+    git(d, &["commit", "-qm", "a stricter check"]);
+    let f = flow(d, Run { from: Some("1".into()), ..Run::default() });
+    assert_eq!(f.task(&task("1 Build")).unwrap(), Outcome::Done);
+    assert_eq!(f.task(&more(sessions + 2)).unwrap(), Outcome::Done);
+    f.flush().unwrap();
+    assert_eq!(kinds(&f, "2 Docs"), ["done", "stale", "done"]);
+    let stale = f.steps().entries().into_iter().find(|e| e["kind"] == "stale").unwrap();
+    assert!(stale["rationale"].as_str().unwrap().contains("postcondition no longer holds"), "{stale}");
+    let brief = std::fs::read_to_string(d.join(".git/rlt-worker.args")).unwrap();
+    assert!(!brief.rsplit("# Session ").next().unwrap().contains("Since your last result"), "its task whole: {brief}");
 }
 
 /// A-35: the repair fixes a failed step's cause in place; verified again and met, the step is done and the run
@@ -604,7 +641,7 @@ fn a_script_step_repaired_in_place_runs_its_script_again() {
     std::fs::write(d.join("repair.answer"), "outcome: fixed\ncause: no log\nnote: wrote one\n").unwrap();
     let force = Atom::new("repair").model("fake").prompt("Find the cause.");
     let f = flow(d, Run::default()).on_failure(force, 3);
-    f.script_step("1 Count", &Evaluator::script("check", "rlt/evaluators/check.sh")).unwrap();
+    f.script_step("1 Count", &Evaluator::script("check", "rlt/evaluators/check.sh"), ReadSet::default()).unwrap();
     f.flush().unwrap();
     assert_eq!(kinds(&f, "1 Count"), ["tool", "repair", "tool"]);
 }

@@ -80,7 +80,7 @@ impl Flow {
     /// Ends this run and starts it again at step `at` (one this run has seen) with `note`, as after a proposal
     /// a human said yes to; it counts as a re-entry. For a driver that knows itself where the run must go
     /// back: a decision taken at an approval that an earlier step's result doesn't carry yet. The note is a
-    /// decision (`--decided`): step `at` refreshes against it, and stays unchanged where it doesn't concern it.
+    /// decision (`--decided`): step `at` adjusts its result to it, and stays unchanged where it doesn't concern it.
     pub fn reenter(&self, at: &str, note: &str) -> Result<(), Fatal> {
         if !self.seen().iter().any(|s| s == at) {
             return Err(Fatal::Other(anyhow::anyhow!("re-entering at {at}: no step of this run")));

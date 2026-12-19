@@ -29,7 +29,7 @@ pub struct Run {
     /// how often the repair already sent this run back.
     pub reentries: u32,
     /// the note is what humans decided at an approval, not a fault a later step found: the `from` step
-    /// refreshes its result against it, and a result it doesn't concern stays unchanged.
+    /// adjusts its result to it, and a result it doesn't concern stays unchanged.
     pub decided: bool,
 }
 
@@ -285,7 +285,7 @@ impl Flow {
         if !self.started.get() {
             return Ok(false);
         }
-        // a pending entry would count as the next session's change, and a refresh would never be unchanged
+        // a pending entry would count as the next session's change, and a step run again would never be unchanged
         self.flush()?;
         self.history.at(name);
         git(&self.project, &["update-ref", &before(&key), "HEAD"])?;
@@ -379,10 +379,14 @@ impl Flow {
 
     /// A script step (A-27): `script` does the work and gives the evaluation. Met, what it wrote is committed and
     /// the step recorded (kind `tool`); unmet, the step fails, and after the repair in place the script
-    /// runs again.
-    pub fn script_step(&self, name: &str, script: &Evaluator) -> Result<(), Fatal> {
+    /// runs again. After a re-entry, a step whose `set` (what it reads and writes) is unchanged since its result is
+    /// refreshed without running: the script is its own postcondition, and on the same reads it gives the same result.
+    pub fn script_step(&self, name: &str, script: &Evaluator, set: super::ReadSet) -> Result<(), Fatal> {
         if !self.runs(name)? {
             return Ok(());
+        }
+        if self.refreshed(name, &["tool"], set, &|| None) {
+            return self.flush();
         }
         if let Err(why) = self.check(name, When::Before) {
             self.recover(name, &why, &|| Ok(self.check(name, When::Before).err()))?;

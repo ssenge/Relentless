@@ -1,0 +1,37 @@
+# Plays examples/refresh/process.yaml three times with a scripted agent, no tokens:
+#   rlt run examples/refresh/process.yaml --scenario examples/refresh/scenario.yaml --projects examples/refresh/projects
+# 1. the whole run; 2. re-entered at `fetch`, whose output doesn't change: `draft` and both builds are refreshed;
+# 3. re-entered at `draft` with a note that changes part U2 only: build-U1 is refreshed, build-U2 is stale and runs.
+project: demo
+setup:   # the scratch copy becomes a git repo: a run needs one
+  - git init -q -b main && git add -A && git -c user.name=demo -c user.email=demo@example.com commit -qm start
+runs:
+  - []
+  - [--from, fetch]
+  - [--from, draft, --note, make part two longer]
+agents:
+  - { when: 'make part two longer', write: { parts/U2.txt: "two, longer\n" } }
+  - { when: 'Write the parts', write: { parts/U1.txt: "one\n", parts/U2.txt: "two\n" } }
+expect:
+  record:
+    - '^fetch tool met'
+    - '^draft done met'
+    - '^build-U1 tool met'
+    - '^build-U2 tool met'
+    - '^report tool met'
+    # 2. --from fetch
+    - '^fetch tool met'
+    - '^draft refreshed met'
+    - '^build-U1 refreshed met'
+    - '^build-U2 refreshed met'
+    - '^report tool met'
+    # 3. --from draft --note …
+    - '^draft done met'
+    - '^build-U1 refreshed met'
+    - '^build-U2 stale unmet: changed since its result \(\w+\): parts/U2.txt'
+    - '^build-U2 tool met'
+    - '^report tool met'
+  never: ['^build-U1 stale', '^draft stale']
+  sessions: ['^claude worker', '^claude worker']    # two sessions in three runs: the refreshed draft ran none
+  files: { out/U2.txt: 'two, longer', out/U1.txt: '^one' }
+  exit: 0

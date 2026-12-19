@@ -5,7 +5,8 @@
 
 use super::brief::{stopped_section, with_lead, with_section};
 use super::flow::{Flow, When};
-use super::git::{changes_since, unchanged_since};
+use super::git::changes_since;
+use super::refresh::Refresh;
 use super::review::{cannot_fix, focused, self_checked, stuck, with_rubric, with_task, Earlier};
 use super::task::{Outcome, Task};
 use crate::core::model::{Evaluator, Evaluation};
@@ -15,6 +16,8 @@ use crate::driver::{Fatal, AttemptOutcome, Landing, Atom};
 const CRITIC_ROUNDS: usize = 1;
 /// How much of the changes since its result a refreshing step gets in its brief.
 const DIFF_LIMIT: usize = 12_000;
+/// The kinds of an agent step's met result a refresh stands on.
+const RESULTS: &[&str] = &["done", "unchanged"];
 
 /// The evaluators of one step: the after-hooks and checks in order, then the critic.
 struct Evaluators<'a> {
@@ -59,6 +62,14 @@ fn not_graded(evaluation: &Evaluation) -> Option<String> {
     evaluation.error().map(|e| format!("not graded, its evaluator failed to run: {e}"))
 }
 
+/// Whether a step that may refresh runs again.
+enum Rerun {
+    /// refreshed: it doesn't run
+    Not,
+    /// it runs, on the commit of its result when it adjusts that result (what it reads changed), or none: its task whole
+    On(Option<String>),
+}
+
 /// What a step's `first` script left for its worker.
 enum First {
     None,
@@ -74,7 +85,7 @@ impl Flow {
         let changed = told.as_deref().filter(|_| !self.run.reset)
             .and_then(|now| super::instructions::changed(self.project(), &self.key_of(&t.name()), now));
         let outcome = self.carried(t, changed.as_deref())?;
-        if let (Outcome::Done | Outcome::Unchanged, Some(now)) = (&outcome, &told) {
+        if let (Outcome::Done | Outcome::Unchanged | Outcome::Refreshed, Some(now)) = (&outcome, &told) {
             super::instructions::keep(self.project(), &self.key_of(&t.name()), now);
         }
         Ok(outcome)
@@ -87,12 +98,15 @@ impl Flow {
             return Ok(Outcome::NotReached);
         }
         // only a step that names what it reads can tell a refresh from a new task: one without inputs runs it whole
-        let since = t.inputs.as_ref().and_then(|_| self.refreshing(&name));
-        let fresh = changed.is_none() && !self.replays_run(t.step.name.as_deref().unwrap_or(&name));
-        if let Some(why) = since.as_deref().filter(|_| fresh).and_then(|c| untouched(self, t, c)) {
-            self.record(&name, "unchanged", true, &why);
-            return Ok(Outcome::Unchanged);
-        }
+        let since = match t.inputs.as_ref().and_then(|_| self.refreshing(&name, RESULTS)) {
+            Some(commit) => match self.refresh_or_rerun(t, &name, commit, changed.is_some()) {
+                Rerun::Not => return Ok(Outcome::Refreshed),
+                Rerun::On(since) => since,
+            },
+            None => None,
+        };
+        // re-entered here with a decision: the step adjusts its result to it like a refresh, unchanged where it doesn't concern it
+        let adjusts = since.is_some() || self.decided_here(&name);
         if let Err(why) = self.check(&name, When::Before) {
             self.recover(&name, &why, &|| Ok(self.check(&name, When::Before).err()))?;
         }
@@ -100,23 +114,25 @@ impl Flow {
         let critic = t.critic.as_ref().map(|c| with_task(self, &self.absolute_evaluator(c), &t.critic_context, &step))
             .transpose()?;
         let evaluators = Evaluators { flow: self, name: &name, checks: &t.checks, critic: critic.as_ref() };
-        let base = self.lead(&name, &step, since.as_deref(), t.inputs.as_deref().unwrap_or_default(), changed)?;
+        let watched: Vec<String> = t.inputs.iter().chain(&t.outputs).flatten().cloned().collect();
+        let base = self.lead(&name, &step, since.as_deref(), &watched, changed)?;
         let base = match self.first(&name, t, &evaluators)? {
             First::Done => return Ok(Outcome::Done),
             First::Rest(rest) => with_section(&base, &rest)?,
             First::None => base,
         };
         // a refresh adjusts a result the discussion already shaped
-        let base = if since.is_none() { self.discussed(&name, &base, t)? } else { base };
+        let base = if adjusts { base } else { self.discussed(&name, &base, t)? };
         let cannot = self.scratch(&format!("{}-cannot-fix.md", self.key_of(&name)))?;
         let rubric = t.critic.as_ref().map(|c| self.absolute_evaluator(c));
         let step = self.briefed(&name, &base, t, rubric.as_ref(), &cannot)?;
         // the checks marked `inline` also run at the worker's own stop (the attempt still holds them)
         let step = t.checks.iter().filter(|c| c.inline.is_some()).fold(step, |s, c| s.inline(&self.absolute_evaluator(c)));
         let landed = self.run(&step)?.landed;
-        if landed == Landing::Nothing && since.is_some() {
+        // nothing changed, and its checks still met: its result stands as it was
+        if landed == Landing::Nothing && adjusts && self.postcondition(&t.checks).is_none() {
             self.attempt()?;
-            self.record(&name, "unchanged", true, "refreshed: the changes since its last result didn't concern it");
+            self.record(&name, "unchanged", true, "ran again over its result and changed nothing: what changed didn't concern it");
             return Ok(Outcome::Unchanged);
         }
         // a fault a later step found must change the result; a decision may not concern it (then it refreshes)
@@ -129,13 +145,27 @@ impl Flow {
         self.repaired(&name, &step, (t.repairs, t.climbs), &evaluators, &cannot)
     }
 
-    /// Whether step `name` refreshes an earlier result: the run re-entered before it and keeps the later
-    /// results, or re-entered at it with a decision. The commit its last result stands on, if it has one. A step
-    /// this run already gave a result of (a loop's step, once per failure) is a new task: what it is called for is new.
-    pub(crate) fn refreshing(&self, name: &str) -> Option<String> {
-        let at = self.run.from.as_deref() == Some(self.key_of(name).as_str());
-        let reentered = self.run.from.is_some() && !self.run.reset && (!at || self.run.decided);
-        if reentered && !self.again(name) { self.steps().last_commit(name, &["done", "unchanged"]) } else { None }
+    /// The refresh check of step `name`, which may refresh over its result at `commit` ([`Flow::refreshing`]). A step
+    /// whose instructions `changed` runs again on its result.
+    fn refresh_or_rerun(&self, t: &Task, name: &str, commit: String, changed: bool) -> Rerun {
+        if changed {
+            self.record(name, "stale", false, "its instructions changed since its result: it runs again");
+            return Rerun::On(Some(commit));
+        }
+        // a resume replays the session the step ran then, on the files of then
+        if self.replays_run(t.step.name.as_deref().unwrap_or(name)) {
+            return Rerun::On(Some(commit));
+        }
+        match self.refresh_check(name, &commit, t.read_set(), &|| self.postcondition(&t.checks)) {
+            Refresh::Refreshed => Rerun::Not,
+            Refresh::Changed => Rerun::On(Some(commit)),
+            Refresh::Unmet => Rerun::On(None),
+        }
+    }
+
+    /// Whether the run re-entered at step `name` with a decision (`--decided`), and this is its first call.
+    fn decided_here(&self, name: &str) -> bool {
+        self.run.decided && self.run.from.as_deref() == Some(self.key_of(name).as_str()) && !self.again(name)
     }
 
     /// Whether this run already gave a result of step `name`: a call after it is for something new, unlike a
@@ -145,7 +175,7 @@ impl Flow {
     }
 
     /// The step with what is new leading its brief: how its instructions changed since its result (`changed`),
-    /// then the changes to its `inputs` since its result, or the note at `--from`.
+    /// then the changes to what it reads and writes (`inputs`) since its result, or the note at `--from`.
     fn lead(&self, name: &str, step: &Atom, since: Option<&str>, inputs: &[String], changed: Option<&str>)
             -> Result<Atom, Fatal> {
         let news: Vec<String> = changed.map(super::instructions::section).into_iter()
@@ -162,7 +192,7 @@ impl Flow {
             let (stat, diff) = changes_since(self.project(), commit, inputs, &skip, DIFF_LIMIT);
             return Some(format!(
                 "## Since your last result\n\nYou did this task before, and your result is in place. Since then, \
-                 these changes were made to what it reads:\n\n```\n{stat}\n```\n\n```diff\n{diff}\n```\n\nAdjust your \
+                 these changes were made to what it reads or writes:\n\n```\n{stat}\n```\n\n```diff\n{diff}\n```\n\nAdjust your \
                  result only where these changes require it, and change nothing else. If they don't concern your \
                  result, change nothing at all and finish."));
         }
@@ -317,11 +347,4 @@ impl Flow {
         self.record(name, "done", true, "met after the repair in place");
         Ok(Outcome::Done)
     }
-}
-
-/// Why a refreshing step needs no session: none of its declared inputs changed since `commit`.
-fn untouched(flow: &Flow, t: &Task, commit: &str) -> Option<String> {
-    let inputs = t.inputs.as_ref()?;
-    unchanged_since(flow.project(), commit, inputs)
-        .then(|| format!("refreshed without a session: none of its inputs changed ({})", inputs.join(", ")))
 }

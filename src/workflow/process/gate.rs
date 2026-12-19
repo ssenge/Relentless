@@ -23,7 +23,7 @@ impl Proc {
             let key = format!("{}-document", ctx.key);
             self.register(&prepared, &key, &key, &ctx.num.phase_id);
             let evaluator = self.evaluator(ctx, Some(&key), prepare)?;
-            self.script_step(&prepared, &evaluator)?;
+            self.script_step(&prepared, &evaluator, crate::workflow::ReadSet::default())?;
         }
         // one the run skips weighs nothing: its open points wait for the next gate that asks
         if !self.reaches(ctx) {

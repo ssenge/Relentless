@@ -85,7 +85,8 @@ fn results(record: &[Value], start: f64) -> Vec<Value> {
         let name = text(r, "step");
         let again = kind != "repair" && ran.contains(&name);
         let why = text(r, "rationale");
-        let idle = kind == "skipped" || (kind == "tool" && IDLE.iter().any(|i| why.to_lowercase().contains(i)));
+        // a refreshed step did no work, and a stale line only says why the step runs again
+        let idle = matches!(kind.as_str(), "skipped" | "refreshed" | "stale") || (kind == "tool" && IDLE.iter().any(|i| why.to_lowercase().contains(i)));
         out.push(json!({"name": format!("{name}{}", if again { " (again)" } else { "" }), "id": r["id"], "phase": phase(&name),
                         "kind": kind, "met": r["met"], "start": last, "end": num(r, "at"), "commit": r["commit"],
                         "rounds": rounds.len(), "why_rounds": rounds, "round_at": round_at, "hooks": hooks,

@@ -45,10 +45,16 @@ pub fn repaired(key: &str) -> String {
     format!("refs/rlt/repaired/{key}")
 }
 
-/// Whether nothing under `paths` changed between `commit` and HEAD.
-pub fn unchanged_since(dir: &Path, commit: &str, paths: &[String]) -> bool {
+/// What changed under `paths` (pathspecs; none: nothing) between `commit` and the working tree: files modified, added
+/// or deleted since, and new files git doesn't ignore. An error when git can't tell (the commit is gone).
+pub fn changed_since(dir: &Path, commit: &str, paths: &[String]) -> anyhow::Result<Vec<String>> {
+    if paths.is_empty() {
+        return Ok(vec![]);
+    }
     let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
-    git(dir, &[&["diff", "--quiet", commit, "HEAD", "--"], &paths[..]].concat()).is_ok()
+    let tracked = git_out(dir, &[&["diff", "--name-only", commit, "--"], &paths[..]].concat())?;
+    let new = git_out(dir, &[&["ls-files", "--others", "--exclude-standard", "--"], &paths[..]].concat())?;
+    Ok(tracked.lines().chain(new.lines()).filter(|l| !l.is_empty()).map(String::from).collect())
 }
 
 /// What changed in `only` (pathspecs; none: the whole project) since `commit`, as a stat and a diff cut at
@@ -93,10 +99,10 @@ pub(crate) mod tests {
         dir
     }
 
-    /// A step's inputs count as unchanged only when nothing under them changed since its result, and its
-    /// changes are those to its inputs alone.
+    /// A step's reads count as changed when anything under them changed since its result (committed or not, new or
+    /// deleted), and its changes are those to its reads alone.
     #[test]
-    fn unchanged_since_looks_only_at_the_named_paths() {
+    fn changed_since_looks_only_at_the_named_paths() {
         let dir = repo();
         std::fs::create_dir_all(dir.path().join("app")).unwrap();
         std::fs::write(dir.path().join("app/a.java"), "a").unwrap();
@@ -104,10 +110,17 @@ pub(crate) mod tests {
         let at = git_out(dir.path(), &["rev-parse", "HEAD"]).unwrap();
         std::fs::write(dir.path().join("notes.md"), "n").unwrap();
         commit(dir.path(), &["."], "elsewhere").unwrap();
-        assert!(unchanged_since(dir.path(), &at, &["app/".into()]));
+        assert!(changed_since(dir.path(), &at, &["app/".into()]).unwrap().is_empty());
+        std::fs::write(dir.path().join("app/new.java"), "n").unwrap();
+        assert_eq!(changed_since(dir.path(), &at, &["app/".into()]).unwrap(), ["app/new.java"], "a new file, uncommitted");
+        std::fs::remove_file(dir.path().join("app/new.java")).unwrap();
         std::fs::write(dir.path().join("app/a.java"), "b").unwrap();
         commit(dir.path(), &["."], "input").unwrap();
-        assert!(!unchanged_since(dir.path(), &at, &["app/".into()]));
+        assert_eq!(changed_since(dir.path(), &at, &["app/".into()]).unwrap(), ["app/a.java"]);
+        std::fs::remove_file(dir.path().join("app/a.java")).unwrap();
+        assert_eq!(changed_since(dir.path(), &at, &["app/**".into()]).unwrap(), ["app/a.java"], "deleted, by a glob");
+        assert!(changed_since(dir.path(), &at, &[]).unwrap().is_empty(), "no paths: nothing read");
+        assert!(changed_since(dir.path(), "0000000000000000000000000000000000000000", &["app/".into()]).is_err());
         let (stat, _) = changes_since(dir.path(), &at, &["app/".into()], &[], 1000);
         assert!(stat.contains("app/a.java") && !stat.contains("notes.md"), "{stat}");
         assert!(changes_since(dir.path(), &at, &[], &[], 1000).0.contains("notes.md"));

@@ -37,9 +37,10 @@ pub struct StepSettings {
     pub worker: Option<Role>,
     pub critic: Option<Critic>,
     pub repairs: Option<usize>,
-    /// What the step reads (git pathspecs): a refresh with none of them changed needs no session.
+    /// What the step reads (git pathspecs): after a re-entry, with none of them (nor its outputs) changed and its
+    /// postcondition met, the step is refreshed without running.
     pub inputs: Option<Vec<String>>,
-    /// What the step writes: read by the hooks, not by the process.
+    /// What the step writes: read by the hooks, the write check and a refresh.
     pub outputs: Option<Vec<String>>,
     /// The worker's tools, by its agent's names: a session starts with only their descriptions. None: every tool.
     pub tools: Option<Vec<String>>,

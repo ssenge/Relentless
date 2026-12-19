@@ -5,6 +5,7 @@ use super::exec::Ctx;
 use super::proc::Proc;
 use crate::core::model::Evaluator;
 use crate::driver::Fatal;
+use crate::workflow::ReadSet;
 
 impl Proc {
     /// Whether the step of `ctx` is switched off (the settings' `skip`, or `switched_off` in the run's configuration
@@ -90,10 +91,20 @@ impl Proc {
     }
 
     /// A script step: its command does the work and gives the evaluation. Met, what it wrote is committed and the step
-    /// recorded (kind `tool`); unmet, the step fails, and after the repair in place it runs again.
+    /// recorded (kind `tool`); unmet, the step fails, and after the repair in place it runs again. After a re-entry it is
+    /// refreshed when what it reads and writes is unchanged.
     pub fn script(&self, ctx: &Ctx, command: &str) -> Result<(), Fatal> {
         let evaluator: Evaluator = self.evaluator(ctx, Some(&ctx.key), command)?;
-        self.script_step(&ctx.label, &evaluator)
+        let s = self.read_set(ctx)?;
+        self.script_step(&ctx.label, &evaluator, ReadSet { reads: s.inputs.as_deref(), writes: s.outputs.as_deref() })
+    }
+
+    /// What a refresh holds a script or an exam to, its names filled in: the atom's own `reads` (`defaults` are an agent
+    /// atom's: one a script inherited would refresh it on what it may not read) and its `writes`, as `inputs` and `outputs`.
+    pub fn read_set(&self, ctx: &Ctx) -> Result<super::settings::StepSettings, Fatal> {
+        let own = super::settings::StepSettings { inputs: ctx.step.settings.as_ref().and_then(|s| s.inputs.clone()),
+                                                   outputs: self.settings.for_step(&ctx.key, ctx.id()).outputs, ..Default::default() };
+        self.rendered(ctx, own)
     }
 }
 

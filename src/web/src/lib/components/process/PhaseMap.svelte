@@ -100,6 +100,7 @@
   .ms i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--good); display: inline-block; }
   .ms.after_rounds i { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--serious); }
   .ms.again i { background: var(--serious); }
+  .ms.refreshed i { background: transparent; border: 2px solid var(--good); }
   .ms.failed i { background: var(--critical); }
   .ms.running { font-weight: 600; background: var(--surface-2); }
   .ms.running i { background: var(--accent); animation: pulse 1.1s ease-in-out infinite; }

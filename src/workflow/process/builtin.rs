@@ -13,7 +13,7 @@ use super::template;
 use crate::core::model::{Evaluator, Evaluation};
 
 /// A record entry with one of these kinds, met, is a step with a result.
-const RESULTS: [&str; 3] = ["done", "tool", "unchanged"];
+const RESULTS: [&str; 4] = ["done", "tool", "unchanged", "refreshed"];
 
 /// The built-in checks of step `key` (its id `id`) before or after it, as the process file asks for them.
 pub fn evaluators(shared: &Shared, key: &str, id: &str, when: When) -> Vec<Evaluator> {

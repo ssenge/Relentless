@@ -57,7 +57,7 @@
         {@const share = toolShare(s)}
         {@const cut = savedOf(s, options, chosen)}
         {@const [num, title] = split(s.name)}
-        <div class="row" class:sel={selected === num} class:bad={!s.met} class:off={s.inactive} role="option" aria-selected={selected === num} tabindex="0"
+        <div class="row" class:sel={selected === num} class:bad={!s.met && s.kind !== 'stale'} class:off={s.inactive} role="option" aria-selected={selected === num} tabindex="0"
           onclick={() => onselect(num)} onkeydown={(e) => e.key === 'Enter' && onselect(num)} onfocus={() => onselect(num)} onmousemove={(e) => move(e, s)} onmouseleave={() => (tip = null)}>
           <div class="name" title={s.inactive ? `${s.name}: ${s.rationale}` : s.name}>
             <button class="tg" class:none={!hasSubs(s)} onclick={(e) => { e.stopPropagation(); open = { ...open, [s.i]: !open[s.i] }; }} aria-label="substeps">{open[s.i] ? '▾' : '▸'}</button>

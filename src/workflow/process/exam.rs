@@ -11,7 +11,7 @@ use super::format::Worker;
 use super::proc::Proc;
 use crate::core::model::{Evaluator, EvaluatorKind, Evaluation};
 use crate::driver::{Fatal, AttemptOutcome};
-use crate::workflow::{commit, with_lead, with_section, When};
+use crate::workflow::{commit, with_lead, with_section, ReadSet, When};
 
 /// Rounds an exam that sets none runs at most.
 const ROUNDS: usize = 5;
@@ -29,7 +29,7 @@ impl Proc {
     /// changes nothing, fails the step, and the repair looks for its origin.
     pub fn exam(&self, ctx: &Ctx) -> Result<(), Fatal> {
         let label = &ctx.label;
-        if !self.runs(label)? {
+        if !self.runs(label)? || self.exam_refreshed(ctx)? {
             return Ok(());
         }
         if let Err(why) = self.check(label, When::Before) {
@@ -57,6 +57,19 @@ impl Proc {
             last = Some(found);
         }
         Ok(())
+    }
+
+    /// Whether the exam is refreshed after a re-entry: what it reads and writes unchanged since it passed, and its
+    /// checks met (the examinee and the grader don't run again).
+    fn exam_refreshed(&self, ctx: &Ctx) -> Result<bool, Fatal> {
+        let s = self.read_set(ctx)?;
+        let checks = ctx.step.checks.iter().map(|c| self.check_to_evaluator(ctx, c)).collect::<Result<Vec<_>, _>>()?;
+        let set = ReadSet { reads: s.inputs.as_deref(), writes: s.outputs.as_deref() };
+        let refreshed = self.refreshed(&ctx.label, &["done"], set, &|| self.postcondition(&checks));
+        if refreshed {
+            self.flush()?;
+        }
+        Ok(refreshed)
     }
 
     /// The repairer found the exam wrong (it expects what a decision or the code contradicts): the step `dispute.reenter`

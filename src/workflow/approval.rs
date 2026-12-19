@@ -1,26 +1,25 @@
 //! Approval steps (A-28): humans approve a document and write their own decisions into a file no step writes,
 //! so their words survive when a later re-entry regenerates the document. An approval whose inputs didn't
-//! change since it was given isn't asked again.
+//! change since it was given is refreshed ([`super::refresh`]), not asked again.
 
 use super::flow::Flow;
-use super::git::{commit, git, unchanged_since};
+use super::git::{commit, git};
+use super::ReadSet;
 use crate::driver::Fatal;
 
 impl Flow {
     /// Asks `question` about `document`; the humans first write any decision of theirs into `decisions` (a
     /// file the driver denies every step's session). Yes commits what they changed with the approval; no ends
-    /// the run. After a re-entry, an approval none of whose `inputs` (none: the document) changed since it
-    /// was given stands without asking.
+    /// the run. After a re-entry before it, an approval none of whose `inputs` (none: the document) changed since
+    /// it was given is refreshed: it stands without asking. Re-entered at it, it asks again.
     pub fn approval(&self, name: &str, document: &str, question: &str, decisions: &str, inputs: &[String])
                     -> Result<(), Fatal> {
         if !self.runs(name)? {
             return Ok(());
         }
         let watched = if inputs.is_empty() { vec![document.to_string()] } else { inputs.to_vec() };
-        let reentered = self.run.from.is_some() && !self.run.reset;
-        let given = self.steps().last_commit(name, &["approval"]).filter(|_| reentered);
-        if given.is_some_and(|at| unchanged_since(self.project(), &at, &watched)) {
-            self.record(name, "approval", true, &format!("unchanged since its approval: {}", watched.join(", ")));
+        // its postcondition is the humans' yes, which stands
+        if self.refreshed(name, &["approval"], ReadSet { reads: Some(&watched), writes: None }, &|| None) {
             return self.flush();
         }
         let question = format!("{question} First write any decision of yours, or what to change, into {decisions}.");

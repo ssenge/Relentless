@@ -7,10 +7,13 @@ export const CATS = [
 ];
 export const LABEL = Object.fromEntries(CATS);
 export const ROLE_CAT = { do: 'agent', check: 'check', critique: 'critic', round: 'round', hooks: 'hooks', repair: 'repair', human: 'human' };
-export const KIND = { done: 'done', tool: 'tool step', gate: 'gate', approval: 'gate', unchanged: 'unchanged', skipped: 'skipped', repair: 'repair', accepted: 'kept by a human' };
+export const KIND = {
+  done: 'done', tool: 'tool step', gate: 'gate', approval: 'gate', unchanged: 'ran again, changed nothing', skipped: 'skipped', repair: 'repair',
+  accepted: 'kept by a human', refreshed: 'refreshed: reads unchanged, postcondition met', stale: 'refresh check failed: runs again'
+};
 export const STATE = {
   done: 'done', after_rounds: 'done after rounds', again: 'done again (re-entered, redone or failed before)', running: 'running now',
-  failed: 'failed', ahead: 'not reached yet', skipped: "skipped: doesn't apply", notrun: 'not run: the run passed it', off: 'switched off'
+  failed: 'failed', refreshed: 'refreshed (re-entered before it, nothing it reads changed)', ahead: 'not reached yet', skipped: "skipped: doesn't apply", notrun: 'not run: the run passed it', off: 'switched off'
 };
 
 export const min = (secs) => (secs / 60).toFixed(1);

@@ -24,8 +24,11 @@ pub struct Task {
     pub repairs: usize,
     /// a script that does what it can before the worker (evaluation: met when nothing is left).
     pub first: Option<Evaluator>,
-    /// what the step reads (git pathspecs): a refresh with none of them changed needs no session.
+    /// what the step reads (git pathspecs): after a re-entry, none of them changed and its checks met, it is refreshed
+    /// without a session; none: it reads everything, and always runs.
     pub inputs: Option<Vec<String>>,
+    /// what the step writes (git pathspecs): changed by anyone since its result, it isn't refreshed.
+    pub outputs: Option<Vec<String>>,
     /// an unmet end returns [`Outcome::Unmet`] to the caller, the work kept, instead of failing into the repair.
     pub climbs: bool,
     /// agents that discuss the task before the worker carries it out (A-36); none: no discussion.
@@ -36,7 +39,7 @@ impl Task {
     /// The worker's step, with no evaluators, no repairs and nothing else.
     pub fn new(step: Atom) -> Task {
         Task { name: None, step, sections: vec![], checks: vec![], critic: None, critic_context: String::new(), repairs: 0,
-               first: None, inputs: None, climbs: false, voices: vec![] }
+               first: None, inputs: None, outputs: None, climbs: false, voices: vec![] }
     }
 
     /// The step's name in the flow, when it isn't the worker step's own (e.g. `"2.2 Derive goals"` for a
@@ -88,6 +91,17 @@ impl Task {
         self
     }
 
+    /// What the step writes.
+    pub fn outputs<I: IntoIterator<Item = S>, S: Into<String>>(mut self, paths: I) -> Task {
+        self.outputs = Some(paths.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// What a refresh holds the step to: what it reads and writes.
+    pub fn read_set(&self) -> super::ReadSet<'_> {
+        super::ReadSet { reads: self.inputs.as_deref(), writes: self.outputs.as_deref() }
+    }
+
 
     /// An unmet end returns to the caller (who climbs to a next attempt) instead of failing into the repair.
     pub fn climbs(mut self) -> Task {
@@ -114,7 +128,9 @@ pub enum Outcome {
     NotReached,
     /// its evaluators are met and its work kept.
     Done,
-    /// a refresh that had nothing to change.
+    /// after a re-entry, nothing it reads or writes changed since its result and its checks are met: no session ran.
+    Refreshed,
+    /// it ran again over its result (what it reads changed, or a decision at its re-entry) and changed nothing.
     Unchanged,
     /// the checks are met, the critic still sees this point after its repair round; the work is kept, and
     /// the point is for the humans at the next approval.

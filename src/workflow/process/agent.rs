@@ -61,7 +61,7 @@ impl Proc {
         match outcome {
             Outcome::Accepted(point) if reviewed => self.open_point(&ctx.label, Some(&point)),
             Outcome::Done if reviewed => self.open_point(&ctx.label, None),
-            _ => Ok(()),   // a refresh with nothing to change wasn't reviewed again: its points stand
+            _ => Ok(()),   // a refresh, or a run again that changed nothing, wasn't reviewed again: its points stand
         }
     }
 
@@ -182,6 +182,9 @@ impl Proc {
         if let Some(inputs) = &s.inputs {
             task = task.inputs(inputs.clone());
         }
+        if let Some(outputs) = &s.outputs {
+            task = task.outputs(outputs.clone());
+        }
         Ok(task)
     }
 
@@ -190,7 +193,7 @@ impl Proc {
     fn critic_brief(&self, ctx: &Ctx, s: &StepSettings) -> Result<String, Fatal> {
         let outputs = s.outputs.clone().unwrap_or_default();
         let scope = self.scope_text(ctx, &outputs)?;
-        let last = self.steps().last_commit(&ctx.label, &["done", "unchanged"]);
+        let last = self.steps().last_commit(&ctx.label, &["done", "unchanged", "refreshed"]);
         Ok(match rerun::reason(&self.run, &ctx.key, last) {
             Some(why) => format!("{scope}\n\n{}", rerun::context(&why, &ctx.key, &outputs, &s.inputs.clone().unwrap_or_default())),
             None => scope,

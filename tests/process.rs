@@ -215,7 +215,7 @@ fn skips_come_from_the_run_configuration_and_the_settings_and_a_condition_decide
 }
 
 /// A gate asks a human; the decision they write in the yes goes back to the step that wrote the document, which
-/// carries it; the approval then stands, the document being the same.
+/// carries it; the gate after it is then refreshed, the document being the same.
 #[test]
 fn a_gate_asks_a_human_and_a_decision_in_the_yes_goes_back_to_its_owner() {
     let tmp = project("");
@@ -236,10 +236,10 @@ fn a_gate_asks_a_human_and_a_decision_in_the_yes_goes_back_to_its_owner() {
     assert!(h.iter().any(|e| e["kind"] == "reentry" && e["step"] == "1.3 Survey"
         && e["rationale"].as_str().unwrap().contains("keep the survey short")), "{h:#?}");
     let briefs = read(d, ".git/rlt-worker.args");
-    assert!(briefs.contains("## Since your last result") && briefs.contains("+- keep the survey short"),
-            "the survey's refresh shows the decision in what it reads: {briefs}");
-    assert_eq!(h.iter().filter(|e| e["kind"] == "approval" && e["step"] == "1.4 G1 Survey approved").count(), 2,
-               "asked once, then standing: {h:#?}");
+    assert!(briefs.contains("## Decided since your result") && briefs.contains("- keep the survey short"),
+            "the survey, re-entered with the decision, is told it: {briefs}");
+    let gate = |kind: &str| h.iter().filter(|e| e["kind"] == kind && e["step"] == "1.4 G1 Survey approved").count();
+    assert_eq!((gate("approval"), gate("refreshed")), (1, 1), "asked once, then refreshed: {h:#?}");
 }
 
 /// A failed step goes to the repair, which repairs the cause in place; the step is verified again and met, and the

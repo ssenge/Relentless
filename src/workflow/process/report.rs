@@ -14,10 +14,10 @@ use super::number::{number, Numbered};
 use super::{run, template};
 
 /// Result kinds that say a step's work was done.
-const DONE: [&str; 7] = ["done", "tool", "unchanged", "approval", "auto-approval", "accepted", "gate"];
+const DONE: [&str; 8] = ["done", "tool", "unchanged", "refreshed", "approval", "auto-approval", "accepted", "gate"];
 /// The kinds of a step's record lines that end an attempt.
-const RESULTS: [&str; 10] = ["done", "tool", "unchanged", "approval", "auto-approval", "accepted", "gate", "skipped",
-                             "repair", "unmet"];
+const RESULTS: [&str; 11] = ["done", "tool", "unchanged", "refreshed", "approval", "auto-approval", "accepted", "gate",
+                             "skipped", "repair", "unmet"];
 /// Lines about a step, not the end of one.
 pub const NOT_RESULTS: [&str; 2] = ["hook", "round"];
 
@@ -247,7 +247,8 @@ pub fn state_of(entries: &[Value]) -> Value {
         "auto-approval" => Some("auto"),
         _ => None,
     }).collect();
-    let redone = count("done") > 1 || failures > 0 || count("reentry") > 0 || answers.len() > 1;
+    // a `stale` line: a refresh check failed and the step ran again
+    let redone = count("done") > 1 || failures > 0 || count("reentry") > 0 || count("stale") > 0 || answers.len() > 1;
     json!({"state": label(results.last().copied(), redone, count("round") > 0), "runs": count("done"), "failures": failures,
            "rounds": count("round"), "answer": answers.last()})
 }
@@ -258,13 +259,18 @@ fn failed(result: &Value) -> bool {
 }
 
 /// A step's record lines without a resumed run's replay: on `--resume` each step the run fast-forwards is
-/// recorded again with the same result.
+/// recorded again with the same result, right after the one it replays (its hooks and rounds aside). The same result
+/// after another line (a `refreshed`, a `stale`) is a run of its own.
 fn replayed_out(entries: &[Value]) -> Vec<Value> {
-    let mut seen = std::collections::HashSet::new();
+    let mut last = None;
     entries.iter().filter(|e| {
+        let kind = e["kind"].as_str().unwrap_or_default();
+        if NOT_RESULTS.contains(&kind) {
+            return true;
+        }
         let key = (e["kind"].to_string(), e["met"].to_string(), e["rationale"].to_string());
-        let replay = DONE.contains(&e["kind"].as_str().unwrap_or_default()) && seen.contains(&key);
-        seen.insert(key);
+        let replay = DONE.contains(&kind) && last.as_ref() == Some(&key);
+        last = Some(key);
         !replay
     }).cloned().collect()
 }
@@ -274,6 +280,7 @@ fn label(last: Option<&Value>, redone: bool, in_rounds: bool) -> &'static str {
     let Some(last) = last else { return "ahead" };
     match last["kind"].as_str().unwrap_or_default() {
         "skipped" => "skipped",
+        "refreshed" => "refreshed",
         "repair" | "unmet" => "failed",
         _ if last["met"] == false => "failed",
         _ if redone => "again",
@@ -306,6 +313,7 @@ fn placed(state: &str, running: bool, switched: bool, passed: bool) -> &'static 
         "again" => "again",
         "after_rounds" => "after_rounds",
         "skipped" => "skipped",
+        "refreshed" => "refreshed",
         _ => "failed",
     }
 }
@@ -339,9 +347,9 @@ pub fn steps(rows: &[Value]) -> Vec<Value> {
     out
 }
 
-/// Whether a gate row is a human's answer (not one kept because its inputs were unchanged).
+/// Whether a gate row is a human's answer (a gate refreshed because its inputs were unchanged is `refreshed`).
 fn asked(row: &Value) -> bool {
-    matches!(row["kind"].as_str(), Some("gate" | "approval")) && !row["rationale"].as_str().unwrap_or_default().starts_with("unchanged since")
+    matches!(row["kind"].as_str(), Some("gate" | "approval"))
 }
 
 /// The text form of a report for a terminal.
@@ -408,7 +416,8 @@ mod tests {
         json!({"step": step, "id": step.split(' ').next().unwrap(), "kind": kind, "met": met, "rationale": why, "at": at})
     }
 
-    /// A step's state: done, after_rounds after a round, again after a second result or a re-entry, failed, skipped.
+    /// A step's state: done, after_rounds after a round, again after a second result, a re-entry or a failed refresh check,
+    /// failed, skipped, refreshed.
     #[test]
     fn a_steps_state_comes_from_its_last_result_and_what_led_to_it() {
         let state = |es: &[Value]| state_of(es)["state"].as_str().unwrap().to_string();
@@ -420,6 +429,9 @@ mod tests {
         assert_eq!(state(&[e("a", "done", false, "", 1)]), "failed");
         assert_eq!(state(&[e("a", "repair", true, "re-enter at b: x", 1)]), "failed");
         assert_eq!(state(&[e("a", "skipped", true, "", 1)]), "skipped");
+        assert_eq!(state(&[e("a", "done", true, "", 1), e("a", "refreshed", true, "", 2)]), "refreshed");
+        assert_eq!(state(&[e("a", "stale", false, "reads changed", 1), e("a", "tool", true, "", 2)]), "again");
+        assert_eq!(placed("refreshed", false, false, true), "refreshed");
     }
 
     /// One round of a step's own work is recorded as kind `round` and counted as `rounds`; `retry` names the policy for a
@@ -438,7 +450,10 @@ mod tests {
     #[test]
     fn a_resumed_runs_replay_is_not_a_second_run() {
         let once = e("a", "done", true, "same", 1);
-        assert_eq!(state_of(&[once.clone(), once])["state"], "done");
+        assert_eq!(state_of(&[once.clone(), e("a", "hook", true, "", 1), once.clone()])["state"], "done");
+        let refreshed = e("a", "refreshed", true, "unchanged", 2);
+        assert_eq!(state_of(&[once.clone(), refreshed.clone(), once.clone()])["state"], "again", "ran again after a refresh");
+        assert_eq!(state_of(&[once, refreshed.clone(), refreshed])["state"], "refreshed");
     }
 
     /// A gate's answer: the last of yes, no and auto.
@@ -482,6 +497,6 @@ mod tests {
         assert_eq!(table[1]["rounds"], 1);
         assert_eq!(table[1]["minutes"].as_f64().unwrap(), 10.0, "from its first entry (a hook at 600) to its result");
         assert_eq!(table[1]["paused"].as_f64().unwrap(), 10.0, "the 10 minutes before its first entry");
-        assert!(asked(&table[2]) && !asked(&e("c", "approval", true, "unchanged since x", 1)));
+        assert!(asked(&table[2]) && !asked(&e("c", "refreshed", true, "unchanged since x", 1)));
     }
 }

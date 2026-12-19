@@ -62,12 +62,12 @@ impl History {
         let line = serde_json::json!({"step": step, "id": key, "kind": kind, "met": met, "rationale": rationale,
                                       "at": at, "commit": commit});
         self.pending.borrow_mut().push(line.to_string());
-        if matches!(kind, "done" | "unchanged") {
+        if met && matches!(kind, "done" | "unchanged" | "refreshed" | "tool") {
             self.given.borrow_mut().push(key);
         }
     }
 
-    /// Whether this run recorded a result (`done`, `unchanged`) of step `name`.
+    /// Whether this run recorded a result (`done`, `unchanged`, `refreshed`, a met `tool`) of step `name`.
     pub(crate) fn gave(&self, name: &str) -> bool {
         let key = self.key_of(name);
         self.given.borrow().contains(&key)
@@ -107,10 +107,10 @@ impl History {
         text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
     }
 
-    /// The commit the last entry of step `name` with one of `kinds` stands on.
+    /// The commit the last met entry of step `name` with one of `kinds` stands on.
     pub fn last_commit(&self, name: &str, kinds: &[&str]) -> Option<String> {
         let key = self.key_of(name);
-        self.entries().into_iter().rev().find(|e| entry_key(e) == key && kinds.iter().any(|k| e["kind"] == *k))
+        self.entries().into_iter().rev().find(|e| entry_key(e) == key && e["met"] != false && kinds.iter().any(|k| e["kind"] == *k))
             .and_then(|e| e["commit"].as_str().map(String::from)).filter(|c| !c.is_empty())
     }
 
@@ -139,7 +139,7 @@ pub(crate) fn ended_by(why: &str) {
 mod tests {
     use super::*;
 
-    /// A step's last result of the wanted kinds, and whether a key is an approval, come from the file.
+    /// A step's last met result of the wanted kinds, and whether a key is an approval, come from the file.
     #[test]
     fn the_history_finds_a_steps_latest_result_and_its_approvals() {
         let dir = tempfile::tempdir().unwrap();
@@ -148,10 +148,13 @@ mod tests {
             r#"{"step": "4.1 Attempt profile", "kind": "done", "commit": "aaa"}"#,
             r#"{"step": "4.1 Attempt profile", "kind": "unchanged", "commit": "bbb"}"#,
             r#"{"step": "4.5 G3", "kind": "approval", "commit": "ccc"}"#,
+            r#"{"step": "5.1 Count", "kind": "tool", "met": true, "commit": "ddd"}"#,
+            r#"{"step": "5.1 Count", "kind": "tool", "met": false, "commit": "eee"}"#,
         ].join("\n")).unwrap();
         let h = History::new(dir.path(), DEFAULT);
         assert_eq!(h.last_commit("4.1 Attempt profile", &["done", "unchanged"]).as_deref(), Some("bbb"));
         assert_eq!(h.last_commit("9.9 Nothing", &["done"]), None);
+        assert_eq!(h.last_commit("5.1 Count", &["tool"]).as_deref(), Some("ddd"), "an unmet result is none to stand on");
         assert!(h.is_approval("4.5") && !h.is_approval("4.1"));
     }
 

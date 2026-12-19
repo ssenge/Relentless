@@ -400,25 +400,28 @@ fn drive() -> Result<(), Fatal> {
 
 | block | what it does |
 |---|---|
-| `Flow::new(rlt, Run)` | the run: `Run::from_args` reads `--from <key> [--note t | --note-file f [--decided]] [--reset] [--until <key>] [--reentries n]`; a step before `from` doesn't run, the `from` step gets the note leading its brief (`--decided`: the note is the humans' decision, and the `from` step refreshes against it like a later step, unchanged when it doesn't concern it), every later step refreshes; `--until` ends the run after that step |
+| `Flow::new(rlt, Run)` | the run: `Run::from_args` reads `--from <key> [--note t | --note-file f [--decided]] [--reset] [--until <key>] [--reentries n]`; a step before `from` doesn't run, the `from` step always runs, the note leading its brief (`--decided`: the note is the humans' decision, and the `from` step adjusts its result to it, unchanged when it doesn't concern it), every later step is refreshed by its read set ([Re-entry and refresh](WORKFLOW_FILES.md#re-entry-and-refresh)); `--until` ends the run after that step |
 | `.history(path)` `.own(paths)` `.hooks(f)` `.on_start(f)` `.on_failure(step, max)` `.trust(rule)` | the step history; files `--reset` keeps; checks before and after every step (recorded as `hook`); what the driver does as a step starts; the repair (at most `max` re-entries and repairs in place per failed step of a run, kept in `rlt/private/repair.json` across the driver's processes, a restart `--from` a step included; a run from the start begins the count anew; past it the run exits 6); which of the repair's proposals go ahead without a human's yes (`rule(failed step, re-enter at)`) |
 | `.order(keys)` `.constraints(f)` | every step key of the driver in order, built or not, so `--until` ends the run before the first step after it even when the steps up to it never run; what a failed step must keep to (`f(flow, step) -> Option<String>`: its scope, its rubric), in the repair's brief |
-| `flow.script_step(name, &evaluator)` | a script does the step; met: its changes are committed, recorded `tool`; unmet: the step fails, and after the repair in place the script runs again |
+| `flow.script_step(name, &evaluator, ReadSet { reads, writes })` | a script does the step; met: its changes are committed, recorded `tool`; unmet: the step fails, and after the repair in place the script runs again. After a re-entry, `reads` (`Some`) and `writes` unchanged since its result: `refreshed`, the script doesn't run (`ReadSet::default()`: it reads everything, always runs) |
 | `flow.recover(name, why, &again)` | the driver's own failure that `again` can verify again (`Ok(None)`: met now): the repair may repair it in place, and when `again` is met the call returns and the step goes on; `flow.fail(name, why)` for one it can't verify again |
 | `flow.applies(name, &when)` | the step applies when `when` is met; otherwise recorded `skipped` with the reason, no session; a condition that errs fails the step |
-| `flow.task(&Task)` | an agent step: `Task::new(step)` `.check(j)` (several, in order) `.critic(j)` `.critic_context(t)` `.repairs(n)` `.first(script)` `.inputs(paths)` `.section(text)` `.voices(roles)`; returns `Outcome::{Done, Unchanged, Accepted(point), NotReached}` |
-| `flow.approval(name, doc, question, decisions, inputs)` | a human approves `doc`, writing their decisions first; after a re-entry, unchanged inputs (else the document) stand without asking |
+| `flow.task(&Task)` | an agent step: `Task::new(step)` `.check(j)` (several, in order) `.critic(j)` `.critic_context(t)` `.repairs(n)` `.first(script)` `.inputs(paths)` `.outputs(paths)` `.section(text)` `.voices(roles)`; returns `Outcome::{Done, Refreshed, Unchanged, Accepted(point), Unmet(why), NotReached}` |
+| `flow.approval(name, doc, question, decisions, inputs)` | a human approves `doc`, writing their decisions first; after a re-entry before it, unchanged inputs (else the document): `refreshed`, the approval stands without asking |
 | `flow.reenter(key, note)` | the driver itself sends the run back with a decision: it ends this run and starts it again at a step the run has seen, with `note` and `--decided`, as after a proposal a human said yes to (counts as a re-entry, recorded `reentry`); e.g. a decision taken at an approval that an earlier step's result doesn't carry yet |
 | `workflow::run(drive)` | `driver::run`, then starts the run again at the step the repair or `reenter` chose, with its note |
 | `Roles::load(file, names)` | named roles (`agent`, `model`, `effort`) from a YAML file; an agent that isn't installed is an error at load |
 
-An agent step, in order: a refresh whose `inputs` didn't change is `unchanged` without a session; the `first`
+An agent step, in order: after a re-entry before it, the refresh check (its `inputs` and `outputs` unchanged since its
+result, its checks met: `Refreshed` without a session; else recorded `stale` and run); the `first`
 script does what it can (nothing left and the evaluators met: done without a session); the worker's brief gets
 what is new first (the note, the changes since its result, the review to address), then its task, the
 driver's sections, the critic's rubric, the checks to run before finishing and a file for "I can't fix this";
 every session starts fresh, its repairs' too: what a step knows is in its brief and the project's files; then
-the checks in order, then the critic with the worker's task below its rubric. Only a step with `inputs` is a
-refresh after a re-entry (one without them runs its task whole), and its changes are those to its inputs. A
+the checks in order, then the critic with the worker's task below its rubric. Only a step with `inputs` may be
+refreshed after a re-entry (one without them runs its task whole); one whose inputs or outputs changed adjusts its result
+to those changes (`Unchanged` when it changes nothing and its checks are met), one whose checks no longer hold runs its
+task whole. A
 repair is a fresh session with the review leading the brief and a file for disputes; the critic re-reviews only its earlier points and gets one repair
 round, after which its open point is accepted and returned. No further round when the worker can't fix it, a
 check fails exactly as before, or a check's evaluation is `blocked_by` another step's result. A failed step goes
