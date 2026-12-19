@@ -36,15 +36,15 @@
 </script>
 
 <section class="card">
-  <h2>Steps on the run's time axis</h2>
+  <h2>Atoms on the run's time axis</h2>
   <div class="controls">
     <div class="seg">
       <button aria-pressed={order === 'run'} onclick={() => (order = 'run')}>as run</button>
       <button aria-pressed={order === 'slow'} onclick={() => (order = 'slow')}>slowest first</button>
     </div>
-    <label><input type="checkbox" bind:checked={hideShort} /> hide steps under 0.2 min</label>
+    <label><input type="checkbox" bind:checked={hideShort} /> hide atoms under 0.2 min</label>
     <button class="ghost" onclick={() => { const on = allOpen(); open = Object.fromEntries(shown.filter(hasSubs).map((s) => [s.i, on])); }}>Open or close all substeps</button>
-    <span class="hint">The faint % after an agent step: how much of its session time it waited on tools. Click a step for its details; ↑ ↓ to move.</span>
+    <span class="hint">The faint % after an agent atom: how much of its session time it waited on tools. Click an atom for its details; ↑ ↓ to move.</span>
   </div>
   <div class="axis">{#each axis as t (t.at)}<span style="left:{t.at}%">{t.label}</span>{/each}</div>
   <div role="listbox" tabindex="-1" onkeydown={key}>

@@ -2,13 +2,13 @@
 // steps' checks, the tool time, notes and hot spots. Pure functions; nothing here knows what a process is for.
 
 export const CATS = [
-  ['agent', 'worker session'], ['round', 'round session'], ['critic', 'critic review'], ['check', 'step check'],
+  ['agent', 'worker session'], ['round', 'round session'], ['critic', 'critic review'], ['check', 'atom check'],
   ['hooks', 'entry / exit hooks'], ['repair', 'repair'], ['human', 'human wait'], ['driver', 'driver (git, merge, setup)']
 ];
 export const LABEL = Object.fromEntries(CATS);
 export const ROLE_CAT = { do: 'agent', check: 'check', critique: 'critic', round: 'round', hooks: 'hooks', repair: 'repair', human: 'human' };
 export const KIND = {
-  done: 'done', tool: 'tool step', gate: 'gate', approval: 'gate', unchanged: 'ran again, changed nothing', skipped: 'skipped', repair: 'repair',
+  done: 'done', tool: 'tool run', gate: 'gate', approval: 'gate', unchanged: 'ran again, changed nothing', skipped: 'skipped', repair: 'repair',
   accepted: 'kept by a human', refreshed: 'refreshed: reads unchanged, postcondition met', stale: 'refresh check failed: runs again'
 };
 export const STATE = {

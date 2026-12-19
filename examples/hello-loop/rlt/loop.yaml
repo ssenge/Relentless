@@ -24,7 +24,7 @@ abort_if: "over_iterations OR work_time >= 3600"     # a ceiling (SECONDS), not 
 # the binary (it reads rlt/private/evaluations.jsonl), so this runs as-is — nothing to author.
 # `stalled` is safe HERE because the workflow below has no `until: "NOT stalled"` repeat: name one
 # detector in both and you get paged a cycle BEFORE the recovery atom runs (docs/WORKFLOW_FILES.md, "the
-# escalation ladder"). A real setup would `curl` a push service — and would bound it
+# escalation"). A real setup would `curl` a push service — and would bound it
 # (`curl --max-time 10`), since delivery is foreground; a local append keeps the example offline.
 notify_if: "stalled"
 notify:

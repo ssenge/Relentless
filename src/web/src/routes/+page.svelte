@@ -3,7 +3,7 @@
   import { loop } from '$lib/loop.svelte.js';
   import Header from '$lib/components/Header.svelte';
   import Stats from '$lib/components/Stats.svelte';
-  import Step from '$lib/components/Step.svelte';
+  import Atom from '$lib/components/Atom.svelte';
   import Evaluators from '$lib/components/Evaluators.svelte';
   import PerAgent from '$lib/components/PerAgent.svelte';
   import Activity from '$lib/components/Activity.svelte';
@@ -40,7 +40,7 @@
     <!-- FIRST: a loop waiting on a human cannot progress, so it outranks every metric below it. -->
     <Asks state={s} />
     <Stats state={s} />
-    <Step state={s} />
+    <Atom state={s} />
   {/if}
   <div class="grid">
     <div class="col-main">

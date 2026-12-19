@@ -1,7 +1,7 @@
 # Reference image: Claude Code as an rlt worker (and rubric evaluator ruler) under `isolation: container`.
 #
 #   docker build -t rlt-claude docker/claude
-#   # loop file:  roles: { worker: { agent: "claude" } }   defaults: { isolation: "container", image: "rlt-claude" }
+#   # workflow file:  roles: { worker: { agent: "claude" } }   defaults: { isolation: "container", image: "rlt-claude" }
 #
 # It follows rlt's IMAGE CONTRACT (docs/WORKFLOW_FILES.md → "The container tier runs the agent"):
 #   - the agent CLI on PATH for ANY uid — rlt runs the container as the project's owner, never root;

@@ -61,7 +61,7 @@ printf '\033[33mthis spends real subscription usage (not dollars).\033[0m\n'
 ( cd "$ROOT" && cargo build --quiet ) || { bad "cargo build"; exit 1; }
 
 # ── fixture: a passthrough-instrumented `claude` + a named external evaluator + a git repo ────────
-# mkproj <name> <evaluator_name> <done_if_expr> <state/STATE.md seed> [<step prompt — the persistent ask>]
+# mkproj <name> <evaluator_name> <until_expr> <state/STATE.md seed> [<step prompt — the persistent ask>]
 # Writes rlt/loop.yaml (evaluator/step model), rlt/state/STATE.md, rlt/evaluators/<evaluator_name>.sh stub, and
 # inits a git repo (session isolation is mandatory). The section fills in the evaluator body after.
 #
@@ -144,7 +144,7 @@ RC=$?
 E1=$(( $(date +%s) - T0 ))
 printf '  (%ss)\n' "$E1"
 is "the loop reaches its Definition of Done (exit 0)" "$RC" "0"
-has "…and says so (done_if satisfied)"            "$A/out.log" "done_if satisfied"
+has "…and says so (until satisfied)"            "$A/out.log" "until satisfied"
 exists "the REAL agent created the file"           "$A/answer.txt"
 is "…with exactly the content the evaluator demands"   "$(cat "$A/answer.txt" 2>/dev/null)" "42"
 has "…and the session merged (rlt auto-committed the worker's edit → kept)" "$A/out.log" "merged → kept"

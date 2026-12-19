@@ -31,7 +31,7 @@
     <span class="glyph" data-c={s.css} title={s.label}>{s.glyph}</span>
     <div class="idcol">
       <span class="id mono">{j.name}</span>
-      {#if j.invariant}<span class="tag" title="invariant — a guard that must hold">guard</span>{/if}
+      {#if j.invariant}<span class="tag" title="invariant — it must keep holding">invariant</span>{/if}
     </div>
     <!-- binary evaluator: the measure cell is kept (blank) so the desktop grid columns stay aligned, but
          carries no word — the glyph + right-hand state label already say met/unmet; a "met" word here

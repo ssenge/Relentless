@@ -7,9 +7,9 @@
 </script>
 
 <section class="card">
-  <h2>Hot spots <span>the ten slowest steps</span></h2>
+  <h2>Hot spots <span>the ten slowest atoms</span></h2>
   <table>
-    <thead><tr><th>Step</th><th>worker model</th><th class="r">min</th><th class="r">share</th><th>where it goes</th><th class="r" title="share of its agent sessions' time spent waiting on tools">tool wait</th><th class="r">repairs</th></tr></thead>
+    <thead><tr><th>Atom</th><th>worker model</th><th class="r">min</th><th class="r">share</th><th>where it goes</th><th class="r" title="share of its agent sessions' time spent waiting on tools">tool wait</th><th class="r">repairs</th></tr></thead>
     <tbody>
       {#each rows as s (s.i)}
         {@const worker = (s.used ?? []).find((u) => u.role === 'worker')}

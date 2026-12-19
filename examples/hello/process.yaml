@@ -1,4 +1,4 @@
-# The smallest workflow: one agent step with an evaluator and a review, then a gate where a human decides.
+# The smallest workflow: one agent atom with an evaluator and a review, then a gate where a human decides.
 # Run it:   rlt run examples/hello/process.yaml <project>        (the project is a git repo holding add.py and tools.yaml)
 # Try it without tokens: `rlt run examples/hello/process.yaml --scenario examples/hello/scenario.yaml --projects examples/hello/projects`.
 roles: { file: tools.yaml }            # in the project: which agent works (the worker) and which one reviews (the critic)

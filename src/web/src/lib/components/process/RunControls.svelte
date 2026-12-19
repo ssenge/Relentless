@@ -26,7 +26,7 @@
     <button disabled={busy} onclick={() => act('stop', 'Stop the run? Its session is interrupted; Resume continues where it stopped.')}>Stop</button>
   {:else}
     <button disabled={busy} onclick={() => act('resume')}>Resume</button>
-    <button class="quiet" disabled={busy} onclick={() => act('start', 'Start the process again from its first step?')}>Start fresh</button>
+    <button class="quiet" disabled={busy} onclick={() => act('start', 'Start the workflow again from its first atom?')}>Start fresh</button>
   {/if}
   {#if message}<span class="msg">{message}</span>{/if}
 </div>

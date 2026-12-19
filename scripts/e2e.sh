@@ -8,7 +8,7 @@
 #
 # The model this suite drives (§4/§5/§7 of internal/SEQUENCES.md):
 #   - an evaluator IS a goal, resolved by NAME from rlt/evaluators/<name>.{sh,md}. There is no goals.yaml.
-#   - one loop file, rlt/loop.yaml (roles / defaults / evaluator / steps / sequence), run as `rlt run rlt/loop.yaml`.
+#   - one workflow file, rlt/loop.yaml (roles / defaults / evaluator / steps / sequence), run as `rlt run rlt/loop.yaml`.
 #   - session isolation is MANDATORY: every `rlt run` needs a git repo, a clean tree, a born HEAD,
 #     and stages + attempts every session — so the fixtures git-init and the workers COMMIT their work
 #     (uncommitted work resolves as NoChanges and the attempt restores base, so a met evaluation on it
@@ -246,7 +246,7 @@ sec "0. build"
 #   the new step/sequence model → an_unknown_step_in_the_sequence_is_a_startup_error ·
 #                                 a_sequence_of_only_stage_only_is_refused_at_startup ·
 #                                 a_stage_only_span_is_attempted_and_merged_by_the_next_verified_step ·
-#                                 done_if_all_goals_ignores_an_until_condition_evaluator
+#                                 until_all_goals_ignores_an_until_condition_evaluator
 #
 # What REMAINS in this file is what cli.rs cannot or does not drive: live loops steered over
 # the bus, detached runs, spawn, the watchdog, git merge/conflict/recovery paths, the HTTP API,
@@ -283,7 +283,7 @@ rlt_do "$S" stop "e2e-stop-reason" > /dev/null 2>&1
 waitfor 40 "rlt stop ends the loop" bash -c "! kill -0 $LOOP 2>/dev/null"
 wait $LOOP; RC=$?
 # ⚠ 5, not 0. A stop is a CLEAN end but not a MET GOAL, and it used to share exit 0 with
-# `done_if` — so `if rlt run; then ship; fi` shipped on `rlt stop`.
+# `until` — so `if rlt run; then ship; fi` shipped on `rlt stop`.
 is  "…exit 5 (a stop is clean, but it is not success)" "$RC" "5"
 # the reason is LOGGED as `[bus] stop → …` and STORED as dash.finish_reason (state.json);
 # "stopped via bus: …" is never printed to the log.
@@ -397,7 +397,7 @@ is  "…so the worker's commit is on base" \
 
 # now regress a previously-met evaluator → the ATTEMPT must roll the merge back.
 # `worked` is an INVARIANT (in the DoD-set, which the regression attempt scopes to); a second,
-# never-met `endless` evaluator is the done_if that keeps the loop alive past session 1.
+# never-met `endless` evaluator is the until that keeps the loop alive past session 1.
 GR="$(mkproj rollback)"
 cat > "$GR/bin/claude" <<'EOF'
 #!/bin/sh
@@ -893,7 +893,7 @@ rlt_do "$NTF" run rlt/loop.yaml --max-sessions 2 > "$NTF/run.log" 2>&1; NRC=$?
 rlt_do "$NTF" status > "$NTF/status.txt" 2>&1
 exists "notify_if runs its delivery command"          "$NTF/rlt/state/NOTIFIED"
 # …and the half that IS the feature. exit 4 = the --max-sessions cap, i.e. NOT the exit-3 abort guard
-# and NOT a done_if stop; and with cooldown 0 the ping fired on BOTH sessions, which it could not have
+# and NOT a until stop; and with cooldown 0 the ping fired on BOTH sessions, which it could not have
 # done if the first one had ended the run.
 is    "…and the loop KEEPS RUNNING — it exits via the session cap (exit 4)" "$NRC" "4"
 is    "…because it really ran every session after flagging"  "$(grep -cF '[notify:stuck]' "$NTF/run.log")" "2"
@@ -909,7 +909,7 @@ is    "…the flag lands in state.json for the TUI + web to read" \
 is    "…carrying the reason, so a surface can say WHY"          \
    "$(snap "$NTF" notify_reason)" "no evaluator moved in 3 sessions"
 has   "…and `rlt status` shows it, saying the run is still alive" "$NTF/status.txt" "FLAGGED for help since session #2"
-hasnt "…nor ends it as a success"                     "$NTF/run.log" "done_if satisfied"
+hasnt "…nor ends it as a success"                     "$NTF/run.log" "until satisfied"
 
 # ── 2. cooldown_sessions debounces, and {{reason}} carries the rationale on the wire ─────────────
 NCD="$(mkproj notifycd)"; : > "$NCD/NO_WORK"
@@ -990,7 +990,7 @@ is  "…and the halt pings exactly once, carrying the abort expression as {{reas
     "$(cat "$NAB/rlt/state/notified.txt" 2>/dev/null)" "over_iterations"
 
 # ── 5. §12.8: SUCCESS is not a cry for help — even with a detector still shouting ────────────────
-# The detector is LATCHED at 90 and `notify_if` is LIVE, so `done_if` and `notify_if` are both true on
+# The detector is LATCHED at 90 and `notify_if` is LIVE, so `until` and `notify_if` are both true on
 # the winning cycle. That combination is the whole test: they measure different axes (work finished vs.
 # a blocker still declared), so it is the ordinary case, not a contrived one, and it is the only shape
 # that can catch a suppression that keys off `res.halt` alone. A `notify:` block with no `notify_if`
@@ -1010,8 +1010,8 @@ workflow:
 summary: { enabled: false }
 EOF
 rlt_do "$NOK" run rlt/loop.yaml --max-sessions 3 > "$NOK/run.log" 2>&1
-is     "a satisfied done_if ends the run normally (exit 0)" "$?" "0"
-has    "…as a success"                                      "$NOK/run.log" "done_if satisfied"
+is     "a satisfied until ends the run normally (exit 0)" "$?" "0"
+has    "…as a success"                                      "$NOK/run.log" "until satisfied"
 absent "…and success does NOT notify even with notify_if TRUE on that cycle (§12.8 — hooks.on_stop is the ping-me-whatever-happens knob)" \
        "$NOK/rlt/state/notified.txt"
 # The positive control for that `absent`, and the reason it means anything. Same project, same
@@ -1478,17 +1478,17 @@ SZ=$(wc -c < "$EV/rlt/private/LOG.md" 2>/dev/null | tr -d ' ')
                             || bad "the env override was ignored" "${SZ}B"
 has "…and the rotation notice proves the cap actually fired" "$EV/rlt/private/LOG.md" "older entries dropped"
 
-# ── the project: --dir, the positional; the loop file: any name, any place ───────────────
+# ── the project: --dir, the positional; the workflow file: any name, any place ───────────────
 GF="$(mkproj globalflags)"
 ( cd "$WS" && PATH="$GF/bin:$PATH" "$RLT" --dir "$GF" run "$GF/rlt/loop.yaml" --max-sessions 2 > "$GF/dirrun.log" 2>&1 )
 is  "--dir runs the loop in another directory (exit 0)" "$?" "0"
 exists "…and the worker really worked there"           "$GF/did_work"
 
 GC="$(mkproj cfgflags)"
-mv "$GC/rlt/loop.yaml" "$GC/custom.yaml"        # the loop file at another path; evaluators still resolve from rlt/evaluators/
+mv "$GC/rlt/loop.yaml" "$GC/custom.yaml"        # the workflow file at another path; evaluators still resolve from rlt/evaluators/
 ( cd "$WS" && PATH="$GC/bin:$PATH" "$RLT" run "$GC/custom.yaml" "$GC" --max-sessions 2 > "$GC/run.log" 2>&1 )
-is  "rlt run takes a loop file of any name and the project as the positional (exit 0)" "$?" "0"
-has "…and the run really reached its Definition of Done" "$GC/run.log" "done_if satisfied"
+is  "rlt run takes a workflow file of any name and the project as the positional (exit 0)" "$?" "0"
+has "…and the run really reached its Definition of Done" "$GC/run.log" "until satisfied"
 
 # ── `rlt send …` subcommands (the aliases the web UI mirrors) ────────────────────────────
 SN="$(mkproj sendcmds)"; : > "$SN/NO_WORK"; echo 2 > "$SN/WORKER_SLEEP"
@@ -2656,7 +2656,7 @@ sec "13. rlt skills install — the /rlt:* skills reach all three agents"
 #   (a) the files land where each agent ACTUALLY looks   — asserted hermetically, below
 #   (b) the agent then DISCOVERS them                    — asserted against the real CLIs, free
 # and the one that actually matters:
-#   (c) the loop file recipes /rlt:new is told to emit are configs that rlt will START.
+#   (c) the workflow file recipes /rlt:new is told to emit are configs that rlt will START.
 # (c) is the whole point of the phase: a setup skill that writes a config `capability::check`
 # refuses is worse than no setup skill at all.
 
@@ -2678,7 +2678,7 @@ has "copilot installs to the SAME neutral dir as codex" "$SK/i-copilot.log" ".ag
 absent "the un-namespaced dir name is never used" "$SK/.agents/skills/new"
 # the description is what Codex/Copilot ROUTE on — an empty copy would list a skill saying nothing
 has "the installed skill keeps its frontmatter"  "$SK/.agents/skills/rlt-new/SKILL.md" "description:"
-has "…and the capability-aware loop file template" "$SK/.agents/skills/rlt-new/SKILL.md" "<claude|codex|copilot>"
+has "…and the capability-aware workflow file template" "$SK/.agents/skills/rlt-new/SKILL.md" "<claude|codex|copilot>"
 
 # --- the ergonomics: no flags needed, and a bad agent writes nothing ------------------------
 D2="$WS/skills-default"; mkdir -p "$D2/rlt"
@@ -2714,7 +2714,7 @@ has "…and says so, non-fatally, when they are not" "$DN/doc.log" "are not inst
 # is the precise failure this whole phase exists to prevent. (the ceilings live under
 # `sequence.limits:` now; only claude REPORTS dollars (`limits.cost`) — so a cost guard is REFUSED on
 # codex, but merely INERT-but-loud on copilot, which self-caps via `--max-ai-credits`. §4.1/§7.3.)
-capcheck() { # capcheck <desc> <expect: ok|refused|inert> <loop file body>
+capcheck() { # capcheck <desc> <expect: ok|refused|inert> <workflow file body>
   local desc=$1 expect=$2 body=$3
   local d="$WS/cap-$(echo "$desc" | tr -cd '[:alnum:]' | cut -c1-16)"
   mkdir -p "$d/rlt/evaluators" "$d/rlt/state"; printf '%s' "$body" > "$d/rlt/loop.yaml"

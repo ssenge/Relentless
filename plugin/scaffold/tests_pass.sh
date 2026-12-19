@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starter evaluator (rlt/evaluators/tests_pass.sh) — resolved by the NAME `tests_pass` in done_if.
+# Starter evaluator (rlt/evaluators/tests_pass.sh) — resolved by the NAME `tests_pass` in until.
 # Prints an evaluation JSON to stdout. REPLACE the body with your real check.
 # Env rlt sets: RLT_SESSION, RLT_STEP, RLT_EVALUATOR, RLT_PROJECT_DIR.
 N="$(cat .passing 2>/dev/null || echo 0)"

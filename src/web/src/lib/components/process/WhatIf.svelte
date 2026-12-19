@@ -30,7 +30,7 @@
     </div>
   </div>
   <table>
-    <thead><tr><th></th><th>Option</th><th>Steps it affects</th><th class="r">saves</th></tr></thead>
+    <thead><tr><th></th><th>Option</th><th>Atoms it affects</th><th class="r">saves</th></tr></thead>
     <tbody>
       {#each options as o (o.id)}
         <tr>

@@ -11,10 +11,10 @@ run:
   own: [task.md, tools.yaml, reports/steps.jsonl]
   open_points: gates/open-points.md
   critic_scope: { append: prompts/critic-scope.md }     # rlt's standing text, then this one (`critic_scope: <file>` replaces it)
-  notes: notes.md                                      # a notes file between steps; each step's section is at most five lines
+  notes: notes.md                                      # a notes file between atoms; each atom's section is at most five lines
   config: run.yaml
   commit_inputs: { branch: main, message: "Inputs at run start" }     # the inputs a human filled in are committed before the run
-  scripts_runnable: [scripts]                         # a script a step wrote under scripts/ can run
+  scripts_runnable: [scripts]                         # a script an atom wrote under scripts/ can run
   hooks: { process: hooks.yaml, project: hooks.yaml }
   auto_note: scripts/waiting.sh
   evaluator_cache: { ignore: [notes.md] }
@@ -45,7 +45,7 @@ repair:
   deny: [inputs]
   sections: [{ text: "## The process\n\nIts steps are listed above; the app lives in `{{ app }}/`." }]
   trust: [{ failed_in: build, reenter: survey }]
-  checks: [scripts/fix-check.sh]                       # a repair in place must pass these, like a step's checks
+  checks: [scripts/fix-check.sh]                       # a repair in place must pass these, like an atom's checks
 tools:
   run: "scripts/tool-tier.sh {{ item }} {tool}"
   commits: ["{{ app }}"]

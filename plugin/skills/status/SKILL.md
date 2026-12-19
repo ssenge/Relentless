@@ -50,8 +50,8 @@ Summarize from the state JSON:
   (met ✔ / in_progress ◑ / regressed ⚠ / pending ·), and any `▲+N` delta. **Call out
   regressions loudly** — an evaluator that was met and broke is the most important signal (the attempt
   rolls that session back).
-- **Current step**: which step is running, and its **agent + model** (a mixed workflow runs
-  different agents at different steps — say which one is live).
+- **Current atom**: which atom is running, and its **agent + model** (a mixed workflow runs
+  different agents at different atoms — say which one is live).
 - **Run health**: current `session`, `phase`, `idle_secs` (flag if ≥240 = possible stall),
   `tokens_spent` vs the `limits.tokens` ceiling, `up_secs`. Note the **per-agent** token/cost
   breakdown if present — a mixed run's single total is otherwise uninterpretable.

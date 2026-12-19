@@ -5,7 +5,7 @@
 
 <div class="goal">
   {#if live && live.goals_total > 0}
-    <div class="h">{live.step || 'between steps'}</div>
+    <div class="h">{live.step || 'between atoms'}</div>
     <div class="m"><b>{live.goals_met}</b> / {live.goals_total} goals met</div>
     <ul>
       {#each (live.evaluators ?? []).slice(0, 8) as v (v.name)}

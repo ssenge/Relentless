@@ -122,7 +122,7 @@ is "doctor --json: the evaluators' image has swe-metrics" \
 
 sec "rlt run — every measurement in $IMAGE"
 ( cd "$D" && PATH="$HPATH" "$RLT" run rlt/loop.yaml --max-sessions 1 > "$WS/run.log" 2>&1 )
-is "rlt run reaches done_if (exit 0)" "$?" "0"
+is "rlt run reaches until (exit 0)" "$?" "0"
 [ -e "$WS/HOST_SWE_METRICS_CALLED" ] && bad "swe-metrics never ran on the host" || ok "swe-metrics never ran on the host"
 value() { python3 -c "
 import json, sys

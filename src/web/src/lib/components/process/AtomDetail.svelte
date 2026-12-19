@@ -44,7 +44,7 @@
 
 <aside class="card detail">
   {#if !step && !mapStep}
-    <p class="empty">Click a step.</p>
+    <p class="empty">Click an atom.</p>
   {:else if !step}
     <div class="ph">Phase {mapStep.n.split('.')[0]}</div>
     <h3>{mapStep.n} {mapStep.name}</h3>
@@ -52,14 +52,14 @@
     {#if own.does}<h4>What it does</h4><p>{own.does}</p>{/if}
     {#if own.done}<h4>Done when</h4><p>{own.done}</p>{/if}
     <Facts facts={rest} />
-    <p class="empty">No result recorded for this step yet.</p>
+    <p class="empty">No result recorded for this atom yet.</p>
   {:else}
     {@const [num, title] = split(step.name)}
     <div class="ph">Phase {phaseName(d, step.phase)}</div>
     <h3>{num} {title}</h3>
     <div class="chips">
       <span class="chip" class:ok={step.met} class:bad={!step.met}>{KIND[step.kind] ?? step.kind}{step.met ? '' : ', not met'}</span>
-      <span class="chip">{{ ai: 'agent step', script: 'deterministic step', human: 'human gate' }[kind]}</span>
+      <span class="chip">{{ ai: 'agent atom', script: 'script atom', human: 'gate' }[kind]}</span>
       <span class="chip">{min(step.secs)} min</span>
       {#if share !== null}<span class="chip" title="of its agent sessions' time spent waiting on tools">{pct(share)} tool wait</span>{/if}
       <span class="chip">{new Date(step.start * 1000).toLocaleTimeString()}</span>
@@ -100,7 +100,7 @@
       <ol class="rounds">{#each step.why_rounds as w (w)}<li>{w}</li>{/each}</ol>
     {/if}
     {#if hits.length}
-      <h4>What-if options for this step</h4>
+      <h4>What-if options for this atom</h4>
       <ul class="checks">
         {#each hits as o (o.id)}<li><span class="mark ok">{chosen.has(o.id) ? '✓' : '·'}</span><div>{o.id} {o.title}<span class="kind">would save {min(o.saves[step.name])} min</span></div></li>{/each}
       </ul>
@@ -113,7 +113,7 @@
       {/if}
     {/each}
     {#if rest && Object.keys(rest).length}<h4>Facts</h4><Facts facts={rest} />{/if}
-    <h4>Tools the agent ran <span class="kind">on the step's own time axis</span></h4>
+    <h4>Tools the agent ran <span class="kind">on the atom's own time axis</span></h4>
     {#if !step.tools.length}
       <div class="empty">no agent tool calls logged</div>
     {:else}

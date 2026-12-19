@@ -54,9 +54,9 @@ workflow:
 
 # ── IF THIS FILE EVER STOPS BEING ENOUGH ─────────────────────────────────────────────────────
 # The term above laps in a fixed order. Other terms (`seq` of phases, `when`, `choice`, `par`, `each`, gates) run on
-# the process runner (docs/WORKFLOW_FILES.md). When you need control flow neither expresses, the same engine has a
-# Rust driver API: `rlt.step()` / `rlt.evaluator()` / `rlt.attempt()` from ordinary Rust, where `&&` short-circuits
-# and an `if` skips a step. → docs/RUST_API.md, examples/workflow.rs
+# the runner (docs/WORKFLOW_FILES.md). When you need control flow neither expresses, the same engine has a
+# Rust driver API: `rlt.run()` / `rlt.evaluate()` / `rlt.attempt()` from ordinary Rust, where `&&` short-circuits
+# and an `if` skips an atom. → docs/RUST_API.md, examples/workflow.rs
 # (COMMENTED ON PURPOSE: this file must run with zero edits.)
 
 heartbeat_secs: 30

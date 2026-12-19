@@ -4,9 +4,9 @@
 # this evaluator decides "is the loop making progress", projects wire it to abort_if, so a worker able
 # to append forged `merged` rows could end its own run.
 #
-#   met:true when, across the last K=3 qualifying steps (merged, and the two kinds below): no
+#   met:true when, across the last K=3 qualifying sessions (merged, and the two kinds below): no
 #   binary evaluator changed `met`, AND no numeric evaluator changed `value`. Evaluators with no row in the
-#   window are ignored; `stalled` ignores its OWN rows. Fewer than K qualifying steps ⇒ met:false.
+#   window are ignored; `stalled` ignores its OWN rows. Fewer than K qualifying sessions ⇒ met:false.
 #
 # K is hardcoded (library evaluators are parameterless — §5.1); a project overrides K by shadowing
 # this file in rlt/evaluators/stalled.sh. Only `merged` rows count — a rolled-back step's churn was
@@ -64,7 +64,7 @@ for s in steps:
 
 window = [s for (_, s) in steps][-K:]
 if len(window) < K:
-    print('{"met":false,"target":1,"rationale":"fewer than %d qualifying steps — not enough history to call a stall"}' % K)
+    print('{"met":false,"target":1,"rationale":"fewer than %d qualifying sessions — not enough history to call a stall"}' % K)
     sys.exit(0)
 
 # for every evaluator seen in the window, is it flat across the rows where it appears?
@@ -89,8 +89,8 @@ for j in sorted(evaluators):
 
 if changed:
     print(json.dumps({"met": False, "target": 1,
-        "rationale": "not stalled — moved in last %d steps: %s" % (K, ", ".join(changed))}))
+        "rationale": "not stalled — moved in the last %d sessions: %s" % (K, ", ".join(changed))}))
 else:
     print(json.dumps({"met": True, "target": 1,
-        "rationale": "STALLED — no evaluator moved across the last %d steps" % K}))
+        "rationale": "STALLED — no evaluator moved across the last %d sessions" % K}))
 PY

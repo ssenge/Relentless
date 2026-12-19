@@ -27,7 +27,7 @@ cost. So:
 
 1. **Report on demand.** When the operator asks "how's it going?", read `rlt/private/state.json`
    and give a tight scoreboard (evaluators N/M met against the workflow's `until`, what's met/blocked/regressed,
-   the current step + its agent, tokens, latest summary). Same content as `/rlt:status` — reuse
+   the current atom + its agent, tokens, latest summary). Same content as `/rlt:status` — reuse
    that judgment.
 
 2. **Answer the loop's questions — this is the job that has a deadline.** If `state.json` has a
@@ -48,7 +48,7 @@ cost. So:
 
 3. **Watch for trouble.** Flag: a regressed invariant (the attempt rolls that session back; the run
    may have aborted), a long idle (possible stall the watchdog should catch), approaching budget,
-   or a `stalled`-triggered `reconsider` step firing repeatedly (the loop keeps hitting the same
+   or a `stalled`-triggered `reconsider` atom firing repeatedly (the loop keeps hitting the same
    wall — worth a steering nudge).
 
 4. **Steer via the command bus** (`rlt send`). The operator can't interrupt a running

@@ -1,6 +1,6 @@
 ## Before you exit
 1. Do ONE focused chunk of real, correct work — no stubs.
-2. Rewrite `rlt/{{STATE}}` as crisp next-step advice for your successor.
+2. Rewrite `rlt/{{STATE}}` as crisp next-atom advice for your successor.
 3. Maintain the durable wiki at `rlt/state/wiki/` as an OKF v0.2 (Open Knowledge Format) knowledge base —
    atomic, LINKED markdown pages a knowledge-graph tool (e.g. Obsidian) can render; a pile of unlinked
    notes is NOT a wiki. Rules: ONE concept per file; a HYPHENATED, space-free filename so links resolve

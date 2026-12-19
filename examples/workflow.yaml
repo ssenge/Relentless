@@ -7,7 +7,7 @@
 # RUN as-is (the evaluator files it names are illustrative); it is meant to be COPIED from.
 #
 # REVISION 7 (2026-12-19): the ONE workflow-file form (rework stage 2): `steps:` became `atoms:`, the
-# `sequence:` became the term under `workflow:` (its `done_if` the top-level `until`), and `invariants`,
+# `sequence:` became the term under `workflow:` (its `until` the top-level `until`), and `invariants`,
 # `ratchet`, `gate_regressions` and `write_deny` moved into one `invariant:` block.
 #
 # REVISION 6 (2026-08-05): loaded for the first time against the shipped schema, and the stale Rust snippet in
@@ -17,14 +17,14 @@
 # them. Read the two side by side; where they differ, the difference is the point.
 #
 # ⛔ REV 5 = THE OWNER SIMPLIFICATION (2026-08-04, RUST_API §14.14): per-entry `if:` and per-evaluator
-# `attempt:`/`when:` are CUT from YAML. "Only simple loops, all evaluators run after every step, then
+# `attempt:`/`when:` are CUT from YAML. "Only simple loops, all evaluators run after every atom, then
 # attempting — everything more complex is the Rust API." The walk is a plain dispatch loop; `until:` +
 # `max:` and per-evaluator `timeout:` survive; the word "attempt" now means ONLY `rlt.attempt()`.
 #
 # ═══ WHAT THIS FILE IS, EXACTLY (HANDOFF §4c, D1) ═════════════════════════════════════════════
 # THIS FILE IS THE YAML PATH'S CONFIGURATION, AND NOTHING ELSE. **A RUST DRIVER NEVER READS IT.**
 #
-# The two paths are INDEPENDENT. The YAML path reads a loop file. The Rust path configures in Rust:
+# The two paths are INDEPENDENT. The YAML path reads a workflow file. The Rust path configures in Rust:
 #
 #     let rlt = Relentless::open(".")?
 #         .limits(Limits { tokens: Some(40_000_000), cost: None,
@@ -43,7 +43,7 @@
 #
 # So every knob below — `limits:`, `gate_regressions:`, `abort_if:`, `notify:`, `defaults:` — has a
 # Rust-side twin that is a METHOD, not a file. If you write Rust, everything is Rust. Drop a
-# loop file next to a Rust driver and it is IGNORED — not layered, not merged, not consulted.
+# workflow file next to a Rust driver and it is IGNORED — not layered, not merged, not consulted.
 #
 # WHY SO ABSOLUTE: a half-merge is the split-brain this design spent months avoiding. If `.limits()`
 # were overlaid on `limits:`, "what is my token ceiling" would have two answers and a precedence
@@ -54,7 +54,7 @@
 # ══════════════════════════════════════════════════════════════════════════════════════════════
 #
 # THE DIVISION (HANDOFF §4b.6, tightened by the rev-5 cut):
-#   YAML = LINEAR FLOW.  A step list, bounded repetition, a Definition of Done. The 80% case.
+#   YAML = LINEAR FLOW.  An atom list, bounded repetition, a Definition of Done. The 80% case.
 #   RUST = REAL CONTROL FLOW.  Branching on a value, nesting, knowing WHY something stopped.
 #
 # They are deliberately NOT equivalent. Chasing equivalence is what produced the node model
@@ -65,14 +65,14 @@
 # The term's nodes (an atom's name, `until` + `max` + `do`) are SERDE FIELDS, NOT A GRAMMAR. So
 # `src/core/sequence.rs` — ~14K of hand-written lexer + parser for `worker x3` and
 # `if stalled then reconsider` — is DELETED, not rewritten. What replaces it is serde derives over
-# a Vec of small structs, plus a ~30-line linear walk that calls the SAME `rlt.step()` primitive
+# a Vec of small structs, plus a ~30-line linear walk that calls the SAME `rlt.run()` primitive
 # the Rust driver calls.  ONE EXECUTION PRIMITIVE, TWO DRIVERS OVER IT.
 #
 # And the atoms below deserialize into the SAME shape the Rust builder produces —
 # `Atom::template().create("fix").model(..)` and `fix: { model: .. }` land on identical values.
 # (The constructor is `create`, not `named`: a template is INSTANTIATED, not renamed, and it
 # survives being created from. Rev 6 corrected the spelling.) That is why the two paths cannot
-# drift: there is no second definition of what a step is.
+# drift: there is no second definition of what an atom is.
 # ══════════════════════════════════════════════════════════════════════════════════════════════
 #
 # `stop::` (the whitelisted condition evaluator, `src/core/stop/mod.rs`) STAYS — the top-level `until`,
@@ -80,8 +80,8 @@
 # ONLY expression sites of a loop-shaped term: `if:` and per-evaluator `attempt:`/`when:` are gone.
 
 # ─────────────────────────────────────────────────────────────────────────────────────────────
-# roles — who does the work: an agent, a model, an effort each. The worker runs every step that names
-# no other role; a step names one with `role:`. The project's name is its folder's.
+# roles — who does the work: an agent, a model, an effort each. The worker runs every atom that names
+# no other role; an atom names one with `role:`. The project's name is its folder's.
 # ─────────────────────────────────────────────────────────────────────────────────────────────
 roles:
   worker:
@@ -90,30 +90,30 @@ roles:
                                    # had `harness/claude`, which only made sense while a second
                                    # family (naked LLMs) existed. D6 cut that family: without tools
                                    # a model cannot open a file or explore a repo, so it only ever
-                                   # covered fixed-input steps — not worth an HTTP client plus an
+                                   # covered fixed-input atoms — not worth an HTTP client plus an
                                    # async runtime in a codebase that has neither. Every agent is a
                                    # coding harness now, so the prefix distinguishes nothing.
     model: claude-opus-4-8[1m]     # a String, not an enum: new models arrive weekly
     effort: high
-  reviewer: { agent: claude, model: "claude-sonnet-5" }     # the `spec` step's second opinion
+  reviewer: { agent: claude, model: "claude-sonnet-5" }     # the `spec` atom's second opinion
   grinder: { agent: claude, model: claude-sonnet-5 }        # a cheaper model for the grind
 
 # ─────────────────────────────────────────────────────────────────────────────────────────────
 # defaults — YAML has exactly ONE of these. Rust has as many templates as the workflow has kinds
-# of step (`reading`, `sandboxed`, …). See gap (8): this is the single biggest thing YAML loses.
+# of atom (`reading`, `sandboxed`, …). See gap (8): this is the single biggest thing YAML loses.
 # (The Rust sample's read-only family was called `thinking` until D6; it was named for the naked-LLM
-# ideation step that D6 cut. It is `reading` now, and every agent is a harness.)
+# ideation atom that D6 cut. It is `reading` now, and every agent is a harness.)
 # ─────────────────────────────────────────────────────────────────────────────────────────────
 # ⚠ `isolation: none` IS THE DEFAULT, HERE AND IN rlt. Under `none` NOTHING below binds: not the
 # `readonly:`/`writable:` lists, not the `rlt/evaluators/` deny, not even the `rlt/private/` carve-out.
-# The worker has the whole filesystem. Only the three steps that say `isolation: sandbox` are
+# The worker has the whole filesystem. Only the three atoms that say `isolation: sandbox` are
 # confined at all. Never read a `readonly:` line in this file as a protection without checking the
-# tier of the step it sits on.
+# tier of the atom it sits on.
 defaults:
   isolation: none
 
 # ─────────────────────────────────────────────────────────────────────────────────────────────
-# steps — a bag of overrides per name, keyed by name. Same `Atom` struct as the Rust builder.
+# atoms — a bag of overrides per name, keyed by name. Same `Atom` struct as the Rust builder.
 # ─────────────────────────────────────────────────────────────────────────────────────────────
 atoms:
   survey:                          # nothing to override: the worker role (claude, effort high) is
@@ -128,13 +128,13 @@ atoms:
 
   spec:
     role: reviewer                 # a DIFFERENT REVIEWER looks at the survey — perspective
-                                   # diversity, bought per step.
+                                   # diversity, bought per atom.
                                    #
-                                   # ⚠ THE STRONGEST FORM IS A DIFFERENT VENDOR, and this step shipped
+                                   # ⚠ THE STRONGEST FORM IS A DIFFERENT VENDOR, and this atom shipped
                                    # on codex until 2026-08-05. Its role names another model now so
                                    # the sample runs for a reader with a single agent installed; if
                                    # you have two, make the `reviewer` role `{ agent: codex }` — the
-                                   # point being demonstrated is that the knob is PER STEP either way.
+                                   # point being demonstrated is that the knob is PER ATOM either way.
                                    #
                                    # ⚠ IF YOU DO: leave the role's `model:` out. Codex must not be
                                    # handed a model name — on a ChatGPT account that is a hard 400,
@@ -145,7 +145,7 @@ atoms:
       Turn rlt/state/wiki/survey.md into an implementable spec at rlt/state/wiki/spec.md.
       Assume the survey is incomplete; say what it missed.
 
-  # The next three steps touch real source. Each one repeats `isolation` + `readonly` because the
+  # The next three atoms touch real source. Each one repeats `isolation` + `readonly` because the
   # single `defaults:` block holds one family only. In Rust these are
   # three `.create()` calls off one `sandboxed` template. See gap (8).
   implement:
@@ -162,7 +162,7 @@ atoms:
                                    # instead, so that costs a well-behaved evaluator nothing.
                                    # See docs/WORKFLOW_FILES.md → "An evaluator may not write the project tree".
     readonly: [tests/, rlt/evaluators/]
-    writable: [tests/]             # this step SHOULD add tests, so it re-grants exactly that one
+    writable: [tests/]             # this atom SHOULD add tests, so it re-grants exactly that one
                                    # deny. `rlt/evaluators/` stays denied.
     prompt: "Implement rlt/state/wiki/spec.md. Add tests alongside."
 
@@ -192,13 +192,13 @@ atoms:
 #
 # ⛔ REV 5: THE EVALUATOR-LEVEL `attempt:` IS CUT (owner, 2026-08-04 — RUST_API §14.14), and with it the
 # old "two meanings of attempt" hazard: **"attempt" now means ONLY `rlt.attempt()`** (the Rust git control).
-# ALL run-set evaluators run after every verified step — which is what the shipped engine already does —
-# and the per-step keep/rollback attempt follows. The "final exam" pattern (cheap evaluators stop the
-# expensive one running) is exclusively a Rust-path feature: `rlt.evaluator(&tests).met() &&
-# rlt.evaluator(&load).met()` short-circuits, so `&&` IS the decision.
+# ALL run-set evaluators run after every verified atom — which is what the shipped engine already does —
+# and the per-atom keep/rollback attempt follows. The "final exam" pattern (cheap evaluators stop the
+# expensive one running) is exclusively a Rust-path feature: `rlt.evaluate(&tests).met() &&
+# rlt.evaluate(&load).met()` short-circuits, so `&&` IS the decision.
 #
 # THE ACCEPTED COST, VISIBLE RIGHT HERE: `load_ok` is ~40 min of synthetic load and now runs after
-# EVERY verified step — across ~20 cycles that is ~40 HOURS where the Rust sample spends ~40 minutes.
+# EVERY verified atom — across ~20 cycles that is ~40 HOURS where the Rust sample spends ~40 minutes.
 # The honest YAML answers: make the load evaluator cheap (a smoke variant), run the full one rarely by
 # hand, or take the Rust path. That boundary is the point of the ruling.
 # ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -230,7 +230,7 @@ evaluators:
 # then spec, implement, fix-until-green, harden, document — then the list wraps, until the top-level
 # `until` holds or a ceiling ends the run. What `if:` used to
 # buy here (skip `spec` while the survey is thin, skip `document` until perf is proven) is exactly
-# the conditional dispatch that now belongs to the Rust path. The cost is a wasted-ish step early
+# the conditional dispatch that now belongs to the Rust path. The cost is a wasted-ish atom early
 # on (documenting before perf is green); the win is a grammar with no conditionals, no fall-through
 # semantics, and no all-false-lap edge case.
 # ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -246,8 +246,8 @@ evaluators:
 #
 # (b) `max:` IS A CONTRACT, NOT A BUDGET. Spending it without the condition ever holding ABORTS the
 #     run (`core/walk.rs`) — it does not quietly move to the next entry. Exhaustion and convergence
-#     used to take the same branch, which meant a step burning its whole bound against an evaluator that
-#     was TIMING OUT looked exactly like a step that had succeeded. Choose these numbers as the
+#     used to take the same branch, which meant an atom burning its whole bound against an evaluator that
+#     was TIMING OUT looked exactly like an atom that had succeeded. Choose these numbers as the
 #     point at which a human should be told, because that is what they now mean.
 #
 # ⚠ AND ONE DIVERGENCE FROM THE RUST SAMPLE, HERE IN THE OPEN: on a rejected spec `workflow.rs` does
@@ -295,7 +295,7 @@ workflow:
 # (1) NO NATIVE EVALUATORS.  `p99_ok` is a Rust closure in the Rust sample — it reads one field out of
 #     rlt/state/bench.json and returns a Evaluation with the number attached. Here it must become
 #     rlt/evaluators/p99_ok.sh parsing the same JSON with jq.
-#     CONSEQUENCE for this workflow: equivalent in effect, but a fork per evaluator per step, and the
+#     CONSEQUENCE for this workflow: equivalent in effect, but a fork per evaluator per atom, and the
 #     rationale string ("p99 4.2ms") is now the script's stdout contract instead of a compiler-
 #     checked `format!`. Cheap to accept here. It stops being cheap when the check needs state the
 #     shell cannot hold.
@@ -304,12 +304,12 @@ workflow:
 #     3 times and never got good" from "it got good on try 2", and asks the human for prior art
 #     only in the first case. Here `until: … max: 3` runs and the lap simply moves on — and since
 #     rev 5 cut `if:`, the next entry cannot even re-test the condition: there is NO conditional
-#     dispatch in YAML at all. An entry cannot be skipped; the lap runs everything until `done_if`.
-#     CONSEQUENCE: the same steps run in the same order — but the "3 surveys and still thin" message
+#     dispatch in YAML at all. An entry cannot be skipped; the lap runs everything until `until`.
+#     CONSEQUENCE: the same atoms run in the same order — but the "3 surveys and still thin" message
 #     has nowhere to come from, so the human never learns the loop gave up on discovery rather than
 #     skipping it. Anything that needs the reason, not just the result, is a Rust case.
 #
-# (3) NO NESTING.  Every entry is one step at the top level. The Rust sample has an 8-iteration
+# (3) NO NESTING.  Every entry is one atom at the top level. The Rust sample has an 8-iteration
 #     grind loop INSIDE a 20-cycle outer loop, each with its own exit condition.
 #     CONSEQUENCE here: none visible, because `until: max: 8` on `fix` happens to be exactly the
 #     inner loop, and the outer cycle is the walk's own wrap-around. That coincidence is why this
@@ -318,10 +318,10 @@ workflow:
 #
 # (4) NO ARBITRARY SIDE EFFECTS.  The Rust sample ends with
 #     `std::fs::write("rlt/state/RELEASE_NOTES.md", rlt.summary())`.
-#     CONSEQUENCE: here that must become part of the `document` step's prompt (the worker writes it,
+#     CONSEQUENCE: here that must become part of the `document` atom's prompt (the worker writes it,
 #     and may not) or an `on_session_end` hook. The deterministic thing became a probabilistic one.
 #
-# (5) EXPRESSIONS, NOT CLOSURES.  Every `until:` / `done_if:` / `abort_if:` above is the whitelisted
+# (5) EXPRESSIONS, NOT CLOSURES.  Every `until:` / `until:` / `abort_if:` above is the whitelisted
 #     `stop::` grammar: evaluator names, `.value` / `.max`, the aggregates, run-level scalars,
 #     AND/OR/NOT. No arithmetic across evaluators, no reading the diff, no calling out.
 #     CONSEQUENCE: nothing in THIS workflow needs more. And the trade runs the other way too —
@@ -329,7 +329,7 @@ workflow:
 #     Rust closure is neither. This gap is not purely a loss.
 #
 # (6) ONE NOTIFICATION LEVEL, NOT THREE.  The answer is explicit:
-#       info   NO YAML SPELLING. There is no field that emits a mid-flow message. Steps and
+#       info   NO YAML SPELLING. There is no field that emits a mid-flow message. Atoms and
 #              evaluations still land in the log automatically; commentary does not.
 #       ask    REACHED, exactly once, as `notify_if:` + `notify:`. That pair IS the `ask` contract —
 #              a message goes out, the loop continues regardless.
@@ -338,7 +338,7 @@ workflow:
 #              from the config the worker can see. The worker can never block the run.
 #     CONSEQUENCE for this workflow, and it is the sharpest one on this list: the Rust sample calls
 #     `rlt.block("rate limiter is green and ready to tag. Approve the release?")` before it ships.
-#     This file CANNOT wait for that approval. It ships unattended — or you end `done_if` one step
+#     This file CANNOT wait for that approval. It ships unattended — or you end `until` one atom
 #     short of shipping and tag by hand. Additionally, the Rust sample's three `ask` sites carry
 #     three DIFFERENT messages (survey thin / build did not converge / performance attempt failed);
 #     `notify_if: stalled` fires one templated `{{reason}}` for all of them.
@@ -346,27 +346,27 @@ workflow:
 # (7) NO CONTROL OVER *WHEN* THE KEEP-OR-ROLLBACK DECISION HAPPENS.  This is `rlt.attempt()`
 #     (HANDOFF §4c, D2). Since rev 5 there is no naming hazard left: the evaluator-level `attempt:` field
 #     was cut (owner, 2026-08-04), so "attempt" means exactly this — whether WORK LANDS.
-#       RUST:  `rlt.step()` ALWAYS STAGES — every session is committed on its own branch and the
+#       RUST:  `rlt.run()` ALWAYS STAGES — every session is committed on its own branch and the
 #              span accumulates, nothing merges. The driver then calls `rlt.attempt()?` at a moment it
 #              chooses, and rlt decides keep-or-rollback over ALL evaluations consulted since the last
 #              attempt, applying `on_regression`. The driver says WHEN; the policy says WHAT.
-#       YAML:  the walk attempts after EVERY verified step, automatically. There is no field for it and
-#              no way to widen or narrow the span. (This file's span is therefore always one step.)
+#       YAML:  the walk attempts after EVERY verified atom, automatically. There is no field for it and
+#              no way to widen or narrow the span. (This file's span is therefore always one atom.)
 #     WHICH IS BETTER FOR WHICH CASE — the honest answer is that YAML's automatic attempt is right most
 #     of the time:
-#       · AUTOMATIC (YAML) WINS when each step is independently good-or-bad — a build-test-fix loop
-#         like this one. Gating per step gives the tightest possible blast radius: a bad `fix`
+#       · AUTOMATIC (YAML) WINS when each atom is independently good-or-bad — a build-test-fix loop
+#         like this one. Gating per atom gives the tightest possible blast radius: a bad `fix`
 #         session is discarded immediately and never contaminates the next. It also needs no
 #         discipline: there is no line to forget.
 #       · EXPLICIT (RUST) WINS when a UNIT OF WORK SPANS SEVERAL STEPS AND IS ONLY EVALUATORABLE AT THE
 #         END — the migration case. `implement` alone leaves the tree red BY DESIGN and `fix` makes
-#         it green; verified per step, `implement` looks like a regression and a `rollback` policy
+#         it green; verified per atom, `implement` looks like a regression and a `rollback` policy
 #         throws away the half that was correct, then the loop redoes it and livelocks. One
 #         `rlt.attempt()` after `fix` evaluators the pair as one thing, which is what it is.
 #         (This is the same asymmetry that made `on_regression: annotate` the default: a regression
 #         is sometimes the necessary local minimum. YAML's answer is to never roll back; Rust's is
 #         to widen what "the change" means.)
-#     CONSEQUENCE for THIS workflow: none — every step here is independently evaluatorable, which is
+#     CONSEQUENCE for THIS workflow: none — every atom here is independently evaluatorable, which is
 #     part of why it fits YAML. Cost of the Rust version: an unattempted span is a NO-OP, so a driver
 #     that forgets `rlt.attempt()` advances base never. rlt does not guess — it neither auto-merges
 #     (it must not make a call it was not given) nor auto-rolls-back (discarding an overnight run
@@ -374,29 +374,29 @@ workflow:
 #     `git merge` command that lands it. YAML cannot have that bug at all.
 #
 # (8) STEP TEMPLATES — ONE `defaults:` BLOCK IS NOT ENOUGH.  Rust has two families here, `reading`
-#     and `sandboxed`, and could have as many as the workflow has kinds of step. Merge rules there:
+#     and `sandboxed`, and could have as many as the workflow has kinds of atom. Merge rules there:
 #     scalars OVERRIDE, `readonly` ACCUMULATES, `writable` SUBTRACTS — and the two lists must spell
 #     a directory IDENTICALLY (trailing slash included), because subtraction compares paths.
 #     CONSEQUENCE, visible above: `defaults:` is spent on the harness family, so `survey` must
 #     re-state `agent` and `effort` to escape it, and `implement`/`fix`/`harden` each REPEAT
 #     `isolation: sandbox` and `readonly: [tests/, rlt/evaluators/]` — three copies of one protection.
-#     What is lost is not the typing, it is the ACCUMULATION: in Rust a derived step cannot silently
-#     drop a `readonly` its template set, so a fourth sandboxed step is safe by construction. Here,
-#     a fourth sandboxed step that forgets the `readonly:` line can delete tests, and nothing warns.
+#     What is lost is not the typing, it is the ACCUMULATION: in Rust a derived atom cannot silently
+#     drop a `readonly` its template set, so a fourth sandboxed atom is safe by construction. Here,
+#     a fourth sandboxed atom that forgets the `readonly:` line can delete tests, and nothing warns.
 #     `defaults:` overrides; it does not accumulate. If ONE thing on this list should be fixed in
 #     the YAML schema, it is this one — note that (7) explicitly is NOT: automatic attempting is the
 #     right default, not a missing feature.
 #     AND THE SECOND-ORDER COST, visible at `spec:` above: because there is exactly one `defaults:`,
-#     every step that does not belong to its family has to ESCAPE it, and escaping needs an opt-out
+#     every atom that does not belong to its family has to ESCAPE it, and escaping needs an opt-out
 #     value (`model: ""`) rather than simply not opting in. Rust has no such problem — `Atom::new`
 #     starts from nothing and `Atom::template()` families are opted INTO — so this whole class of
 #     bug (clear-a-default) does not exist on that path. That is a real difference, not a spelling.
 #
 # ── WHAT YAML KEEPS, which is most of it ─────────────────────────────────────────────────────
-# Every step option (agent, model, effort, isolation, readonly, writable, prompt) · script AND
+# Every atom option (agent, model, effort, isolation, readonly, writable, prompt) · script AND
 # rubric evaluators · per-evaluator `timeout:` · repetition with a bound (`until:`+`max:`/`times:`) ·
-# ceilings · invariants · `done_if` / `abort_if` · `on_regression` · `notify_if` / `notify` · and
-# per-step keep-or-rollback with no line to forget. For a linear build-test-fix loop — which is most projects, and very nearly this one —
+# ceilings · invariants · `until` / `abort_if` · `on_regression` · `notify_if` / `notify` · and
+# per-atom keep-or-rollback with no line to forget. For a linear build-test-fix loop — which is most projects, and very nearly this one —
 # this file is the better choice: it is shorter, it is validated at startup rather than at runtime,
 # the dashboard can render its conditions, and it needs no Rust toolchain. Reach for the Rust driver
 # when you hit (2), (3), (4), (6) or (7) — not before.

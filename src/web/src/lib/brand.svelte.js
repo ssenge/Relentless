@@ -1,4 +1,4 @@
-// The look a process brings (`ui.brand` in its process file): name, accent colour, logo. rlt's own look is the
+// The look a process brings (`ui.brand` in its workflow file): name, accent colour, logo. rlt's own look is the
 // default; a process that belongs to someone wears theirs. The colours are checked again here: they go into a style.
 const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 

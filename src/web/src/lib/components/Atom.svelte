@@ -10,9 +10,9 @@
   const phase = $derived(state?.phase || '—');
 </script>
 
-<section class="card step">
+<section class="card atom">
   <div class="lead">
-    <span class="klabel">current step</span>
+    <span class="klabel">current atom</span>
     <div class="row">
       <span class="name mono">{step}</span>
       <span class="am mono">
@@ -24,7 +24,7 @@
 </section>
 
 <style>
-  .step {
+  .atom {
     display: flex; align-items: center; justify-content: space-between; gap: 16px;
     padding: 16px 20px; flex-wrap: wrap;
   }

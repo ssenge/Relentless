@@ -22,7 +22,7 @@ evaluator:
 atoms:
   worker: {}                             # pure defaults — Opus does the proof work
 
-  # THE PERSPECTIVE-DIVERSITY ATOM. When the run stalls, step back on a DIFFERENT VENDOR — a Claude
+  # THE PERSPECTIVE-DIVERSITY ATOM. When the run stalls, atom back on a DIFFERENT VENDOR — a Claude
   # rabbit hole is not necessarily a Codex rabbit hole. stage_only ⇒ nothing merges; the work stages
   # and the next worker session attempts it. (Swap `codex` for any installed agent; run `rlt doctor rlt/loop.yaml` first.)
   reconsider:
@@ -50,7 +50,7 @@ workflow:
     seq:
       # up to four grunt sessions on Opus — but the repeat ENDS EARLY the moment progress resumes…
       - { until: "NOT stalled", max: 4, do: worker }
-      # …so `reconsider` is reached only when all four stayed flat: step back on Codex. There is no
+      # …so `reconsider` is reached only when all four stayed flat: atom back on Codex. There is no
       # `when:` in the loop shape (the Rust driver API owns conditional flow); a converging `until:`
       # repeat falling through to the next entry is how a recovery atom stays conditional here.
       - reconsider

@@ -9,14 +9,14 @@
   import PhaseMap from '$lib/components/process/PhaseMap.svelte';
   import Projects from '$lib/components/process/Projects.svelte';
   import RunControls from '$lib/components/process/RunControls.svelte';
-  import StepDetail from '$lib/components/process/StepDetail.svelte';
+  import AtomDetail from '$lib/components/process/AtomDetail.svelte';
   import TimeAxis from '$lib/components/process/TimeAxis.svelte';
   import WhatIf from '$lib/components/process/WhatIf.svelte';
   import MapView from '$lib/components/map/MapView.svelte';
   import { brand } from '$lib/brand.svelte.js';
   import { derive, kpis, notes, split } from '$lib/process/derive.js';
 
-  // A process run (rlt run <process file>): the projects of `rlt serve --projects` and the new-project form; for one project where
+  // A process run (rlt run <workflow file>): the projects of `rlt serve --projects` and the new-project form; for one project where
   // the run is (the map and its substeps), what waits for a human, the controls, the figures, where the time went, a step in
   // full and the process's own what-if. What a process adds comes through its overlay (`ui.overlay`); rlt knows nothing of it.
   let map = $state(null);
@@ -173,7 +173,7 @@
       {#if whatif}<WhatIf {whatif} {d} bind:chosen bind:showSaved onselect={(n) => (selected = n)} />{/if}
       <div class="prof">
         <TimeAxis {d} {selected} onselect={(n) => (selected = n)} options={whatif?.options ?? []} {chosen} {showSaved} />
-        <StepDetail {step} {mapStep} {d} folder={profile?.folder ?? ''} briefUrl={(id) => join('/api/process', `report=brief&step=${encodeURIComponent(id)}`)} options={whatif?.options ?? []} {chosen} />
+        <AtomDetail {step} {mapStep} {d} folder={profile?.folder ?? ''} briefUrl={(id) => join('/api/process', `report=brief&step=${encodeURIComponent(id)}`)} options={whatif?.options ?? []} {chosen} />
       </div>
       <HotSpots {d} onselect={(n) => (selected = n)} />
       {#if Object.keys(facts).length}<section class="card"><h2>The process's own facts</h2><Facts {facts} /></section>{/if}

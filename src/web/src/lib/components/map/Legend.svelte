@@ -29,11 +29,11 @@
     </section>
     <section>
       <h4>When they light up</h4>
-      <p>Every light is a recorded step of an agent, never a guess. A file an agent <b class="r">reads</b> lights its symbols white-gold (only those in the lines it read, when it named lines);
+      <p>Every light is a recorded move of an agent, never a guess. A file an agent <b class="r">reads</b> lights its symbols white-gold (only those in the lines it read, when it named lines);
         a file it <b class="w">writes or edits</b> lights its symbols orange. The light cools with a half-life of three minutes of the run's own time, and the line between two hot nodes glows.</p>
       <p>The right graph starts empty: a symbol <b>appears when its file is written</b>. The cursor, the ticker and the code below follow the agents.</p>
       <p>A legacy file that has a counterpart in the new code is tinted in the accent colour once the counterpart exists, and a curve joins the pair (when the process names the pairs).
-        In a live run an evaluator's evaluation flashes the files of its step: green met, amber not met.</p>
+        In a live run an evaluator's evaluation flashes the files of its atom: green met, amber not met.</p>
     </section>
   </div>
 {/if}

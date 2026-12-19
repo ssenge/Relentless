@@ -59,7 +59,7 @@ function fromGoal(g) {
 
 /** Map the loop phase to a status color for the header dot. The four outer-loop stages are
  *  inject / run / evaluate / attempt; only RUN has a worker burning tokens, so only it reads 'good'.
- *  `staging` (a reconsider step) reads like `backoff` — the loop stepped back to think. */
+ *  `staging` (a reconsider atom) reads like `backoff` — the loop stepped back to think. */
 export function phaseStatus(phase) {
   switch (phase) {
     case 'run':      return 'good';

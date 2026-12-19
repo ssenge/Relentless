@@ -60,7 +60,7 @@ claude --version; codex --version; copilot --version
 the one Step 0a printed — but they are independent choices (you can drive Codex from Claude Code),
 so let the user override. **If 0a printed `UNKNOWN`, ASK. Never assume.**
 
-Write it as the role every step runs on by default, `roles: { worker: { agent: claude|codex|copilot } }`
+Write it as the role every atom runs on by default, `roles: { worker: { agent: claude|codex|copilot } }`
 in `rlt/loop.yaml`. Then obey the matrix below.
 
 ### The capability matrix — VERIFIED, do not re-derive
@@ -79,7 +79,7 @@ in `rlt/loop.yaml`. Then obey the matrix below.
 
 1. **`limits.cost` and `abort_if: over_cost` are CLAUDE-ONLY.** Codex and Copilot cannot
    price a session in dollars, so `rlt` refuses the config outright rather than let a spend guard
-   silently never fire. **This is checked per step:** even one step on a Codex role in an otherwise
+   silently never fire. **This is checked per atom:** even one atom on a Codex role in an otherwise
    Claude workflow makes a `cost` guard uncoverable — use **`limits.tokens` (output
    tokens)** instead, which works on all three. (Copilot can additionally cap itself with
    `--max-ai-credits <n>` via `worker_args`.)
@@ -131,9 +131,9 @@ single clause of the Definition of Done. For each, decide:
 Mark any **soundness/invariant** evaluator (things that must STAY true — "never break the build", "no
 wrong results") for the `invariant.conditions:` list you'll write in Step 4 — not with a per-evaluator flag.
 
-**There is no `recheck:` any more.** Every evaluator in the run-set runs after every step. To skip
-verifying on a purely-exploratory step, that STEP sets `stage_only: true` (Step 4.5) — the lever is
-per-step, not per-evaluator.
+**There is no `recheck:` any more.** Every evaluator in the run-set runs after every atom. To skip
+verifying on a purely-exploratory atom, that ATOM sets `stage_only: true` (Step 4.5) — the lever is
+per-atom, not per-evaluator.
 
 ## Step 3 — Write the evaluator files
 
@@ -239,7 +239,7 @@ same whitelisted condition grammar over evaluator **names** (NOT arbitrary code)
     only — the worker can reach it and the ledger has no integrity check.
   - **Do not reuse one detector across clauses.** `notify_if: "stalled"` next to a
     `{ until: "NOT stalled", max: 3, do: worker }` entry pages the human at the attempt of the session
-    that just ran, one full cycle before the recovery step is dispatched. Either drop the `until:`
+    that just ran, one full cycle before the recovery atom is dispatched. Either drop the `until:`
     bound, or give `notify_if` the stricter detector (`stuck.value >= 85`).
   - **Only propose a detector that resolves.** `stalled` is shipped; `stuck` and `blocked` are evaluators
     you must WRITE into `rlt/evaluators/` in Step 3 first — naming one that resolves to no file is a hard
@@ -276,7 +276,7 @@ for more when the run risks going down a rabbit hole.
 
   The `seq` repeats from the top, forever, until the top-level `until` holds (exit 0) or `abort_if` (exit 3).
 
-**The headline pattern — vendor-diverse reconsider.** When a run stalls, a step-back on a *different
+**The headline pattern — vendor-diverse reconsider.** When a run stalls, an atom-back on a *different
 vendor* breaks the local optimum better than the same vendor's stronger model — a Claude rabbit hole
 is not necessarily a Codex one. And grunt work on a cheap worker + the step-back on a strong one is
 the cost argument. Offer this when the project is open-ended/research-shaped:
@@ -367,7 +367,7 @@ evaluation ledger, the bus, the scoreboard). You author nothing in either. Write
 
 ```yaml
 roles:
-  worker:                                # the role every step runs on unless it names `role:`
+  worker:                                # the role every atom runs on unless it names `role:`
     agent: "<claude|codex|copilot>"      # from Step 0 — REQUIRED
     # model: "<model>"                   # claude: "claude-opus-4-8[1m]" · copilot: auto · codex: OMIT
     # effort: <low|medium|high|xhigh|max>  # NOT with copilot's model: auto
@@ -383,8 +383,8 @@ evaluator:
 
 atoms:
   worker: {}                             # add more only if Step 4.5 designed them
-  # a step may also carry `prompt:` (its specific ask) and `role_prompt:` (generic role framing,
-  # e.g. a "reconsider" red-team step: { stage_only: true, role_prompt: "...", prompt: "..." })
+  # an atom may also carry `prompt:` (its specific ask) and `role_prompt:` (generic role framing,
+  # e.g. a "reconsider" red-team atom: { stage_only: true, role_prompt: "...", prompt: "..." })
 
 invariant:
   conditions: [<evaluator names that must STAY met>]
@@ -441,7 +441,7 @@ runs the session on a throwaway branch, and keeps it only if the evaluators pass
 ## Step 7 — Validate: `rlt doctor`, then `rlt plan`
 
 **`rlt doctor` first — it is the check that catches a loop-shaped workflow file the chosen agent(s) cannot honour**
-(a cost guard on a codex step, a model name codex will reject, a stray `effort:`). It verifies every
+(a cost guard on a codex atom, a model name codex will reject, a stray `effort:`). It verifies every
 agent the file names is installed AND that every key you wrote is one that agent can deliver:
 ```bash
 rlt doctor rlt/loop.yaml

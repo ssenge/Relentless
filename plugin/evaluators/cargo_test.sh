@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Built-in evaluator: cargo test → evaluation JSON. Counts passed/total from the summary.
-# met when all tests pass. Parameterless: name `cargo_test` in a done_if/abort_if condition and it resolves by NAME.
+# met when all tests pass. Parameterless: name `cargo_test` in a until/abort_if condition and it resolves by NAME.
 out="$(cargo test 2>&1)"
 # parse "test result: ok. N passed; M failed"
 passed=$(printf '%s' "$out" | grep -oE '[0-9]+ passed' | awk '{s+=$1} END{print s+0}')

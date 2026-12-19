@@ -1,7 +1,7 @@
 # Reference image: OpenAI Codex as an rlt worker (and rubric evaluator ruler) under `isolation: container`.
 #
 #   docker build -t rlt-codex docker/codex
-#   # loop file:  roles: { worker: { agent: "codex" } }   defaults: { isolation: "container", image: "rlt-codex" }
+#   # workflow file:  roles: { worker: { agent: "codex" } }   defaults: { isolation: "container", image: "rlt-codex" }
 #
 # It follows rlt's IMAGE CONTRACT (docs/WORKFLOW_FILES.md → "The container tier runs the agent"):
 #   - the agent CLI on PATH for ANY uid — rlt runs the container as the project's owner, never root;
