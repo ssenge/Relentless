@@ -42,7 +42,7 @@ const WORKS: &str = ": > started\n: > did_work\ngit add did_work >/dev/null 2>&1
 const HANGS: &str = ": > started\nsleep 30\n";
 
 /// A project: a git repo on `main`, a fake `claude` running `worker_body`, a `worked` evaluator (met
-/// once `did_work` exists) and a loop file with the given `sequence:` lines.
+/// once `did_work` exists) and a workflow file with the given `sequence:` lines.
 fn project(worker_body: &str, sequence: &str) -> (tempfile::TempDir, String) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
@@ -275,7 +275,7 @@ fn done_prints_only_the_report_on_stdout_and_logs_to_run_log() {
     assert!(log.contains(r["run_id"].as_str().unwrap()), "run.log must carry the run id:\n{log}");
 }
 
-/// ABORTED by `abort_if` after a session, and the precedence rule: when `done_if` and `abort_if`
+/// ABORTED by `abort_if` after a session, and the precedence rule: when `until` and `abort_if`
 /// hold at the same session end, done wins.
 #[test]
 fn abort_if_reports_aborted_and_loses_to_done_in_the_same_session() {
@@ -430,7 +430,7 @@ fn base_branch_flag_overrides_the_config() {
     assert_eq!(git(dir, &["rev-parse", "main"]), main_before, "main must not move");
 }
 
-/// No `sequence.limits` at all: nothing implicit ends the run early — it runs until `done_if`.
+/// No `sequence.limits` at all: nothing implicit ends the run early — it runs until `until`.
 #[test]
 fn a_run_without_limits_runs_until_done() {
     // the third session's work is the first that meets the evaluator.

@@ -118,7 +118,7 @@ impl<'a> Parser<'a> {
             let right_literal = matches!(self.peek(), Some(Tok::Num(_)));
             let right = self.parse_atom()?;
             let right_count = self.last_count.take();
-            // k > n: a group threshold no outcome can reach is a typo, and a `done_if` built on it
+            // k > n: a group threshold no outcome can reach is a typo, and a `until` built on it
             // would run to its ceiling. Only a LITERAL is checked — a run term like `budget_total`
             // reads infinity at startup and would be refused for no reason.
             match (left_count, right_count) {
@@ -216,7 +216,7 @@ impl<'a> Parser<'a> {
 
         // A subset is only meaningful on an aggregate. Reject it on anything else rather than
         // silently ignoring it — a silent "accepted but ignored" subset is a real footgun in a
-        // user's loop file.
+        // user's workflow file.
         if let Some((s, sub)) = &subset {
             if !matches!(name, "all_goals" | "count_met" | "count_regressed" | "total" | "met_fraction" | "any_regressed") {
                 bail!("`{name}` does not take a subset — `({s})` belongs on an aggregate (count_met, total, met_fraction, all_goals, any_regressed, count_regressed)");
@@ -280,8 +280,8 @@ impl<'a> Parser<'a> {
                 Some(t) => t > 0 && c.sessions_done >= t,
                 None => false, // no cap (0/unset) => never over
             }),
-            // "any evaluator that RAN this step returned error". No evaluator ran => false: a skipped
-            // step reports no errors because there were none to have, not because it forgot.
+            // "any evaluator that RAN this atom returned error". No evaluator ran => false: a skipped
+            // atom reports no errors because there were none to have, not because it forgot.
             "any_evaluator_error" => Val::Bool(!c.evaluator_errors.is_empty()),
             // ── the attempt's own history (`core::ratchet`) ─────────────────────────────────────
             // Process-internal, like `over_iterations`: computed from what the ATTEMPT decided, in the

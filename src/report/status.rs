@@ -41,7 +41,7 @@ pub struct Status {
     pub stop_reason: Option<String>,
     /// where the loop is: `starting` · `inject` · `run` · `evaluate` · `attempt` · `backoff` · `staging` · `done`.
     pub phase: String,
-    /// the step being run; `null` before the first and on a driver between steps.
+    /// the atom being run; `null` before the first and on a driver between atoms.
     pub current_step: Option<CurrentStep>,
     /// the session number within this run.
     pub session: u32,
@@ -59,7 +59,7 @@ pub struct Status {
     pub paths: Paths,
 }
 
-/// The step being run, and who runs it.
+/// The atom being run, and who runs it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CurrentStep {
     pub name: String,
@@ -74,7 +74,7 @@ pub struct CurrentStep {
 pub struct LiveEvaluator {
     /// its latest evaluation; `null` until it has run.
     pub last: Option<EvaluationView>,
-    /// counted toward `done_if` (the DoD-set), as opposed to a control evaluator like `stalled`.
+    /// counted toward `until` (the DoD-set), as opposed to a control evaluator like `stalled`.
     pub in_dod: bool,
     /// `null` for an evaluator that is not ratcheted.
     pub ratchet: Option<RatchetView>,
@@ -177,7 +177,7 @@ mod tests {
         s
     }
 
-    /// A live run: the step with an unpinned model, evaluators keyed by name with their ratchet, asks
+    /// A live run: the atom with an unpinned model, evaluators keyed by name with their ratchet, asks
     /// with options, the clock ticking against `now`, and no stop reason yet.
     #[test]
     fn a_running_snapshot_reads_as_a_live_status() {
@@ -191,7 +191,7 @@ mod tests {
         assert_eq!((st.time.wall_time_s, st.time.work_time_s), (100.0, 90.0), "the clock ticks while it runs");
     }
 
-    /// A finished (or killed) run reads as published: the frozen clock, the stop reason, no step id
+    /// A finished (or killed) run reads as published: the frozen clock, the stop reason, no atom id
     /// invented for a snapshot that predates run ids.
     #[test]
     fn a_stopped_snapshot_reads_as_published() {

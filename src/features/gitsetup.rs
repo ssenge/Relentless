@@ -4,7 +4,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use crate::loop_::{Bootstrap, PreStart};
+use crate::loop_engine::{Bootstrap, PreStart};
 
 /// The `pre_start` feature: rlt's run-start git preconditions, in order — recover a stranded merge
 /// from a prior crash, require a clean git repo (session isolation is MANDATORY), ensure BOTH
@@ -141,7 +141,7 @@ fn save_crashed_session(dir: &Path) -> Result<()> {
              could not save them to refs/rlt/partial/.\n  fix:  commit or stash them, then resume again"
         );
     };
-    // the state file names the step that was running when the run died
+    // the state file names the atom that was running when the run died
     if let Some(step) = state.map(|d| d.step).filter(|s| !s.is_empty()) {
         crate::git::note_ref_step(dir, &r, &step);
     }

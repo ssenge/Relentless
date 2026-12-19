@@ -14,7 +14,7 @@
 use std::ops::{BitOr, Shr};
 
 use crate::driver::{Atom, Fatal, Relentless};
-use crate::workflow::process::format::Items;
+use crate::workflow::runner::format::Items;
 use crate::workflow::term::atoms::{ConditionAtom, GateAtom, ScriptAtom, SkipAtom};
 use crate::workflow::term::node::SeqHead;
 pub use crate::workflow::modules::Module;

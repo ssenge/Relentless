@@ -1,4 +1,4 @@
-//! The Rust driver API — a second entry point beside the loop file, for flow YAML cannot express.
+//! The Rust driver API — a second entry point beside the workflow file, for flow YAML cannot express.
 //!
 //! YAML + `rlt run` stays the default and the 80% case. This path exists for the runs whose shape
 //! is `for` / `if` / `break` / labeled `continue` — i.e. the host language's control flow, used
@@ -10,7 +10,7 @@
 //! # What lives here
 //!
 //! This module is being built in the order of BUILD.md §4. Today it holds the **public value
-//! types** — the things a driver names, matches on and stores — [`Atom`], the step builder with its
+//! types** — the things a driver names, matches on and stores — [`Atom`], the atom builder with its
 //! template merge rules, and [`Relentless`], the facade itself.
 //!
 //! Run end is `Drop for Relentless`: `main` returning IS the end of the run, so the ledger, `state.json`
@@ -24,7 +24,7 @@
 //!
 //! # The rule that shapes every type in here
 //!
-//! ⛔ **A loop file in a driver project is IGNORED** — not merged, not a fallback. The two
+//! ⛔ **A workflow file in a driver project is IGNORED** — not merged, not a fallback. The two
 //! paths share FILES (`rlt/evaluators/`, `rlt/RLT.md`, `rlt/state/`), never configuration. Types that
 //! look like config ([`Limits`](crate::core::config::Limits), [`Isolation`](crate::isolation::Isolation))
 //! are REUSED from the shipped structs rather than redefined, so there is one definition of each

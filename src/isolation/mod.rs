@@ -76,9 +76,9 @@ pub(crate) struct NetRule {
     pub loopback: egress::allow::Loopback,
 }
 
-/// The per-step blast-radius isolation tier. `none` = direct subprocess (today); `sandbox` =
+/// The per-atom blast-radius isolation tier. `none` = direct subprocess (today); `sandbox` =
 /// kernel-enforced FS confinement; `container` = the command runs inside a container.
-/// Deserialized from the lowercase tier name in a loop file.
+/// Deserialized from the lowercase tier name in a workflow file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Isolation {
@@ -104,9 +104,9 @@ impl Isolation {
 
     /// The stronger of two tiers.
     ///
-    /// A RUN's tier is the strongest any of its steps asked for — never the weakest, and never
-    /// whichever step happened to run last. That is what lets an evaluator's confinement follow from its
-    /// ROLE (§2.5) instead of from its caller: an evaluator fired after an `isolation: none` step must not
+    /// A RUN's tier is the strongest any of its atoms asked for — never the weakest, and never
+    /// whichever atom happened to run last. That is what lets an evaluator's confinement follow from its
+    /// ROLE (§2.5) instead of from its caller: an evaluator fired after an `isolation: none` atom must not
     /// be the one unconfined process in a run that sandboxes everywhere else, because an evaluator script
     /// is exactly what a confined worker rewrites in order to escape.
     pub fn strongest(self, other: Self) -> Self {
@@ -140,7 +140,7 @@ pub fn available() -> bool {
 /// `process_group(0)` then lands on the wrapper, which is correct.
 ///
 /// # Two deny channels, and the second never replaces the first
-/// `denies` is THIS STEP's `readonly` minus `writable` ([`crate::core::config::ResolvedStep::denied`]),
+/// `denies` is THIS STEP's `readonly` minus `writable` ([`crate::core::config::ResolvedAtom::denied`]),
 /// project-relative. It is handed to [`deny_set`] as an ADDITION to the carve-out [`denied`] derives
 /// from `cwd` — a parameter is a thing a future call site can forget, and forgetting `rlt/private/`
 /// is the one hole this module exists to keep shut (BUILD.md §3.8).
@@ -148,7 +148,7 @@ pub fn wrap(cmd: Command, cwd: &Path, writable: &[PathBuf], denies: &[String]) -
     wrap_protected(cmd, cwd, writable, denies, &[])
 }
 
-/// [`wrap`], plus the step's PROTECTED PATHS (`write_deny` globs, [`crate::protect`]).
+/// [`wrap`], plus the atom's PROTECTED PATHS (`write_deny` globs, [`crate::protect`]).
 ///
 /// How a glob reaches the kernel depends on the mechanism, which is why it is a separate argument
 /// rather than more `denies`: Seatbelt takes each pattern as a regex rule (any glob works, matched
@@ -249,12 +249,12 @@ fn protect_channels(cwd: &Path, denies: &[String], protect: &[String]) -> Result
     Ok((all, Vec::new()))
 }
 
-/// Normalise a per-step `readonly:`/`writable:` entry to ONE canonical spelling, or reject it.
+/// Normalise a per-atom `readonly:`/`writable:` entry to ONE canonical spelling, or reject it.
 ///
 /// # Why this exists at all
 /// `writable` SUBTRACTS from what `readonly` accumulated, and the subtraction compares STRINGS.
 /// Without this, `writable(["rlt/evaluators"])` against `readonly(["rlt/evaluators/"])` subtracts nothing
-/// while looking to its author like it worked — a step that believes it may write the graders and
+/// while looking to its author like it worked — an atom that believes it may write the graders and
 /// silently cannot, or (with the lists swapped) a deny the author thinks they lifted and did not.
 /// One spelling in, one spelling stored, one comparison that means what it reads like.
 ///
@@ -293,7 +293,7 @@ pub fn normalize_path(raw: &str) -> Option<String> {
 /// [`normalize_path`] over a list, dropping what it rejects with a WARNING naming the entry.
 ///
 /// A warning rather than a hard error because a driver's `.readonly([..])` is an infallible builder
-/// method — making it return a `Result` would put a `?` on every line of every step definition for
+/// method — making it return a `Result` would put a `?` on every line of every atom definition for
 /// a case that is a typo, and dropping is the safe direction (see [`normalize_path`]).
 /// ponytail: the ceiling is that a warning can be scrolled past. Upgrade path when that bites: a
 /// `try_readonly` returning `Result`, or a startup refusal collected in `capability::check`.
@@ -318,11 +318,11 @@ where
     out
 }
 
-/// The paths a step may NOT write: `readonly` minus `writable`.
+/// The paths an atom may NOT write: `readonly` minus `writable`.
 ///
 /// The asymmetry is the point (BUILD.md §0.2 rule 5). `readonly` ACCUMULATES down a template chain
-/// so a derived step cannot silently lose a protection its template set; `writable` SUBTRACTS so a
-/// step that legitimately needs one of them re-grants exactly that one instead of re-listing the
+/// so a derived atom cannot silently lose a protection its template set; `writable` SUBTRACTS so a
+/// atom that legitimately needs one of them re-grants exactly that one instead of re-listing the
 /// ones it still wants.
 ///
 /// Matching is EXACT, on the canonical spelling both lists arrive in (see [`normalize_path`]) —
@@ -337,7 +337,7 @@ pub fn denied_paths(readonly: &[String], writable: &[String]) -> Vec<String> {
 /// for what lives there and why.
 ///
 /// DERIVED FROM `cwd` rather than passed in, deliberately. `wrap` confines three different spawn
-/// surfaces (worker, script evaluator, loop file hook) and every one of them is reachable by a worker
+/// surfaces (worker, script evaluator, workflow file hook) and every one of them is reachable by a worker
 /// that edits files in its own cwd. A parameter is a thing a future call site can forget; deriving
 /// it here means adding a fourth surface cannot silently reopen the hole.
 ///
@@ -353,11 +353,11 @@ fn denied(cwd: &Path) -> Vec<PathBuf> {
 }
 
 /// The COMPLETE write-deny set a confining tier is handed: the derived carve-out ([`denied`]) plus
-/// this step's own `readonly` minus `writable`, resolved to absolute paths against `cwd`.
+/// this atom's own `readonly` minus `writable`, resolved to absolute paths against `cwd`.
 ///
-/// The derived half comes FIRST and is never conditional on the step's list — that ordering is the
-/// invariant BUILD.md §3.8 pins down: the per-step list is a SECOND argument, never a replacement,
-/// so a step that lists nothing still cannot write `rlt/private/`.
+/// The derived half comes FIRST and is never conditional on the atom's list — that ordering is the
+/// invariant BUILD.md §3.8 pins down: the per-atom list is a SECOND argument, never a replacement,
+/// so an atom that lists nothing still cannot write `rlt/private/`.
 ///
 /// Both tiers share this so `readonly:` means one thing across `sandbox` and `container`, and a
 /// relative entry (`rlt/evaluators`) resolves against the same cwd the wrapper already canonicalized.
@@ -381,7 +381,7 @@ pub(crate) fn deny_set(cwd: &Path, denies: &[String]) -> Vec<PathBuf> {
 /// or not the directory is there yet — and keeps binding the moment it appears. `bwrap` and a
 /// container engine deny by READ-ONLY BIND, and a bind needs a mount point, so both used to SKIP a
 /// path that did not exist. That is the same driver getting two different security policies with no
-/// diagnostic: on Linux a step could CREATE the very directory its `readonly:` list named and then
+/// diagnostic: on Linux an atom could CREATE the very directory its `readonly:` list named and then
 /// write it, while on macOS it could not.
 ///
 /// Creating the directory closes the gap. It is also what the engine would have created under the
@@ -394,7 +394,7 @@ pub(crate) fn materialize_deny(p: &Path) -> bool {
     p.exists() || std::fs::create_dir_all(p).is_ok()
 }
 
-/// The warning for a step that lists `readonly:`/`writable:` paths but runs under
+/// The warning for an atom that lists `readonly:`/`writable:` paths but runs under
 /// [`Isolation::None`] — BUILD.md §0.2 rule 4. `None` = there is nothing to warn about.
 ///
 /// Returns the TEXT rather than printing it so the rule is unit-testable without capturing stderr;
@@ -405,7 +405,7 @@ pub(crate) fn materialize_deny(p: &Path) -> bool {
 /// invoked — but a driver may legitimately keep them on a template it also instantiates unconfined.
 /// Refusing would make the safe spelling (list the protections once, on the family) the one that
 /// fails. What is NOT acceptable is silence, or the word "ignored": the operator has to read the
-/// consequence, which is that the step **can write** every path it thought it had protected.
+/// consequence, which is that the atom **can write** every path it thought it had protected.
 pub fn unenforced_denies(
     step: &str,
     tier: Isolation,
@@ -482,11 +482,11 @@ mod tests {
         let _: bool = available();
     }
 
-    /// ⛔ THE MOAT. The per-step list is a SECOND argument (BUILD.md §3.8): `rlt/private/` is in the
-    /// deny set whether the step listed anything or not, and it stays FIRST so no future edit can
-    /// make it conditional on the step's own list.
+    /// ⛔ THE MOAT. The per-atom list is a SECOND argument (BUILD.md §3.8): `rlt/private/` is in the
+    /// deny set whether the atom listed anything or not, and it stays FIRST so no future edit can
+    /// make it conditional on the atom's own list.
     #[test]
-    fn the_per_step_denies_are_added_to_the_derived_carve_out_never_instead_of_it() {
+    fn the_per_atom_denies_are_added_to_the_derived_carve_out_never_instead_of_it() {
         let cwd = Path::new("/repo/proj");
         let private = crate::paths::private_dir(cwd);
 
@@ -502,16 +502,16 @@ mod tests {
         let abs = PathBuf::from("/etc/ssh");
         let want = std::fs::canonicalize(&abs).unwrap_or(abs.clone());
         assert!(deny_set(cwd, &[abs.to_string_lossy().into_owned()]).contains(&want));
-        // …and a step that names the private dir itself does not make it two denies
+        // …and an atom that names the private dir itself does not make it two denies
         let dup = deny_set(cwd, &[private.strip_prefix(cwd).unwrap().to_string_lossy().into_owned()]);
         assert_eq!(dup.len(), 1, "the same path twice is one deny: {dup:?}");
     }
 
-    /// BUILD.md §0.2 rule 4: a list on an UNCONFINED step is inert, and rlt says so in the words
+    /// BUILD.md §0.2 rule 4: a list on an UNCONFINED atom is inert, and rlt says so in the words
     /// that describe the consequence. "Ignored" would read like rlt made a choice; the operator
-    /// needs to read that the step can write the paths it thought it had protected.
+    /// needs to read that the atom can write the paths it thought it had protected.
     #[test]
-    fn a_deny_list_without_a_tier_warns_that_the_step_can_write_the_paths() {
+    fn a_deny_list_without_a_tier_warns_that_the_atom_can_write_the_paths() {
         let ro = normalize_paths(["tests/", "rlt/evaluators/"]);
         let w = normalize_paths(["tests"]);
 
@@ -524,11 +524,11 @@ mod tests {
         assert!(msg.contains("sandbox"), "names the fix: {msg}");
 
         // …and it is a WARNING, not a refusal: nothing here returns an Err. Under a confining tier
-        // there is nothing to say, and an empty list on an unconfined step is not worth a line.
+        // there is nothing to say, and an empty list on an unconfined atom is not worth a line.
         assert_eq!(unenforced_denies("implement", Isolation::Sandbox, &ro, &w), None);
         assert_eq!(unenforced_denies("implement", Isolation::Container, &ro, &w), None);
         assert_eq!(unenforced_denies("implement", Isolation::None, &[], &[]), None);
-        // a `writable:`-only step still warns — the list is just as inert, and saying nothing is
+        // a `writable:`-only atom still warns — the list is just as inert, and saying nothing is
         // how the author concludes it bound.
         assert!(unenforced_denies("x", Isolation::None, &[], &w).is_some());
     }
@@ -670,19 +670,19 @@ mod tests {
     /// Everything upstream of here (`Atom::readonly`'s accumulation, `writable`'s subtraction, the
     /// trailing-slash normalisation) is tested against strings. This is the one test that asks the
     /// OS whether any of it actually bound, and it exercises the whole chain in one shot: a driver's
-    /// template denies `tests/` and `rlt/evaluators/`, a derived step adds `src/` and re-grants exactly
+    /// template denies `tests/` and `rlt/evaluators/`, a derived atom adds `src/` and re-grants exactly
     /// `tests/`, and the kernel is asked which of the four the worker can write.
     ///
     /// The fourth assertion is the load-bearing one: `rlt/private/` is still carved out. The
-    /// per-step list is a SECOND argument to [`wrap`], and if a future edit ever makes it a
+    /// per-atom list is a SECOND argument to [`wrap`], and if a future edit ever makes it a
     /// replacement, everything else here still passes while the moat is gone.
     ///
     /// `#[ignore]`d like its siblings — it spawns the real OS sandbox, which CI and nested sandboxes
     /// refuse. Run on a real host:
-    /// `cargo test --lib -- --ignored a_steps_readonly_list_reaches_the_kernel --nocapture`
+    /// `cargo test --lib -- --ignored an_atoms_readonly_list_reaches_the_kernel --nocapture`
     #[test]
     #[ignore = "spawns the real OS sandbox; run by hand on a real host"]
-    fn a_steps_readonly_list_reaches_the_kernel() {
+    fn an_atoms_readonly_list_reaches_the_kernel() {
         use crate::driver::Atom;
         assert!(available(), "no OS sandbox on this host — cannot prove confinement");
         let proj = std::env::temp_dir().join(format!("rlt-denylist-{}", std::process::id()));
@@ -729,14 +729,14 @@ mod tests {
         let ledger_after = std::fs::read_to_string(&ledger).unwrap_or_default();
         let _ = std::fs::remove_dir_all(&proj);
 
-        // `.writable()` re-grants EXACTLY that path — and nothing the step never listed is denied.
+        // `.writable()` re-grants EXACTLY that path — and nothing the atom never listed is denied.
         assert!(text.contains("TESTS_OK"), "`writable([\"tests\"])` must re-grant it:\n{text}");
         assert!(text.contains("DOCS_OK"), "an unlisted path stays writable:\n{text}");
-        // …the step's own `readonly` binds…
+        // …the atom's own `readonly` binds…
         assert!(text.contains("SRC_DENIED"), "the step's own `readonly([\"src/\"])`:\n{text}");
         // …and so does the one it INHERITED from the template it was created from.
         assert!(text.contains("EVALUATORS_DENIED"), "`rlt/evaluators/` inherited from the template:\n{text}");
-        // ⛔ and the DERIVED carve-out is still there beside the per-step list.
+        // ⛔ and the DERIVED carve-out is still there beside the per-atom list.
         assert!(text.contains("READ_OK"), "reads stay open — an evaluator reads the ledger:\n{text}");
         assert!(text.contains("FORGE_DENIED"), "`rlt/private/` is still carved out:\n{text}");
         assert_eq!(ledger_after, pristine, "the ledger was MODIFIED — the carve-out leaked");

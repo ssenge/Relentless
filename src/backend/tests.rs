@@ -69,7 +69,7 @@ fn the_rate_limit_detector_matches_what_each_agent_really_sends() {
     assert!(looks_rate_limited("Usage limit reached — resets at 5pm"));
     // Codex SUBSCRIPTION exhaustion — prose, no 429, no "reached". Captured verbatim on the wire
     // during a real `rlt run` on 2026-08-05, where it matched nothing: the loop scored a 4-second
-    // 0-token failure as ordinary work and burned one of that step's two `max:` attempts on it.
+    // 0-token failure as ordinary work and burned one of that atom's two `max:` attempts on it.
     assert!(looks_rate_limited(
         "You've hit your usage limit. To continue using Codex and get access to GPT-5.3-Codex, \
          start a free trial of Plus today (https://chatgpt.com/explore/plus), or try again at \
@@ -149,10 +149,10 @@ fn config_parses_without_a_backend_and_defaults_resolve_at_use_time() {
     assert_eq!(RelentlessConfig::agent_name(&p), "copilot", "agent_name must read the real key");
 
     // …and the WORKER model resolves against the agent the CONFIG names — not whichever backend
-    // was touched first. Absent `model:` means "ask the step's backend at USE time". This is the
+    // was touched first. Absent `model:` means "ask the atom's backend at USE time". This is the
     // assertion the OnceLock could not have satisfied.
     let copilot = for_name(&cfg.defaults.agent).unwrap();
-    let step = cfg.resolve_step("work").unwrap();
+    let step = cfg.resolve_atom("work").unwrap();
     assert_eq!(step.model(copilot), copilot.default_model());
     assert_ne!(step.model(copilot), claude().default_model(), "…and it is NOT claude's");
     // an EXPLICIT model wins over any backend default, on every backend.
@@ -160,11 +160,11 @@ fn config_parses_without_a_backend_and_defaults_resolve_at_use_time() {
                         atoms: { work: {} }\n\
                         workflow: { until: all_goals, do: { seq: [work] } }\n").unwrap();
     let cfg = RelentlessConfig::load(&p, &dir).unwrap();
-    let step = cfg.resolve_step("work").unwrap();
+    let step = cfg.resolve_atom("work").unwrap();
     assert_eq!(step.model(copilot), "pinned");
     assert_eq!(step.model(claude()), "pinned");
 
-    // `agent_name` survives for the paths where the loop file may not exist or may not parse
+    // `agent_name` survives for the paths where the workflow file may not exist or may not parse
     // (doctor / plan / evaluator / skills install): absent or agent-less → the default.
     std::fs::write(&p, "workflow: { until: all_goals, do: { seq: [work] } }\n").unwrap();
     assert_eq!(RelentlessConfig::agent_name(&p), "claude");

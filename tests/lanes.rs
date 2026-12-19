@@ -246,7 +246,7 @@ fn stop_reaches_the_lanes_and_the_run_ends_stopped() {
     assert!(git(&f.project, &["log", "--format=%s", "--grep=^rlt: join"]).is_empty(), "a stopped lane is not joined");
 }
 
-/// `examples/parallel` plays through its scenario without tokens: eight lanes, joined in item order, then the script step.
+/// `examples/parallel` plays through its scenario without tokens: eight lanes, joined in item order, then the script atom.
 #[test]
 fn the_parallel_example_plays_through_its_scenario() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/parallel");

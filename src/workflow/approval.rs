@@ -1,4 +1,4 @@
-//! Approval steps (A-28): humans approve a document and write their own decisions into a file no step writes,
+//! Approval atoms (A-28): humans approve a document and write their own decisions into a file no atom writes,
 //! so their words survive when a later re-entry regenerates the document. An approval whose inputs didn't
 //! change since it was given is refreshed ([`super::refresh`]), not asked again.
 
@@ -9,7 +9,7 @@ use crate::driver::Fatal;
 
 impl Flow {
     /// Asks `question` about `document`; the humans first write any decision of theirs into `decisions` (a
-    /// file the driver denies every step's session). Yes commits what they changed with the approval; no ends
+    /// file the driver denies every atom's session). Yes commits what they changed with the approval; no ends
     /// the run. After a re-entry before it, an approval none of whose `inputs` (none: the document) changed since
     /// it was given is refreshed: it stands without asking. Re-entered at it, it asks again.
     pub fn approval(&self, name: &str, document: &str, question: &str, decisions: &str, inputs: &[String])

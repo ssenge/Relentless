@@ -163,7 +163,7 @@ pub struct Entry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionUsage {
     pub session: u32,
-    /// the step the session ran; empty for the baseline pass.
+    /// the atom the session ran; empty for the baseline pass.
     pub step: String,
     pub usage: Vec<Entry>,
 }
@@ -185,7 +185,7 @@ pub struct Ledger {
 
 impl Ledger {
     /// File one call under `session`. Calls of the same role on the same (agent, model) in one
-    /// session share a line; the first step name recorded for a session sticks.
+    /// session share a line; the first atom name recorded for a session sticks.
     pub fn record(&mut self, session: u32, step: &str, role: Role, agent: &str, u: &Usage) {
         let idx = match self.sessions.iter().position(|s| s.session == session) {
             Some(i) => i,

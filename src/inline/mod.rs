@@ -1,6 +1,6 @@
 //! The inline evaluator: an evaluator that also runs inside the worker's own session, when the agent tries to stop.
 //!
-//! The attempt is the contract: after a session, Relentless runs the step's evaluators itself and keeps the work only when they are
+//! The attempt is the contract: after a session, Relentless runs the atom's evaluators itself and keeps the work only when they are
 //! met. An inline evaluator adds a nudge before that: when the agent says it is done, Claude Code's Stop hook runs the inline evaluators,
 //! and one that is not met blocks the stop once, with its reason, so the agent goes on in the SAME session (its context intact)
 //! instead of ending a session the attempt would roll back. An inline evaluator never replaces the attempt: the evaluator is still run there, and
@@ -233,7 +233,7 @@ mod tests {
         assert_eq!(again, spec, "the spec survives the trip to the hook");
     }
 
-    /// A container step's hook is the image's own `rlt`; any other step's is the binary that is running.
+    /// A container atom's hook is the image's own `rlt`; any other atom's is the binary that is running.
     #[test]
     fn a_container_hook_is_the_images_rlt() {
         let dir = tempfile::tempdir().unwrap();

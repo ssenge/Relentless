@@ -57,7 +57,7 @@
 
 use std::path::{Path, PathBuf};
 
-/// The MANDATORY config-dir name. A project's own inputs (the loop file `rlt/loop.yaml` by `rlt init`'s
+/// The MANDATORY config-dir name. A project's own inputs (the workflow file `rlt/loop.yaml` by `rlt init`'s
 /// convention, `RLT.md`, the evaluators under evaluators/) live under `<project>/rlt/`, and all runtime state
 /// under `<project>/rlt/state/` and `<project>/rlt/private/`.
 /// (Runtime state living inside `rlt/` is what makes the folder mandatory.)

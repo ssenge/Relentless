@@ -16,7 +16,7 @@
 //!   subset := "invariants" | group-name
 //!
 //! Aggregates: all_goals, count_met, total, met_fraction, any_regressed, count_regressed. **Bare,
-//! they range over the DoD-set** (`done_if` ∪ `invariants`) — NOT the whole run-set — so `done_if:
+//! they range over the DoD-set** (`until` ∪ `invariants`) — NOT the whole run-set — so `until:
 //! all_goals` cannot mean "done when stuck" (§5.3). The `(invariants)` subset restricts one to the
 //! invariant evaluators; a `(<group>)` subset to that group's members (`sequence.groups`,
 //! [`crate::core::groups`]) — "k of n" is `count_met(group) >= k`. `weighted_fraction` is DROPPED.
@@ -40,8 +40,8 @@ pub struct StopContext<'a> {
     /// the WHOLE run-set. Aggregates filter to `evaluator.in_dod` (the DoD-set); bare names / accessors
     /// resolve over all of them.
     pub evaluators: &'a [Evaluator],
-    /// ids of the evaluators that RAN this step and returned an `error` (backs `any_evaluator_error`).
-    /// Empty when no evaluator ran — a step whose evaluators were skipped is not "stale true", it is
+    /// ids of the evaluators that RAN this atom and returned an `error` (backs `any_evaluator_error`).
+    /// Empty when no evaluator ran — an atom whose evaluators were skipped is not "stale true", it is
     /// honestly false: no evaluator ran, so no evaluator errored.
     pub evaluator_errors: &'a [String],
     /// cumulative output tokens spent this run (for budget guards)

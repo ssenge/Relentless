@@ -1,4 +1,4 @@
-//! The RUN feature — launch the fresh worker for this step's (agent, model, effort). ONE plugin on
+//! The RUN feature — launch the fresh worker for this atom's (agent, model, effort). ONE plugin on
 //! `on_run`: the unknown-agent and SIGINT early returns forbid splitting. Reads `RLTScratch::prompt`,
 //! writes `RLTScratch::outcome`. `Flow::Stop(finish_interrupted())` on SIGINT is the RUN stage's only
 //! control-flow exit.
@@ -6,22 +6,22 @@
 use anyhow::Result;
 
 use crate::backend::worker::{self, SessionOutcome};
-use crate::loop_::{RLTScratch, RLTState, Flow, Handler, LoopState};
+use crate::loop_engine::{RLTScratch, RLTState, Flow, Handler, LoopState};
 
 /// A session that failed without a word: not rate-limited, a non-zero exit, no output.
 fn is_dud(outcome: &SessionOutcome) -> bool {
     !outcome.rate_limited && outcome.exit_code != Some(0) && outcome.usage.tokens.output_or_zero() == 0
 }
 
-/// A session that did not end well: a non-zero exit, a kill by the watchdog or the step's timeout.
+/// A session that did not end well: a non-zero exit, a kill by the watchdog or the atom's timeout.
 fn failed(outcome: &SessionOutcome) -> bool {
     outcome.exit_code != Some(0) || outcome.killed_by_watchdog || outcome.timed_out
 }
 
-/// The flags that run inline evaluators at this session's stop, when the step has inline evaluators and its agent can run them: those of the step
+/// The flags that run inline evaluators at this session's stop, when the atom has inline evaluators and its agent can run them: those of the atom
 /// (a driver's `Atom::inline`) and, on the YAML path, those of the run-set. An inline evaluator that cannot be set says why and the session
 /// runs without it: the attempt is the contract, the inline evaluator only a nudge.
-fn inline_args(ctx: &mut LoopState, agent: &crate::backend::BackendRef, step: &crate::core::config::ResolvedStep) -> Vec<String> {
+fn inline_args(ctx: &mut LoopState, agent: &crate::backend::BackendRef, step: &crate::core::config::ResolvedAtom) -> Vec<String> {
     let mut evaluators = step.inline.clone();
     if !step.stage_only {
         evaluators.extend(ctx.eng.evaluators.iter().filter(|v| v.inline.is_some()).cloned());
@@ -30,7 +30,7 @@ fn inline_args(ctx: &mut LoopState, agent: &crate::backend::BackendRef, step: &c
         return vec![];
     }
     if !agent.capabilities().supports_inline {
-        eprintln!("  ⚠ step `{}` runs without its inline evaluator: agent `{}` has no stop hook", step.name, step.agent);
+        eprintln!("  ⚠ atom `{}` runs without its inline evaluator: agent `{}` has no stop hook", step.name, step.agent);
         return vec![];
     }
     // absolute: the hook runs from the agent's folder and reads the spec by this path
@@ -41,19 +41,19 @@ fn inline_args(ctx: &mut LoopState, agent: &crate::backend::BackendRef, step: &c
     let site = crate::inline::Site { base, container: step.isolation == crate::isolation::Isolation::Container };
     let launched = crate::inline::plan(&evaluators, &dir, &defaults).and_then(|planned| crate::inline::launch(&planned, &dir, ctx.session, &site));
     launched.unwrap_or_else(|why| {
-        eprintln!("  ⚠ step `{}` runs without its stop inline: {why}", step.name);
+        eprintln!("  ⚠ atom `{}` runs without its inline evaluators: {why}", step.name);
         vec![]
     })
 }
 
-/// One try of the step's worker.
+/// One try of the atom's worker.
 #[allow(clippy::too_many_arguments)]
 fn launch(
     ctx: &LoopState,
     agent: &crate::backend::BackendRef,
     model: &str,
     effort: &str,
-    step: &crate::core::config::ResolvedStep,
+    step: &crate::core::config::ResolvedAtom,
     prompt: &str,
     denied: &[String],
     resume: Option<&(String, bool)>,
@@ -83,12 +83,12 @@ pub struct LaunchWorker;
 impl Handler for LaunchWorker {
     fn run(&self, ctx: &mut LoopState) -> Result<Flow> {
         let prompt = ctx.scratch.get::<RLTScratch>().prompt.take().expect("WriteInstructions set scratch.prompt");
-        let mut step = ctx.cur_step.clone().expect("PickStep set cur_step");
+        let mut step = ctx.cur_atom.clone().expect("PickAtom set cur_atom");
         // `backend_ref`: an owned handle, so the stream-reader thread can hold a driver's own backend too
         let agent = match step.backend_ref() {
             Ok(a) => a,
             Err(e) => {
-                eprintln!("  step `{}` names an unknown agent: {e}", step.name);
+                eprintln!("  atom `{}` names an unknown agent: {e}", step.name);
                 ctx.ext.get::<RLTState>().worker.dud_streak += 1;
                 ctx.scratch.get::<RLTScratch>().outcome = Some(SessionOutcome::failed());
                 return Ok(Flow::Continue);
@@ -99,12 +99,12 @@ impl Handler for LaunchWorker {
         let model = step.model(&*agent).to_string();
         let effort = step.effort(&*agent).to_string();
         let isolation = step.isolation;
-        // The step's own deny list, on its way to the OS wrapper. Under `Isolation::None` there is
-        // no wrapper to deliver it to — say so, in the operator's terms ("the step CAN WRITE these
-        // paths"), because the failure mode is a step that believes it is protected.
+        // The atom's own deny list, on its way to the OS wrapper. Under `Isolation::None` there is
+        // no wrapper to deliver it to — say so, in the operator's terms ("the atom CAN WRITE these
+        // paths"), because the failure mode is an atom that believes it is protected.
         //
         // ponytail: this fires once per SESSION, so a long run repeats it. The ceiling is noise, not
-        // correctness; the upgrade path when it bites is a once-per-step-name set on `RLTState`.
+        // correctness; the upgrade path when it bites is a once-per-atom-name set on `RLTState`.
         if let Some(w) =
             crate::isolation::unenforced_denies(&step.name, isolation, &step.readonly, &step.writable)
         {
@@ -127,7 +127,7 @@ impl Handler for LaunchWorker {
         crate::features::partial::note_untracked_before(ctx);
         let mut outcome = launch(ctx, &agent, &model, &effort, &step, &prompt, &denied, step.resume.as_ref());
         // A session the agent no longer has fails before any work: the context was only a cache, so
-        // the step starts fresh rather than failing (A-33).
+        // the atom starts fresh rather than failing (A-33).
         if let Some((id, _)) = step.resume.as_ref().filter(|_| is_dud(&outcome) && !crate::os::signals::interrupted()) {
             eprintln!("  resuming session {id} failed (exit {:?}); starting fresh", outcome.exit_code);
             outcome = launch(ctx, &agent, &model, &effort, &step, &prompt, &denied, None);
@@ -185,7 +185,7 @@ impl Handler for LaunchWorker {
             ctx.charge_ruler_as(&agent, &[usage]);
         }
         // warn (loudly) if the agent never touched its forward state file (§5.6 / OQ3).
-        if let (Some(step), false) = (ctx.cur_step.as_ref().filter(|s| s.memory), outcome.rate_limited) {
+        if let (Some(step), false) = (ctx.cur_atom.as_ref().filter(|s| s.memory), outcome.rate_limited) {
             let now = std::fs::read_to_string(crate::paths::config_base(&ctx.dir).join(&step.state)).ok();
             if now == ctx.ext.get::<RLTState>().inject.state_before {
                 eprintln!("  ⚠ the worker did not update `{}` this session — the next session inherits stale forward-state.", step.state);

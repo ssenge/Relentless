@@ -1,6 +1,6 @@
 //! The workflow building blocks (A-26 to A-31) against a real project: a git repo, real session branches, a
 //! fake `claude` worker and a fake `codex` critic on PATH. Every assertion reads what the run produced (the
-//! step history, the work on `main`, the critic's calls), never a flag the blocks set.
+//! atom history, the work on `main`, the critic's calls), never a flag the blocks set.
 
 mod common;
 
@@ -98,7 +98,7 @@ fn flow(dir: &Path, run: Run) -> Flow {
     Flow::new(Relentless::open(dir).unwrap().memory(false), run)
 }
 
-/// An agent step named in the flow `name`, its worker step named after its role, as a driver names them.
+/// An agent atom named in the flow `name`, its worker atom named after its role, as a driver names them.
 fn task(name: &str) -> Task {
     Task::new(Atom::new("builder").model("fake").prompt("Do the work.")).named(name)
         .check(Evaluator::script("check", "rlt/evaluators/check.sh"))
@@ -108,9 +108,9 @@ fn critic() -> Evaluator {
     Evaluator::rubric("review", "rlt/evaluators/review.md").agent(Agent::Codex)
 }
 
-/// The kinds the history recorded for step `name`, in order.
+/// The kinds the history recorded for atom `name`, in order.
 fn kinds(flow: &Flow, name: &str) -> Vec<String> {
-    flow.steps().entries().iter().filter(|e| e["step"] == name)
+    flow.log().entries().iter().filter(|e| e["step"] == name)
         .map(|e| e["kind"].as_str().unwrap_or_default().to_string()).collect()
 }
 
@@ -171,7 +171,7 @@ fn a_climbing_task_that_ends_unmet_returns_why_with_its_work_kept() {
     assert_eq!(kinds(&f, "1 Build"), ["unmet", "round", "done"]);
 }
 
-/// L8-P2: a ladder's next tier continues an attempt that ended unmet, so it still gets the note at `--from`; only a
+/// L8-P2: a choice's next try continues an attempt that ended unmet, so it still gets the note at `--from`; only a
 /// call after a result is a new task.
 #[test]
 fn the_next_attempt_after_an_unmet_one_keeps_the_note() {
@@ -182,18 +182,18 @@ fn the_next_attempt_after_an_unmet_one_keeps_the_note() {
     assert_eq!(f.task(&task("1 Build").repairs(1).climbs()).unwrap(), Outcome::Done);
     let briefs = std::fs::read_to_string(d.join(".git/rlt-worker.args")).unwrap();
     let last = briefs.rsplit("# Session ").next().unwrap();
-    assert!(last.contains("## Note from a later step") && last.contains("the port is wrong"), "{last}");
+    assert!(last.contains("## Note from a later atom") && last.contains("the port is wrong"), "{last}");
 }
 
-/// A-27: a script step's changes land on `main`; a step whose condition is unmet is skipped with no session.
+/// A-27: a script atom's changes land on `main`; an atom whose condition is unmet is skipped with no session.
 #[test]
-fn a_script_step_commits_and_an_unmet_condition_skips_without_a_session() {
+fn a_script_atom_commits_and_an_unmet_condition_skips_without_a_session() {
     let tmp = project(1);
     let d = tmp.path();
     write_exe(&d.join("rlt/evaluators/write.sh"), "#!/bin/sh\necho data > out.txt\necho '{\"met\": true, \"rationale\": \"wrote\"}'\n");
     write_exe(&d.join("rlt/evaluators/never.sh"), "#!/bin/sh\necho '{\"met\": false, \"rationale\": \"no database\"}'\n");
     let f = flow(d, Run::default());
-    f.script_step("1 Write", &Evaluator::script("write", "rlt/evaluators/write.sh"), ReadSet::default()).unwrap();
+    f.script_atom("1 Write", &Evaluator::script("write", "rlt/evaluators/write.sh"), ReadSet::default()).unwrap();
     assert!(!f.applies("2 Migrate", &Evaluator::script("never", "rlt/evaluators/never.sh")).unwrap());
     f.flush().unwrap();
     assert_eq!(git(d, &["show", "main:out.txt"]), "data");
@@ -202,7 +202,7 @@ fn a_script_step_commits_and_an_unmet_condition_skips_without_a_session() {
 }
 
 /// A run ends at its `--until` as done after running up to there; one that never came to its `--from` on the
-/// way (a step that isn't built) ran nothing, and halts there instead.
+/// way (an atom that isn't built) ran nothing, and halts there instead.
 #[test]
 fn a_run_ends_at_its_until_and_halts_there_when_it_never_came_to_its_from() {
     let tmp = project(1);
@@ -216,9 +216,9 @@ fn a_run_ends_at_its_until_and_halts_there_when_it_never_came_to_its_from() {
 }
 
 /// A run `--until` a step the driver doesn't build (nor the steps before it) ends before the first step after it
-/// in the driver's order: that step never starts.
+/// in the driver's order: that atom never starts.
 #[test]
-fn a_run_until_a_step_not_built_ends_before_the_next_step_in_order() {
+fn a_run_until_an_atom_not_built_ends_before_the_next_atom_in_order() {
     let tmp = project(1);
     let d = tmp.path();
     let f = flow(d, Run { until: Some("6.12".into()), ..Run::default() })
@@ -228,9 +228,9 @@ fn a_run_until_a_step_not_built_ends_before_the_next_step_in_order() {
 }
 
 /// A-28 and A-29: an approval commits the humans' decisions; re-entered before it with the document unchanged, it is
-/// refreshed: it stands without asking. Re-entered at a step, the steps before it don't run and it gets the note.
+/// refreshed: it stands without asking. Re-entered at an atom, the atoms before it don't run and it gets the note.
 #[test]
-fn an_unchanged_approval_stands_and_a_reentered_step_gets_its_note() {
+fn an_unchanged_approval_stands_and_a_reentered_atom_gets_its_note() {
     let tmp = project(1);
     let d = tmp.path();
     std::fs::write(d.join("plan.md"), "the plan\n").unwrap();
@@ -257,9 +257,9 @@ fn an_unchanged_approval_stands_and_a_reentered_step_gets_its_note() {
     assert!(std::fs::read_to_string(d.join(".git/rlt-worker.args")).unwrap().contains("use port 8080"));
 }
 
-/// A-29: after a re-entry, a later step whose inputs didn't change since its result, its checks met, is refreshed: no session.
+/// A-29: after a re-entry, a later atom whose inputs didn't change since its result, its checks met, is refreshed: no session.
 #[test]
-fn a_later_step_with_unchanged_inputs_refreshes_without_a_session() {
+fn a_later_atom_with_unchanged_inputs_refreshes_without_a_session() {
     let tmp = project(1);
     let d = tmp.path();
     let f = flow(d, Run::default());
@@ -279,7 +279,7 @@ fn a_later_step_with_unchanged_inputs_refreshes_without_a_session() {
 /// SR-P3: a step whose instructions changed since its result is told how, at its own `--from` and as a later step
 /// whose inputs didn't change, which then gets a session instead of refreshing without one.
 #[test]
-fn a_step_whose_instructions_changed_is_told_how() {
+fn an_atom_whose_instructions_changed_is_told_how() {
     let tmp = project(1);
     let d = tmp.path();
     let docs = |prompt: &str| Task::new(Atom::new("writer").model("fake").prompt(prompt)).named("2 Docs")
@@ -305,10 +305,10 @@ fn a_step_whose_instructions_changed_is_told_how() {
     assert_eq!(f.task(&docs("Write the docs.\nName every setting.")).unwrap(), Outcome::Refreshed);
 }
 
-/// A later step that names no inputs can't tell a refresh from a new task: after a re-entry it runs its task
+/// A later atom that names no inputs can't tell a refresh from a new task: after a re-entry it runs its task
 /// whole, without being told to keep its result.
 #[test]
-fn a_later_step_without_inputs_runs_its_task_whole() {
+fn a_later_atom_without_inputs_runs_its_task_whole() {
     let tmp = project(1);
     let d = tmp.path();
     let f = flow(d, Run::default());
@@ -323,7 +323,7 @@ fn a_later_step_without_inputs_runs_its_task_whole() {
     assert!(!brief.contains("Since your last result"), "{brief}");
 }
 
-/// Every session starts fresh, a repair's and a re-entered step's too: what a step knows is in its files.
+/// Every session starts fresh, a repair's and a re-entered atom's too: what an atom knows is in its files.
 #[test]
 fn every_session_starts_fresh() {
     let tmp = project(2);
@@ -356,10 +356,10 @@ fn a_flows_scratch_folder_is_removed_when_it_ends() {
     assert!(!dir.exists(), "{} is left", dir.display());
 }
 
-/// A-30: a failed step goes to the repair, which proposes an earlier step; a yes records the re-entry and ends
+/// A-30: a failed atom goes to the repair, which proposes an earlier atom; a yes records the re-entry and ends
 /// the run.
 #[test]
-fn the_repair_proposes_an_earlier_step_and_a_yes_ends_the_run_for_the_reentry() {
+fn the_repair_proposes_an_earlier_atom_and_a_yes_ends_the_run_for_the_reentry() {
     let tmp = project(9);
     let d = tmp.path();
     std::fs::write(d.join("repair.answer"), "reenter: '1'\ncause: step 1 built the wrong thing\nnote: build x\n").unwrap();
@@ -370,7 +370,7 @@ fn the_repair_proposes_an_earlier_step_and_a_yes_ends_the_run_for_the_reentry() 
     let err = f.task(&task("2 Test")).unwrap_err();
     answered.join().unwrap();
     assert!(matches!(err, Fatal::Ended(RunOutcome::Halt)), "{err:?}");
-    let last = f.steps().entries().last().cloned().unwrap();
+    let last = f.log().entries().last().cloned().unwrap();
     assert_eq!((last["kind"].as_str(), last["met"].as_bool()), (Some("repair"), Some(true)));
     assert!(last["rationale"].as_str().unwrap().contains("re-enter at 1: build x"));
 }
@@ -387,21 +387,21 @@ fn a_trusted_repair_proposal_goes_ahead_without_asking() {
     let err = f.task(&task("2 Test")).unwrap_err();
     assert!(matches!(err, Fatal::Ended(RunOutcome::Halt)), "{err:?}");
     assert!(relentless::core::asks::open(d).is_empty(), "no ask for a trusted proposal");
-    let last = f.steps().entries().last().cloned().unwrap();
+    let last = f.log().entries().last().cloned().unwrap();
     assert_eq!((last["kind"].as_str(), last["met"].as_bool()), (Some("repair"), Some(true)));
     assert!(last["rationale"].as_str().unwrap().contains("re-enter at 1 (a proposal the driver trusts, no ask): fix it"));
 }
 
-/// A driver re-enters at a step the run has seen, recorded with its note, and ends the run for it; a step
+/// A driver re-enters at an atom the run has seen, recorded with its note, and ends the run for it; an atom
 /// the run hasn't seen is refused without ending it.
 #[test]
-fn a_driver_reenters_at_a_step_it_ran_and_not_at_one_it_didnt() {
+fn a_driver_reenters_at_an_atom_it_ran_and_not_at_one_it_didnt() {
     let tmp = project(1);
     let f = flow(tmp.path(), Run::default());
     f.task(&Task::new(Atom::new("1 Design").model("fake").prompt("Design."))).unwrap();
     assert!(matches!(f.reenter("9", "x").unwrap_err(), Fatal::Other(_)), "no step 9 in this run");
     assert!(matches!(f.reenter("1", "carry G3's decision").unwrap_err(), Fatal::Ended(RunOutcome::Halt)));
-    let last = f.steps().entries().last().cloned().unwrap();
+    let last = f.log().entries().last().cloned().unwrap();
     assert_eq!((last["kind"].as_str(), last["rationale"].as_str()), (Some("reentry"), Some("carry G3's decision")));
 }
 
@@ -414,10 +414,10 @@ fn answer_yes(dir: &Path) -> std::thread::JoinHandle<()> {
     })
 }
 
-/// A condition flips with the world, not with the work: met when one step's work landed and unmet before the
-/// next, it is no regression, and the next step's work lands too (the attempt held it once and rolled back).
+/// A condition flips with the world, not with the work: met when one atom's work landed and unmet before the
+/// next, it is no regression, and the next atom's work lands too (the attempt held it once and rolled back).
 #[test]
-fn a_condition_that_flips_between_steps_is_no_regression() {
+fn a_condition_that_flips_between_atoms_is_no_regression() {
     let tmp = project(1);
     let d = tmp.path();
     write_exe(&d.join("rlt/evaluators/cond.sh"), "#!/bin/sh\nif [ -f cond.on ]; then m=true; else m=false; fi\n\
@@ -437,10 +437,10 @@ fn a_condition_that_flips_between_steps_is_no_regression() {
 }
 
 
-/// A-35: re-entered at a step with a decision, a step whose result it doesn't concern changes nothing and is
+/// A-35: re-entered at an atom with a decision, an atom whose result it doesn't concern changes nothing and is
 /// unchanged, never a note it failed to carry out; it saw the decision as a change to what it reads.
 #[test]
-fn a_decision_a_step_doesnt_need_leaves_it_unchanged() {
+fn a_decision_an_atom_doesnt_need_leaves_it_unchanged() {
     let tmp = project(1);
     let d = tmp.path();
     std::fs::write(d.join("decisions.md"), "- keep the port\n").unwrap();
@@ -461,10 +461,10 @@ fn a_decision_a_step_doesnt_need_leaves_it_unchanged() {
     assert!(brief.contains("## Decided since your result") && brief.contains("test as the clerk"), "{brief}");
 }
 
-/// L8-P2: a step a re-entered run calls a second time (a loop's fix step, once per failure) is a new task, not a
+/// L8-P2: an atom a re-entered run calls a second time (a loop's fix atom, once per failure) is a new task, not a
 /// refresh of the result it gave earlier in the same run.
 #[test]
-fn a_step_called_again_in_a_reentered_run_is_a_new_task() {
+fn an_atom_called_again_in_a_reentered_run_is_a_new_task() {
     let tmp = project(1);
     let d = tmp.path();
     std::fs::write(d.join("decisions.md"), "- keep the port\n").unwrap();
@@ -488,10 +488,10 @@ fn a_step_called_again_in_a_reentered_run_is_a_new_task() {
     assert!(!brief.contains("since your") && !brief.contains("Since your"), "the second call is a new task: {brief}");
 }
 
-/// The re-entry step always runs: re-entered with a decision, its reads unchanged, it still gets a session, which tells
+/// The re-entry atom always runs: re-entered with a decision, its reads unchanged, it still gets a session, which tells
 /// whether the decision concerns its result (here not: it changes nothing and is unchanged).
 #[test]
-fn the_reentry_step_runs_even_with_its_reads_unchanged() {
+fn the_reentry_atom_runs_even_with_its_reads_unchanged() {
     let tmp = project(1);
     let d = tmp.path();
     let f = flow(d, Run::default());
@@ -506,10 +506,10 @@ fn the_reentry_step_runs_even_with_its_reads_unchanged() {
     assert_eq!(briefs(), before + 1, "a session ran");
 }
 
-/// After a re-entry, a later step whose reads are unchanged but whose postcondition no longer holds is not refreshed:
+/// After a re-entry, a later atom whose reads are unchanged but whose postcondition no longer holds is not refreshed:
 /// recorded `stale` with why, it runs its task whole.
 #[test]
-fn a_later_step_whose_postcondition_no_longer_holds_runs_again() {
+fn a_later_atom_whose_postcondition_no_longer_holds_runs_again() {
     let tmp = project(1);
     let d = tmp.path();
     let f = flow(d, Run::default());
@@ -531,16 +531,16 @@ fn a_later_step_whose_postcondition_no_longer_holds_runs_again() {
     assert_eq!(f.task(&more(sessions + 2)).unwrap(), Outcome::Done);
     f.flush().unwrap();
     assert_eq!(kinds(&f, "2 Docs"), ["done", "stale", "done"]);
-    let stale = f.steps().entries().into_iter().find(|e| e["kind"] == "stale").unwrap();
+    let stale = f.log().entries().into_iter().find(|e| e["kind"] == "stale").unwrap();
     assert!(stale["rationale"].as_str().unwrap().contains("postcondition no longer holds"), "{stale}");
     let brief = std::fs::read_to_string(d.join(".git/rlt-worker.args")).unwrap();
     assert!(!brief.rsplit("# Session ").next().unwrap().contains("Since your last result"), "its task whole: {brief}");
 }
 
-/// A-35: the repair fixes a failed step's cause in place; verified again and met, the step is done and the run
+/// A-35: the repair fixes a failed atom's cause in place; verified again and met, the atom is done and the run
 /// goes on, recorded with what the repair changed.
 #[test]
-fn a_repair_in_place_whose_step_is_met_again_goes_on() {
+fn a_repair_in_place_whose_atom_is_met_again_goes_on() {
     let tmp = project(2);
     let d = tmp.path();
     std::fs::write(d.join("repair.answer"), "outcome: fixed\ncause: a tool was missing\nnote: installed it\n").unwrap();
@@ -549,7 +549,7 @@ fn a_repair_in_place_whose_step_is_met_again_goes_on() {
     assert_eq!(f.task(&task("1 Build")).unwrap(), Outcome::Done, "its check met after the repair's session");
     assert_eq!(f.task(&task("2 Test")).unwrap(), Outcome::Done, "the run went on");
     f.flush().unwrap();
-    let fixed = f.steps().entries().into_iter().find(|e| e["kind"] == "repair").unwrap();
+    let fixed = f.log().entries().into_iter().find(|e| e["kind"] == "repair").unwrap();
     assert_eq!(fixed["met"].as_bool(), Some(true));
     let why = fixed["rationale"].as_str().unwrap();
     assert!(why.starts_with("fixed in place (") && why.contains("work.log") && why.ends_with("a tool was missing: installed it"),
@@ -557,7 +557,7 @@ fn a_repair_in_place_whose_step_is_met_again_goes_on() {
     assert!(relentless::core::asks::open(d).is_empty(), "a repair in place asks no one");
 }
 
-/// A-35: a repair in place the step's evaluators still don't meet is a new failure: the repair gets it again (here
+/// A-35: a repair in place the atom's evaluators still don't meet is a new failure: the repair gets it again (here
 /// it has no answer the second time, and the run ends for a human).
 #[test]
 fn a_repair_in_place_still_unmet_goes_to_the_repair_again() {
@@ -567,7 +567,7 @@ fn a_repair_in_place_still_unmet_goes_to_the_repair_again() {
     let force = Atom::new("repair").model("fake").prompt("Find the cause.");
     let f = flow(d, Run::default()).on_failure(force, 3);
     assert!(matches!(f.task(&task("1 Build")).unwrap_err(), Fatal::Ended(RunOutcome::Halt)));
-    let force: Vec<String> = f.steps().entries().iter().filter(|e| e["kind"] == "repair")
+    let force: Vec<String> = f.log().entries().iter().filter(|e| e["kind"] == "repair")
         .map(|e| e["rationale"].as_str().unwrap_or_default().to_string()).collect();
     assert_eq!(force.len(), 2, "{force:?}");
     assert!(force[0].contains("verified again: 2 sessions"), "{force:?}");
@@ -584,7 +584,7 @@ fn the_history_written_between_two_repair_rounds_is_kept() {
     let force = Atom::new("repair").model("fake").prompt("Find the cause.").write_deny(["reports/**"]);
     let f = flow(d, Run::default()).history("reports/record.jsonl").on_failure(force, 3);
     assert!(matches!(f.task(&task("1 Build")).unwrap_err(), Fatal::Ended(RunOutcome::Halt)));
-    let force: Vec<String> = f.steps().entries().iter().filter(|e| e["kind"] == "repair")
+    let force: Vec<String> = f.log().entries().iter().filter(|e| e["kind"] == "repair")
         .map(|e| e["rationale"].as_str().unwrap_or_default().to_string()).collect();
     assert!(force.iter().any(|r| r.contains("verified again")), "the first round's entry survives: {force:?}");
     assert!(relentless::protect::read(d).is_empty(), "no violation: {:?}", relentless::protect::read(d));
@@ -599,7 +599,7 @@ fn a_repair_in_place_still_unmet_past_the_limit_ends_the_run() {
     let force = Atom::new("repair").model("fake").prompt("Find the cause.");
     let f = flow(d, Run::default()).on_failure(force, 1);
     assert!(matches!(f.task(&task("1 Build")).unwrap_err(), Fatal::Ended(RunOutcome::Halt)));
-    let force: Vec<String> = f.steps().entries().iter().filter(|e| e["kind"] == "repair")
+    let force: Vec<String> = f.log().entries().iter().filter(|e| e["kind"] == "repair")
         .map(|e| e["rationale"].as_str().unwrap_or_default().to_string()).collect();
     assert_eq!(force.len(), 2, "one round, then the record that the limit is spent: {force:?}");
     assert!(force[1].starts_with("spent"), "the last entry says no restart mends it: {force:?}");
@@ -607,9 +607,9 @@ fn a_repair_in_place_still_unmet_past_the_limit_ends_the_run() {
     assert!(kept.contains("\"fixes\":1"), "the repair is kept for a restart: {kept}");
 }
 
-/// A step whose evaluator fails to run is not graded: no repair round (a worker can't fix an evaluator), and never met.
+/// An atom whose evaluator fails to run is not graded: no repair round (a worker can't fix an evaluator), and never met.
 #[test]
-fn a_step_whose_evaluator_fails_to_run_is_not_graded() {
+fn an_atom_whose_evaluator_fails_to_run_is_not_graded() {
     let tmp = project(1);
     let d = tmp.path();
     let f = flow(d, Run::default());
@@ -620,9 +620,9 @@ fn a_step_whose_evaluator_fails_to_run_is_not_graded() {
     assert!(!kinds(&f, "1 Rules").contains(&"done".to_string()));
 }
 
-/// The repair's brief carries what the failed step must keep to, as the driver says.
+/// The repair's brief carries what the failed atom must keep to, as the driver says.
 #[test]
-fn the_repair_brief_names_what_the_failed_step_must_keep_to() {
+fn the_repair_brief_names_what_the_failed_atom_must_keep_to() {
     let tmp = project(9);
     let d = tmp.path();
     let force = Atom::new("repair").model("fake").prompt("Find the cause.");
@@ -633,20 +633,20 @@ fn the_repair_brief_names_what_the_failed_step_must_keep_to() {
     assert!(briefs.contains("## What step 1 Build must keep to") && briefs.contains("Only `src/**`"), "{briefs}");
 }
 
-/// A-35: a script step that the repair repaired runs its script again, and lands when it is met.
+/// A-35: a script atom that the repair repaired runs its script again, and lands when it is met.
 #[test]
-fn a_script_step_repaired_in_place_runs_its_script_again() {
+fn a_script_atom_repaired_in_place_runs_its_script_again() {
     let tmp = project(1);
     let d = tmp.path();
     std::fs::write(d.join("repair.answer"), "outcome: fixed\ncause: no log\nnote: wrote one\n").unwrap();
     let force = Atom::new("repair").model("fake").prompt("Find the cause.");
     let f = flow(d, Run::default()).on_failure(force, 3);
-    f.script_step("1 Count", &Evaluator::script("check", "rlt/evaluators/check.sh"), ReadSet::default()).unwrap();
+    f.script_atom("1 Count", &Evaluator::script("check", "rlt/evaluators/check.sh"), ReadSet::default()).unwrap();
     f.flush().unwrap();
     assert_eq!(kinds(&f, "1 Count"), ["tool", "repair", "tool"]);
 }
 
-/// A-35: a check blocked by another step's result gets no repair round: the step fails at once.
+/// A-35: a check blocked by another atom's result gets no repair round: the atom fails at once.
 #[test]
 fn a_blocked_check_fails_without_a_repair_round() {
     let tmp = project(1);
@@ -707,13 +707,13 @@ fn a_discussion_that_doesnt_settle_ends_after_its_rounds() {
     assert_eq!(voices(d).len(), 8, "the positions on their own and three rounds, for each voice");
     let brief = std::fs::read_to_string(d.join(".git/rlt-worker.args")).unwrap();
     assert!(brief.contains("still disagree on some points"), "{brief}");
-    let discussion = f.steps().entries().into_iter().find(|e| e["kind"] == "discussion").unwrap();
+    let discussion = f.log().entries().into_iter().find(|e| e["kind"] == "discussion").unwrap();
     assert_eq!(discussion["met"], false);
 }
 
-/// A-36: a voice that writes no position fails the step, before any worker session.
+/// A-36: a voice that writes no position fails the atom, before any worker session.
 #[test]
-fn a_voice_without_a_position_fails_the_step() {
+fn a_voice_without_a_position_fails_the_atom() {
     let tmp = project(1);
     let d = tmp.path();
     std::fs::write(d.join(".git/rlt-silent"), "").unwrap();

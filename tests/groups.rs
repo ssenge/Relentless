@@ -120,7 +120,7 @@ fn outcomes(dir: &Path, evaluator: &str) -> Vec<(Option<u32>, Outcome)> {
     rows_for(dir, evaluator, false).into_iter().map(|r| (r.session, r.outcome)).collect()
 }
 
-/// THE A-4 ACCEPTANCE ROW: `done_if: "count_met(qs) >= 2"` over three evaluators does not pass with one
+/// THE A-4 ACCEPTANCE ROW: `until: "count_met(qs) >= 2"` over three evaluators does not pass with one
 /// met (session 1) and passes with two (session 2).
 #[test]
 fn k_of_n_passes_with_two_of_three_and_not_with_one() {
@@ -139,7 +139,7 @@ fn k_of_n_passes_with_two_of_three_and_not_with_one() {
     );
 }
 
-/// The attempt's GROUP rule: a member swap inside a `done_if` group (a lost, b gained) is not a
+/// The attempt's GROUP rule: a member swap inside a `until` group (a lost, b gained) is not a
 /// regression and is kept; a net loss is rolled back. The same plan with the members named one by
 /// one rolls the swap back — that difference is the rule.
 #[test]
@@ -286,10 +286,10 @@ fn a_no_improvement_streak_aborts_on_consecutive_no_improvements() {
     assert_eq!(relentless::core::ratchet::load(&dir).unwrap().rollbacks, 0);
 }
 
-/// `stalled` (the shipped library evaluator) counts a `no_improvement` session as a step in which
+/// `stalled` (the shipped library evaluator) counts a `no_improvement` session as an atom in which
 /// nothing moved: three of them in a row read as a stall. Rolled-back rows still count for nothing.
 #[test]
-fn stalled_counts_no_improvement_sessions_as_steps_where_nothing_moved() {
+fn stalled_counts_no_improvement_sessions_as_atoms_where_nothing_moved() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let stalled = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin/evaluators/stalled.sh");
@@ -308,8 +308,8 @@ fn stalled_counts_no_improvement_sessions_as_steps_where_nothing_moved() {
     assert_eq!(evaluator(dir)["met"], true, "merged + two no_improvement steps: nothing moved");
 }
 
-/// `stalled` counts a `no_changes` session as a step with its OWN readings — they are base's, since
-/// nothing was merged or discarded. Flat readings are a stall; an evaluator that moved on one (a step
+/// `stalled` counts a `no_changes` session as an atom with its OWN readings — they are base's, since
+/// nothing was merged or discarded. Flat readings are a stall; an evaluator that moved on one (an atom
 /// whose output is gitignored worker state) is progress.
 #[test]
 fn stalled_counts_no_changes_sessions_with_their_own_readings() {
@@ -350,7 +350,7 @@ fn idle_project(plan: &[&str], seq: &str) -> (tempfile::TempDir, PathBuf, String
 
 /// THE BUG: a worker that believes it is finished while an evaluator stays unmet changes nothing, every
 /// session. Those sessions used to count for nothing — not for `stalled`, not for any attempt term — so
-/// `abort_if: stalled` idled forever. Now each is a `no_changes` step: `stalled` turns met once it
+/// `abort_if: stalled` idled forever. Now each is a `no_changes` atom: `stalled` turns met once it
 /// sees three, and the run aborts.
 #[test]
 fn an_idle_worker_is_a_stall_and_abort_if_stalled_ends_the_run() {

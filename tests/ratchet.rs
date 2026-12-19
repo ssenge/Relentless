@@ -331,7 +331,7 @@ fn work() -> Atom {
     Atom::new("implement").model("fake").prompt("do a chunk")
 }
 
-/// The driver's ratchet: the value asked BEFORE the first step is the baseline, a kept improvement
+/// The driver's ratchet: the value asked BEFORE the first atom is the baseline, a kept improvement
 /// moves the reference, and a regression beyond tolerance rolls the span back — recorded with the
 /// evaluator, its old and its new value.
 #[test]
@@ -370,7 +370,7 @@ fn a_driver_ratchet_keeps_improvements_and_rolls_back_regressions() {
     assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept);
 }
 
-/// A SEED holds the first attempt even when the driver never asked before its first step.
+/// A SEED holds the first attempt even when the driver never asked before its first atom.
 #[test]
 fn a_driver_seed_holds_the_first_attempt() {
     let (tmp, size) = driver_project();

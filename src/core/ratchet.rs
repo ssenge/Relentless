@@ -384,9 +384,9 @@ impl Attempt {
         }
     }
 
-    /// The driver's baseline: a ratcheted evaluator asked BEFORE the first step sets the reference
+    /// The driver's baseline: a ratcheted evaluator asked BEFORE the first atom sets the reference
     /// (unless a seed already did). Returns a warning to print, if any.
-    pub fn observe_pre_step(&mut self, name: &str, v: &Evaluation) -> Option<String> {
+    pub fn observe_pre_atom(&mut self, name: &str, v: &Evaluation) -> Option<String> {
         let spec = self.specs.get(name)?;
         if spec.baseline.is_none() && self.state.refs.contains_key(name) {
             return None;

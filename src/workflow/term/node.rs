@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use super::atoms::{AgentAtom, ConditionAtom, ExamAtom, GateAtom, ScriptAtom, SkipAtom};
 use super::import::{Import, Slots};
-use crate::workflow::process::format::{Items, Parallel};
+use crate::workflow::runner::format::{Items, Parallel};
 
 /// A condition: an expression in the condition language of `abort_if` (`tests_pass AND lint_clean`,
 /// `coverage.value >= 80`); a bare evaluator name means "this evaluator is met".
@@ -70,7 +70,7 @@ pub enum Workflow {
     Until { condition: Condition, body: Box<Workflow>, max: Option<u32> },
     /// the body when the conditions hold, else `otherwise`
     When { condition: Conditions, body: Box<Workflow>, otherwise: Option<Box<Workflow>> },
-    /// the items in order, each an attempt, until one meets `until` (or its own postcondition): the ladder
+    /// the items in order, each an attempt, until one meets `until` (or its own postcondition): the choice
     Choice { items: Vec<Workflow>, until: Option<Condition> },
     /// the items at once, as lanes
     Par { id: Option<String>, name: Option<String>, lanes: Option<Parallel>, items: Vec<Workflow> },

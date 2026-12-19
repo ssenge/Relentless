@@ -1,4 +1,4 @@
-//! Roles (A-31): the few roles a workflow uses across its steps (a worker, a reviewer on another agent, a loop's
+//! Roles (A-31): the few roles a workflow uses across its atoms (a worker, a reviewer on another agent, a loop's
 //! ruler), each an agent, a model and an effort. A workflow file names them under `roles:`, inline or as the named
 //! roles of a file in the project; a loop and a process read that key with the one parser here.
 
@@ -172,8 +172,8 @@ impl Roles {
         self.find(name).unwrap_or_else(|| panic!("role `{name}` was not loaded"))
     }
 
-    /// A step named `name` on role `role`, with its task in `prompt_file`.
-    pub fn step(&self, role: &str, name: &str, prompt_file: impl Into<String>) -> Atom {
+    /// An atom named `name` on role `role`, with its task in `prompt_file`.
+    pub fn atom(&self, role: &str, name: &str, prompt_file: impl Into<String>) -> Atom {
         let r = self.get(role);
         let step = Atom::new(name).agent(r.agent.clone()).effort(r.effort).prompt_file(prompt_file);
         match &r.model {
@@ -197,12 +197,12 @@ impl Roles {
 mod tests {
     use super::*;
 
-    /// Two roles set a step's and an evaluator's agent, model and effort; other keys stay unread.
+    /// Two roles set an atom's and an evaluator's agent, model and effort; other keys stay unread.
     #[test]
-    fn roles_set_the_steps_and_the_evaluators_agent_model_and_effort() {
+    fn roles_set_the_atoms_and_the_evaluators_agent_model_and_effort() {
         let text = "worker: { agent: claude, model: m1, effort: high }\ncritic: { agent: codex }\ntools: [x]\n";
         let roles = Roles::parse(text, &["worker", "critic"]).unwrap();
-        let step = roles.step("worker", "1 Do", "/x/do.md");
+        let step = roles.atom("worker", "1 Do", "/x/do.md");
         assert_eq!((step.agent.name(), step.model.as_deref(), step.effort), ("claude", Some("m1"), Effort::High));
         assert_eq!(roles.get("critic").agent.name(), "codex");
         assert!(Roles::parse(text, &["planner"]).unwrap_err().to_string().contains("no role `planner`"));

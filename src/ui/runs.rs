@@ -1,5 +1,5 @@
 //! The process runs' part of `rlt serve` (A-39): which project a request is about (`?p=` in a projects folder), start,
-//! resume and stop a run, make a new project from the process file's form, the gates waiting for a human with
+//! resume and stop a run, make a new project from the workflow file's form, the gates waiting for a human with
 //! their documents, the decisions written with an answer, and the process's own facts merged into the run report.
 //!
 //! Each action is what a human does in the terminal (`rlt run <file> <project> [--resume]`, SIGTERM to the run,
@@ -10,16 +10,16 @@ use std::process::Command;
 
 use serde_json::{json, Value};
 
-use crate::workflow::process::gate::decisions_file;
-use crate::workflow::process::exec::absolutize_in;
-use crate::workflow::process::format::{Kind, Process, Step, UiSpec};
-use crate::workflow::process::{number::number, template};
+use crate::workflow::runner::gate::decisions_file;
+use crate::workflow::runner::exec::absolutize_in;
+use crate::workflow::runner::format::{Kind, Program, Node, UiSpec};
+use crate::workflow::runner::{number::number, template};
 
 /// A refusal: its HTTP status and why.
 pub type Refused = (u16, String);
 
 /// Where the server's projects are: one project (`--dir`), or a folder of them (`--projects`, a request names one with
-/// `?p=`); and the process file a new run is started with (`--process`), when the project has run none yet.
+/// `?p=`); and the workflow file a new run is started with (`--process`), when the project has run none yet.
 pub struct Site {
     pub dir: PathBuf,
     pub projects: Option<PathBuf>,
@@ -78,7 +78,7 @@ impl Site {
         Ok(dir)
     }
 
-    /// The process file of `project`: the one it last ran, else the server's.
+    /// The workflow file of `project`: the one it last ran, else the server's.
     pub fn process_of(&self, project: &Path) -> Option<PathBuf> {
         let note = std::fs::read_to_string(crate::paths::private_dir(project).join("process.json")).ok();
         let ran = note.and_then(|t| serde_json::from_str::<Value>(&t).ok())
@@ -116,7 +116,7 @@ fn changed(project: &Path) -> std::time::SystemTime {
         .max().unwrap_or(std::time::UNIX_EPOCH)
 }
 
-/// A project's row: its name, whether a run is alive, the step its state names, its open asks.
+/// A project's row: its name, whether a run is alive, the atom its state names, its open asks.
 fn summary(project: &Path) -> Value {
     let state: Value = std::fs::read_to_string(crate::paths::private_dir(project).join("state.json")).ok()
         .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
@@ -125,9 +125,9 @@ fn summary(project: &Path) -> Value {
            "step": state["step"], "asks": if running { crate::core::asks::open(project).len() } else { 0 }})
 }
 
-/// The process file, parsed.
-fn spec(file: &Path) -> anyhow::Result<Process> {
-    Process::load(file).map_err(|e| anyhow::anyhow!("{}: {e}", file.display()))
+/// The workflow file, parsed.
+fn spec(file: &Path) -> anyhow::Result<Program> {
+    Program::load(file).map_err(|e| anyhow::anyhow!("{}: {e}", file.display()))
 }
 
 /// `start` (a fresh run), `resume` or `stop` the run of `project` under `process`.
@@ -141,7 +141,7 @@ pub fn act(project: &Path, process: Option<&Path>, action: &str) -> Result<Value
         ("stop", None) => Err((409, "no run on this project".into())),
         ("start" | "resume", Some(pid)) => Err((409, format!("a run is alive here (pid {pid})"))),
         ("start" | "resume", None) => {
-            let file = process.ok_or((409, "no process file: the project ran none, and the server has no --process".to_string()))?;
+            let file = process.ok_or((409, "no workflow file: the project ran none, and the server has no --process".to_string()))?;
             let mut args = vec!["run".to_string(), file.display().to_string(), project.display().to_string()];
             if action == "resume" {
                 args.push("--resume".into());
@@ -207,9 +207,9 @@ fn gate_of(file: &Path, project: &Path, question: &str) -> Option<(String, Strin
     let list = number(&process);
     let home = file.parent().unwrap_or(Path::new("."));
     let vars = template::variables(&process, &list, home, &project.display().to_string()).ok()?;
-    let mut steps: Vec<&Step> = Vec::new();
+    let mut steps: Vec<&Node> = Vec::new();
     for p in &process.phases {
-        collect(&p.steps, &mut steps);
+        collect(&p.nodes, &mut steps);
     }
     steps.into_iter().filter(|s| s.kind == Kind::Gate).find_map(|s| {
         let doc = template::render(s.doc.as_deref()?, &vars).ok()?;
@@ -219,10 +219,10 @@ fn gate_of(file: &Path, project: &Path, question: &str) -> Option<(String, Strin
 }
 
 /// Every step of `steps`, an `each`'s own steps included.
-fn collect<'a>(steps: &'a [Step], out: &mut Vec<&'a Step>) {
+fn collect<'a>(steps: &'a [Node], out: &mut Vec<&'a Node>) {
     for s in steps {
         out.push(s);
-        collect(&s.steps, out);
+        collect(&s.nodes, out);
     }
 }
 
@@ -246,7 +246,7 @@ pub fn decide(project: &Path, file: Option<&Path>, ask: &str, text: &str) -> Res
     std::fs::write(&path, format!("{before}{gap}{}\n", lines.join("\n"))).map_err(|e| (500, e.to_string()))
 }
 
-/// The report with the process's own facts (its `ui.overlay`) merged in: each step's into its `extra`, the run's into
+/// The report with the process's own facts (its `ui.overlay`) merged in: each atom's into its `extra`, the run's into
 /// the report's `extra`; a failing overlay leaves the report as rlt made it, with `overlay_error` saying why.
 pub fn overlaid(mut report: Value, project: &Path, file: Option<&Path>, kind: &str) -> Value {
     let Some((file, ui)) = file.and_then(|f| Some((f, spec(f).ok()?.ui?))) else { return report };
@@ -271,8 +271,8 @@ fn overlay(file: &Path, command: &str, project: &Path, kind: &str, report: &Valu
     serde_json::from_slice(&out.stdout).map_err(|e| format!("`{command}` printed no JSON: {e}"))
 }
 
-/// `facts.steps[<id>]` into the `extra` of every step with that id (the map's in its phases, the profile's in its
-/// steps), `facts.run` into the report's `extra`.
+/// `facts.atoms[<id>]` into the `extra` of every atom with that id (the map's in its phases, the profile's in its
+/// atoms), `facts.run` into the report's `extra`.
 pub fn merge(report: &mut Value, facts: &Value) {
     let steps = facts["steps"].as_object();
     let mut into = |step: &mut Value| {
@@ -358,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    fn the_overlay_facts_go_into_each_steps_extra_and_the_reports() {
+    fn the_overlay_facts_go_into_each_atoms_extra_and_the_reports() {
         let mut map = json!({"phases": [{"steps": [{"id": "a", "extra": {}}, {"id": "b", "extra": {"x": 1}}]}]});
         merge(&mut map, &json!({"steps": {"b": {"y": "two"}, "c": {"z": 3}}, "run": {"total": 9}}));
         assert_eq!(map["phases"][0]["steps"][0]["extra"], json!({}));

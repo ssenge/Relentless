@@ -226,13 +226,13 @@ fn render_names_every_finding_and_the_evaluation() {
 /// footer shows produces a conformant wiki. If the footer's examples drift from OKF, this fails.
 #[test]
 fn the_wiki_the_worker_footer_prescribes_passes_the_lint() {
-    let pages = footer_examples(crate::loop_::EXIT_FOOTER);
+    let pages = footer_examples(crate::loop_engine::EXIT_FOOTER);
     let names: Vec<&str> = pages.iter().map(|(p, _)| p.as_str()).collect();
     assert_eq!(names, ["parser-approach.md", "index.md", "log.md"], "the footer shows a concept and both reserved files");
     let files: Vec<(&str, &str)> = pages.iter().map(|(p, b)| (p.as_str(), b.as_str())).collect();
     let r = lint_files(&files);
     assert!(r.ok && r.warnings.is_empty(), "{:#?} {:#?}", r.problems, r.warnings);
-    assert!(!crate::loop_::EXIT_FOOTER.contains("timestamp"), "`timestamp` is OKF v0.1 (superseded by generated.at)");
+    assert!(!crate::loop_engine::EXIT_FOOTER.contains("timestamp"), "`timestamp` is OKF v0.1 (superseded by generated.at)");
 }
 
 /// The fenced examples of the footer, each under its "`rlt/state/wiki/<page>`:" line.

@@ -8,7 +8,7 @@
 use super::{Ask, Relentless};
 use crate::core::model::{CommandEvaluator, Evaluator};
 use crate::driver::{Atom, Fatal};
-use crate::workflow::process::format::Check;
+use crate::workflow::runner::format::Check;
 use crate::core::contract;
 use crate::workflow::term::{AgentAtom, Condition, Contract, ExamAtom, GateAtom, Invariant, ScriptAtom, Workflow};
 

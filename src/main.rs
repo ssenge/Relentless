@@ -9,7 +9,7 @@
 use relentless::core::{config, engine, evaluator};
 use relentless::os::{detach, spawns};
 use relentless::ui::{dashboard, status};
-use relentless::{bus, doctor, init, loop_, project, skills, state, workflow_file};
+use relentless::{bus, doctor, init, loop_engine, project, skills, state, workflow_file};
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -77,20 +77,20 @@ enum Cmd {
     Check {
         /// the workflow file
         file: PathBuf,
-        /// emit `{schema_version, ok, config, problems: [{path, message}], warnings}` as JSON (a loop file;
-        /// a process file's check always ends with its evaluation JSON).
+        /// emit `{schema_version, ok, config, problems: [{path, message}], warnings}` as JSON (a workflow file;
+        /// a workflow file's check always ends with its evaluation JSON).
         #[arg(long)]
         json: bool,
     },
-    /// Show a process file, read-only: its numbered steps, its overview, a step's brief, a run's report
+    /// Show a workflow file, read-only: its numbered atoms, its overview, an atom's brief, a run's report
     ///
     /// rlt show <file> --list
     /// rlt show <file> --overview [--columns <key>,…] [--only-with <key>]
     /// rlt show <file> --brief <step> <project>
-    /// rlt show <file> --report map|timeline|profile <project> [--json] [--since <epoch>] [--current <step>] [--stopped] [--log <file>]
+    /// rlt show <file> --report map|timeline|profile <project> [--json] [--since <epoch>] [--current <atom>] [--stopped] [--log <file>]
     #[command(verbatim_doc_comment)]
     Show {
-        /// the process file, the view's flags, and the project for `--brief` and `--report`
+        /// the workflow file, the view's flags, and the project for `--brief` and `--report`
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 1..)]
         args: Vec<String>,
     },
@@ -110,7 +110,7 @@ enum Cmd {
         json: bool,
     },
     /// Run a workflow file: its term lowered onto the loop engine (a top-level `until`: until it holds, or
-    /// `abort_if` fires) or the process runner (a `seq` of phases); a flag of the other engine is an error.
+    /// `abort_if` fires) or the runner (a `seq` of phases); a flag of the other engine is an error.
     Run(RunArgs),
     /// Run ONE evaluator of a workflow file once (resolved by NAME next to the file, then the project's
     /// rlt/evaluators/, then ~/.rlt/evaluators/) and print its raw evaluation JSON + a human line — for
@@ -140,7 +140,7 @@ enum Cmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
-    /// One lane of a parallel `each` of a process file, in the current folder (what a lane target starts): `rlt lane --spec <file>`.
+    /// One lane of a parallel `each` of a workflow file, in the current folder (what a lane target starts): `rlt lane --spec <file>`.
     #[command(hide = true)]
     Lane {
         #[arg(long)]
@@ -153,7 +153,7 @@ enum Cmd {
         #[arg(long)]
         spec: PathBuf,
     },
-    /// A scripted coding agent for `rlt run <process file> --scenario` (installed as `claude` and `codex`).
+    /// A scripted coding agent for `rlt run <workflow file> --scenario` (installed as `claude` and `codex`).
     #[command(hide = true)]
     ScriptedAgent {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
@@ -182,7 +182,7 @@ enum Cmd {
         /// a folder of projects: each request names one with `?p=<name>`, and the page lists them
         #[arg(long)]
         projects: Option<PathBuf>,
-        /// the process file a project that ran none yet starts with (and whose `ui:` section the page shows)
+        /// the workflow file a project that ran none yet starts with (and whose `ui:` section the page shows)
         #[arg(long)]
         process: Option<PathBuf>,
     },
@@ -250,7 +250,7 @@ enum Cmd {
     Wiki(WikiCmd),
 }
 
-/// `rlt run <file> [<project>]` and its flags: the loop engine's, the process runner's, and `--resume` for both.
+/// `rlt run <file> [<project>]` and its flags: the loop engine's, the runner's, and `--resume` for both.
 #[derive(clap::Args)]
 struct RunArgs {
     /// the workflow file
@@ -264,71 +264,71 @@ struct RunArgs {
     resume: bool,
 
     /// the loop engine: stop after this many sessions regardless (0 = unlimited)
-    #[arg(long, help_heading = "Loop")]
+    #[arg(long, help_heading = "Loop engine")]
     max_sessions: Option<u32>,
     /// the loop engine: run in the background — detach, write rlt/private/run.pid, log to rlt/private/run.log.
-    #[arg(long, short = 'd', help_heading = "Loop")]
+    #[arg(long, short = 'd', help_heading = "Loop engine")]
     detach: bool,
     /// the loop engine, headless: send every log line to rlt/private/run.log and print ONLY the run report
     /// (rlt/private/report.json) on stdout when the run ends.
-    #[arg(long, conflicts_with = "detach", help_heading = "Loop")]
+    #[arg(long, conflicts_with = "detach", help_heading = "Loop engine")]
     report_json: bool,
     /// the loop engine: the branch the run bases its sessions on and merges into; overrides
     /// `session_isolation.base_branch`. Must name an existing commit.
-    #[arg(long, help_heading = "Loop")]
+    #[arg(long, help_heading = "Loop engine")]
     base_branch: Option<String>,
 
-    /// the process runner: start at this step (its id, number or gate name)
-    #[arg(long, help_heading = "Process")]
+    /// the runner: start at this atom (its id, number or gate name)
+    #[arg(long, help_heading = "Runner")]
     from: Option<String>,
-    /// the process runner: end after this step
-    #[arg(long, help_heading = "Process")]
+    /// the runner: end after this atom
+    #[arg(long, help_heading = "Runner")]
     until: Option<String>,
-    /// the process runner: the note the step `--from` starts with
-    #[arg(long, help_heading = "Process")]
+    /// the runner: the note the step `--from` starts with
+    #[arg(long, help_heading = "Runner")]
     note: Option<String>,
-    /// the process runner: the note, read from a file (no shell quoting)
-    #[arg(long, conflicts_with = "note", help_heading = "Process")]
+    /// the runner: the note, read from a file (no shell quoting)
+    #[arg(long, conflicts_with = "note", help_heading = "Runner")]
     note_file: Option<PathBuf>,
-    /// the process runner: the note is the humans' decision (it doesn't count against the repair's limit)
-    #[arg(long, help_heading = "Process")]
+    /// the runner: the note is the humans' decision (it doesn't count against the repair's limit)
+    #[arg(long, help_heading = "Runner")]
     decided: bool,
-    /// the process runner: take back what the steps from `--from` on changed before starting there
-    #[arg(long, help_heading = "Process")]
+    /// the runner: take back what the atoms from `--from` on changed before starting there
+    #[arg(long, help_heading = "Runner")]
     reset: bool,
-    /// the process runner: the repair's re-entries so far (set by a re-entry's restart)
-    #[arg(long, help_heading = "Process")]
+    /// the runner: the repair's re-entries so far (set by a re-entry's restart)
+    #[arg(long, help_heading = "Runner")]
     reentries: Option<u32>,
-    /// the process runner: play these scenarios with scripted agents instead of running on a project
-    #[arg(long, num_args = 1.., help_heading = "Process")]
+    /// the runner: play these scenarios with scripted agents instead of running on a project
+    #[arg(long, num_args = 1.., help_heading = "Runner")]
     scenario: Vec<PathBuf>,
-    /// the process runner with `--scenario`: the folder of the projects the scenarios copy
-    #[arg(long, help_heading = "Process")]
+    /// the runner with `--scenario`: the folder of the projects the scenarios copy
+    #[arg(long, help_heading = "Runner")]
     projects: Option<PathBuf>,
-    /// the process runner with `--scenario`: keep each scenario's folder
-    #[arg(long, help_heading = "Process")]
+    /// the runner with `--scenario`: keep each scenario's folder
+    #[arg(long, help_heading = "Runner")]
     keep: bool,
 }
 
 impl RunArgs {
     /// Every type-specific flag: its name, the type it belongs to, and whether it was given.
     fn typed_flags(&self) -> Vec<(&'static str, workflow_file::Type, bool)> {
-        use workflow_file::Type::{Loop, Process};
+        use workflow_file::Type::{Loop, Runner};
         vec![
             ("--max-sessions", Loop, self.max_sessions.is_some()),
             ("--detach", Loop, self.detach),
             ("--report-json", Loop, self.report_json),
             ("--base-branch", Loop, self.base_branch.is_some()),
-            ("--from", Process, self.from.is_some()),
-            ("--until", Process, self.until.is_some()),
-            ("--note", Process, self.note.is_some()),
-            ("--note-file", Process, self.note_file.is_some()),
-            ("--decided", Process, self.decided),
-            ("--reset", Process, self.reset),
-            ("--reentries", Process, self.reentries.is_some()),
-            ("--scenario", Process, !self.scenario.is_empty()),
-            ("--projects", Process, self.projects.is_some()),
-            ("--keep", Process, self.keep),
+            ("--from", Runner, self.from.is_some()),
+            ("--until", Runner, self.until.is_some()),
+            ("--note", Runner, self.note.is_some()),
+            ("--note-file", Runner, self.note_file.is_some()),
+            ("--decided", Runner, self.decided),
+            ("--reset", Runner, self.reset),
+            ("--reentries", Runner, self.reentries.is_some()),
+            ("--scenario", Runner, !self.scenario.is_empty()),
+            ("--projects", Runner, self.projects.is_some()),
+            ("--keep", Runner, self.keep),
         ]
     }
 
@@ -443,19 +443,19 @@ enum GateCmd {
     Input { question: String },
 }
 
-/// A loop file and the project it runs on.
+/// A workflow file and the project it runs on.
 struct Paths {
     /// project root (cwd for evaluators + worker; runtime state lives in `<dir>/rlt/{state,private}/`).
     dir: PathBuf,
-    /// the loop file's own folder: its prompt files, evaluators, rubrics and metric definitions resolve
+    /// the workflow file's own folder: its prompt files, evaluators, rubrics and metric definitions resolve
     /// here first (then the project's `rlt/evaluators/`, then `~/.rlt/evaluators/`).
     config_base: PathBuf,
-    /// the loop file.
+    /// the workflow file.
     config: PathBuf,
 }
 
 impl Paths {
-    /// The loop file `config` on the project `dir`.
+    /// The workflow file `config` on the project `dir`.
     fn of(dir: &std::path::Path, config: &std::path::Path) -> Paths {
         Paths { dir: dir.to_path_buf(), config_base: relentless::paths::inputs_base(config), config: config.to_path_buf() }
     }
@@ -480,7 +480,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// The real CLI body. `rlt run` maps its [`loop_::RunOutcome`] to an exit code so automation can
+/// The real CLI body. `rlt run` maps its [`loop_engine::RunOutcome`] to an exit code so automation can
 /// branch on the result; every other subcommand exits 0 on success (errors bubble up as 1).
 fn run_cli() -> Result<ExitCode> {
     let cli = Cli::parse();
@@ -499,19 +499,19 @@ fn run_cli() -> Result<ExitCode> {
         }
         Cmd::Check { file, json } => {
             // a file that can't be read goes the loop's way, whose report names the one root problem
-            if workflow_file::type_of(file).ok() == Some(workflow_file::Type::Process) {
-                return Ok(relentless::workflow::process::check_command(file, &dir));
+            if workflow_file::type_of(file).ok() == Some(workflow_file::Type::Runner) {
+                return Ok(relentless::workflow::runner::check_command(file, &dir));
             }
             let p = Paths::of(&dir, file);
             let ok = relentless::check::run(&p.config_base, &p.config, &p.dir, *json)?;
             return Ok(if ok { ExitCode::SUCCESS } else { ExitCode::from(1) });
         }
-        Cmd::Show { args } => return relentless::workflow::process::show(args),
+        Cmd::Show { args } => return relentless::workflow::runner::show(args),
         Cmd::Wiki(WikiCmd::Lint { path, json }) => {
             let ok = relentless::wiki::run(&dir, path.as_deref(), *json)?;
             return Ok(if ok { ExitCode::SUCCESS } else { ExitCode::from(1) });
         }
-        Cmd::Cached { args } => return Ok(relentless::workflow::process::cache::command(args)),
+        Cmd::Cached { args } => return Ok(relentless::workflow::runner::cache::command(args)),
         Cmd::InstallRemote { args } => return Ok(relentless::images::install_remote(args)),
         Cmd::Images { args } => {
             return Ok(match args.first().map(String::as_str) {
@@ -526,14 +526,14 @@ fn run_cli() -> Result<ExitCode> {
                 }
             })
         }
-        Cmd::Lane { spec } => return Ok(relentless::workflow::process::lane_main::command(spec)),
+        Cmd::Lane { spec } => return Ok(relentless::workflow::runner::lane_main::command(spec)),
         Cmd::InlineHook { spec } => {
             // the hook's input (the stop event) is not needed, but is read so its writer never meets a closed pipe
             let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
             print!("{}", relentless::inline::hook(spec));
             return Ok(ExitCode::SUCCESS);
         }
-        Cmd::ScriptedAgent { args } => return Ok(relentless::workflow::process::scripted::command(args)),
+        Cmd::ScriptedAgent { args } => return Ok(relentless::workflow::runner::scripted::command(args)),
         Cmd::Schema { which: _ } => {
             println!("{}", serde_json::to_string_pretty(&relentless::schema::workflow_schema())?);
             Ok(())
@@ -543,7 +543,7 @@ fn run_cli() -> Result<ExitCode> {
             workflow_file::require(&p.config, workflow_file::Type::Loop, "rlt plan")?;
             let cfg = config::RelentlessConfig::load(&p.config, &p.dir)?;
             // build the run-set engine exactly as the loop does (resolves evaluators by name).
-            let asm = loop_::assemble(&cfg, &p.config_base, &p.dir)?;
+            let asm = loop_engine::assemble(&cfg, &p.config_base, &p.dir)?;
             // `plan` RE-RUNS the evaluators, so an rubric evaluator would make a real model call — refuse a
             // config the chosen agent(s) cannot honour first.
             relentless::capability::check(&cfg, &asm.engine.evaluators, &p.dir)?;
@@ -560,7 +560,7 @@ fn run_cli() -> Result<ExitCode> {
             // repo you are working on. The residual is that an evaluator tampered with by an earlier
             // sandboxed run is arbitrary code on the operator's host. Upgrade path if that matters:
             // pass `cfg.run_isolation()` here and in `rlt evaluator` below, exactly as Baseline does.
-            let res = eng.run_step(&p.dir, &engine::RunState::default(), ruler, &jm, cfg.evaluator.timeout, "plan", None, false, relentless::isolation::Isolation::None);
+            let res = eng.run_atom(&p.dir, &engine::RunState::default(), ruler, &jm, cfg.evaluator.timeout, "plan", None, false, relentless::isolation::Isolation::None);
             print!("{}", eng.scoreboard());
             // Non-terminal, so it is reported ALONGSIDE the evaluation, not instead of it: knowing a
             // detector already fires is worth having before committing to an overnight run.
@@ -570,7 +570,7 @@ fn run_cli() -> Result<ExitCode> {
             if res.halt {
                 println!("\n⚠ abort_if is already true: {}", res.halt_reason.unwrap_or_default());
             } else if res.stop {
-                println!("\n✔ done_if already satisfied — nothing to run.");
+                println!("\n✔ until already satisfied — nothing to run.");
             } else {
                 let (met, total) = eng.tally();
                 println!("\n→ {met}/{total} met; loop would continue. Run `rlt run {}` to start.", p.config.display());
@@ -765,7 +765,7 @@ fn run_file(run: &RunArgs, dir: PathBuf) -> Result<ExitCode> {
     // a file that can't be read goes the loop's way, whose report says why (also on stdout with `--report-json`)
     let ty = workflow_file::type_of(&run.file).unwrap_or(workflow_file::Type::Loop);
     workflow_file::refuse_foreign_flags(&run.file, ty, &run.typed_flags())?;
-    if ty == workflow_file::Type::Process {
+    if ty == workflow_file::Type::Runner {
         return run_process(run, &dir);
     }
     let p = Paths::of(&dir, &run.file);
@@ -775,7 +775,7 @@ fn run_file(run: &RunArgs, dir: PathBuf) -> Result<ExitCode> {
         prepare_run(&p, run.base_branch.as_deref(), run.resume)?;
         return detach::spawn_detached(&p.dir, &detached_args(run, &p)?).map(|_| ExitCode::SUCCESS);
     }
-    let opts = loop_::RunOpts { max_sessions: run.max_sessions.unwrap_or(0), resume: run.resume };
+    let opts = loop_engine::RunOpts { max_sessions: run.max_sessions.unwrap_or(0), resume: run.resume };
     Ok(ExitCode::from(run_reported(&p, opts, run.report_json, run.base_branch.as_deref())))
 }
 
@@ -800,18 +800,18 @@ fn detached_args(run: &RunArgs, p: &Paths) -> Result<Vec<String>> {
 /// file, a `--resume` refused for another file.
 fn run_process(run: &RunArgs, dir: &std::path::Path) -> Result<ExitCode> {
     if !run.scenario.is_empty() {
-        return relentless::workflow::process::scenarios(&run.file, &run.scenario, run.projects.as_deref(), run.keep);
+        return relentless::workflow::runner::scenarios(&run.file, &run.scenario, run.projects.as_deref(), run.keep);
     }
     if run.resume {
         workflow_file::resume_check(dir, &run.file)?;
     } else if dir.is_dir() && detach::live_pid(dir).is_none() {
-        workflow_file::record(dir, &run.file, workflow_file::Type::Process)?;
+        workflow_file::record(dir, &run.file, workflow_file::Type::Runner)?;
     }
-    Ok(relentless::workflow::process::run::start(run.file.clone(), dir.to_path_buf(), run.process_args(dir)))
+    Ok(relentless::workflow::runner::run::start(run.file.clone(), dir.to_path_buf(), run.process_args(dir)))
 }
 
 /// Load, override, assemble and preflight a run — everything that can refuse it before it starts.
-fn prepare_run(p: &Paths, base_branch: Option<&str>, resume: bool) -> Result<(config::RelentlessConfig, loop_::Assembly)> {
+fn prepare_run(p: &Paths, base_branch: Option<&str>, resume: bool) -> Result<(config::RelentlessConfig, loop_engine::Assembly)> {
     if resume {
         workflow_file::resume_check(&p.dir, &p.config)?;
     }
@@ -823,13 +823,13 @@ fn prepare_run(p: &Paths, base_branch: Option<&str>, resume: bool) -> Result<(co
         }
         rlt_cfg.session_isolation.base_branch = b.to_string();
     }
-    // build the run-set engine + parse the sequence (validates step names / evaluator files / the
+    // build the run-set engine + parse the sequence (validates atom names / evaluator files / the
     // not-all-skip rule).
-    let asm = loop_::assemble(&rlt_cfg, &p.config_base, &p.dir)?;
+    let asm = loop_engine::assemble(&rlt_cfg, &p.config_base, &p.dir)?;
     // …then REFUSE anything the config asks for that the chosen agent(s) cannot do.
     relentless::capability::check(&rlt_cfg, &asm.engine.evaluators, &p.dir)?;
     // EVERY agent that runs on the host must be on PATH (§7.3), before launching the loop — a
-    // container step's agent was checked in its image by `capability::check`.
+    // container atom's agent was checked in its image by `capability::check`.
     for (_, name) in relentless::capability::host_agents(&rlt_cfg, &asm.engine.evaluators) {
         relentless::backend::for_name(&name)?.preflight()?;
     }
@@ -838,9 +838,9 @@ fn prepare_run(p: &Paths, base_branch: Option<&str>, resume: bool) -> Result<(co
 
 /// A foreground `rlt run`, under the report contract: whatever happens — a refused config, a fault,
 /// a panic inside rlt — it ends with `rlt/private/report.json` and the exit code that report states.
-fn run_reported(p: &Paths, opts: loop_::RunOpts, report_json: bool, base_branch: Option<&str>) -> u8 {
+fn run_reported(p: &Paths, opts: loop_engine::RunOpts, report_json: bool, base_branch: Option<&str>) -> u8 {
     use relentless::report::headless::{conclude, Headless};
-    // only with a loop file and a project folder: without them there is no run and nowhere to put a log.
+    // only with a workflow file and a project folder: without them there is no run and nowhere to put a log.
     let is_run = p.config.is_file() && p.dir.is_dir();
     let headless = if report_json && is_run {
         match Headless::redirect(&p.dir) {
@@ -866,7 +866,7 @@ fn run_reported(p: &Paths, opts: loop_::RunOpts, report_json: bool, base_branch:
         }
         let (cfg, asm) = prepare_run(p, base_branch, opts.resume)?;
         project = cfg.project.clone();
-        loop_::run(cfg, asm, &p.dir, &p.config_base, opts)
+        loop_engine::run(cfg, asm, &p.dir, &p.config_base, opts)
     }))
     .unwrap_or_else(|panic| Err(anyhow::anyhow!("panic inside rlt: {}", relentless::report::panic_message(&*panic))));
     // `--report-json` outside a project still answers on stdout, through a printer on the real fds.

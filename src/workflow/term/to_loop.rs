@@ -9,9 +9,9 @@ use super::atoms::{AgentAtom, Invariant};
 use super::file::{AtomDefaults, WorkflowFile};
 use super::node::Workflow;
 use super::{foreign, not_yet, ENGINE_LOOP};
-use crate::core::config::{Defaults, RelentlessConfig, SeqStep, Sequence, StepBody};
-use crate::core::contract::StepContract;
-use crate::workflow::process::format::Check;
+use crate::core::config::{Defaults, RelentlessConfig, WalkEntry, Sequence, AtomBody};
+use crate::core::contract::AtomContract;
+use crate::workflow::runner::format::Check;
 use crate::problem::Problem;
 
 /// The loop engine's config for `f`, or every problem found.
@@ -22,7 +22,7 @@ pub fn lower(f: &WorkflowFile) -> Result<RelentlessConfig, Vec<Problem>> {
         roles: f.roles.clone(),
         defaults: defaults(&f.defaults, &f.invariant, &mut p),
         evaluators: f.evaluators.clone(),
-        steps: atoms(&f.atoms, &mut p),
+        atoms: atoms(&f.atoms, &mut p),
         sequence: sequence(f, &mut p),
         agents: f.agents.clone(),
         prompt_includes: f.prompt_includes.clone(),
@@ -37,7 +37,7 @@ pub fn lower(f: &WorkflowFile) -> Result<RelentlessConfig, Vec<Problem>> {
     }
 }
 
-/// The keys of the process runner `f` sets, each with whether it does.
+/// The keys of the runner `f` sets, each with whether it does.
 fn process_keys(f: &WorkflowFile) -> Vec<(&'static str, bool)> {
     vec![("vars", !f.vars.is_empty()), ("vars_file", f.vars_file.is_some()), ("dirs", f.dirs.is_some()),
          ("settings", f.settings.is_some()), ("user_settings", f.user_settings), ("user_env", f.user_env.is_some()),
@@ -90,8 +90,8 @@ fn defaults(d: &AtomDefaults, inv: &Invariant, p: &mut Vec<Problem>) -> Defaults
     out
 }
 
-/// The palette: each named atom as the step body the walk dispatches.
-fn atoms(atoms: &BTreeMap<String, AgentAtom>, p: &mut Vec<Problem>) -> BTreeMap<String, StepBody> {
+/// The palette: each named atom as the atom body the walk dispatches.
+fn atoms(atoms: &BTreeMap<String, AgentAtom>, p: &mut Vec<Problem>) -> BTreeMap<String, AtomBody> {
     atoms.iter().map(|(name, a)| (name.clone(), step(&format!("atoms.{name}"), a, p))).collect()
 }
 
@@ -100,22 +100,22 @@ const LOOP_KEYS: [&str; 19] = ["role", "prompt", "prompt_file", "role_prompt", "
                                "state", "stage_only", "isolation", "image", "readonly", "writable", "invariant", "precondition",
                                "postcondition", "reads", "writes"];
 
-/// One atom as a step body; a key the loop engine doesn't run is a problem at its path.
-fn step(at: &str, a: &AgentAtom, p: &mut Vec<Problem>) -> StepBody {
+/// One atom as an atom body; a key the loop engine doesn't run is a problem at its path.
+fn step(at: &str, a: &AgentAtom, p: &mut Vec<Problem>) -> AtomBody {
     let keys: Vec<(String, bool)> = a.keys().into_iter().map(|k| (format!("{at}.{k}"), !LOOP_KEYS.contains(&k))).collect();
     foreign(p, ENGINE_LOOP, &keys);
     let inv = a.invariant.clone().unwrap_or_default();
-    StepBody { role: a.role.clone(), worker_args: a.worker_args.clone(), state: a.state.clone(), retry: a.retry.clone(),
+    AtomBody { role: a.role.clone(), worker_args: a.worker_args.clone(), state: a.state.clone(), retry: a.retry.clone(),
                timeout: a.timeout, role_prompt: a.role_prompt.clone(), role_prompt_file: a.role_prompt_file.clone(),
                prompt: a.prompt.clone(), prompt_file: a.prompt_file.clone(), stage_only: a.stage_only, isolation: a.isolation,
                image: a.image.clone(), readonly: a.readonly.clone(), writable: a.writable.clone(), write_deny: inv.protected.clone(),
-               contract: contract(at, a, inv, p), ..StepBody::default() }
+               contract: contract(at, a, inv, p), ..AtomBody::default() }
 }
 
 /// An atom's contract as the loop engine checks it: its postcondition a list of conditions (an evaluator's name or an
 /// expression), its invariant's conditions, ratchets and regression rule added to the run's. A `stage_only` atom is
 /// verified with the span it stages into, never on its own: a postcondition or `writes` on it is a problem.
-fn contract(at: &str, a: &AgentAtom, inv: Invariant, p: &mut Vec<Problem>) -> StepContract {
+fn contract(at: &str, a: &AgentAtom, inv: Invariant, p: &mut Vec<Problem>) -> AtomContract {
     let mut post = vec![];
     for (i, c) in a.postcondition.iter().enumerate() {
         match c {
@@ -127,7 +127,7 @@ fn contract(at: &str, a: &AgentAtom, inv: Invariant, p: &mut Vec<Problem>) -> St
         foreign(p, "a `stage_only` atom (it is verified with the span it stages into)",
                 &[(format!("{at}.postcondition"), !post.is_empty()), (format!("{at}.writes"), a.writes.is_some())]);
     }
-    StepContract { precondition: a.precondition.iter().map(|c| c.0.clone()).collect(), postcondition: post, reads: a.reads.clone(),
+    AtomContract { precondition: a.precondition.iter().map(|c| c.0.clone()).collect(), postcondition: post, reads: a.reads.clone(),
                    writes: a.writes.clone(), stays: inv.conditions, ratchet: inv.ratchet, no_regression: inv.no_regression == Some(true) }
 }
 
@@ -143,7 +143,7 @@ fn sequence(f: &WorkflowFile, p: &mut Vec<Problem>) -> Sequence {
     match &f.workflow {
         None => {}
         Some(Workflow::Until { condition, body, max }) => {
-            seq.done_if = condition.0.clone();
+            seq.until = condition.0.clone();
             if max.is_some() {
                 p.push(not_yet("workflow.max", "a bound on the loop's own `until` (use `limits:` or `abort_if:`)"));
             }
@@ -169,13 +169,13 @@ fn entries(body: &Workflow, at: &str, seq: &mut Sequence, p: &mut Vec<Problem>) 
 /// One entry: an atom's name, or `{ until, max, do: <name> }`.
 fn entry(t: &Workflow, at: &str, seq: &mut Sequence, p: &mut Vec<Problem>) {
     let e = match t {
-        Workflow::Ref(name) => SeqStep { step: name.clone(), until: None, max: None },
+        Workflow::Ref(name) => WalkEntry { atom: name.clone(), until: None, max: None },
         Workflow::Until { condition, body, max } => match body.as_ref() {
-            Workflow::Ref(name) => SeqStep { step: name.clone(), until: Some(condition.0.clone()), max: *max },
+            Workflow::Ref(name) => WalkEntry { atom: name.clone(), until: Some(condition.0.clone()), max: *max },
             _ => return p.push(not_yet(&format!("{at}.do"), "the loop engine repeats one atom by its name")),
         },
         _ => return p.push(not_yet(at, "the loop engine runs an atom's name or `{ until, max, do: <atom name> }` here")),
     };
-    seq.steps.push(e);
+    seq.walk.push(e);
     seq.paths.push(at.to_string());
 }

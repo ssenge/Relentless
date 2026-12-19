@@ -2,12 +2,12 @@
 //!
 //! ```text
 //! all_tests_pass
-//!   1. <the loop file's folder>/evaluators/all_tests_pass.{sh,md}  (next to the file — shadows everything)
+//!   1. <the workflow file's folder>/evaluators/all_tests_pass.{sh,md}  (next to the file — shadows everything)
 //!   2. <project>/rlt/evaluators/all_tests_pass.{sh,md}              (THIS project's)
 //!   3. ~/.rlt/evaluators/all_tests_pass.*                           → the STANDARD LIBRARY (below)
 //!   4. else → HARD ERROR AT STARTUP, listing what IS available
 //! ```
-//! `.sh` = script evaluator, `.md` = rubric evaluator (the FILE IS THE RUBRIC). A loop file in
+//! `.sh` = script evaluator, `.md` = rubric evaluator (the FILE IS THE RUBRIC). A workflow file in
 //! `<project>/rlt/` makes 1 and 2 the same folder.
 //! The **extension decides the kind**: `.sh` = script, `.md` = rubric ⇒ LLM. An `.md` evaluator
 //! declares its `inputs:` in its OWN yaml frontmatter — one self-contained file, no registry.
@@ -85,7 +85,7 @@ pub fn ensure_library() -> Result<()> {
 }
 
 /// Resolve an evaluator NAME to its runnable [`EvaluatorKind`], searching [`search_dirs`] in order, `.sh`
-/// before `.md` in each. HARD ERROR listing what exists if nothing resolves (§5.1 step 4).
+/// before `.md` in each. HARD ERROR listing what exists if nothing resolves (§5.1 atom 4).
 pub fn resolve(name: &str, config_base: &Path, project: &Path) -> Result<EvaluatorKind> {
     let dirs = search_dirs(config_base, project);
     let found = dirs.iter().flat_map(|d| ["sh", "md"].map(|e| d.join(format!("{name}.{e}")))).find(|p| p.is_file());
@@ -170,10 +170,10 @@ fn make_executable(path: &Path) {
 mod tests {
     use super::*;
 
-    /// An evaluator is found next to the loop file first, then in the project's `rlt/evaluators/`; a name in
+    /// An evaluator is found next to the workflow file first, then in the project's `rlt/evaluators/`; a name in
     /// neither is refused, naming both folders.
     #[test]
-    fn an_evaluator_resolves_next_to_the_loop_file_then_in_the_project() {
+    fn an_evaluator_resolves_next_to_the_workflow_file_then_in_the_project() {
         let tmp = tempfile::tempdir().unwrap();
         let (files, project) = (tmp.path().join("workflows"), tmp.path().join("project"));
         for (dir, name) in [(&files, "both"), (&files, "beside"), (&project.join("rlt"), "both"), (&project.join("rlt"), "own")] {

@@ -1,4 +1,4 @@
-//! Whether a run's worker agent can be reached at all, asked once before the run's first step: one tiny call with the
+//! Whether a run's worker agent can be reached at all, asked once before the run's first atom: one tiny call with the
 //! worker's own flags and environment (not an evaluator's: an evaluator loads the operator's settings, so it would pass where
 //! the worker, started without them, fails), and the cause named when it fails.
 

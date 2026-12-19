@@ -3,7 +3,7 @@
 //! invocations. A fake, committing `claude` on PATH drives the loop — no model, no network.
 //!
 //! An evaluator IS a goal now (§7.1): there is no `goals.yaml`; the evaluator is a file at
-//! `rlt/evaluators/<name>.sh` resolved by the NAME in `done_if` / `invariants`.
+//! `rlt/evaluators/<name>.sh` resolved by the NAME in `until` / `invariants`.
 
 mod common;
 
@@ -30,7 +30,7 @@ fn chmod_x(p: &Path) {
 }
 
 /// Write a script evaluator to `rlt/evaluators/<name>.sh` (the project evaluators dir, §5.1) and make it
-/// executable. The NAME is what `done_if` / `invariants` reference.
+/// executable. The NAME is what `until` / `invariants` reference.
 fn write_evaluator(dir: &Path, name: &str, body: &str) {
     let p = write(dir, &format!("rlt/evaluators/{name}.sh"), body);
     chmod_x(&p);
@@ -86,7 +86,7 @@ fn base_config() -> &'static str {
 /// A fake `claude` on a private `bin/` that, on a `-p` run, creates `feature_done` and COMMITS it
 /// on the session branch (so the merge stages something real), then emits one stream-json result.
 /// Returns (project_dir, PATH-with-fake-claude-first). The `feature` evaluator is met once the file
-/// exists; the DoD is `done_if: feature`.
+/// exists; the DoD is `until: feature`.
 fn committing_project() -> (tempfile::TempDir, String) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
@@ -147,7 +147,7 @@ fn baseline_and_merged_rows_are_written_and_survive_a_restart() {
         "a merged session must append a merged row stamped with its session:\n{rows:#?}"
     );
     // envelope fields the spec adds (§5.8): `step` is threaded through per row — the baseline pass
-    // stamps "baseline", a session's rows carry the actual step name ("worker"). `ts` is real.
+    // stamps "baseline", a session's rows carry the actual atom name ("worker"). `ts` is real.
     assert!(
         rows.iter().any(|r| r["step"].as_str() == Some("baseline")),
         "the baseline pass stamps step=baseline:\n{rows:#?}"
@@ -215,7 +215,7 @@ exit 0
     write_evaluator(dir, "build_ok", "#!/bin/sh\n[ -f .regressed ] && echo '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"broke the build\"}' || echo '{\"met\":true,\"value\":1,\"max\":1,\"target\":1,\"rationale\":\"build ok\"}'\n");
     // feature: never met, so the loop actually launches a worker (doesn't stop at baseline).
     write_evaluator(dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"not yet\"}'\n");
-    // done_if: feature (never met); build_ok is the invariant that must STAY met. gate_regressions
+    // until: feature (never met); build_ok is the invariant that must STAY met. gate_regressions
     // defaults ON, so the regression rolls the session back.
     write(
         dir,

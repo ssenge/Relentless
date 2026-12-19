@@ -1,4 +1,4 @@
-//! What the operator's environment changes in every agent call, whichever step or evaluator makes it: a model the
+//! What the operator's environment changes in every agent call, whichever atom or evaluator makes it: a model the
 //! provider lacks and its stand-in (`RLT_MODELS`), Codex's config overrides (`RLT_CODEX_CONFIG`), and the MCP
 //! servers and settings of a Claude worker (`RLT_CLAUDE_MCP_CONFIG`, `RLT_CLAUDE_SETTINGS`). Switching
 //! between environments (a subscription, a cloud provider, another account) then changes no config file.

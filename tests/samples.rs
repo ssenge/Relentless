@@ -29,16 +29,16 @@ fn the_yaml_sample_loads() {
     assert_eq!(cfg.defaults.model.as_deref(), Some("claude-opus-4-8[1m]"));
     assert_eq!(cfg.defaults.effort.as_deref(), Some("high"));
 
-    // ---- steps: the palette ----
-    let names: Vec<&str> = cfg.steps.keys().map(String::as_str).collect();
+    // ---- atoms: the palette ----
+    let names: Vec<&str> = cfg.atoms.keys().map(String::as_str).collect();
     assert_eq!(names, ["document", "fix", "harden", "implement", "spec", "survey"], "BTreeMap ⇒ sorted");
 
-    // `spec` is the PERSPECTIVE-DIVERSITY step: its role overrides the worker's model so a second
+    // `spec` is the PERSPECTIVE-DIVERSITY atom: its role overrides the worker's model so a second
     // reviewer looks at the survey. It shipped as `agent: codex` (a different VENDOR — the stronger
     // form) until 2026-08-05 and now names a different MODEL, so the sample runs for a reader with
     // one agent installed. What must hold either way is that the override EXISTS and differs from
-    // `defaults.model` — a step that silently inherits the default reviews nothing.
-    let spec_model = cfg.steps["spec"].model.as_deref().expect("`spec` must override the reviewer");
+    // `defaults.model` — an atom that silently inherits the default reviews nothing.
+    let spec_model = cfg.atoms["spec"].model.as_deref().expect("`spec` must override the reviewer");
     assert_ne!(
         Some(spec_model),
         cfg.defaults.model.as_deref(),
@@ -46,21 +46,21 @@ fn the_yaml_sample_loads() {
     );
     assert!(!spec_model.is_empty(), "`\"\"` is the CODEX opt-out sentinel; a claude step names a real model");
 
-    // the three sandboxed steps, and the readonly/writable asymmetry the sample is built around
+    // the three sandboxed atoms, and the readonly/writable asymmetry the sample is built around
     for s in ["implement", "fix", "harden"] {
         assert_eq!(
-            cfg.steps[s].isolation,
+            cfg.atoms[s].isolation,
             Some(relentless::isolation::Isolation::Sandbox),
             "`{s}` must name a confining tier — readonly binds to nothing under `none`"
         );
-        // the BODY keeps the author's spelling; `resolve_step` is where it is normalised, so the
+        // the BODY keeps the author's spelling; `resolve_atom` is where it is normalised, so the
         // two lists cannot miss each other by a trailing slash.
-        assert_eq!(cfg.steps[s].readonly, ["tests/", "rlt/evaluators/"]);
-        let r = cfg.resolve_step(s).unwrap();
-        assert_eq!(r.readonly, ["tests", "rlt/evaluators"], "normalised by resolve_step, as the driver's builder does it");
+        assert_eq!(cfg.atoms[s].readonly, ["tests/", "rlt/evaluators/"]);
+        let r = cfg.resolve_atom(s).unwrap();
+        assert_eq!(r.readonly, ["tests", "rlt/evaluators"], "normalised by resolve_atom, as the driver's builder does it");
     }
-    assert_eq!(cfg.resolve_step("implement").unwrap().writable, ["tests"], "the step that SHOULD add tests re-grants that one deny");
-    assert!(cfg.steps["fix"].writable.is_empty(), "`fix` re-grants nothing — deleting a failing test is the shortcut it would take");
+    assert_eq!(cfg.resolve_atom("implement").unwrap().writable, ["tests"], "the step that SHOULD add tests re-grants that one deny");
+    assert!(cfg.atoms["fix"].writable.is_empty(), "`fix` re-grants nothing — deleting a failing test is the shortcut it would take");
 
     // ---- evaluators: per-evaluator config, and `timeout:` is the only key ----
     assert_eq!(cfg.evaluators["load_ok"].timeout, Some(2700), "a 45-minute load test dies under the 300s run default");
@@ -71,7 +71,7 @@ fn the_yaml_sample_loads() {
     let seq = &cfg.sequence;
     /// one entry of the walk, flattened: name · until · max — an atom's name or `{ until, max, do: <name> }`.
     type Entry<'a> = (&'a str, Option<&'a str>, Option<u32>);
-    let walk: Vec<Entry<'_>> = seq.steps.iter().map(|e| (e.step.as_str(), e.until.as_deref(), e.max)).collect();
+    let walk: Vec<Entry<'_>> = seq.walk.iter().map(|e| (e.atom.as_str(), e.until.as_deref(), e.max)).collect();
     assert_eq!(
         walk,
         [
@@ -85,13 +85,13 @@ fn the_yaml_sample_loads() {
         "the lap runs every entry in order — there is no `if:` in YAML since the 2026-08-04 cut"
     );
     // …and `spec` carries an `until:` for a reason beyond retrying: the run-set is
-    // `done_if ∪ abort_if ∪ invariants ∪ every until:`, so this is the ONLY thing that puts
+    // `until ∪ abort_if ∪ invariants ∪ every until:`, so this is the ONLY thing that puts
     // `spec_sound` in it. Without it the rubric file shipped, resolved, and never ran — the Rust
     // sample graded the spec and this one did not.
     // `stop::evaluator_names` is the exact function `assembly.rs` folds over every `until:` to build the
     // run-set, so this asks the real question rather than restating the line above.
     let from_until: Vec<String> = seq
-        .steps
+        .walk
         .iter()
         .filter_map(|e| e.until.as_deref())
         .flat_map(|c| relentless::core::stop::evaluator_names(c).expect("every sample `until:` must parse"))
@@ -101,7 +101,7 @@ fn the_yaml_sample_loads() {
         "the spec rubric must reach the run-set, or it ships and never runs: {from_until:?}"
     );
 
-    assert_eq!(seq.done_if, "tests_pass AND lint_clean AND load_ok AND p99_ok");
+    assert_eq!(seq.until, "tests_pass AND lint_clean AND load_ok AND p99_ok");
     assert_eq!(seq.abort_if.as_deref(), Some("over_budget OR work_time >= 43200 OR any_regressed(invariants)"));
     assert_eq!(seq.invariants, ["builds"]);
     assert_eq!(seq.notify_if.as_deref(), Some("stalled"));
@@ -121,7 +121,7 @@ fn the_yaml_sample_loads() {
 }
 
 /// The sample is not just parseable, it is RUNNABLE-shaped: `assemble()` is what `rlt run` calls
-/// before the first session, and it is where an unknown step name, an unbounded `until:` or an evaluator
+/// before the first session, and it is where an unknown atom name, an unbounded `until:` or an evaluator
 /// that resolves to no file becomes a startup refusal.
 ///
 /// ⚠ Evaluator resolution reads `<config_base>/evaluators/`, so this points at the sample's own evaluator
@@ -132,12 +132,12 @@ fn the_yaml_sample_loads() {
 #[test]
 fn the_yaml_samples_expressions_name_real_evaluators() {
     let cfg = RelentlessConfig::load(&sample("workflow.yaml"), &sample("")).unwrap();
-    let names = relentless::core::stop::evaluator_names(&cfg.sequence.done_if).expect("done_if parses");
+    let names = relentless::core::stop::evaluator_names(&cfg.sequence.until).expect("until parses");
     assert_eq!(names, ["tests_pass", "lint_clean", "load_ok", "p99_ok"]);
 
     let names = relentless::core::stop::evaluator_names(cfg.sequence.abort_if.as_deref().unwrap()).expect("abort_if parses");
     assert!(names.is_empty(), "over_budget/wall_hours are run-level scalars and any_regressed(invariants) is an aggregate, not an evaluator name: {names:?}");
 
-    let names = relentless::core::stop::evaluator_names(cfg.sequence.steps[0].until.as_deref().unwrap()).unwrap();
+    let names = relentless::core::stop::evaluator_names(cfg.sequence.walk[0].until.as_deref().unwrap()).unwrap();
     assert_eq!(names, ["survey_good"], "`until:` evaluators join the run-set — they must execute every step");
 }

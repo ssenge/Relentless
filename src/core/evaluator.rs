@@ -32,16 +32,16 @@ use std::process::{Command, Stdio};
 /// evaluator calls (a script evaluator ignores it). `model`/`timeout` are the RUN-LEVEL `evaluator:` block's —
 /// no longer per-evaluator. `session`/`step`/`name` populate the evaluator's env contract.
 ///
-/// `isolation` is the RUN-LEVEL tier (`cfg.run_isolation()`), **not the current step's** (§2.5).
+/// `isolation` is the RUN-LEVEL tier (`cfg.run_isolation()`), **not the current atom's** (§2.5).
 /// Under `Sandbox` the evaluator runs in a kernel jail — otherwise a confined worker escapes trivially by
 /// rewriting `rlt/evaluators/*.sh` (they live in its writable cwd) for rlt to run unconfined
 /// (ISOLATION.md §12). Baseline/manual verifying (no worker ran) passes `None`.
 ///
-/// # Why the RUN tier and not the step's
-/// A step's tier and deny list describe what the **worker** must not do. An evaluator is an **evaluator**,
+/// # Why the RUN tier and not the atom's
+/// An atom's tier and deny list describe what the **worker** must not do. An evaluator is an **evaluator**,
 /// and the paths a worker must not change are exactly the paths an evaluator most needs to read and
-/// execute — so inheriting them inverts the policy. Taking the step's tier also meant an evaluator fired
-/// from an `isolation: none` step ran unconfined in a run that had sandboxing on elsewhere.
+/// execute — so inheriting them inverts the policy. Taking the atom's tier also meant an evaluator fired
+/// from an `isolation: none` atom ran unconfined in a run that had sandboxing on elsewhere.
 ///
 /// `src` is the evaluation store a NATIVE evaluator's [`EvaluatorCtx`] consults when its closure asks for
 /// another evaluator; every other kind ignores it. `iso_base` is the branch [`EvaluatorCtx::diff`] is taken
@@ -166,7 +166,7 @@ fn session_diff(cwd: &Path, iso_base: Option<&str>) -> String {
 // ---------------- the evaluator's scratch (§2.5) ----------------
 
 /// The one directory an evaluator may write. **Per project and per session — SHARED by every evaluator in
-/// that step**, which is deliberate and is the only part of §2.5's table that experience moved.
+/// that atom**, which is deliberate and is the only part of §2.5's table that experience moved.
 ///
 /// It lives under `$TMPDIR`, which the sandbox already grants, so relocating a write here needs no
 /// new grant — only a redirect. That is the whole trick: rlt never has to GUESS that some evaluator
@@ -239,7 +239,7 @@ fn sweep(dir: &Path, prefix: &str) {
 /// project's `cargo_test` evaluator doing an incremental build and doing a COLD one every single
 /// session. `CARGO_TARGET_DIR` used to point at the project's own `target/`; the project tree is
 /// read-only to an evaluator now (§2.5), so it has to point somewhere — and pointing it at a directory
-/// that is thrown away each session turns a 5-second evaluator into a 3-minute one, on every step, for
+/// that is thrown away each session turns a 5-second evaluator into a 3-minute one, on every atom, for
 /// the whole run.
 ///
 /// Persisting it is safe in a way persisting the SCRATCH is not: a compile cache is content-
@@ -295,13 +295,13 @@ fn redirect_caches(command: &mut Command, scratch: &Path, cache: &Path) {
 /// the exact thing a confined worker rewrites to escape — so it is ALWAYS wrapped when the run is
 /// sandboxed.
 ///
-/// # §2.5 — the evaluator's policy is its own, and STRICTER than a step's
+/// # §2.5 — the evaluator's policy is its own, and STRICTER than an atom's
 /// | | |
 /// |---|---|
 /// | read | the whole project, as always — reads stay open at every tier |
 /// | write | **`$RLT_EVALUATOR_SCRATCH` only.** The project tree is READ-ONLY to an evaluator |
 /// | denied | all of `cwd`, which subsumes the two that must never be writable: `rlt/private/` (it is about to hold this evaluator's evaluation row) and `rlt/evaluators/` (an evaluator must not rewrite the grader, itself included) |
-/// | the step's `readonly`/`writable` | not inherited — they describe the worker |
+/// | the atom's `readonly`/`writable` | not inherited — they describe the worker |
 ///
 /// rlt does not GUESS which folders an evaluator needs; it RELOCATES the writes ([`scratch_dir`]). An evaluator
 /// that still writes in-tree gets EPERM and fails loudly, which is correct: an evaluator that mutates the
@@ -362,8 +362,8 @@ fn run_script(
         // `denies` = the whole project. Emitted AFTER the allow-list (`isolation/macos.rs`), so it
         // WINS over the `cwd` grant every wrapped command gets — which is the point: this evaluator may
         // read everything and write only its scratch. One entry covers both paths that must never be
-        // writable (`rlt/private/`, `rlt/evaluators/`) plus every path a step's `readonly:` would have
-        // named, so nothing here has to be kept in sync with a step's lists.
+        // writable (`rlt/private/`, `rlt/evaluators/`) plus every path an atom's `readonly:` would have
+        // named, so nothing here has to be kept in sync with an atom's lists.
         let denies = [".".to_string()];
         match crate::isolation::wrap(command, cwd, &writable, &denies) {
             Ok(c) => command = c,

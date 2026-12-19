@@ -2,13 +2,13 @@
 //! and a shape neither engine runs refused as "not interpretable yet".
 
 use super::*;
-use crate::workflow::process::format::Kind;
+use crate::workflow::runner::format::Kind;
 
 /// The file's problems as `(path, message)`.
 fn problems(text: &str) -> Vec<(String, String)> {
     let p = match parse(text) {
         Ok(f) if shape(&f) == Type::Loop => to_loop(&f).err().unwrap_or_default(),
-        Ok(f) => to_process(&f).err().unwrap_or_default(),
+        Ok(f) => to_runner(&f).err().unwrap_or_default(),
         Err(p) => p,
     };
     p.into_iter().map(|p| (p.path, p.message)).collect()
@@ -81,22 +81,22 @@ fn the_loop_shape_lowers_onto_the_loop_engine() {
     assert_eq!(shape(&f), Type::Loop);
     let cfg = to_loop(&f).unwrap();
     let s = &cfg.sequence;
-    assert_eq!(s.done_if, "done AND lint");
-    assert_eq!(s.steps.iter().map(|e| (e.step.as_str(), e.until.as_deref(), e.max)).collect::<Vec<_>>(),
+    assert_eq!(s.until, "done AND lint");
+    assert_eq!(s.walk.iter().map(|e| (e.atom.as_str(), e.until.as_deref(), e.max)).collect::<Vec<_>>(),
                [("w", None, None), ("r", Some("green"), Some(4))]);
     assert_eq!(s.entry_path(1), "workflow.do.seq[1]");
     assert_eq!((s.invariants.clone(), s.gate_regressions, s.limits.sessions), (vec!["lint".to_string()], false, Some(3)));
     assert!(s.ratchet.contains_key("cc") && s.groups.contains_key("q") && s.abort_if.is_some());
-    assert_eq!((cfg.defaults.write_deny.clone(), cfg.steps["w"].write_deny.clone()), (vec!["o/**".to_string()], vec!["x".to_string()]));
-    assert_eq!(cfg.steps["w"].prompt.as_deref(), Some("go"));
+    assert_eq!((cfg.defaults.write_deny.clone(), cfg.atoms["w"].write_deny.clone()), (vec!["o/**".to_string()], vec!["x".to_string()]));
+    assert_eq!(cfg.atoms["w"].prompt.as_deref(), Some("go"));
     let one = parse("atoms: { w: {} }\nworkflow: { until: ok, do: w }\n").unwrap();
     assert_eq!(to_loop(&one).unwrap().sequence.entry_path(0), "workflow.do");
     let none = to_loop(&parse("atoms: { w: {} }\n").unwrap()).unwrap();
-    assert!(none.sequence.steps.is_empty() && none.sequence.done_if == "all_goals", "no term: a file of evaluators");
+    assert!(none.sequence.walk.is_empty() && none.sequence.until == "all_goals", "no term: a file of evaluators");
 }
 
-/// A process shape lowers onto the runner's phases of steps: atoms by kind, `when` around a step, `each` and `par`
-/// as containers, a named atom by its name, the contract's keys as the step's.
+/// A process shape lowers onto the runner's phases of atoms: atoms by kind, `when` around an atom, `each` and `par`
+/// as containers, a named atom by its name, the contract's keys as the atom's.
 #[test]
 fn a_process_shape_lowers_onto_the_process_runner() {
     let f = parse("evaluators: { worked: { command: \"true\" } }\natoms: { named: { prompt_file: n.md } }\n\
@@ -110,33 +110,33 @@ fn a_process_shape_lowers_onto_the_process_runner() {
                    - named\n    \
                    - { exam: { id: ex, rounds: 2 } }\n    \
                    - { skip: { id: later } }\n").unwrap();
-    assert_eq!(shape(&f), Type::Process);
-    let p = to_process(&f).unwrap();
-    let steps = &p.phases[0].steps;
+    assert_eq!(shape(&f), Type::Runner);
+    let p = to_runner(&f).unwrap();
+    let steps = &p.phases[0].nodes;
     let kinds: Vec<Kind> = steps.iter().map(|s| s.kind).collect();
-    assert_eq!(kinds, [Kind::Outside, Kind::Agent, Kind::Script, Kind::Each, Kind::Parallel, Kind::Agent, Kind::Exam, Kind::Planned]);
+    assert_eq!(kinds, [Kind::Condition, Kind::Agent, Kind::Script, Kind::Each, Kind::Par, Kind::Agent, Kind::Exam, Kind::Skip]);
     let a = &steps[1];
     assert_eq!((a.repairs, a.checks[0].evaluator(), a.checks[1].command()), (Some(3), Some("worked"), Some("x.sh")));
     let set = a.settings.as_ref().unwrap();
     assert_eq!((set.inputs.clone().unwrap(), set.outputs.clone().unwrap()), (vec!["in.md".to_string()], vec!["out.md".to_string()]));
     assert_eq!(set.worker.as_ref().unwrap().model.as_deref(), Some("big"));
     assert_eq!(steps[2].when.as_ref().unwrap().all(), ["has.sh lint"]);
-    assert_eq!((steps[3].steps.len(), steps[3].parallel.as_ref().unwrap().max), (2, 2));
-    assert_eq!(steps[4].steps.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["x", "y"]);
+    assert_eq!((steps[3].nodes.len(), steps[3].parallel.as_ref().unwrap().max), (2, 2));
+    assert_eq!(steps[4].nodes.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["x", "y"]);
     assert_eq!((steps[5].id.as_str(), steps[5].prompt.as_deref()), ("named", Some("n.md")));
     assert_eq!((p.settings.defaults.repairs, p.settings.defaults.inputs.clone()), (Some(1), Some(vec!["a".to_string()])));
-    assert_eq!(p.ladder.unwrap().tools, ["codemod"]);
+    assert_eq!(p.choice.unwrap().tools, ["codemod"]);
 }
 
-/// A `choice` of tries of one agent atom is that step's ladder: the atom first, then each later try's worker and `max`.
+/// A `choice` of tries of one agent atom is that atom's choice: the atom first, then each later try's worker and `max`.
 #[test]
-fn a_choice_of_tries_is_the_steps_ladder() {
-    use crate::workflow::process::ladder::TierSpec;
-    let p = Process::parse("workflow: { seq: [{ id: p, seq: [{ choice: [{ agent: { id: a } }, \
+fn a_choice_of_tries_lowers_onto_the_atoms_tries() {
+    use crate::workflow::runner::choice::TrySpec;
+    let p = Program::parse("workflow: { seq: [{ id: p, seq: [{ choice: [{ agent: { id: a } }, \
                             { agent: { id: a, worker: { model: large }, max: 4 } }] }] }] }\n").unwrap();
-    let tiers = p.phases[0].steps[0].settings.as_ref().unwrap().ladder.clone().unwrap();
-    assert_eq!(tiers.len(), 2);
-    assert!(matches!(&tiers[1], TierSpec::Agent(t) if t.model.as_deref() == Some("large") && t.repairs == Some(4)));
+    let tries = p.phases[0].nodes[0].settings.as_ref().unwrap().choice.clone().unwrap();
+    assert_eq!(tries.len(), 2);
+    assert!(matches!(&tries[1], TrySpec::Agent(t) if t.model.as_deref() == Some("large") && t.repairs == Some(4)));
 }
 
 /// A shape neither engine can run is refused at its path, saying so.
@@ -167,7 +167,7 @@ fn an_atoms_contract_lowers_onto_the_loop_engine() {
     let f = parse("atoms: { w: { precondition: [ready], postcondition: [built, \"cov.value >= 80\"], reads: [in/**], writes: [src/**], \
                    invariant: { conditions: [lint], ratchet: { cc: { direction: down } }, no_regression: true, protected: [o/**] } } }\n\
                    workflow: { until: done, do: w }\n").unwrap();
-    let c = &to_loop(&f).unwrap().steps["w"].contract;
+    let c = &to_loop(&f).unwrap().atoms["w"].contract;
     assert_eq!((c.precondition.clone(), c.postcondition.clone()), (vec!["ready".to_string()], vec!["built".to_string(), "cov.value >= 80".to_string()]));
     assert_eq!((c.reads.clone(), c.writes.clone()), (Some(vec!["in/**".to_string()]), Some(vec!["src/**".to_string()])));
     assert_eq!((c.stays.clone(), c.ratchet.contains_key("cc"), c.no_regression), (vec!["lint".to_string()], true, true));
@@ -177,15 +177,15 @@ fn an_atoms_contract_lowers_onto_the_loop_engine() {
     assert_eq!(at, ["atoms.s.postcondition", "atoms.s.writes", "atoms.w.postcondition[0]"]);
 }
 
-/// On the process runner a step carries its precondition, and its invariant is the run's with its own added (the run's
+/// On the runner an atom carries its precondition, and its invariant is the run's with its own added (the run's
 /// protected paths and ratchets too); an atom's own regression rule and a ratchet without a direction are refused.
 #[test]
-fn a_steps_invariant_on_the_process_runner_is_the_runs_and_its_own() {
-    let p = Process::parse("invariant: { conditions: [lint], protected: [o/**] }\n\
+fn a_steps_invariant_on_the_runner_is_the_runs_and_its_own() {
+    let p = Program::parse("invariant: { conditions: [lint], protected: [o/**] }\n\
                             workflow: { seq: [{ id: p, seq: [{ script: { id: s, run: r, precondition: [ready], \
                             invariant: { conditions: [types], ratchet: { cc: { direction: down } }, protected: [x] } } }, \
                             { script: { id: t, run: r } }] }] }\n").unwrap();
-    let (s, t) = (&p.phases[0].steps[0], &p.phases[0].steps[1]);
+    let (s, t) = (&p.phases[0].nodes[0], &p.phases[0].nodes[1]);
     assert_eq!(s.precondition, ["ready"]);
     assert_eq!((s.invariant.conditions.clone(), s.invariant.protected.clone()), (vec!["lint".to_string(), "types".to_string()], vec!["o/**".to_string(), "x".to_string()]));
     assert!(s.invariant.ratchet.contains_key("cc"));

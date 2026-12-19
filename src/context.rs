@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 use crate::backend::AgentBackend;
 use crate::bus::Bus;
-use crate::core::config::{RelentlessConfig, ResolvedStep};
+use crate::core::config::{RelentlessConfig, ResolvedAtom};
 use crate::core::engine::{Engine, RunState};
 use crate::core::walk::Walk;
 use crate::features::state::RLTState;
@@ -36,17 +36,17 @@ pub struct LoopState {
     pub config_base: PathBuf,
 
     pub eng: Engine,
-    /// the sequence walk — yields the next step name each cycle (`core::walk`).
+    /// the sequence walk — yields the next atom name each cycle (`core::walk`).
     pub cursor: Walk,
-    /// the step being run THIS cycle (set by INJECT).
-    pub cur_step: Option<ResolvedStep>,
-    /// the step a Rust DRIVER handed to `rlt.run(&s)`. `PickStep` `take()`s it BEFORE it consults
+    /// the atom being run THIS cycle (set by INJECT).
+    pub cur_atom: Option<ResolvedAtom>,
+    /// the atom a Rust DRIVER handed to `rlt.run(&s)`. `PickAtom` `take()`s it BEFORE it consults
     /// anything else, which is how a driver's flow replaces the `sequence:` list without a second
     /// dispatch path existing anywhere. Always `None` on the YAML path.
     ///
-    /// It is a [`ResolvedStep`] and not a `StepBody` because `StepBody` has no `name` (names are the
-    /// `steps:` map keys) and `PickStep` needs one for the banner, the dashboard and `cur_step`.
-    pub next_step: Option<ResolvedStep>,
+    /// It is a [`ResolvedAtom`] and not a `AtomBody` because `AtomBody` has no `name` (names are the
+    /// `atoms:` map keys) and `PickAtom` needs one for the banner, the dashboard and `cur_atom`.
+    pub next_atom: Option<ResolvedAtom>,
 
     pub dash: DashboardState,
     pub live: LiveState,
@@ -139,7 +139,7 @@ impl LoopState {
             lane.charge(key, role, agent, u);
         }
         self.charge(agent, output, u.cost_usd);
-        let step = self.cur_step.as_ref().map(|s| s.name.clone()).unwrap_or_default();
+        let step = self.cur_atom.as_ref().map(|s| s.name.clone()).unwrap_or_default();
         let session = self.session;
         self.ext.get::<crate::usage::Ledger>().record(session, &step, role, agent, u);
     }
@@ -169,12 +169,12 @@ impl LoopState {
         self.dash.tokens_spent = self.tokens_spent;
         self.dash.cost_spent = self.cost_spent;
         self.dash.per_agent = self.per_agent.clone();
-        // Surface the current step + its agent/model so a mixed run is interpretable from state.json
+        // Surface the current atom + its agent/model so a mixed run is interpretable from state.json
         // (§7.4). Pure display copy — never touches control flow or accounting.
-        if let Some(cs) = &self.cur_step {
+        if let Some(cs) = &self.cur_atom {
             self.dash.step = cs.name.clone();
             self.dash.step_agent = cs.agent.clone();
-            // the RESOLVED model (step override, else the agent's default) — what actually ran.
+            // the RESOLVED model (atom override, else the agent's default) — what actually ran.
             self.dash.step_model = cs.backend().map(|b| cs.model(b).to_string()).unwrap_or_default();
         }
         self.dash.goals = DashboardState::goals_from_engine(&self.eng, &self.dash.goals);
@@ -277,7 +277,7 @@ impl LoopState {
     pub fn worker_is_broken(&mut self) -> Option<anyhow::Error> {
         const LIMIT: u32 = 3;
         (self.ext.get::<RLTState>().worker.dud_streak >= LIMIT).then(|| {
-            let agent = self.cur_step.as_ref().map(|s| s.agent.as_str()).unwrap_or("worker");
+            let agent = self.cur_atom.as_ref().map(|s| s.agent.as_str()).unwrap_or("worker");
             anyhow::anyhow!(
                 "the `{agent}` worker failed to start {LIMIT} times in a row — non-zero exit, ZERO \
                  tokens, every time.\n\

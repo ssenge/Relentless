@@ -1,5 +1,5 @@
 //! Build a run's [`RunPolicy`] from its config and register it for the project — the one call both
-//! front ends (`loop_::run_with`, the driver's `boot`) make before anything is confined.
+//! front ends (`loop_engine::run_with`, the driver's `boot`) make before anything is confined.
 //!
 //! [`resolve`] is ALSO what startup validation reports from ([`crate::capability::assess`]), so
 //! `rlt check` and the run cannot disagree about what is wrong. Registering re-checks and fails
@@ -31,7 +31,7 @@ pub fn build(cfg: &RelentlessConfig, dir: &Path) -> Result<RunPolicy> {
 pub fn resolve(cfg: &RelentlessConfig, dir: &Path) -> (RunPolicy, Vec<Problem>) {
     let (contexts, mut problems) = super::context::resolve(&cfg.context, dir);
     // a container mounts each context with `-v host:/context/<as>:ro`, which a `:` in the path splits
-    let containerized = cfg.steps.keys().filter_map(|s| cfg.resolve_step(s).ok()).any(|s| s.isolation == super::Isolation::Container);
+    let containerized = cfg.atoms.keys().filter_map(|s| cfg.resolve_atom(s).ok()).any(|s| s.isolation == super::Isolation::Container);
     if containerized {
         for (i, c) in contexts.iter().enumerate().filter(|(_, c)| c.host.to_string_lossy().contains(':')) {
             problems.push(Problem::new(
@@ -125,7 +125,7 @@ mod tests {
         assert!(err.contains("does not exist"), "{err}");
     }
 
-    /// `pass_env` takes NAMES (a `NAME=value` would put the secret in the loop file); `credentials` must
+    /// `pass_env` takes NAMES (a `NAME=value` would put the secret in the workflow file); `credentials` must
     /// exist. Each refusal at its own key.
     #[test]
     fn pass_env_and_credentials_are_validated_at_their_keys() {
@@ -153,7 +153,7 @@ mod tests {
         assert!(problems.is_empty() && p.egress.is_some_and(|e| e.allow.allows_host("api.x.com")));
     }
 
-    /// Evaluators in a container need ONE image; two container steps on different images with no
+    /// Evaluators in a container need ONE image; two container atoms on different images with no
     /// `evaluator.image` is refused — but only when the run's evaluators actually run in a container.
     #[test]
     fn an_ambiguous_evaluator_image_is_refused_only_for_a_container_run() {

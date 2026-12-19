@@ -1,13 +1,13 @@
 //! The loop engine's configuration: what a workflow file of the loop shape (a top-level `until`) LOWERS to
 //! ([`crate::workflow::term`]), and what a Rust driver builds in code. An evaluator IS a goal, resolved by name from disk.
 //!
-//! [`RelentlessConfig`] and its step/sequence structs are lowering targets, not a file format: no file is parsed into
+//! [`RelentlessConfig`] and its atom/sequence structs are lowering targets, not a file format: no file is parsed into
 //! them. The blocks a workflow file spells the same (`limits`, `notify`, `hooks`, `watchdog`, `memory`, …) are
 //! deserialized from the file, and `#[serde(deny_unknown_fields)]` is on EVERY one of them (§4.1): without it a stale
 //! key is silently ignored — an autonomous loop whose spend ceiling is a decorative key.
 //!
 //! This module is the SHAPE: every struct, its `Default`, and the `default_*` helper fns (which must live beside the
-//! structs that name them in `#[serde(default = "…")]`), plus [`ResolvedStep`]. The `impl RelentlessConfig` behaviour (backends, step resolution, load + env
+//! structs that name them in `#[serde(default = "…")]`), plus [`ResolvedAtom`]. The `impl RelentlessConfig` behaviour (backends, atom resolution, load + env
 //! overrides) lives in the `methods` submodule.
 
 use crate::backend::{for_name, AgentBackend};
@@ -26,15 +26,15 @@ pub struct RelentlessConfig {
     /// ledger and the dashboard are keyed on it.
     pub project: String,
 
-    /// The roles the steps and the ruler run as, by name: inline (`worker: { agent, model, effort }`) or `{ file, names }`
-    /// from the project. A step names its `role:` (default `worker`); the ruler (rubric evaluators, the summarizer) is
+    /// The roles the atoms and the ruler run as, by name: inline (`worker: { agent, model, effort }`) or `{ file, names }`
+    /// from the project. An atom names its `role:` (default `worker`); the ruler (rubric evaluators, the summarizer) is
     /// the role `ruler`. A role left out keeps rlt's default (claude; the ruler on its cheap model).
     pub roles: Option<crate::workflow::RolesSpec>,
 
-    /// Inherited by EVERY step; a step may override any of these (§4).
+    /// Inherited by EVERY atom; an atom may override any of these (§4).
     pub defaults: Defaults,
 
-    /// THE RULER — a run-level, immutable block. Naming any of these keys in a step body is a HARD
+    /// THE RULER — a run-level, immutable block. Naming any of these keys in an atom body is a HARD
     /// ERROR (a grader that moves makes evaluations incomparable across cycles). This is what
     /// [`Self::ruler_backend`] reads.
     pub evaluator: EvaluatorCfg,
@@ -44,19 +44,19 @@ pub struct RelentlessConfig {
     /// the ruler; plural `evaluators:` is this. See [`EvaluatorOverride`].
     pub evaluators: BTreeMap<String, EvaluatorOverride>,
 
-    /// The step palette. NAME → a body of overrides. The name is a user string literal; any key in
-    /// the body other than the [`StepBody`] fields (esp `evaluator_*`) is a HARD ERROR (deny_unknown).
-    pub steps: BTreeMap<String, StepBody>,
+    /// The atom palette. NAME → a body of overrides. The name is a user string literal; any key in
+    /// the body other than the [`AtomBody`] fields (esp `evaluator_*`) is a HARD ERROR (deny_unknown).
+    pub atoms: BTreeMap<String, AtomBody>,
 
-    /// The repeating list of steps + the run-level ceilings/DoD. `#[serde(default)]` because a
+    /// The repeating list of atoms + the run-level ceilings/DoD. `#[serde(default)]` because a
     /// workflow file may legitimately declare no term at all — that is a Rust-DRIVER project, whose
-    /// steps are `rlt.run(&s)` calls (BUILD.md §3.6).
+    /// atoms are `rlt.run(&s)` calls (BUILD.md §3.6).
     pub sequence: Sequence,
 
     // ---- top-level survivors (unchanged, §4.1) ----
     pub heartbeat_secs: u64,
     pub watchdog: Watchdog,
-    /// Agent CLIs of your own, by name (the generic command harness): a step names one as its `agent:`. See
+    /// Agent CLIs of your own, by name (the generic command harness): an atom names one as its `agent:`. See
     /// [`crate::backend::command`].
     pub agents: BTreeMap<String, crate::backend::command::CommandSpec>,
     pub ratelimit_backoff_secs: u64,
@@ -85,8 +85,8 @@ pub struct RelentlessConfig {
     /// material, another repository's docs. Each is readable and never writable by the worker and
     /// its evaluators; the brief lists them. rlt does not interpret their contents.
     ///
-    /// Needs a confining tier on EVERY step: under `none` nothing stops a write, so a run that
-    /// names a context and has an unconfined step is refused at startup ([`crate::isolation::context`]).
+    /// Needs a confining tier on EVERY atom: under `none` nothing stops a write, so a run that
+    /// names a context and has an unconfined atom is refused at startup ([`crate::isolation::context`]).
     pub context: Vec<ContextDir>,
     /// what crosses into a confined run beyond its tier: the credentials a container receives
     /// (`pass_env`, `credentials`). Run-level — every container of the run, evaluators included.
@@ -99,7 +99,7 @@ pub struct RelentlessConfig {
 pub struct IsolationPolicy {
     /// network EGRESS: `open` (the default — no policy) or `{ allow: [host[:port], …] }`, which
     /// confines every confined process of the run to those destinations through rlt's own proxy
-    /// ([`crate::isolation::egress`]). Needs a tier that can enforce it on every step (`container`
+    /// ([`crate::isolation::egress`]). Needs a tier that can enforce it on every atom (`container`
     /// anywhere, `sandbox` on macOS), and the agents' own API endpoints in the list.
     #[serde(default)]
     pub network: crate::isolation::egress::Network,
@@ -143,12 +143,12 @@ pub enum ContextMode {
     Ro,
 }
 
-/// Values inherited by every step (§4). A step body overrides any of them.
+/// Values inherited by every atom (§4). An atom body overrides any of them.
 #[derive(Debug, Clone)]
 pub struct Defaults {
     /// the WORKER default agent: the role `worker`'s, filled at load — not a key of the file.
     pub agent: String,
-    /// worker model (the role `worker`'s); `None` = the step's backend default, resolved at USE time.
+    /// worker model (the role `worker`'s); `None` = the atom's backend default, resolved at USE time.
     pub model: Option<String>,
     /// thinking effort (the role `worker`'s); `None` = the backend default; `Some("")` = pass none.
     pub effort: Option<String>,
@@ -163,8 +163,8 @@ pub struct Defaults {
     pub retry: Option<crate::retry::RetrySetting>,
     /// the longest one try of a worker session may run, e.g. `45m`; none by default
     pub timeout: Option<crate::retry::Dur>,
-    /// the generic framing for this step's ROLE (§4) — prepended as its own section above the
-    /// step's own `prompt:`. Config-driven, so a role like `reconsider`/`reviewer`/`tester` needs
+    /// the generic framing for this atom's ROLE (§4) — prepended as its own section above the
+    /// atom's own `prompt:`. Config-driven, so a role like `reconsider`/`reviewer`/`tester` needs
     /// no Rust (this replaced the hardcoded `enum Role` red-team arm). `None` = no role section.
     pub role_prompt: Option<String>,
     /// [`Self::role_prompt`], read from a FILE at every session start (relative to `rlt/`, or
@@ -172,16 +172,16 @@ pub struct Defaults {
     /// `rlt/private/prompts.jsonl`. An alternative to `role_prompt`: setting both is a startup error.
     pub role_prompt_file: Option<String>,
     /// blast-radius isolation (`none` | `sandbox` | `container`) — the jail around the worker
-    /// (DIFFERENT from `session_isolation`, which protects the git history). Inheritable; a step
+    /// (DIFFERENT from `session_isolation`, which protects the git history). Inheritable; an atom
     /// may override. `None` here = fall through to the [`crate::isolation::Isolation`] default (none).
     pub isolation: Option<crate::isolation::Isolation>,
-    /// the base image an `isolation: container` step runs in. Inheritable; ignored by every other
+    /// the base image an `isolation: container` atom runs in. Inheritable; ignored by every other
     /// tier. `None` = [`crate::isolation::DEFAULT_IMAGE`].
     pub image: Option<String>,
-    /// PROTECTED PATHS: project-relative globs (`*`, `?`, `**`) every step may read but never
+    /// PROTECTED PATHS: project-relative globs (`*`, `?`, `**`) every atom may read but never
     /// change — oracles, golden files, rule files, attempt config. See [`crate::protect`].
     ///
-    /// A step's own `write_deny` is ADDED to this list (union); nothing subtracts from it, so a step
+    /// An atom's own `write_deny` is ADDED to this list (union); nothing subtracts from it, so an atom
     /// can only be MORE restricted than the default. Enforced twice: by the kernel under
     /// `sandbox`/`container`, and on EVERY tier by the attempt's content-hash check, which rolls back a
     /// session that changed a covered path.
@@ -221,7 +221,7 @@ pub struct EvaluatorCfg {
     pub evidence_max_mb: u64,
     /// the image every evaluator runs in when the run's strongest tier is `container` — script evaluators
     /// and the ruler's rubric evaluators alike. `None` = `defaults.image`, else the one image the container
-    /// steps share; several different ones with neither key set is refused (rlt will not guess
+    /// atoms share; several different ones with neither key set is refused (rlt will not guess
     /// which toolchain your evaluators need).
     pub image: Option<String>,
 }
@@ -275,14 +275,14 @@ pub struct EvaluatorOverride {
     /// a command evaluator's `PATH` entries, in front of the rest (relative ones to the project).
     #[serde(default)]
     pub path: Vec<String>,
-    /// a TEMPLATE evaluator (a process file's `evaluators:` only): a document filled in from a template.
+    /// a TEMPLATE evaluator (a workflow file's `evaluators:` only): a document filled in from a template.
     #[serde(default)]
     pub template: Option<TemplateSel>,
     /// OBSERVE-ONLY: the evaluator runs and is recorded, but never decides (it reads met), so a new one can be calibrated
     /// before it is enforced. See [`Evaluator::observe`](crate::core::model::Evaluator::observe).
     #[serde(default)]
     pub observe: bool,
-    /// YIELD: decides its step for its first `yield_after` unmet evaluations, then counts like an observe-only evaluator (at least 1).
+    /// YIELD: decides its atom for its first `yield_after` unmet evaluations, then counts like an observe-only evaluator (at least 1).
     /// See [`Evaluator::yield_after`](crate::core::model::Evaluator::yield_after).
     #[serde(default)]
     pub yield_after: Option<u32>,
@@ -335,15 +335,15 @@ impl EvaluatorOverride {
 pub struct TemplateSel {
     /// the document, relative to the project
     pub doc: String,
-    /// the template, relative to the process file's folder
+    /// the template, relative to the workflow file's folder
     pub from: String,
     /// a regex for the template's placeholders in the document (default `<…>`: `<[^<>\n]{1,120}>`)
     #[serde(default)]
     pub placeholder: Option<String>,
 }
 
-/// One step's body — a bag of OVERRIDES over [`Defaults`], plus `prompt`/`stage_only` and the
-/// per-step isolation lists. The COMPLETE legal key list is:
+/// One atom's body — a bag of OVERRIDES over [`Defaults`], plus `prompt`/`stage_only` and the
+/// per-atom isolation lists. The COMPLETE legal key list is:
 ///
 /// ```text
 /// role · worker_args · state · retry · timeout · role_prompt · role_prompt_file · prompt
@@ -351,58 +351,58 @@ pub struct TemplateSel {
 /// ```
 ///
 /// Any other key is a HARD ERROR (deny_unknown), which is what makes naming an `evaluator_*` key in a
-/// step fail loudly instead of being silently ignored.
+/// atom fail loudly instead of being silently ignored.
 #[derive(Debug, Clone, Default)]
-pub struct StepBody {
-    /// the role this step's worker runs as (a name under `roles:`); `None` = `worker`.
+pub struct AtomBody {
+    /// the role this atom's worker runs as (a name under `roles:`); `None` = `worker`.
     pub role: Option<String>,
-    /// the step's role's agent, filled at load when the role is not `worker` — not a key of the file.
+    /// the atom's role's agent, filled at load when the role is not `worker` — not a key of the file.
     pub agent: Option<String>,
-    /// the step's role's model, filled at load.
+    /// the atom's role's model, filled at load.
     pub model: Option<String>,
-    /// the step's role's effort, filled at load.
+    /// the atom's role's effort, filled at load.
     pub effort: Option<String>,
     pub worker_args: Option<Vec<String>>,
     pub state: Option<String>,
-    /// this step's retry policy (over `defaults.retry`)
+    /// this atom's retry policy (over `defaults.retry`)
     pub retry: Option<crate::retry::RetrySetting>,
-    /// this step's time limit per try (over `defaults.timeout`)
+    /// this atom's time limit per try (over `defaults.timeout`)
     pub timeout: Option<crate::retry::Dur>,
-    /// generic ROLE framing for this step (§4) — a config-driven section above `prompt:`. Overrides
+    /// generic ROLE framing for this atom (§4) — a config-driven section above `prompt:`. Overrides
     /// `defaults.role_prompt`; `None` inherits it.
     pub role_prompt: Option<String>,
     /// `role_prompt` from a file — see [`Defaults::role_prompt_file`]. Setting either of the pair on
-    /// a step overrides BOTH of the defaults' (a step's file replaces the defaults' inline text).
+    /// an atom overrides BOTH of the defaults' (an atom's file replaces the defaults' inline text).
     pub role_prompt_file: Option<String>,
     /// ADDITIVE to the composed prompt (§5.6), never replacing.
     pub prompt: Option<String>,
     /// `prompt` from a file (relative to `rlt/`, or absolute), read at every session start. An
     /// alternative to `prompt`: setting both is a startup error.
     pub prompt_file: Option<String>,
-    /// no DoD evaluators run after this step ⇒ nothing merges; the work STAGES (§5.7).
+    /// no DoD evaluators run after this atom ⇒ nothing merges; the work STAGES (§5.7).
     pub stage_only: bool,
-    /// blast-radius isolation for this step (`none` | `sandbox` | `container`); overrides
+    /// blast-radius isolation for this atom (`none` | `sandbox` | `container`); overrides
     /// `defaults.isolation`. `None` inherits it. See [`crate::isolation::Isolation`].
     pub isolation: Option<crate::isolation::Isolation>,
-    /// the base image for this step under `isolation: container`; overrides `defaults.image`.
+    /// the base image for this atom under `isolation: container`; overrides `defaults.image`.
     pub image: Option<String>,
-    /// project-relative paths this step may READ but not WRITE — extra denies handed to the OS
+    /// project-relative paths this atom may READ but not WRITE — extra denies handed to the OS
     /// wrapper on top of the derived `rlt/private/` carve-out.
     ///
     /// ⚠ **Inert without a confining tier.** The deny list is delivered by the wrapper, and the
     /// wrapper only runs under `isolation: sandbox`/`container`; under the default `none` there is
-    /// no mechanism to deliver it to and the step can write every path listed. rlt warns; it does
+    /// no mechanism to deliver it to and the atom can write every path listed. rlt warns; it does
     /// not silently pretend.
     pub readonly: Vec<String>,
-    /// paths SUBTRACTED from [`Self::readonly`] — how a step re-grants exactly one of the denies it
+    /// paths SUBTRACTED from [`Self::readonly`] — how an atom re-grants exactly one of the denies it
     /// would otherwise carry. Matching is exact on the normalised spelling
     /// ([`crate::isolation::normalize_path`]), so `rlt/evaluators` and `rlt/evaluators/` are one path.
     pub writable: Vec<String>,
-    /// MORE protected paths for this step, ADDED to `defaults.write_deny` (union). `writable:` never
+    /// MORE protected paths for this atom, ADDED to `defaults.write_deny` (union). `writable:` never
     /// subtracts from these — see [`Defaults::write_deny`].
     pub write_deny: Vec<String>,
     /// its contract beyond the run's: pre- and postcondition, reads, writes, its own invariant ([`crate::core::contract`]).
-    pub contract: crate::core::contract::StepContract,
+    pub contract: crate::core::contract::AtomContract,
 }
 
 /// One entry of the loop's walk — an atom's name, or `{ until, max, do: <name> }` of the workflow term
@@ -411,9 +411,9 @@ pub struct StepBody {
 /// `until` needs `max`: an unbounded repetition is a run that cannot be reasoned about, and `limits:` is a
 /// RUN-level ceiling, not a per-entry one. [`crate::assembly::assemble`] refuses anything else at startup.
 #[derive(Debug, Clone)]
-pub struct SeqStep {
+pub struct WalkEntry {
     /// the atom to dispatch — a key in `atoms:`.
-    pub step: String,
+    pub atom: String,
     /// repeat until this expression holds (the §5.3 `stop::` grammar), re-evaluated after each
     /// dispatch. Requires `max`.
     pub until: Option<String>,
@@ -421,14 +421,14 @@ pub struct SeqStep {
     pub max: Option<u32>,
 }
 
-/// The sequence: a repeating step list + the run-level ceilings and Definition of Done. The
+/// The sequence: a repeating atom list + the run-level ceilings and Definition of Done. The
 /// three ceilings (tokens, cost, sessions) are UNIFIED under one `limits:` block (§4.1) — previously
 /// separate `budget:`/`cost:`/`max_sessions:` keys.
 #[derive(Debug, Clone)]
 pub struct Sequence {
     /// the entries, walked top to bottom and wrapped forever. EMPTY is legal and meaningful: it
     /// marks a Rust-driver project (BUILD.md §3.6), where the flow is the driver's own `for`/`if`.
-    pub steps: Vec<SeqStep>,
+    pub walk: Vec<WalkEntry>,
     /// the run-level ceilings — tokens (worker AND evaluator spend), dollars, sessions. Each null/absent
     /// = unlimited. The loop reads these into the `budget_total`/`cost_limit`/`max_sessions` fields
     /// that back the stable `over_budget`/`over_cost`/`over_iterations` grammar.
@@ -438,7 +438,7 @@ pub struct Sequence {
     /// evaluators that must STAY met.
     pub invariants: Vec<String>,
     /// the Definition of Done — success stop (exit 0). RENAME of `stop_when`.
-    pub done_if: String,
+    pub until: String,
     /// the giving-up guard (exit 3). RENAME of `halt_when`.
     pub abort_if: Option<String>,
     /// the NON-TERMINAL twin of `abort_if` (STUCK_NOTIFY §3): same grammar, but firing it runs
@@ -455,9 +455,9 @@ pub struct Sequence {
     pub oscillation_window: usize,
     /// named evaluator GROUPS, keyed by group name: the aggregates take one as a subset —
     /// `count_met(quality) >= 2` is "two of three" ([`crate::core::groups`]). Every member joins the
-    /// run-set; a group named in `done_if` puts its members in the DoD-set too.
+    /// run-set; a group named in `until` puts its members in the DoD-set too.
     pub groups: BTreeMap<String, Vec<String>>,
-    /// merge a verified session only if something IMPROVED: a DoD-set evaluator went unmet→met (a `done_if`
+    /// merge a verified session only if something IMPROVED: a DoD-set evaluator went unmet→met (a `until`
     /// group: gained ground net), or a ratcheted value moved the good way by more than its
     /// tolerance. A session that improved nothing is not merged and is recorded `no_improvement` —
     /// not a regression (it never counts for `rollbacks`), but it does count for `stalled`.
@@ -476,11 +476,11 @@ impl Sequence {
 impl Default for Sequence {
     fn default() -> Self {
         Sequence {
-            steps: vec![],
+            walk: vec![],
             limits: Limits::default(),
             gate_regressions: default_true(),
             invariants: vec![],
-            done_if: default_done_if(),
+            until: default_until(),
             abort_if: None,
             notify_if: None,
             notify: None,
@@ -494,7 +494,7 @@ impl Default for Sequence {
 }
 
 /// The DRIVER's starting config — every key at exactly the value a workflow file that mentioned
-/// nothing would deserialize to, with an EMPTY `sequence.steps` (which is what marks a project as
+/// nothing would deserialize to, with an EMPTY `sequence.atoms` (which is what marks a project as
 /// driver-driven, BUILD.md §3.6) and an empty `project` for the caller to name.
 ///
 /// The YAML path never reaches this: it always deserializes a real file. It exists because
@@ -508,7 +508,7 @@ impl Default for RelentlessConfig {
             defaults: Defaults::default(),
             evaluator: EvaluatorCfg::default(),
             evaluators: BTreeMap::new(),
-            steps: BTreeMap::new(),
+            atoms: BTreeMap::new(),
             sequence: Sequence::default(),
             heartbeat_secs: default_heartbeat(),
             watchdog: Watchdog::default(),
@@ -532,7 +532,7 @@ impl Default for RelentlessConfig {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NotifyCfg {
-    /// shell commands, run exactly like a hook — best-effort, non-fatal, in the step's jail. Each
+    /// shell commands, run exactly like a hook — best-effort, non-fatal, in the atom's jail. Each
     /// string may contain `{{reason}}` / `{{project}}` / `{{session}}` / `{{step}}`, which rlt
     /// substitutes SHELL-QUOTED (§12.4) — do not add quotes of your own around a placeholder.
     #[serde(default)]
@@ -708,7 +708,7 @@ fn default_wd_idle() -> u64 {
 fn default_wd_cpu() -> u64 {
     180
 }
-fn default_done_if() -> String {
+fn default_until() -> String {
     "all_goals".into()
 }
 fn default_oscillation_window() -> usize {
@@ -739,7 +739,7 @@ fn default_memory_inject_kb() -> Option<u64> {
 /// An `Arc<dyn AgentBackend>` that is `Debug`.
 ///
 /// The trait deliberately does NOT require `Debug` — that would be a tax on every backend author
-/// for one line of formatting — so a bare `Arc<dyn AgentBackend>` field would kill [`ResolvedStep`]'s
+/// for one line of formatting — so a bare `Arc<dyn AgentBackend>` field would kill [`ResolvedAtom`]'s
 /// derive and force a hand-written 15-field `Debug` that a future field addition would silently
 /// skip. One newtype with one `Debug` impl is cheaper and stays correct.
 #[derive(Clone)]
@@ -751,11 +751,11 @@ impl std::fmt::Debug for CustomBackend {
     }
 }
 
-/// A step body merged over [`Defaults`] — everything one worker session needs, resolved. The loop
-/// builds one per step at session-build time (§5.5). Agent/model/effort resolve against the STEP's
+/// An atom body merged over [`Defaults`] — everything one worker session needs, resolved. The loop
+/// builds one per atom at session-build time (§5.5). Agent/model/effort resolve against the STEP's
 /// backend, not a process-wide one.
 #[derive(Debug, Clone)]
-pub struct ResolvedStep {
+pub struct ResolvedAtom {
     pub name: String,
     pub agent: String,
     pub model: Option<String>,
@@ -766,14 +766,14 @@ pub struct ResolvedStep {
     pub retry: Option<crate::retry::Retry>,
     /// the longest one try may run, seconds; `None` = no limit
     pub timeout_secs: Option<u64>,
-    /// this step's sessions keep the working memory (forward state, wiki, memory log, summary).
+    /// this atom's sessions keep the working memory (forward state, wiki, memory log, summary).
     /// Always `true` on the YAML path, where `memory.enabled` governs the log run-wide; a driver
-    /// step sets it with `Atom::memory`.
+    /// atom sets it with `Atom::memory`.
     pub memory: bool,
-    /// the agent session id this step's sessions start from, and whether they fork it — already
-    /// checked against the step's agent (A-33). Always `None` on the YAML path.
+    /// the agent session id this atom's sessions start from, and whether they fork it — already
+    /// checked against the atom's agent (A-33). Always `None` on the YAML path.
     pub resume: Option<(String, bool)>,
-    /// what is new for this attempt, for the opening message of a session that continues the step's own
+    /// what is new for this attempt, for the opening message of a session that continues the atom's own
     /// (`Atom::news`). Always `None` on the YAML path, and for a fresh or forked session.
     pub news: Option<String>,
     /// whether the worker loads the operator's own agent settings (`Relentless::user_settings`). Always
@@ -789,26 +789,26 @@ pub struct ResolvedStep {
     /// the file `prompt` is read from at session start, as written.
     pub prompt_file: Option<String>,
     pub stage_only: bool,
-    /// the inline evaluators of this step beside the run-set's own (a driver step's [`Atom::inline`](crate::driver::Atom::inline)).
+    /// the inline evaluators of this atom beside the run-set's own (a driver atom's [`Atom::inline`](crate::driver::Atom::inline)).
     /// Always empty on the YAML path, where the run-set's inline evaluators apply.
     pub inline: Vec<crate::core::model::Evaluator>,
-    /// resolved blast-radius isolation (step over defaults, default none) — [`crate::isolation`].
+    /// resolved blast-radius isolation (atom over defaults, default none) — [`crate::isolation`].
     pub isolation: crate::isolation::Isolation,
-    /// the base image for `isolation: container` (step over defaults, else
+    /// the base image for `isolation: container` (atom over defaults, else
     /// [`crate::isolation::DEFAULT_IMAGE`]). Inert on every other tier.
     pub image: String,
-    /// paths this step may read but not write — normalised, and already accumulated down its
-    /// template chain on the driver path. See [`StepBody::readonly`].
+    /// paths this atom may read but not write — normalised, and already accumulated down its
+    /// template chain on the driver path. See [`AtomBody::readonly`].
     pub readonly: Vec<String>,
-    /// paths subtracted from [`Self::readonly`]. See [`StepBody::writable`]; [`Self::denied`] is the
+    /// paths subtracted from [`Self::readonly`]. See [`AtomBody::writable`]; [`Self::denied`] is the
     /// resulting deny set.
     pub writable: Vec<String>,
-    /// the protected paths: `defaults.write_deny ∪` this step's own, normalised
+    /// the protected paths: `defaults.write_deny ∪` this atom's own, normalised
     /// ([`crate::protect::union`]). Read by the kernel layer AND by the attempt check.
     pub write_deny: Vec<String>,
     /// the atom's contract beyond the run's, checked by the loop engine ([`crate::core::contract`]). Always empty on
     /// the driver path, where the interpreter checks a contract itself.
-    pub contract: crate::core::contract::StepContract,
+    pub contract: crate::core::contract::AtomContract,
     /// a backend the DRIVER implements itself (`Agent::Custom`), consulted by [`Self::backend`]
     /// BEFORE `backend::for_name`. Always `None` on the YAML path — `agent:` is a string there and
     /// an `Arc<dyn AgentBackend>` cannot be `Deserialize`, which is the documented break in the
@@ -816,11 +816,11 @@ pub struct ResolvedStep {
     pub custom: Option<CustomBackend>,
 }
 
-impl ResolvedStep {
-    /// The backend this step runs on — the driver's own [`CustomBackend`] first, else the named one.
+impl ResolvedAtom {
+    /// The backend this atom runs on — the driver's own [`CustomBackend`] first, else the named one.
     ///
     /// ⚠ The returned reference borrows `self` rather than being `&'static`: a custom backend lives
-    /// in the step, not in the binary's static data. Every shipped backend still coerces in.
+    /// in the atom, not in the binary's static data. Every shipped backend still coerces in.
     pub fn backend(&self) -> Result<&dyn AgentBackend> {
         match &self.custom {
             Some(b) => Ok(&*b.0),
@@ -837,13 +837,13 @@ impl ResolvedStep {
         }
     }
 
-    /// The paths this step may NOT write: `readonly` minus `writable`
+    /// The paths this atom may NOT write: `readonly` minus `writable`
     /// ([`crate::isolation::denied_paths`]). Handed to the wrapper as a SECOND argument beside its
     /// derived `rlt/private/` carve-out — never as a replacement for it.
     pub fn denied(&self) -> Vec<String> {
         crate::isolation::denied_paths(&self.readonly, &self.writable)
     }
-    /// The worker model, resolved against the step's backend. Absent = the backend's own default.
+    /// The worker model, resolved against the atom's backend. Absent = the backend's own default.
     pub fn model<'a>(&'a self, b: &dyn AgentBackend) -> &'a str {
         self.model.as_deref().unwrap_or_else(|| b.default_model())
     }

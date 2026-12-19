@@ -3,7 +3,7 @@
 //!
 //! | process | image | project | `HOME` (under `rlt/private/container/home/`) | credentials |
 //! |---|---|---|---|---|
-//! | worker | the step's `image:` | read-write (minus the carve-outs) | `worker`, FRESH every session | its agent's |
+//! | worker | the atom's `image:` | read-write (minus the carve-outs) | `worker`, FRESH every session | its agent's |
 //! | rubric evaluator (one-shot) | the evaluators' image | read-only | `ruler` | the ruler's |
 //! | script evaluator | the evaluators' image | read-only | `evaluator` | none (only `pass_env`) |
 //! | swe-metrics (a metric/score evaluator's measurement) | the evaluators' image | read-only | `metrics`, FRESH every call | none (only `pass_env`) |
@@ -29,7 +29,7 @@ use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Re-host one WORKER session: the step's `image`, the project read-write minus `denies`, a fresh
+/// Re-host one WORKER session: the atom's `image`, the project read-write minus `denies`, a fresh
 /// home, and its agent's credentials (`env_names`, `credential_files`).
 pub fn worker(cmd: Command, dir: &Path, denies: &[String], image: &str, env_names: &[&str], credential_files: &[&str]) -> Result<Command> {
     let home = fresh_home(dir, "worker")?;

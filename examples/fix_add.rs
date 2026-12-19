@@ -1,6 +1,6 @@
 //! The README's loop workflow, in Rust: an agent fixes `add.py`, an evaluator Relentless runs itself decides whether it is fixed, a
 //! failed attempt goes back with its reason, and the work is kept only when the evaluator is met. The same job as `rlt run` with
-//! the three-line loop file of the README.
+//! the three-line workflow file of the README.
 //!
 //! Run it in a git repository that holds `add.py` and `rlt/evaluators/tests.sh` (copy `examples/hello/projects/demo` and move
 //! `examples/hello/evaluators/tests.sh` to `rlt/evaluators/`):   cargo run --example fix_add

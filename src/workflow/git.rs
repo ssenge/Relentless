@@ -1,5 +1,5 @@
-//! The git a workflow needs between its steps: committing what a script step wrote, the ref of where the base
-//! branch stood before a step, what changed since a step's result, and taking later results back.
+//! The git a workflow needs between its atoms: committing what a script atom wrote, the ref of where the base
+//! branch stood before an atom, what changed since an atom's result, and taking later results back.
 
 use std::path::Path;
 use std::process::Command;
@@ -34,13 +34,13 @@ pub fn commit(dir: &Path, paths: &[&str], message: &str) -> anyhow::Result<bool>
     Ok(staged)
 }
 
-/// The ref that holds where the base branch stood before the step with key `key` ran.
+/// The ref that holds where the base branch stood before the atom with key `key` ran.
 pub fn before(key: &str) -> String {
     format!("refs/rlt/before/{key}")
 }
 
-/// The ref that holds where the project stood before the repair in place of the step with key `key` (its first, when
-/// one failure gets several): what changed since is the repair's work, not the step's.
+/// The ref that holds where the project stood before the repair in place of the atom with key `key` (its first, when
+/// one failure gets several): what changed since is the repair's work, not the atom's.
 pub fn repaired(key: &str) -> String {
     format!("refs/rlt/repaired/{key}")
 }
@@ -73,7 +73,7 @@ pub fn changes_since(dir: &Path, commit: &str, only: &[String], skip: &[String],
     (stat, diff)
 }
 
-/// Takes back what the step with key `key` and every later step changed, back to where the base branch
+/// Takes back what the atom with key `key` and every later atom changed, back to where the base branch
 /// stood before it. The files in `own` (the humans', the run's records) stay as they are now.
 pub fn take_back(dir: &Path, key: &str, own: &[String]) -> anyhow::Result<()> {
     let at = before(key);
@@ -99,7 +99,7 @@ pub(crate) mod tests {
         dir
     }
 
-    /// A step's reads count as changed when anything under them changed since its result (committed or not, new or
+    /// An atom's reads count as changed when anything under them changed since its result (committed or not, new or
     /// deleted), and its changes are those to its reads alone.
     #[test]
     fn changed_since_looks_only_at_the_named_paths() {
@@ -144,7 +144,7 @@ pub(crate) mod tests {
         assert!(held.contains("docs/points.md") && !held.contains("open-points"), "{held}");
     }
 
-    /// Going back to before a step drops what it and later steps wrote, and keeps the humans' files.
+    /// Going back to before an atom drops what it and later atoms wrote, and keeps the humans' files.
     #[test]
     fn take_back_drops_later_results_and_keeps_the_own_files() {
         let dir = repo();

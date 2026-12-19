@@ -1,4 +1,4 @@
-//! `Relentless::fork` and `merge` through the library: forks do plain work (write and commit a file) or run steps against a
+//! `Relentless::fork` and `merge` through the library: forks do plain work (write and commit a file) or run atoms against a
 //! fake agent, on std threads and under rayon, and their work comes back through git, in the order the driver merges it.
 
 mod common;
@@ -235,7 +235,7 @@ fn a_fork_renders_the_variables_of_its_parent_on_its_own_thread() {
     assert_eq!(*seen.lock().unwrap(), "hello world");
 }
 
-/// A run that stops while fork `b` works: on a resume, fork `a`'s steps replay with no agent call (its work is merged), and `b`
+/// A run that stops while fork `b` works: on a resume, fork `a`'s atoms replay with no agent call (its work is merged), and `b`
 /// continues after its last kept attempt.
 #[test]
 fn a_resume_replays_the_merged_fork_and_continues_the_running_one() {

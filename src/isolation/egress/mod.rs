@@ -154,11 +154,11 @@ impl Egress {
     }
 }
 
-/// Why a step on `tier`, run by `agent`, cannot honour `allow` — empty when it can. The ONE rule
-/// both startup (`capability::assess`, per YAML step) and the driver (`Relentless::step`, per code-built
-/// step) apply. `(on_tier, on_endpoint)`: the first belong at the step's `isolation` key, the
+/// Why an atom on `tier`, run by `agent`, cannot honour `allow` — empty when it can. The ONE rule
+/// both startup (`capability::assess`, per YAML atom) and the driver (`Relentless::atom`, per code-built
+/// atom) apply. `(on_tier, on_endpoint)`: the first belong at the atom's `isolation` key, the
 /// second at the allow-list.
-pub fn step_problems(tier: super::Isolation, agent: &dyn crate::backend::AgentBackend, allow: &AllowList) -> (Vec<String>, Vec<String>) {
+pub fn atom_problems(tier: super::Isolation, agent: &dyn crate::backend::AgentBackend, allow: &AllowList) -> (Vec<String>, Vec<String>) {
     let mut on_tier = Vec::new();
     match tier {
         super::Isolation::None => on_tier.push(

@@ -29,7 +29,7 @@ pub struct DoctorReport {
     pub isolation: Tiers,
     /// `docker` or `podman` when one answers, else null.
     pub container_engine: Option<&'static str>,
-    /// every image an `isolation: container` run of this config starts — the steps' and the
+    /// every image an `isolation: container` run of this config starts — the atoms' and the
     /// evaluators' — with the agent CLIs it needs and whether it has them (`clis.<bin>`: the version
     /// line, or null when missing), plus any mounted path the engine cannot see. Empty without a
     /// container tier or an engine.
@@ -55,7 +55,7 @@ pub struct BackendFacts {
     pub name: &'static str,
     /// the CLI rlt launches, resolved via PATH.
     pub bin: &'static str,
-    /// named by the config (as a worker, the ruler, or a step's agent).
+    /// named by the config (as a worker, the ruler, or an atom's agent).
     pub used: bool,
     /// `<bin> --version` succeeds — the same probe `rlt run` makes.
     pub installed: bool,
@@ -92,7 +92,7 @@ pub struct Tier {
     pub available: bool,
     /// what provides it here: `sandbox-exec` / `bwrap`, `docker` / `podman`; null for `none`.
     pub mechanism: Option<&'static str>,
-    /// some step of the config resolves to this tier.
+    /// some atom of the config resolves to this tier.
     pub requested: bool,
 }
 
@@ -100,8 +100,8 @@ pub struct Tier {
 pub fn report(dir: &Path, file: Option<&Path>) -> DoctorReport {
     let v = match file {
         None => Validation::default(),
-        Some(f) if crate::workflow_file::type_of(f).ok() == Some(crate::workflow_file::Type::Process) => Validation {
-            problems: crate::workflow::process::check::check(f).into_iter().map(|p| Problem::new("", p)).collect(),
+        Some(f) if crate::workflow_file::type_of(f).ok() == Some(crate::workflow_file::Type::Runner) => Validation {
+            problems: crate::workflow::runner::check::check(f).into_iter().map(|p| Problem::new("", p)).collect(),
             ..Validation::default()
         },
         Some(f) => check::validate(&crate::paths::inputs_base(f), f, dir),
@@ -160,7 +160,7 @@ fn backend_facts(b: &dyn crate::backend::AgentBackend, used: bool) -> BackendFac
 
 fn tiers(v: &Validation, engine: Option<&'static str>) -> Tiers {
     let requested = |tier: Isolation| {
-        v.cfg.as_ref().is_some_and(|c| c.steps.keys().filter_map(|n| c.resolve_step(n).ok()).any(|s| s.isolation == tier))
+        v.cfg.as_ref().is_some_and(|c| c.atoms.keys().filter_map(|n| c.resolve_atom(n).ok()).any(|s| s.isolation == tier))
     };
     let wrapper = crate::isolation::available();
     Tiers {
@@ -249,6 +249,6 @@ mod tests {
         assert_eq!((host["config"].is_null(), host["problems"].as_array().map(Vec::len)), (true, Some(0)), "the host alone: no file");
         std::fs::write(tmp.path().join("p.yaml"), "workflow: { seq: [] }\n").unwrap();
         let process = serde_json::to_value(report(tmp.path(), Some(&tmp.path().join("p.yaml")))).unwrap();
-        assert_eq!(process["problems"][0]["message"], "workflow: no phases", "a process file is checked as `rlt check` does");
+        assert_eq!(process["problems"][0]["message"], "workflow: no phases", "a workflow file is checked as `rlt check` does");
     }
 }

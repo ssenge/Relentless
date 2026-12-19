@@ -108,8 +108,8 @@ pub fn assess(cfg: &RelentlessConfig, evaluators: &[Evaluator], dir: &Path) -> A
         Err(e) => a.unknown_agents.push(Problem::new("roles.ruler.agent", format!("{e:#}"))),
     }
     // ── token / cost / effort / isolation demands land on each WORKER agent the sequence names ──
-    for step_name in cfg.steps.keys() {
-        step_demands(cfg, step_name, &mut a);
+    for step_name in cfg.atoms.keys() {
+        atom_demands(cfg, step_name, &mut a);
     }
     // ── the evaluators marked `observe` or `inline` ──
     let (problems, warnings) = crate::inline::findings(cfg, evaluators);
@@ -143,7 +143,7 @@ fn uncovered_by_allow_list(cfg: &RelentlessConfig, warnings: &mut Vec<Problem>) 
     let h = &cfg.hooks;
     let foreground = !(h.on_start.is_empty() && h.on_session_start.is_empty() && h.on_session_end.is_empty() && h.on_stop.is_empty())
         || cfg.sequence.notify.as_ref().is_some_and(|n| !n.cmd.is_empty());
-    let container = cfg.steps.keys().filter_map(|s| cfg.resolve_step(s).ok()).any(|s| s.isolation == crate::isolation::Isolation::Container);
+    let container = cfg.atoms.keys().filter_map(|s| cfg.resolve_atom(s).ok()).any(|s| s.isolation == crate::isolation::Isolation::Container);
     if foreground && (container || !h.on_start.is_empty()) {
         warnings.push(Problem::new(
             "hooks",
@@ -157,17 +157,17 @@ fn uncovered_by_allow_list(cfg: &RelentlessConfig, warnings: &mut Vec<Problem>) 
 }
 
 /// The agents whose CLI must be on the HOST's PATH, each at the first key that names it: every
-/// agent of a step that does not run in a container, and the ruler when anything it runs stays on
+/// agent of an atom that does not run in a container, and the ruler when anything it runs stays on
 /// the host (the summarizer always does; rubric evaluators do unless the run's evaluators are containerized).
-/// A container step's agent is the image's business instead ([`crate::isolation::probe`]).
+/// A container atom's agent is the image's business instead ([`crate::isolation::probe`]).
 pub fn host_agents(cfg: &RelentlessConfig, evaluators: &[Evaluator]) -> Vec<(String, String)> {
     use crate::isolation::Isolation::Container;
     let llm = evaluators.iter().any(|j| matches!(j.kind, EvaluatorKind::Llm { .. }));
     let ruler_on_host = cfg.summary.enabled || (llm && cfg.run_isolation() != Container);
     let step_on_host = |name: &str| {
-        // a project with no steps (a Rust driver's): the defaults are what it runs.
-        cfg.steps.is_empty() && cfg.defaults.agent == name
-            || cfg.steps.keys().filter_map(|s| cfg.resolve_step(s).ok()).any(|s| s.agent == name && s.isolation != Container)
+        // a project with no atoms (a Rust driver's): the defaults are what it runs.
+        cfg.atoms.is_empty() && cfg.defaults.agent == name
+            || cfg.atoms.keys().filter_map(|s| cfg.resolve_atom(s).ok()).any(|s| s.agent == name && s.isolation != Container)
     };
     crate::check::agent_sites(cfg)
         .into_iter()
@@ -175,18 +175,18 @@ pub fn host_agents(cfg: &RelentlessConfig, evaluators: &[Evaluator]) -> Vec<(Str
         .collect()
 }
 
-/// The demands ONE step makes of its worker agent.
-fn step_demands(cfg: &RelentlessConfig, step_name: &str, a: &mut Assessment) {
+/// The demands ONE atom makes of its worker agent.
+fn atom_demands(cfg: &RelentlessConfig, step_name: &str, a: &mut Assessment) {
     let named = |p: &str| {
-        cfg.sequence.done_if.contains(p) || cfg.sequence.abort_if.as_deref().unwrap_or("").contains(p)
+        cfg.sequence.until.contains(p) || cfg.sequence.abort_if.as_deref().unwrap_or("").contains(p)
     };
     let budget_wanted = cfg.sequence.limits.tokens.is_some() || named("over_budget");
     let cost_wanted = cfg.sequence.limits.cost.is_some() || named("over_cost");
-    let body = &cfg.steps[step_name];
+    let body = &cfg.atoms[step_name];
     let at = |key: &str, in_body: bool, in_defaults: bool| origin(cfg, step_name, key, in_body, in_defaults);
     let agent_at = at("agent", body.agent.is_some(), true);
 
-    let Ok(step) = cfg.resolve_step(step_name) else { return };
+    let Ok(step) = cfg.resolve_atom(step_name) else { return };
     let b = match step.backend() {
         Ok(b) => b,
         Err(e) => {
@@ -209,7 +209,7 @@ fn step_demands(cfg: &RelentlessConfig, step_name: &str, a: &mut Assessment) {
     let problems = &mut a.problems;
     if budget_wanted && !caps.reports_output_tokens {
         problems.push(Problem::new(guard_at(cfg, cfg.sequence.limits.tokens.is_some(), "tokens", "over_budget"), format!(
-            "step `{step_name}` (agent `{agent}`): `limits.tokens`/`over_budget` set, but it \
+            "atom `{step_name}` (agent `{agent}`): `limits.tokens`/`over_budget` set, but it \
              does not report token usage — the token guard would NEVER fire."
         )));
     }
@@ -226,7 +226,7 @@ fn step_demands(cfg: &RelentlessConfig, step_name: &str, a: &mut Assessment) {
                  report dollars, so this guard will never fire. Cap it directly instead: {h}"
             ))),
             None => problems.push(Problem::new(cost_at, format!(
-                "step `{step_name}` (agent `{agent}`): `limits.cost`/`over_cost` set, but it \
+                "atom `{step_name}` (agent `{agent}`): `limits.cost`/`over_cost` set, but it \
                  cannot report dollars and has no self-cap — the SPEND guard would NEVER fire, \
                  leaving an autonomous loop spending real money with no ceiling at all. Remove \
                  the cost guard, or use an agent that reports a dollar cost."
@@ -235,19 +235,19 @@ fn step_demands(cfg: &RelentlessConfig, step_name: &str, a: &mut Assessment) {
     }
     if !effort.is_empty() && !caps.supports_effort {
         problems.push(Problem::new(effort_at.clone(), format!(
-            "step `{step_name}` (agent `{agent}`): `effort: {effort}` set, but the agent does \
+            "atom `{step_name}` (agent `{agent}`): `effort: {effort}` set, but the agent does \
              not accept a thinking-effort level."
         )));
     }
     if let Some(c) = b.config_conflict(&model, &effort) {
-        problems.push(Problem::new(effort_at, format!("step `{step_name}` (agent `{agent}`): model + effort — {c}")));
+        problems.push(Problem::new(effort_at, format!("atom `{step_name}` (agent `{agent}`): model + effort — {c}")));
     }
     // An agent whose CLI hands the session to a process the wrapper does not wrap cannot be confined by a tier above
     // `none`: refuse, rather than a worker that thinks it is confined and is not.
     if step.isolation != crate::isolation::Isolation::None {
         if let Some(why) = b.cannot_confine() {
             problems.push(Problem::new(iso_at.clone(), format!(
-                "step `{step_name}` (agent `{agent}`): `isolation: {}` is set, but {why}.\n      \
+                "atom `{step_name}` (agent `{agent}`): `isolation: {}` is set, but {why}.\n      \
                  fix: `isolation: none` for this step, run the CLI's own server privately inside the tier, or define \
                  the agent under `agents:` once its confinement is verified",
                 format!("{:?}", step.isolation).to_lowercase()
@@ -260,21 +260,21 @@ fn step_demands(cfg: &RelentlessConfig, step_name: &str, a: &mut Assessment) {
     // than let the run discover it: `worker.rs` would fail every session at spawn, and the
     // alternative (a silent downgrade to `none`) is a worker that thinks it is confined and is
     // not, which is exactly the blast radius this feature exists to bound.
-    // Read-only context dirs bind only where a wrapper delivers the deny: an unconfined step could
-    // write every one of them, so a run that names one refuses the step rather than pretend.
+    // Read-only context dirs bind only where a wrapper delivers the deny: an unconfined atom could
+    // write every one of them, so a run that names one refuses the atom rather than pretend.
     if !cfg.context.is_empty() && step.isolation == crate::isolation::Isolation::None {
         problems.push(Problem::new(iso_at.clone(), format!(
-            "step `{step_name}` runs under `isolation: none`, but the run names `context:` \
+            "atom `{step_name}` runs under `isolation: none`, but the run names `context:` \
              directories — nothing would stop this step from writing them.\n      \
              fix: `isolation: sandbox` or `isolation: container` on every step"
         )));
     }
-    // A network allow-list needs a tier that can enforce it, and the step's agent must still be
+    // A network allow-list needs a tier that can enforce it, and the atom's agent must still be
     // able to reach its own model behind it.
     if let Some(allow) = allow_list(cfg) {
-        let (on_tier, on_endpoint) = crate::isolation::egress::step_problems(step.isolation, b, &allow);
+        let (on_tier, on_endpoint) = crate::isolation::egress::atom_problems(step.isolation, b, &allow);
         for m in on_tier {
-            problems.push(Problem::new(iso_at.clone(), format!("step `{step_name}` (agent `{agent}`) {m}")));
+            problems.push(Problem::new(iso_at.clone(), format!("atom `{step_name}` (agent `{agent}`) {m}")));
         }
         for m in on_endpoint {
             problem::push_unique(problems, Problem::new("isolation_policy.network.allow", m));
@@ -282,7 +282,7 @@ fn step_demands(cfg: &RelentlessConfig, step_name: &str, a: &mut Assessment) {
     }
     if step.isolation == crate::isolation::Isolation::Sandbox && !crate::isolation::available() {
         problems.push(Problem::new(iso_at.clone(), format!(
-            "step `{step_name}` (agent `{agent}`): `isolation: sandbox` is set, but no OS \
+            "atom `{step_name}` (agent `{agent}`): `isolation: sandbox` is set, but no OS \
              wrapper (bubblewrap on Linux, sandbox-exec on macOS) is available on this host — \
              the worker could not be confined, and rlt confines every agent itself rather than \
              trusting the agent's own sandbox.\n      \
@@ -297,7 +297,7 @@ fn step_demands(cfg: &RelentlessConfig, step_name: &str, a: &mut Assessment) {
         && !crate::isolation::container_available()
     {
         problems.push(Problem::new(iso_at, format!(
-            "step `{step_name}` (agent `{agent}`): `isolation: container` is set, but no \
+            "atom `{step_name}` (agent `{agent}`): `isolation: container` is set, but no \
              container engine is runnable on this host — `docker`/`podman` is missing or its \
              daemon is not answering, so the worker could not start at all.\n      \
              fix: start the engine (e.g. `colima start`, `docker desktop`), install one, or use \
@@ -310,19 +310,19 @@ fn step_demands(cfg: &RelentlessConfig, step_name: &str, a: &mut Assessment) {
     let deny_at = if body.write_deny.is_empty() { "invariant.protected".to_string() } else {
         format!("atoms.{step_name}.invariant.protected")
     };
-    match crate::protect::check_step(step_name, step.isolation, &step.write_deny) {
+    match crate::protect::check_atom(step_name, step.isolation, &step.write_deny) {
         Err(found) => a.problems.extend(found.into_iter().map(|m| Problem::new(deny_at.clone(), m))),
         Ok(Some(w)) => a.warnings.push(Problem::new(deny_at, w)),
         Ok(None) => {}
     }
 }
 
-/// Where a step's `key` comes from: its own body, else `defaults`, else (a backend default) the
-/// step's agent choice — the key an operator would edit. Agent, model and effort come from the step's
+/// Where an atom's `key` comes from: its own body, else `defaults`, else (a backend default) the
+/// atom's agent choice — the key an operator would edit. Agent, model and effort come from the atom's
 /// role (`roles.<role>.<key>`).
 fn origin(cfg: &RelentlessConfig, step: &str, key: &str, in_body: bool, in_defaults: bool) -> String {
     if matches!(key, "agent" | "model" | "effort") {
-        let role = cfg.steps[step].role.as_deref().unwrap_or("worker");
+        let role = cfg.atoms[step].role.as_deref().unwrap_or("worker");
         let key = if in_body || in_defaults { key } else { "agent" };
         return format!("roles.{role}.{key}");
     }
@@ -331,7 +331,7 @@ fn origin(cfg: &RelentlessConfig, step: &str, key: &str, in_body: bool, in_defau
     } else if in_defaults {
         format!("defaults.{key}")
     } else {
-        origin(cfg, step, "agent", cfg.steps[step].agent.is_some(), true)
+        origin(cfg, step, "agent", cfg.atoms[step].agent.is_some(), true)
     }
 }
 
@@ -339,7 +339,7 @@ fn origin(cfg: &RelentlessConfig, step: &str, key: &str, in_body: bool, in_defau
 fn guard_at(cfg: &RelentlessConfig, limit_set: bool, key: &str, term: &str) -> String {
     if limit_set {
         format!("limits.{key}")
-    } else if cfg.sequence.done_if.contains(term) {
+    } else if cfg.sequence.until.contains(term) {
         "workflow.until".into()
     } else {
         "abort_if".into()
@@ -394,7 +394,7 @@ mod tests {
     }
 
     // NOTE (C2 rewrite): the old fixtures injected a hand-rolled `Barebones`/`SelfCapping` backend
-    // as the third arg to `check`. The per-step check (§7.3) resolves each agent from the CONFIG via
+    // as the third arg to `check`. The per-atom check (§7.3) resolves each agent from the CONFIG via
     // `for_name`, so a capability floor can only be expressed by a REAL agent now. The three shipped
     // agents all report tokens and support a one-shot call, so the "no token report" and "no
     // one-shot" refusal paths are defensive-only and no longer reachable through the config route.
@@ -524,11 +524,11 @@ mod tests {
         check(&cfg, &[script_evaluator("g")], Path::new(".")).expect("nothing demanded, nothing refused");
     }
 
-    /// §7.3: the check is PER STEP. A mixed sequence — a claude step (reports dollars) and a codex
-    /// step (does not, and cannot self-cap) — under a cost guard must be refused, and the refusal
-    /// must name the CODEX step, not blanket-refuse or silently pass over it.
+    /// §7.3: the check is PER STEP. A mixed sequence — a claude atom (reports dollars) and a codex
+    /// atom (does not, and cannot self-cap) — under a cost guard must be refused, and the refusal
+    /// must name the CODEX atom, not blanket-refuse or silently pass over it.
     #[test]
-    fn the_check_is_per_step() {
+    fn the_check_is_per_atom() {
         let cfg = cfg_yaml(
             "roles: { worker: { agent: claude }, ruler: { agent: claude }, build: { agent: codex } }\n\
              summary: { enabled: false }\n\
@@ -539,14 +539,14 @@ mod tests {
         let err = check(&cfg, &[script_evaluator("g")], Path::new(".")).unwrap_err().to_string();
         assert!(err.contains("build"), "must name the codex STEP:\n{err}");
         assert!(err.contains("codex"), "must name the agent:\n{err}");
-        assert!(!err.contains("step `plan`"), "the claude step reports dollars — it must NOT be flagged:\n{err}");
+        assert!(!err.contains("atom `plan`"), "the claude step reports dollars — it must NOT be flagged:\n{err}");
     }
 
     fn problem_paths(cfg: &RelentlessConfig) -> Vec<String> {
         assess(cfg, &[script_evaluator("g")], Path::new(".")).problems.into_iter().map(|p| p.path).collect()
     }
 
-    /// Every finding is located at the key an operator would edit: the step body when it sets the
+    /// Every finding is located at the key an operator would edit: the atom body when it sets the
     /// key, else `defaults`, and a spend guard at its `limits:` key or the expression naming it.
     #[test]
     fn each_problem_is_located_where_it_is_configured() {
@@ -574,7 +574,7 @@ mod tests {
     }
 
     #[test]
-    fn origin_falls_back_from_step_to_defaults_to_the_agent_choice() {
+    fn origin_falls_back_from_atom_to_defaults_to_the_agent_choice() {
         let cfg = cfg_yaml("roles: { s: { agent: codex } }\natoms: { s: { role: s }, t: {} }\n");
         assert_eq!(origin(&cfg, "s", "isolation", true, true), "atoms.s.isolation");
         assert_eq!(origin(&cfg, "s", "isolation", false, true), "defaults.isolation");
@@ -590,7 +590,7 @@ mod tests {
         // `roles:` refuses an unknown agent at load; set past it, the agents are found where the roles put them
         let mut cfg = cfg_yaml("roles: { w: { agent: claude } }\natoms: { w: { role: w } }\n");
         cfg.evaluator.agent = "robot".into();
-        cfg.steps.get_mut("w").unwrap().agent = Some("droid".into());
+        cfg.atoms.get_mut("w").unwrap().agent = Some("droid".into());
         let a = assess(&cfg, &[], Path::new("."));
         let at: Vec<&str> = a.unknown_agents.iter().map(|p| p.path.as_str()).collect();
         assert_eq!(at, ["roles.ruler.agent", "roles.w.agent"]);

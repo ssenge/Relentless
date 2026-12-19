@@ -55,7 +55,7 @@ pub fn available() -> bool {
 }
 
 /// Build the `sandbox-exec -p '<profile>' -- prog args…` wrapper.
-/// `rules` are extra, already-formed Seatbelt deny rules — the step's `write_deny` patterns
+/// `rules` are extra, already-formed Seatbelt deny rules — the atom's `write_deny` patterns
 /// ([`crate::protect::seatbelt_rules`]) — emitted after every allow so they win.
 pub fn build(jail: &super::Jail, prog: &OsStr, args: &[OsString]) -> Result<Command> {
     // `$TMPDIR` is always writable (falling back to `/tmp` if unset).

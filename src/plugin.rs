@@ -9,7 +9,7 @@ use std::path::Path;
 /// How the loop ended — mapped to a process exit code in `main`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunOutcome {
-    /// `done_if` (the Definition of Done) fired, or was already satisfied at launch.
+    /// `until` (the Definition of Done) fired, or was already satisfied at launch.
     GoalsMet,
     /// `abort_if` fired (invariant regressed, budget/cost/iteration/wall ceiling) — NOT success.
     Halt,
@@ -46,7 +46,7 @@ pub enum LifecycleEvent {
     Evaluate,
     Attempt,
     Backoff,
-    /// a `stage_only` step whose work is being STAGED onto the span (§7.4).
+    /// a `stage_only` atom whose work is being STAGED onto the span (§7.4).
     Staging,
     Finished { reason: String, ledger_tag: String },
 }
@@ -105,8 +105,8 @@ impl Extensions {
 
 pub trait Handler: Send + Sync {
     fn run(&self, ctx: &mut LoopState) -> Result<Flow>;
-    /// Whether this handler runs on a `stage_only` step. Default yes; the verified-merge handlers
-    /// override to `false` so a skip step bypasses them (mirrors the old `if !skip`).
+    /// Whether this handler runs on a `stage_only` atom. Default yes; the verified-merge handlers
+    /// override to `false` so a skip atom bypasses them (mirrors the old `if !skip`).
     fn runs_on_skip(&self) -> bool {
         true
     }

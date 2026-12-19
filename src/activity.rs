@@ -22,7 +22,7 @@ pub struct Activity {
     pub ts_ms: u64,
     /// the agent's session id (or the loop's session number, until the agent names one)
     pub session: String,
-    /// the step that was running, as the dashboard names it; empty off-cycle
+    /// the atom that was running, as the dashboard names it; empty off-cycle
     pub step: String,
     /// the agent's name (`claude`, `codex`, …)
     pub agent: String,

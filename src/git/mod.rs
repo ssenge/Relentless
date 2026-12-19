@@ -8,7 +8,7 @@
 //! All operations shell out to `git` (no libgit2 dependency — rlt stays lean). Every call is
 //! best-effort-logged: a git failure is surfaced but never panics the loop. Isolation can only
 //! proceed on a usable repo (a git repo, a clean tree, a non-detached HEAD), so `rlt run`
-//! REFUSES to start otherwise (see `loop_::run`) rather than degrading — isolation is the
+//! REFUSES to start otherwise (see `loop_engine::run`) rather than degrading — isolation is the
 //! product's correctness guarantee, not an enhancement.
 
 use std::path::{Path, PathBuf};

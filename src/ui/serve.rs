@@ -10,7 +10,7 @@
 //!   GET  /api/history  → the Project run-history ledger
 //!   GET  /api/health   → { running: bool, pid: number|null }
 //!   GET  /api/process  → ?report=map|timeline|profile: the run report of a process run (A-38), with the process's
-//!                        `ui.overlay` facts merged in (A-39); ?report=brief&step=<id>: a step's brief as parts
+//!                        `ui.overlay` facts merged in (A-39); ?report=brief&atom=<id>: an atom's brief as parts
 //!   GET  /api/activity → ?after=<byte>: what the workers did since, `{events, next, reset}`; GET /api/map → the
 //!                        process's `ui.map` as two graphs and a trace (`src/ui/map.rs`); GET /api/file → lines of a file
 //!                        on the map
@@ -47,7 +47,7 @@ pub struct ServeConfig {
     pub token: String,
     /// a folder of projects: a request names one with `?p=` (A-39)
     pub projects: Option<PathBuf>,
-    /// the process file a new run is started with, where the project ran none yet (A-39)
+    /// the workflow file a new run is started with, where the project ran none yet (A-39)
     pub process: Option<PathBuf>,
 }
 
@@ -147,7 +147,7 @@ fn handle_history(dir: &Path, origin: &str) -> Response<std::io::Cursor<Vec<u8>>
 
 /// `GET /api/map` — the two graphs of the process's `ui.map` and the trace between them; 404 where it declares none.
 fn handle_map(site: &Site, dir: &Path, origin: &str) -> Response<std::io::Cursor<Vec<u8>>> {
-    let Some(file) = site.process_of(dir) else { return json_resp(404, &err_json("no process file"), origin) };
+    let Some(file) = site.process_of(dir) else { return json_resp(404, &err_json("no workflow file"), origin) };
     match crate::ui::map::resolve(&file, dir) {
         Ok(Some(spec)) => json_resp(200, &crate::ui::map::map(dir, &spec).to_string(), origin),
         Ok(None) => json_resp(404, &err_json("the process declares no ui.map"), origin),
@@ -157,7 +157,7 @@ fn handle_map(site: &Site, dir: &Path, origin: &str) -> Response<std::io::Cursor
 
 /// `GET /api/file?path=<project-relative>&from=<line>&to=<line>` — lines of a file of the map's folders, for the page's code view.
 fn handle_file(site: &Site, dir: &Path, url: &str, origin: &str) -> Response<std::io::Cursor<Vec<u8>>> {
-    let Some(file) = site.process_of(dir) else { return json_resp(404, &err_json("no process file"), origin) };
+    let Some(file) = site.process_of(dir) else { return json_resp(404, &err_json("no workflow file"), origin) };
     let num = |k: &str, d: usize| runs::query(url, k).and_then(|v| v.parse().ok()).unwrap_or(d);
     let path = runs::query(url, "path").unwrap_or_default();
     match crate::ui::map::resolve(&file, dir) {
@@ -173,7 +173,7 @@ fn handle_file(site: &Site, dir: &Path, url: &str, origin: &str) -> Response<std
 /// `GET /api/brand/logo` — the image of the process's `ui.brand.logo`; 404 when it has none.
 fn handle_logo(site: &Site, dir: &Path, origin: &str) -> Response<std::io::Cursor<Vec<u8>>> {
     let found = site.process_of(dir).and_then(|f| {
-        let brand = crate::workflow::process::format::Process::load(&f).ok()?.ui?.brand?;
+        let brand = crate::workflow::runner::format::Program::load(&f).ok()?.ui?.brand?;
         crate::ui::brand::logo(f.parent()?, &brand)
     });
     let Some((bytes, kind)) = found else { return json_resp(404, &err_json("the process has no brand logo"), origin) };
@@ -194,17 +194,17 @@ fn handle_process(site: &Site, dir: &Path, url: &str, origin: &str) -> Response<
     if kind == "brief" {
         return handle_brief(file.as_deref(), dir, runs::query(url, "step").unwrap_or_default(), origin);
     }
-    match file.as_deref().and_then(|f| crate::workflow::process::report::of_file(f, dir, &kind)) {
+    match file.as_deref().and_then(|f| crate::workflow::runner::report::of_file(f, dir, &kind)) {
         Some(report) => json_resp(200, &runs::overlaid(report, dir, file.as_deref(), &kind).to_string(), origin),
         None => json_resp(404, &err_json("the project has no process run, or the report is none of map, timeline, profile"), origin),
     }
 }
 
 /// `GET /api/process?report=brief&step=<id>` — what the worker of a step gets, as headed parts (`rlt show --brief`): 404
-/// when the project has no process, 400 when the step has no brief (not an agent step, or no such step).
+/// when the project has no process, 400 when the atom has no brief (not an agent atom, or no such atom).
 fn handle_brief(file: Option<&Path>, dir: &Path, step: String, origin: &str) -> Response<std::io::Cursor<Vec<u8>>> {
     let Some(file) = file else { return json_resp(404, &err_json("the project has no process"), origin) };
-    match crate::workflow::process::brief::json(file, dir, &step) {
+    match crate::workflow::runner::brief::json(file, dir, &step) {
         Ok(v) => json_resp(200, &v.to_string(), origin),
         Err(e) => json_resp(400, &err_json(&e.to_string()), origin),
     }

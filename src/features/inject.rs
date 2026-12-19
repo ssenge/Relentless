@@ -4,9 +4,9 @@ use std::path::Path;
 
 use anyhow::Result;
 use crate::bus::Command;
-use crate::core::config::ResolvedStep;
+use crate::core::config::ResolvedAtom;
 use crate::core::stop::{self, StopContext};
-use crate::loop_::{keeps_memory, RLTScratch, RLTState, Flow, Handler, LoopState, EXIT_FOOTER, EXIT_FOOTER_NO_MEMORY, opening, wait_for_resume};
+use crate::loop_engine::{keeps_memory, RLTScratch, RLTState, Flow, Handler, LoopState, EXIT_FOOTER, EXIT_FOOTER_NO_MEMORY, opening, wait_for_resume};
 
 /// Drain the operator bus at the session boundary (inject / pause / set-budget / stop / note).
 pub struct BusDrain;
@@ -73,22 +73,22 @@ impl Handler for BusDrain {
     }
 }
 
-/// Advance the sequence walk → resolve the next step; then (ONLY on a resolved step) bump the
-/// session counter, update the ledger, print the banner, and set `cur_step` + `scratch.stage_only`.
+/// Advance the sequence walk → resolve the next atom; then (ONLY on a resolved atom) bump the
+/// session counter, update the ledger, print the banner, and set `cur_atom` + `scratch.stage_only`.
 ///
-/// A Rust driver hands its step in through `ctx.next_step`, which is consulted FIRST — the walk,
-/// its `until:` conditions and `resolve_step` are then never reached on that path (BUILD.md §3.8).
-pub struct PickStep;
-impl Handler for PickStep {
+/// A Rust driver hands its atom in through `ctx.next_atom`, which is consulted FIRST — the walk,
+/// its `until:` conditions and `resolve_atom` are then never reached on that path (BUILD.md §3.8).
+pub struct PickAtom;
+impl Handler for PickAtom {
     fn run(&self, ctx: &mut LoopState) -> Result<Flow> {
-        if let Some(step) = ctx.next_step.take() {
+        if let Some(step) = ctx.next_atom.take() {
             announce(ctx, step);
             return Ok(Flow::Continue);
         }
         let step_name = {
             let rs = ctx.run_state();
             let eng = &ctx.eng;
-            // The evaluators that ERRORED on the step this `until:` is verifying. `PickStep` runs at the
+            // The evaluators that ERRORED on the atom this `until:` is verifying. `PickAtom` runs at the
             // top of the next session, so each evaluator's `last_evaluation` is exactly that fresh state.
             // Hardcoding `&[]` here (what this did until 2026-08-05) left `any_evaluator_error`
             // permanently false at the ONE site where an operator can act on it — a timing-out evaluator
@@ -99,7 +99,7 @@ impl Handler for PickStep {
                 .filter(|g| g.last_evaluation.as_ref().is_some_and(|v| v.error.is_some()))
                 .map(|g| g.name.clone())
                 .collect();
-            let picked = ctx.cursor.next_step(&mut |cond| stop::evaluate(cond, &stop_context(eng, &rs, &evaluator_errors)));
+            let picked = ctx.cursor.next_atom(&mut |cond| stop::evaluate(cond, &stop_context(eng, &rs, &evaluator_errors)));
             match picked {
                 Ok(n) => n,
                 Err(e) => {
@@ -115,7 +115,7 @@ impl Handler for PickStep {
                 }
             }
         };
-        let step = match ctx.cfg.resolve_step(&step_name) {
+        let step = match ctx.cfg.resolve_atom(&step_name) {
             Ok(s) => s,
             Err(e) => return Ok(Flow::Stop(ctx.abort_now(&format!("{e}")))),
         };
@@ -126,7 +126,7 @@ impl Handler for PickStep {
         Ok(Flow::Continue)
     }
     fn name(&self) -> &'static str {
-        "PickStep"
+        "PickAtom"
     }
 }
 
@@ -151,7 +151,7 @@ pub(crate) fn stop_context<'a>(eng: &'a crate::core::engine::Engine, rs: &crate:
 
 /// Why `step` does not run: the first condition of its precondition that does not hold over the evaluators as they last
 /// evaluated (the baseline pass before the first session), or that can't be read. None: it runs.
-fn unmet_precondition(ctx: &mut LoopState, step: &ResolvedStep) -> Option<String> {
+fn unmet_precondition(ctx: &mut LoopState, step: &ResolvedAtom) -> Option<String> {
     let rs = ctx.run_state();
     step.contract.precondition.iter().find_map(|c| match stop::evaluate(c, &stop_context(&ctx.eng, &rs, &[])) {
         Ok(true) => None,
@@ -160,9 +160,9 @@ fn unmet_precondition(ctx: &mut LoopState, step: &ResolvedStep) -> Option<String
     })
 }
 
-/// The half of `PickStep` that runs once a step is RESOLVED, whichever path resolved it: bump the
-/// session counter, update the ledger, print the banner, and publish the step into the state.
-fn announce(ctx: &mut LoopState, step: ResolvedStep) {
+/// The half of `PickAtom` that runs once an atom is RESOLVED, whichever path resolved it: bump the
+/// session counter, update the ledger, print the banner, and publish the atom into the state.
+fn announce(ctx: &mut LoopState, step: ResolvedAtom) {
     ctx.session += 1;
     ctx.dash.session = ctx.session;
     ctx.dash.lifetime_session = ctx.lifetime_base + ctx.session;
@@ -172,7 +172,7 @@ fn announce(ctx: &mut LoopState, step: ResolvedStep) {
     ctx.ledger.update(ctx.session, ctx.tokens_spent, gm, gt);
     let up = ctx.loop_start.elapsed().as_secs();
     eprintln!(
-        "\n──── session #{} (#{} lifetime)  step `{}` [{}]  (up {}h{:02}m)  goals {gm}/{gt} ────",
+        "\n──── session #{} (#{} lifetime)  atom `{}` [{}]  (up {}h{:02}m)  goals {gm}/{gt} ────",
         ctx.session,
         ctx.dash.lifetime_session,
         step.name,
@@ -180,9 +180,9 @@ fn announce(ctx: &mut LoopState, step: ResolvedStep) {
         up / 3600,
         (up % 3600) / 60,
     );
-    // stage_only into the channel BEFORE cur_step is moved (later hooks read the channel).
+    // stage_only into the channel BEFORE cur_atom is moved (later hooks read the channel).
     ctx.scratch.get::<RLTScratch>().stage_only = step.stage_only;
-    ctx.cur_step = Some(step);
+    ctx.cur_atom = Some(step);
 }
 
 /// Cut this session's git branch off the span tip (or base).
@@ -197,8 +197,8 @@ impl Handler for SessionBranchCut {
         // where its siblings read)
         crate::git::create_branch(&ctx.dir, &br, &base_ref).map_err(|e| anyhow::anyhow!("[iso] {e}"))?;
         eprintln!("  [iso] session #{} on branch {br} (off {base_ref})", ctx.session);
-        // so a later session of this step can be told what a stopped one left (the ledger has no step before it ends)
-        if let Some(step) = &ctx.cur_step {
+        // so a later session of this atom can be told what a stopped one left (the ledger has no atom before it ends)
+        if let Some(step) = &ctx.cur_atom {
             crate::git::note_branch_step(&ctx.dir, &br, &step.name);
         }
         // the commit, not the branch: the base branch moves when a span lands
@@ -221,7 +221,7 @@ impl Handler for WriteInstructions {
         if let Some(change) = crate::os::spawns::scan(&ctx.dir) {
             eprintln!("  [spawn] {change}");
         }
-        let step = ctx.cur_step.clone().expect("PickStep set cur_step");
+        let step = ctx.cur_atom.clone().expect("PickAtom set cur_atom");
         let state_path = crate::paths::config_base(&ctx.dir).join(&step.state);
         ctx.ext.get::<RLTState>().inject.state_before = std::fs::read_to_string(&state_path).ok();
         // prompt files are read NOW, every session — an edit applies from the next one — and each
@@ -262,13 +262,13 @@ impl Handler for ClearMemScratch {
 /// then the task (role + `prompt:`), then context pointers/excerpts (memory tail → STATE → RLT.md →
 /// wiki), then the standing footer. Long files are POINTED at or excerpted so rlt keeps the context
 /// budget bounded. On a write failure it falls back to returning the brief inline, arg-safe.
-pub fn compose_prompt(ctx: &mut LoopState, step: &ResolvedStep) -> String {
+pub fn compose_prompt(ctx: &mut LoopState, step: &ResolvedAtom) -> String {
     let mut s = String::new();
     s.push_str(
         "<!-- rlt/private/INSTRUCTIONS.md — WRITTEN BY rlt, REGENERATED every session. Do not edit; it is overwritten. -->\n\n",
     );
     let agent = &step.agent;
-    s.push_str(&format!("# Session {} · step `{}` · agent `{agent}`\n", ctx.session, step.name));
+    s.push_str(&format!("# Session {} · atom `{}` · agent `{agent}`\n", ctx.session, step.name));
 
     // ── operator steering — highest priority, act on it FIRST. The banner keeps the phrase
     //    "HIGH-PRIORITY OPERATOR INSTRUCTION" so the memory sanitizer (`looks_like_marker`) still
@@ -306,7 +306,7 @@ pub fn compose_prompt(ctx: &mut LoopState, step: &ResolvedStep) -> String {
         s.push_str(&format!("\n{status}\n"));
     }
 
-    // ── the task: the step's ROLE framing (config-driven, §4) + its specific `prompt:` ──
+    // ── the task: the atom's ROLE framing (config-driven, §4) + its specific `prompt:` ──
     if let Some(rp) = &step.role_prompt {
         if !rp.trim().is_empty() {
             s.push_str(&format!("\n## Your role this session\n{}\n", rp.trim()));
@@ -353,7 +353,7 @@ pub fn compose_prompt(ctx: &mut LoopState, step: &ResolvedStep) -> String {
         ));
     }
 
-    // ── the read-only context dirs → POINTERS, where THIS step's tier shows them (never their bytes) ──
+    // ── the read-only context dirs → POINTERS, where THIS atom's tier shows them (never their bytes) ──
     let run = crate::isolation::policy::for_dir(&ctx.dir);
     s.push_str(&crate::isolation::context::brief_section(&run.contexts, step.isolation));
 
@@ -369,7 +369,7 @@ pub fn compose_prompt(ctx: &mut LoopState, step: &ResolvedStep) -> String {
         }
     }
 
-    // ── standing footer (from plugin/scaffold/exit_footer.md). {{STATE}} is filled from step.state. ──
+    // ── standing footer (from plugin/scaffold/exit_footer.md). {{STATE}} is filled from atom.state. ──
     s.push('\n');
     s.push_str(&if step.memory { EXIT_FOOTER.replace("{{STATE}}", &step.state) } else { EXIT_FOOTER_NO_MEMORY.to_string() });
 
@@ -403,7 +403,7 @@ fn wiki_pages(wiki: &Path) -> Vec<String> {
     names.into_iter().map(|n| format!("`wiki/{n}`")).collect()
 }
 
-/// The branch a VERIFIED step's regression check reads / the branch a session is cut off. Base is the
+/// The branch a VERIFIED atom's regression check reads / the branch a session is cut off. Base is the
 /// resolved isolation base branch, unless a `stage_only` span is in progress (then its tip).
 pub fn base_ref(ctx: &mut LoopState) -> String {
     let git = &ctx.ext.get::<RLTState>().git;

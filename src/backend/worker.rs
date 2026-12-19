@@ -41,7 +41,7 @@ pub struct SessionOutcome {
     pub session_id: Option<String>,
     /// the text of the terminal failure event, when the agent reported one
     pub error: Option<String>,
-    /// the step's `timeout` fired and the session was killed
+    /// the atom's `timeout` fired and the session was killed
     pub timed_out: bool,
     /// tries made in all (1 = no retry): [`crate::retry`]
     pub attempts: u32,
@@ -71,10 +71,10 @@ impl SessionOutcome {
 /// `agent`/`model`/`effort`/`worker_args` are this STEP's resolved values (over `defaults`), handed
 /// in by the loop — no process-wide agent, no config read here. `agent` is `&'static` because the
 /// stream-reader thread below needs it inside a `move` closure; every backend is a unit struct, so
-/// this costs nothing. `image` is the step's base image, read ONLY under `isolation: container`.
-/// `denied` is this step's `readonly` minus `writable`, read only under a CONFINING tier — see
+/// this costs nothing. `image` is the atom's base image, read ONLY under `isolation: container`.
+/// `denied` is this atom's `readonly` minus `writable`, read only under a CONFINING tier — see
 /// [`crate::isolation::wrap`] for why it is a second argument beside the derived carve-out and never
-/// a replacement for it. `write_deny` is the step's protected globs, delivered to the same tier
+/// a replacement for it. `write_deny` is the atom's protected globs, delivered to the same tier
 /// ([`crate::isolation::wrap_protected`]); the attempt check that backs them on every tier lives in
 /// [`crate::features::protect`].
 #[allow(clippy::too_many_arguments)]
@@ -101,7 +101,7 @@ pub fn run_session(
 
     // WHAT to run is the backend's business (binary, flags, prompt placement); HOW to supervise
     // it is ours (process group, stream reader, heartbeat, watchdog, reaping). A resume comes only
-    // from a driver step, already checked against this agent (A-33); otherwise the context is fresh.
+    // from a driver atom, already checked against this agent (A-33); otherwise the context is fresh.
     // a model the operator's environment stands in for (RLT_MODELS) is called as its stand-in
     let model = &backend::overrides::model(model);
     let command = agent.session_command(&backend::SessionSpec {
@@ -142,10 +142,10 @@ pub fn run_session(
     //               inside it would only get in the way (which is why codex drops its own flags
     //               under this tier — see codex/mod.rs).
     //
-    // Both confining tiers take `denied` — this step's `readonly` minus `writable` — as a SECOND
+    // Both confining tiers take `denied` — this atom's `readonly` minus `writable` — as a SECOND
     // deny channel. Neither tier reads it under `none`, which has no wrapper to deliver it to; the
-    // step's own warning about that is emitted by the caller, which is the layer that knows the
-    // step's NAME.
+    // atom's own warning about that is emitted by the caller, which is the layer that knows the
+    // atom's NAME.
     let confined = match isolation {
         crate::isolation::Isolation::Sandbox => crate::isolation::wrap_protected(
             command,
@@ -192,7 +192,7 @@ pub fn run_session(
     // SIGINT/SIGTERM on `rlt run` kills the worker's whole tree instead of orphaning it, and lets
     // the loop unwind through its Drop guards. Unregistered right after child.wait() below.
     let group = crate::os::signals::register_worker_pgid(pid);
-    crate::workflow::process::leftovers::own(pid);   // its run's own process: a lane's watch notes what it leaves
+    crate::workflow::runner::leftovers::own(pid);   // its run's own process: a lane's watch notes what it leaves
 
     let sh = Arc::new(Shared::new());
 
@@ -267,7 +267,7 @@ pub fn run_session(
     SessionOutcome {
         exit_code: status.and_then(|s| s.code()),
         duration_secs: start.elapsed().as_secs(),
-        // GATE: a clean exit 0 is never a rate-limit, even if a transient event looked like one.
+        // A clean exit 0 is never a rate-limit, even if a transient event looked like one.
         rate_limited: sh.rate_limited.load(Ordering::Relaxed)
             && status.and_then(|s| s.code()).unwrap_or(0) != 0,
         // 0 = unreported → None; the handler falls back to the fixed backoff.
@@ -301,7 +301,7 @@ struct Shared {
     rate_limited: AtomicBool,
     /// the text of the terminal failure event, once it is read
     error: std::sync::Mutex<Option<String>>,
-    /// the step's timeout killed the worker.
+    /// the atom's timeout killed the worker.
     timed_out: AtomicBool,
     /// reset epoch (secs) from the terminal event, 0 = unreported. AtomicU64 so the reader thread
     /// can publish it lock-free alongside `rate_limited`.
@@ -414,7 +414,7 @@ fn spawn_reader(
                 if let Some(r) = report.rate_limit_reset {
                     sh.rate_limit_reset.store(r, Ordering::Relaxed);
                 }
-                // cost is CUMULATIVE on the terminal event, so SET it, don't add; an agent that prices each step
+                // cost is CUMULATIVE on the terminal event, so SET it, don't add; an agent that prices each atom
                 // (`cost_adds`) reports this line's own cost: ADD it.
                 if let Some(c) = report.cost_usd {
                     let mut usage = sh.usage.lock().unwrap_or_else(|e| e.into_inner());
@@ -530,7 +530,7 @@ fn spawn_watchdog(
     })
 }
 
-/// Timeout thread: SIGKILL the worker's whole group when the step's time is up. It checks every second, so a session
+/// Timeout thread: SIGKILL the worker's whole group when the atom's time is up. It checks every second, so a session
 /// that ends sooner ends it too.
 fn spawn_timeout(sh: Arc<Shared>, pid: u32, secs: u64) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
@@ -545,7 +545,7 @@ fn spawn_timeout(sh: Arc<Shared>, pid: u32, secs: u64) -> std::thread::JoinHandl
         if sh.done.load(Ordering::Relaxed) || sh.reaping.load(Ordering::Relaxed) {
             return;
         }
-        eprintln!("⚠ TIMEOUT: worker pid={pid} ran {secs}s, the step's limit — SIGKILL");
+        eprintln!("⚠ TIMEOUT: worker pid={pid} ran {secs}s, the atom's limit — SIGKILL");
         proc::kill_group(pid);
         sh.timed_out.store(true, Ordering::Relaxed);
     })
@@ -564,7 +564,7 @@ fn hhmmss() -> String {
     crate::ui::localtime::hhmmss(now_epoch())
 }
 
-/// Sleep up to `secs`, waking early in 1s steps if `done` flips.
+/// Sleep up to `secs`, waking early in 1s atoms if `done` flips.
 fn sleep_secs(secs: u64, done: &AtomicBool) {
     for _ in 0..secs {
         if done.load(Ordering::Relaxed) {

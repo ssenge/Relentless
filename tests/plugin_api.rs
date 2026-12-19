@@ -9,7 +9,7 @@
 use std::path::Path;
 use std::time::Instant;
 
-use relentless::loop_::{Extensions, Flow, Handler, LoopState, run_hook};
+use relentless::loop_engine::{Extensions, Flow, Handler, LoopState, run_hook};
 
 // ── a THIRD-PARTY plugin: its own state type, its own handler. Touches nothing private. ──
 #[derive(Default)]
@@ -60,8 +60,8 @@ fn probe_state(cfg: &relentless::core::config::RelentlessConfig, dir: &Path) -> 
         config_base: dir.to_path_buf(),
         eng: relentless::core::engine::Engine::new(vec![], Some("iterations > 999999".into()), None, None).unwrap(),
         cursor: relentless::core::walk::Walk::new(vec![]),
-        cur_step: None,
-        next_step: None,
+        cur_atom: None,
+        next_atom: None,
         live: relentless::state::LiveState::new(dir, loop_start, dash.clone()),
         dash,
         ledger: relentless::project::RunLedger::begin(dir, "probe", 0, 0),

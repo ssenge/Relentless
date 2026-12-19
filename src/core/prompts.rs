@@ -11,7 +11,7 @@
 //! - **Recorded.** Every file read is hashed into `rlt/private/prompts.jsonl` ([`record`]), one row
 //!   per session, so a run shows which version of a prompt each session was given.
 
-use crate::core::config::{RelentlessConfig, ResolvedStep};
+use crate::core::config::{RelentlessConfig, ResolvedAtom};
 use crate::problem::Problem;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -64,12 +64,12 @@ pub fn pair_problems(at: &str, key: &str, inline: Option<&str>, file: Option<&st
     }
 }
 
-/// Every prompt-file refusal in `cfg`: the `defaults:` role pair and each step's two pairs.
+/// Every prompt-file refusal in `cfg`: the `defaults:` role pair and each atom's two pairs.
 pub fn problems(cfg: &RelentlessConfig, config_base: &Path) -> Vec<Problem> {
     let d = &cfg.defaults;
     let mut out =
         pair_problems("defaults", "role_prompt", d.role_prompt.as_deref(), d.role_prompt_file.as_deref(), config_base);
-    for (name, b) in &cfg.steps {
+    for (name, b) in &cfg.atoms {
         let at = format!("atoms.{name}");
         out.extend(pair_problems(&at, "role_prompt", b.role_prompt.as_deref(), b.role_prompt_file.as_deref(), config_base));
         out.extend(pair_problems(&at, "prompt", b.prompt.as_deref(), b.prompt_file.as_deref(), config_base));
@@ -79,7 +79,7 @@ pub fn problems(cfg: &RelentlessConfig, config_base: &Path) -> Vec<Problem> {
 
 /// `step` with its file-backed prompts READ NOW into `role_prompt` / `prompt`, plus what was read.
 /// A file that cannot be read is an error: a session briefed without its task does the wrong work.
-pub fn load(config_base: &Path, step: &ResolvedStep) -> Result<(ResolvedStep, Vec<PromptFile>)> {
+pub fn load(config_base: &Path, step: &ResolvedAtom) -> Result<(ResolvedAtom, Vec<PromptFile>)> {
     let mut out = step.clone();
     let mut files = Vec::new();
     if let Some(f) = &step.role_prompt_file {
@@ -181,34 +181,34 @@ mod tests {
         assert!(ps[0].message.contains("cannot read `steps/nope.md`"), "{}", ps[0].message);
     }
 
-    /// A step's file overrides the defaults' INLINE role text — the pair inherits as a pair.
+    /// An atom's file overrides the defaults' INLINE role text — the pair inherits as a pair.
     #[test]
-    fn a_step_role_file_replaces_the_defaults_inline_role() {
+    fn an_atom_role_file_replaces_the_defaults_inline_role() {
         let c = cfg("defaults: { role_prompt: inline }\natoms: { a: { role_prompt_file: role.md }, b: {} }\n");
-        let a = c.resolve_step("a").unwrap();
+        let a = c.resolve_atom("a").unwrap();
         assert_eq!((a.role_prompt.as_deref(), a.role_prompt_file.as_deref()), (None, Some("role.md")));
-        let b = c.resolve_step("b").unwrap();
+        let b = c.resolve_atom("b").unwrap();
         assert_eq!((b.role_prompt.as_deref(), b.role_prompt_file.as_deref()), (Some("inline"), None));
     }
 
-    /// The loaded step is the inline step: same `role_prompt` and `prompt` text, so the brief built
+    /// The loaded atom is the inline atom: same `role_prompt` and `prompt` text, so the brief built
     /// from it is the same — and each file read is listed with its hash.
     #[test]
-    fn a_loaded_step_equals_the_inline_form() {
+    fn a_loaded_atom_equals_the_inline_form() {
         let t = base();
         let inline = cfg("atoms: { w: { role_prompt: \"you are a tester\\n\", prompt: \"do the work\\n\" } }\n");
         let filed = cfg("atoms: { w: { role_prompt_file: role.md, prompt_file: steps/w.md } }\n");
-        let (loaded, files) = load(t.path(), &filed.resolve_step("w").unwrap()).unwrap();
-        let want = inline.resolve_step("w").unwrap();
+        let (loaded, files) = load(t.path(), &filed.resolve_atom("w").unwrap()).unwrap();
+        let want = inline.resolve_atom("w").unwrap();
         assert_eq!((loaded.role_prompt, loaded.prompt), (want.role_prompt, want.prompt));
         assert_eq!(files.iter().map(|f| f.key.as_str()).collect::<Vec<_>>(), ["role_prompt_file", "prompt_file"]);
         assert_eq!(files[1].sha256, crate::protect::sha256::hex(b"do the work\n"));
     }
 
     #[test]
-    fn an_inline_only_step_loads_unchanged_and_reads_nothing() {
+    fn an_inline_only_atom_loads_unchanged_and_reads_nothing() {
         let t = base();
-        let step = cfg("atoms: { w: { prompt: x } }\n").resolve_step("w").unwrap();
+        let step = cfg("atoms: { w: { prompt: x } }\n").resolve_atom("w").unwrap();
         let (loaded, files) = load(t.path(), &step).unwrap();
         assert_eq!(loaded.prompt.as_deref(), Some("x"));
         assert!(files.is_empty());
@@ -218,7 +218,7 @@ mod tests {
     #[test]
     fn an_edited_file_applies_next_load_and_records_a_new_hash() {
         let t = base();
-        let step = cfg("atoms: { w: { prompt_file: steps/w.md } }\n").resolve_step("w").unwrap();
+        let step = cfg("atoms: { w: { prompt_file: steps/w.md } }\n").resolve_atom("w").unwrap();
         let (_, first) = load(t.path(), &step).unwrap();
         record(t.path(), 1, "w", &first).unwrap();
         std::fs::write(t.path().join("steps/w.md"), "do it differently\n").unwrap();
@@ -234,7 +234,7 @@ mod tests {
     fn a_prompt_file_that_is_not_utf8_is_an_error() {
         let t = base();
         std::fs::write(t.path().join("bin.md"), [0xff, 0xfe, 0x00]).unwrap();
-        let step = cfg("atoms: { w: { prompt_file: bin.md } }\n").resolve_step("w").unwrap();
+        let step = cfg("atoms: { w: { prompt_file: bin.md } }\n").resolve_atom("w").unwrap();
         let err = load(t.path(), &step).unwrap_err();
         assert!(format!("{err:#}").contains("not UTF-8"), "{err:#}");
     }
@@ -242,7 +242,7 @@ mod tests {
     #[test]
     fn a_file_gone_at_session_start_is_an_error_and_nothing_records_nothing() {
         let t = base();
-        let step = cfg("atoms: { w: { prompt_file: steps/gone.md } }\n").resolve_step("w").unwrap();
+        let step = cfg("atoms: { w: { prompt_file: steps/gone.md } }\n").resolve_atom("w").unwrap();
         assert!(load(t.path(), &step).is_err());
         record(t.path(), 1, "w", &[]).unwrap();
         assert!(!crate::paths::prompts_jsonl(t.path()).exists());

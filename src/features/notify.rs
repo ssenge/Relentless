@@ -10,7 +10,7 @@
 
 use anyhow::Result;
 
-use crate::loop_::{RLTScratch, RLTState, Flow, Handler, LoopState};
+use crate::loop_engine::{RLTScratch, RLTState, Flow, Handler, LoopState};
 
 /// POSIX-quote a value so the shell parses it as exactly ONE argv element, whatever it contains
 /// (`;`, `$(…)`, backticks, newlines, `&&`). Nothing inside `'…'` is special to `sh`, so there is no
@@ -82,7 +82,7 @@ impl Handler for NotifyOnStuck {
         }
         // `!stopping` FIRST, before the cooldown is consulted: a run that just succeeded needs no
         // human (§12.8), and burning the debounce on a suppressed cycle would silence a real
-        // notification later. `done_if` and `notify_if` measure different axes, so a session can
+        // notification later. `until` and `notify_if` measure different axes, so a session can
         // easily satisfy both — a 3am page for a finished run is exactly the nagging this feature
         // exists to avoid.
         let reason = match notify {
@@ -160,7 +160,7 @@ pub(crate) fn driver_ping(ctx: &mut LoopState, level: &str, msg: &str) {
 /// Template the `{{…}}` vars into every command and run them. Shared by both callers so the
 /// variable set, the quoting and the jail cannot diverge between the live and terminal paths.
 fn deliver(ctx: &mut LoopState, cfg: &crate::core::config::NotifyCfg, reason: &str, kind: &str) {
-    let step = ctx.cur_step.as_ref().map(|s| s.name.clone()).unwrap_or_default();
+    let step = ctx.cur_atom.as_ref().map(|s| s.name.clone()).unwrap_or_default();
     let vars = [
         ("reason", reason.to_string()),
         ("project", ctx.cfg.project.clone()),
@@ -169,11 +169,11 @@ fn deliver(ctx: &mut LoopState, cfg: &crate::core::config::NotifyCfg, reason: &s
     ];
     let cmds: Vec<String> = cfg.cmd.iter().map(|c| template(c, &vars)).collect();
 
-    // Same jail as the step that just ran (ISOLATION.md §14): `notify.cmd` lives in the loop file and
+    // Same jail as the atom that just ran (ISOLATION.md §14): `notify.cmd` lives in the workflow file and
     // typically execs a project script — both inside the worker's writable cwd. `hooks::run`
     // SKIPS a command it cannot confine rather than running it unconfined. At baseline there is no
-    // step yet, and none has run, so `None` is both the fallback and the correct tier.
-    let tier = ctx.cur_step.as_ref().map(|s| s.isolation).unwrap_or(crate::isolation::Isolation::None);
+    // atom yet, and none has run, so `None` is both the fallback and the correct tier.
+    let tier = ctx.cur_atom.as_ref().map(|s| s.isolation).unwrap_or(crate::isolation::Isolation::None);
     let dir = ctx.dir.to_path_buf();
     // Surface it to the TUI / `rlt status` / the web app BEFORE running the command: delivery is
     // foreground and a slow `curl` must not delay the operator's own dashboard learning about it.
@@ -265,7 +265,7 @@ mod tests {
     /// That file is the delivery sink for every test below.
     fn project(cooldown: u32, cmd: &str) -> (tempfile::TempDir, RelentlessConfig) {
         let tmp = tempfile::tempdir().unwrap();
-        // both runtime roots — the step's STATE.md is worker-writable, the run ledger the probe
+        // both runtime roots — the atom's STATE.md is worker-writable, the run ledger the probe
         // `LoopState` opens is RLT-OWNED under `private/`.
         std::fs::create_dir_all(crate::paths::rlt_dir(tmp.path())).unwrap();
         std::fs::create_dir_all(crate::paths::private_dir(tmp.path())).unwrap();
@@ -292,7 +292,7 @@ mod tests {
     }
 
     /// A `LoopState` a handler can run against, mirroring `tests/plugin_api.rs::probe_state`.
-    /// `tier` is the CURRENT step's isolation — the value `deliver` must resolve the jail from.
+    /// `tier` is the CURRENT atom's isolation — the value `deliver` must resolve the jail from.
     fn state(cfg: &RelentlessConfig, dir: &Path, eng: Engine, tier: Isolation) -> LoopState {
         let loop_start = std::time::Instant::now();
         let dash = crate::state::DashboardState::default();
@@ -307,8 +307,8 @@ mod tests {
             config_base: dir.to_path_buf(),
             eng,
             cursor: crate::core::walk::Walk::new(vec![]),
-            next_step: None,
-            cur_step: Some(crate::core::config::ResolvedStep {
+            next_atom: None,
+            cur_atom: Some(crate::core::config::ResolvedAtom {
                 name: "worker".into(),
                 agent: "claude".into(),
                 model: None,
@@ -383,7 +383,7 @@ mod tests {
         }
         assert_eq!(pings(tmp.path()), ["1", "4"], "fires at 1, silent through 3, REFIRES at 1+3 — not at 5");
 
-        // `cooldown_sessions: 0` is documented as "every qualifying cycle" — the ladder's first rung.
+        // `cooldown_sessions: 0` is documented as "every qualifying cycle" — the escalation's first level.
         let (tmp0, cfg0) = project(0, r#"printf "%s\n" {{session}} >> pings.txt"#);
         let mut st0 = state(&cfg0, tmp0.path(), quiet_engine(), Isolation::None);
         for s in 1..=3 {
@@ -410,7 +410,7 @@ mod tests {
     }
 
     /// KILLS reading `res.notify` without `res.stop`, and KILLS evaluating the cooldown BEFORE that
-    /// check (§12.8). Three docs promise `notify.cmd` does not fire when `done_if` is satisfied and
+    /// check (§12.8). Three docs promise `notify.cmd` does not fire when `until` is satisfied and
     /// nothing enforced it, so a run that SUCCEEDED paged a human at 3am — and burned the debounce on
     /// the way out, silencing the next real signal.
     #[test]
@@ -418,7 +418,7 @@ mod tests {
         let (tmp, cfg) = project(3, r#"printf "%s\n" {{session}} >> pings.txt"#);
         let mut st = state(&cfg, tmp.path(), quiet_engine(), Isolation::None);
         cycle(&mut st, 1, Some("the detector is still shouting"), true, None);
-        assert!(pings(tmp.path()).is_empty(), "done_if satisfied — a finished run is not a cry for help");
+        assert!(pings(tmp.path()).is_empty(), "until satisfied — a finished run is not a cry for help");
         assert!(
             st.ext.get::<RLTState>().notify.last_notify_session.is_none(),
             "…and the suppressed cycle must not start a debounce it never used"
@@ -468,7 +468,7 @@ mod tests {
     /// unconfined. Every branch agrees on "absent", so this needs no working Seatbelt to mean
     /// something; only a dropped tier makes the file appear.
     #[test]
-    fn delivery_runs_in_the_current_steps_jail() {
+    fn delivery_runs_in_the_current_atoms_jail() {
         let home = std::env::var("HOME").expect("a unix test host has $HOME");
         let escapes = |tier: Isolation| {
             let probe = Path::new(&home).join(format!(".rlt-notify-jail-probe.{}.{tier:?}", std::process::id()));

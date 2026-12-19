@@ -1,4 +1,4 @@
-//! The `metric:` / `score:` blocks of an `evaluators.<name>` entry as written in a loop file, the runtime
+//! The `metric:` / `score:` blocks of an `evaluators.<name>` entry as written in a workflow file, the runtime
 //! evaluators they become, and the startup checks of their SHAPE (the probe of swe-metrics itself is
 //! [`super::probe`]).
 
@@ -118,7 +118,7 @@ pub enum Scope {
     /// a project-relative sub-path, measured as its own target.
     Path(String),
     /// only the files of a project-relative sub-path changed since a Git ref (`--changed-since`): what
-    /// one workflow step wrote, from the ref it began at. The driver's alone; YAML has no form of it.
+    /// one workflow atom wrote, from the ref it began at. The driver's alone; YAML has no form of it.
     ChangedIn { path: String, since: String },
 }
 

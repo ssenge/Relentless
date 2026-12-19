@@ -1,5 +1,5 @@
-//! `kind: parallel` through the real binary: `examples/parallel-steps` copied into a temp project, a writer that sleeps,
-//! different steps at once in lanes of their own, joined in the order they are listed.
+//! `kind: parallel` through the real binary: `examples/parallel-atoms` copied into a temp project, a writer that sleeps,
+//! different atoms at once in lanes of their own, joined in the order they are listed.
 
 mod common;
 
@@ -19,7 +19,7 @@ struct Fixture {
     project: PathBuf,
 }
 
-/// `examples/parallel-steps` as a git project in a temp folder; `patches` are `(file, from, to)` edits of the example's files
+/// `examples/parallel-atoms` as a git project in a temp folder; `patches` are `(file, from, to)` edits of the example's files
 /// (paths relative to the process's folder, or `demo/…` for the project's).
 fn fixture(patches: &[(&str, &str, &str)]) -> Fixture {
     let tmp = tempfile::tempdir().unwrap();
@@ -70,7 +70,7 @@ fn rlt(f: &Fixture, args: &[&str]) -> (i32, String) {
     command(f, args, &[])
 }
 
-/// `--check` of the fixture's process file: whether it passed, and what it said.
+/// `--check` of the fixture's workflow file: whether it passed, and what it said.
 fn check(f: &Fixture) -> (bool, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("check").arg(&f.process).output_bounded().unwrap();
     (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr))
@@ -91,7 +91,7 @@ const SLOW: (&str, &str, &str) = ("demo/agents/worker.sh", "sleep 2", "sleep 12"
 
 /// The guide and the slides are written at once, joined in the order they are listed, and the lanes' history is in the run's.
 #[test]
-fn different_steps_run_at_once_and_join_in_the_listed_order() {
+fn different_atoms_run_at_once_and_join_in_the_listed_order() {
     // long enough that a lane whose start-up is slow on a loaded machine still overlaps the other
     let f = fixture(&[SLOW]);
     let (code, said) = rlt(&f, &[]);
@@ -151,17 +151,17 @@ fn a_child_that_is_skipped_by_its_when_merges_nothing() {
     assert!(git(&f.project, &["log", "--format=%s", "--grep=^rlt: join"]).contains("rlt: join docs slides"));
 }
 
-/// What `--check` refuses in a parallel step: a gate, a parallel step or `each` inside a lane, `max: 0`, and keys of other
+/// What `--check` refuses in a parallel atom: a gate, a parallel atom or `each` inside a lane, `max: 0`, and keys of other
 /// kinds.
 #[test]
-fn a_parallel_step_refuses_what_a_lane_cannot_do() {
+fn a_parallel_atom_refuses_what_a_lane_cannot_do() {
     let cp = fixture(&[("process.yaml", "      - agent:\n          id: slides\n", "      - { gate: { id: cp-docs, name: Approve, doc: guide.md, question: \"ok?\" } }\n      - agent:\n          id: slides\n")]);
     let (ok, said) = check(&cp);
     assert!(!ok && said.contains("a gate inside a parallel step"), "{said}");
     let nested = fixture(&[("process.yaml", "      par:\n      - agent:\n          id: guide\n",
                             "      par:\n      - { id: inner, name: Inner, par: [{ script: { id: deep, name: Deep, run: scripts/collect.sh } }] }\n      - agent:\n          id: guide\n")]);
     let (ok, said) = check(&nested);
-    assert!(!ok && said.contains("parallel inside the parallel step `docs`"), "{said}");
+    assert!(!ok && said.contains("parallel inside the parallel `par` `docs`"), "{said}");
     let none = fixture(&[("process.yaml", "max: 2", "max: 0")]);
     let (ok, said) = check(&none);
     assert!(!ok && said.contains("`lanes.max` must be at least 1"), "{said}");
@@ -172,9 +172,9 @@ fn a_parallel_step_refuses_what_a_lane_cannot_do() {
     assert!(check(&empty).0, "`lanes:` is optional");
 }
 
-/// The steps of the file are numbered through the block like an `each`'s, and `--list` shows them.
+/// The atoms of the file are numbered through the block like an `each`'s, and `--list` shows them.
 #[test]
-fn the_children_of_a_parallel_step_are_numbered_and_listed() {
+fn the_children_of_a_parallel_atom_are_numbered_and_listed() {
     let f = fixture(&[]);
     let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("show").arg(&f.process).arg("--list").output_bounded().unwrap();
     let list: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -183,9 +183,9 @@ fn the_children_of_a_parallel_step_are_numbered_and_listed() {
     assert_eq!(rows, [("docs".into(), None), ("guide".into(), Some("1.1".into())), ("slides".into(), Some("1.2".into())), ("collect".into(), Some("1.3".into()))]);
 }
 
-/// A parallel step inside an `each`: its lanes run once per item, and each lane has the item.
+/// A parallel atom inside an `each`: its lanes run once per item, and each lane has the item.
 #[test]
-fn a_parallel_step_inside_an_each_gives_every_lane_the_item() {
+fn a_parallel_atom_inside_an_each_gives_every_lane_the_item() {
     let f = fixture(&[
         ("process.yaml", "      - agent:\n          id: guide\n          name: Write the guide\n          sections: [{ text: \"FILE=guide.md\" }]     # the brief names the file this lane writes\n          writes: [guide.md]                        # parallel branches write apart (`rlt check` holds them to it)\n          postcondition: [evaluators/guide-made.sh]\n      - agent:\n          id: slides\n          name: Write the slides\n          sections: [{ text: \"FILE=slides.md\" }]\n          writes: [slides.md]\n          postcondition: [evaluators/slides-made.sh]\n", ""),
         ("process.yaml", "    - id: docs\n      name: The docs\n      lanes: { max: 2 }                # optional: without it, every item runs at once\n      par:\n",
@@ -209,10 +209,10 @@ fn a_parallel_step_inside_an_each_gives_every_lane_the_item() {
     assert_eq!(joins.lines().count(), 4, "{joins}");
 }
 
-/// `examples/parallel-steps` plays through its scenario without tokens: two different lanes, joined in the listed order, then the
-/// script step.
+/// `examples/parallel-atoms` plays through its scenario without tokens: two different lanes, joined in the listed order, then the
+/// script atom.
 #[test]
-fn the_parallel_steps_example_plays_through_its_scenario() {
+fn the_parallel_atoms_example_plays_through_its_scenario() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/parallel-steps");
     let out = Command::new(env!("CARGO_BIN_EXE_rlt"))
         .arg("run").arg(root.join("process.yaml"))
@@ -242,7 +242,7 @@ fn the_lanes_of_a_block_before_from_do_not_run() {
     assert!(git(&f.project, &["branch", "--list", "rlt/*/lane-*"]).is_empty());
 }
 
-/// A lane that fails says why in the run's record: its own report holds the step's reason, and the record keeps a line of it, so a
+/// A lane that fails says why in the run's record: its own report holds the atom's reason, and the record keeps a line of it, so a
 /// failed lane is no bare "Halt (exit 3)" that only its kept worktree explains.
 #[test]
 fn a_failed_lane_says_why_in_the_runs_record() {
@@ -257,7 +257,7 @@ fn a_failed_lane_says_why_in_the_runs_record() {
 }
 
 /// `--from` and `--until` naming one child of a block run that child alone and end the run done, as asked: the run's own flow never saw
-/// the child (a lane ran it), and used to halt with "the run came to no step" after the lane had finished.
+/// the child (a lane ran it), and used to halt with "the run came to no atom" after the lane had finished.
 #[test]
 fn from_and_until_naming_a_child_run_that_child_and_end_done() {
     let f = fixture(&[]);

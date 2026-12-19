@@ -56,8 +56,8 @@ pub enum Engine {
     Interpreter,
     /// the loop engine: its conditions are checked by the assembly
     Loop,
-    /// the process runner: preconditions and invariants (a `when` is a command, a postcondition its own check's)
-    Process,
+    /// the runner: preconditions and invariants (a `when` is a command, a postcondition its own check's)
+    Program,
 }
 
 /// What a term's names resolve to and what it may read from the start.
@@ -97,7 +97,7 @@ pub fn file(path: &Path, project: &Path) -> Vec<Finding> {
     let Ok(f) = crate::workflow::term::load(path) else { return vec![] };
     let scope = scope_of(&f, project);
     let mut walk = walk::Walk::new(&scope);
-    if scope.engine == Engine::Process {
+    if scope.engine == Engine::Program {
         walk.invariant("invariant", &f.invariant);
     }
     if let Some(w) = &f.workflow {
@@ -110,7 +110,7 @@ pub fn file(path: &Path, project: &Path) -> Vec<Finding> {
 fn scope_of(f: &WorkflowFile, project: &Path) -> Scope {
     let engine = match crate::workflow::term::shape(f) {
         Type::Loop => Engine::Loop,
-        Type::Process => Engine::Process,
+        Type::Runner => Engine::Program,
     };
     let atoms = f.atoms.iter().map(|(n, a)| (n.clone(), Workflow::Agent(Box::new(a.clone())))).collect();
     Scope { inputs: f.inputs.clone(), atoms, evaluators: f.evaluators.keys().cloned().collect(), project: project.to_path_buf(),

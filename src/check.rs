@@ -6,7 +6,7 @@
 //! Startup refuses at the first error of each stage; that is right for a run and wrong for a
 //! config somebody (or something) GENERATED, which wants the whole list in one pass. So every
 //! stage here collects: the parse (all unknown keys via the schema, then the rest), the assembly
-//! (steps, evaluators, expressions), the capability check, and the agent preflight. A stage still
+//! (atoms, evaluators, expressions), the capability check, and the agent preflight. A stage still
 //! runs when an earlier one found problems, as long as there is a config to run it on.
 
 pub mod term;
@@ -90,7 +90,7 @@ pub fn validate(config_base: &Path, config: &Path, project: &Path) -> Validation
     v.images = a.images;
 
     // `rlt run`'s last startup check: every agent that runs on the HOST is on PATH (a container
-    // step's agent is checked in its image, by the probe above).
+    // atom's agent is checked in its image, by the probe above).
     for (path, name) in crate::capability::host_agents(&cfg, &evaluators) {
         if let Ok(b) = crate::backend::for_name(&name) {
             if let Err(e) = b.preflight() {
@@ -103,13 +103,13 @@ pub fn validate(config_base: &Path, config: &Path, project: &Path) -> Validation
 }
 
 /// Each distinct agent name with the FIRST key that names it (`roles.worker.agent`, `roles.ruler.agent`,
-/// `roles.<a step's role>.agent`), so a missing CLI is reported once, where it is chosen.
+/// `roles.<an atom's role>.agent`), so a missing CLI is reported once, where it is chosen.
 pub fn agent_sites(cfg: &RelentlessConfig) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = vec![
         ("roles.worker.agent".into(), cfg.defaults.agent.clone()),
         ("roles.ruler.agent".into(), cfg.evaluator.agent.clone()),
     ];
-    for body in cfg.steps.values() {
+    for body in cfg.atoms.values() {
         if let (Some(a), Some(role)) = (&body.agent, &body.role) {
             out.push((format!("roles.{role}.agent"), a.clone()));
         }

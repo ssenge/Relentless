@@ -6,18 +6,18 @@
 //!
 //! # A group is its members
 //!
-//! Wherever a condition names a group, it names the group's members: a group in `done_if` puts them
+//! Wherever a condition names a group, it names the group's members: a group in `until` puts them
 //! in the DoD-set, a group in `abort_if` / `notify_if` / an `until:` puts them in the run-set only.
 //! Every member of every group joins the run-set, named or not.
 //!
 //! # …except at the attempt
 //!
 //! The attempt's boolean rule ("an evaluator that was met is now unmet") is per EVALUATOR. For an evaluator that is
-//! in the DoD-set ONLY because a `done_if` group holds it, the attempt evaluators the GROUP instead: the
+//! in the DoD-set ONLY because a `until` group holds it, the attempt evaluators the GROUP instead: the
 //! group regressed when more of its members went met→unmet than unmet→met. That is what makes k-of-n
 //! worth having — tools disagree, so one of three flipping while another catches up is a swap, not a
 //! regression — while a group that lost ground net is still rolled back. A member that is ALSO named
-//! on its own (bare in `done_if`, or in `invariants`) is held to the per-evaluator rule as well.
+//! on its own (bare in `until`, or in `invariants`) is held to the per-evaluator rule as well.
 //!
 //! The same counting decides "improved" for `sequence.merge_requires_improvement`: an individually
 //! verified goal went unmet→met, or a group gained ground net. [`assess`] computes both, for both
@@ -38,9 +38,9 @@ const RESERVED: &[&str] = &[
 pub struct Groups {
     /// group name → member evaluator names, as configured.
     pub map: BTreeMap<String, Vec<String>>,
-    /// the groups `done_if` names — the ones the attempt evaluators as a unit.
+    /// the groups `until` names — the ones the attempt evaluators as a unit.
     pub attempted: BTreeSet<String>,
-    /// the evaluators `done_if` names bare, plus every invariant — held to the per-evaluator rule even when a
+    /// the evaluators `until` names bare, plus every invariant — held to the per-evaluator rule even when a
     /// attempted group also holds them.
     pub direct: BTreeSet<String>,
 }
@@ -240,7 +240,7 @@ mod tests {
         g.direct.insert("b".into());
         assert!(g.group_only("a"));
         assert!(!g.group_only("b"), "named on its own too");
-        assert!(!g.group_only("c"), "its group is not in done_if");
+        assert!(!g.group_only("c"), "its group is not in until");
         assert_eq!(g.attempted_members(), vec![&names(&["a", "b"])[..]]);
         assert_eq!(g.names(), vec!["q", "r"]);
         assert!(Groups::none().members("q").is_none());

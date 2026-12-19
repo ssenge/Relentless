@@ -32,7 +32,7 @@ fn owner(name: &str) -> Option<u32> {
     name.strip_prefix(PREFIX)?.split('-').next()?.parse().ok()
 }
 
-/// Removes `dir` and everything in it, made writable first: a step may leave files and folders read-only.
+/// Removes `dir` and everything in it, made writable first: an atom may leave files and folders read-only.
 pub(crate) fn remove(dir: &Path) {
     if dir.exists() {
         writable(dir);
@@ -64,7 +64,7 @@ fn writable(path: &Path) {
 mod tests {
     use super::*;
 
-    /// A folder with a read-only file in a read-only subfolder, as a step may leave it.
+    /// A folder with a read-only file in a read-only subfolder, as an atom may leave it.
     fn locked(dir: &Path) {
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::write(dir.join("sub/7.1-cannot-fix.md"), "old claim").unwrap();

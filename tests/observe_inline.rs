@@ -1,5 +1,5 @@
 //! Observe-only evaluators and inline evaluators, end to end against a fake `claude`: an observed evaluator is recorded as what it said
-//! and never decides (in the Rust driver and in `rlt run`), and an inline-evaluated step hands Claude Code a settings file whose Stop hook
+//! and never decides (in the Rust driver and in `rlt run`), and an inline-evaluated atom hands Claude Code a settings file whose Stop hook
 //! blocks the stop with the evaluator's reason, a limited number of times.
 
 mod common;
@@ -80,7 +80,7 @@ fn work() -> Atom {
 /// An evaluator that is met while fewer than two session files exist: the second session breaks it.
 const AT_MOST_ONE: &str = "#!/bin/sh\nif [ \"$(ls worker-*.txt 2>/dev/null | wc -l)\" -ge 2 ]; then echo '{\"met\": false, \"rationale\": \"two sessions wrote\"}'; else echo '{\"met\": true, \"rationale\": \"fine\"}'; fi\n";
 
-/// Two steps, an attempt after each, and the evaluator asked after each: what the second attempt does with an evaluator that fell from met.
+/// Two atoms, an attempt after each, and the evaluator asked after each: what the second attempt does with an evaluator that fell from met.
 fn second_attempt(evaluator: &Evaluator) -> (Evaluation, AttemptOutcome) {
     let d = project();
     script(d.path(), "lint.sh", AT_MOST_ONE);
@@ -148,10 +148,10 @@ fn stop(command: &str, dir: &Path) -> String {
 
 const NOT_YET: &str = "#!/bin/sh\necho '{\"met\": false, \"rationale\": \"add.py printed 2\"}'\n";
 
-/// An inline-evaluated step gets a settings file with a Stop hook that blocks with the evaluator's reason, `max_blocks` times, then lets the
+/// An inline-evaluated atom gets a settings file with a Stop hook that blocks with the evaluator's reason, `max_blocks` times, then lets the
 /// agent stop: the attempt decides from there.
 #[test]
-fn an_inline_evaluated_step_gets_a_stop_hook_that_blocks_a_limited_number_of_times() {
+fn an_inline_evaluated_atom_gets_a_stop_hook_that_blocks_a_limited_number_of_times() {
     let d = project();
     script(d.path(), "tests.sh", NOT_YET);
     let rlt = Relentless::open(d.path()).unwrap();
@@ -167,9 +167,9 @@ fn an_inline_evaluated_step_gets_a_stop_hook_that_blocks_a_limited_number_of_tim
     assert_eq!(stop(&command, d.path()), "", "its two blocks are spent");
 }
 
-/// An inline evaluator that is met lets the agent stop at once, and a step without an inline evaluator gets no hook.
+/// An inline evaluator that is met lets the agent stop at once, and an atom without an inline evaluator gets no hook.
 #[test]
-fn a_met_inline_evaluator_blocks_nothing_and_a_step_without_one_has_no_hook() {
+fn a_met_inline_evaluator_blocks_nothing_and_an_atom_without_one_has_no_hook() {
     let d = project();
     script(d.path(), "tests.sh", "#!/bin/sh\necho '{\"met\": true, \"rationale\": \"ok\"}'\n");
     let rlt = Relentless::open(d.path()).unwrap();
@@ -201,9 +201,9 @@ fn a_rubric_and_a_metric_inline_evaluator_travel_in_the_spec() {
     assert!(settings.ends_with("settings.json"));
 }
 
-/// A native evaluator lives in the driver's own process: it cannot inline evaluator, and the step runs without an inline evaluator, saying so.
+/// A native evaluator lives in the driver's own process: it cannot inline evaluator, and the atom runs without an inline evaluator, saying so.
 #[test]
-fn an_evaluator_that_cannot_run_inline_leaves_the_step_without_it() {
+fn an_evaluator_that_cannot_run_inline_leaves_the_atom_without_it() {
     let d = project();
     let rlt = Relentless::open(d.path()).unwrap();
     rlt.run(&work().inline(&Evaluator::native("n", |_| Evaluation::binary(true)))).unwrap();
@@ -211,14 +211,14 @@ fn an_evaluator_that_cannot_run_inline_leaves_the_step_without_it() {
     assert!(!args.contains("--settings"), "{args}");
 }
 
-/// A single-step loop file whose `done_if` names `done_if`; `evaluators` is the `evaluators:` block (YAML, may be "").
-fn loop_project(done_if: &str, evaluators: &str) -> tempfile::TempDir {
+/// A single-atom workflow file whose `until` names `until`; `evaluators` is the `evaluators:` block (YAML, may be "").
+fn loop_project(until: &str, evaluators: &str) -> tempfile::TempDir {
     let d = project();
     script(d.path(), "rlt/evaluators/did.sh", "#!/bin/sh\nls worker-*.txt >/dev/null 2>&1 && echo '{\"met\": true, \"rationale\": \"ok\"}' || echo '{\"met\": false, \"rationale\": \"nope\"}'\n");
     script(d.path(), "rlt/evaluators/lint.sh", NOT_YET);
     std::fs::write(
         d.path().join("rlt/loop.yaml"),
-        format!("roles: {{ worker: {{ agent: claude, model: fake }} }}\natoms:\n  worker: {{}}\nworkflow: {{ until: \"{done_if}\", do: worker }}\nsummary: {{ enabled: false }}\n{evaluators}"),
+        format!("roles: {{ worker: {{ agent: claude, model: fake }} }}\natoms:\n  worker: {{}}\nworkflow: {{ until: \"{until}\", do: worker }}\nsummary: {{ enabled: false }}\n{evaluators}"),
     )
     .unwrap();
     std::fs::create_dir_all(d.path().join("rlt/state")).unwrap();
@@ -233,7 +233,7 @@ fn rlt_run(dir: &Path) -> (i32, String) {
     (out.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
 }
 
-/// In `rlt run`, `done_if: "did AND lint"` waits for a lint that never passes, unless `lint` is observe-only: then the run is done
+/// In `rlt run`, `until: "did AND lint"` waits for a lint that never passes, unless `lint` is observe-only: then the run is done
 /// and the log says what lint would have done.
 #[test]
 fn an_observed_evaluator_does_not_hold_the_loop_back() {
@@ -261,7 +261,7 @@ fn rlt_observed_says_when_nothing_was_observed() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("no observe-only evaluator"), "{}", String::from_utf8_lossy(&out.stdout));
 }
 
-/// In `rlt run`, an evaluator with `inline: true` is run by the hook of every session of the step, and the attempt still holds it.
+/// In `rlt run`, an evaluator with `inline: true` is run by the hook of every session of the atom, and the attempt still holds it.
 #[test]
 fn an_inline_evaluator_in_rlt_yaml_runs_in_every_session_and_the_attempt_still_holds_it() {
     let d = loop_project("did AND lint", "evaluators: { lint: { inline: { max_blocks: 1 } } }\n");
@@ -303,17 +303,17 @@ fn an_observed_evaluation_reads_met_and_keeps_what_was_said() {
     assert!(broken.rationale.starts_with("observed only, could not run: evaluator failed"), "{}", broken.rationale);
 }
 
-/// The marks of a process file's check, in each of its shapes; a plain command has none.
+/// The marks of a workflow file's check, in each of its shapes; a plain command has none.
 #[test]
 fn a_process_check_can_be_observed_or_inline() {
     use relentless::core::model::Inline;
-    use relentless::workflow::process::format::Process;
-    let p = Process::parse(
+    use relentless::workflow::runner::format::Program;
+    let p = Program::parse(
         "workflow: { seq: [{ id: p, seq: [{ agent: { id: s, postcondition: [{ run: x.sh, observe: true }, \
          { evaluator: t, inline: { max_blocks: 2 } }, { evaluator: u, inline: true }, y.sh] } }] }] }\n",
     )
     .unwrap();
-    let step = &p.phases[0].steps[0];
+    let step = &p.phases[0].nodes[0];
     let marks: Vec<_> = step.checks.iter().map(|c| c.marks()).collect();
     assert_eq!(marks, [(true, None), (false, Some(Inline { max_blocks: 2 })), (false, Some(Inline::default())), (false, None)]);
 }
@@ -329,12 +329,12 @@ fn rlt_process_check_refuses_what_a_check_cannot_be() {
          workflow: { seq: [{ id: p, name: P, seq: [{ agent: { id: a, name: A, postcondition: [{ run: x.sh, observe: true, inline: true }, { evaluator: size, inline: true }] } }] }] }\n",
     )
     .unwrap();
-    let found = relentless::workflow::process::check::check(&file);
+    let found = relentless::workflow::runner::check::check(&file);
     assert!(found.iter().any(|f| f.contains("observe-only or an inline evaluator, not both")), "{found:#?}");
     assert!(found.iter().any(|f| f.contains("`template:` evaluator cannot be an inline evaluator")), "{found:#?}");
 }
 
-/// A process file with `run.evaluator_cache` wraps every script check in a cache wrapper: the check's `observe` and `inline` marks must
+/// A workflow file with `run.evaluator_cache` wraps every script check in a cache wrapper: the check's `observe` and `inline` marks must
 /// survive that, or the inline evaluator silently never runs (it did not, once).
 #[test]
 fn the_marks_of_a_check_survive_the_evaluator_cache() {
@@ -362,10 +362,10 @@ fn the_marks_of_a_check_survive_the_evaluator_cache() {
     assert!(args.contains("--settings"), "the inline evaluator check reached the worker's session:\n{args}\n{log}");
 }
 
-/// A step whose check yields: the check decides the step for its first `yield_after` unmet evaluations, the worker is sent back to
-/// repair, and then the step is done with the check's shortfall written to the run's open points, for the next gate's humans.
+/// An atom whose check yields: the check decides the atom for its first `yield_after` unmet evaluations, the worker is sent back to
+/// repair, and then the atom is done with the check's shortfall written to the run's open points, for the next gate's humans.
 #[test]
-fn a_check_that_yields_ends_the_step_and_leaves_an_open_point() {
+fn a_check_that_yields_ends_the_atom_and_leaves_an_open_point() {
     let d = project();
     let home = d.path().join("wf");
     script(&home, "evaluators/bad.sh", NOT_YET);

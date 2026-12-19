@@ -1,5 +1,5 @@
 //! A workflow file: the run-level settings and `workflow:`, THE term. One form for every workflow; which engine runs it
-//! is decided by the term's shape when it is lowered (`to_loop`, `to_process`), and a key the chosen engine can't run is
+//! is decided by the term's shape when it is lowered (`to_loop`, `to_runner`), and a key the chosen engine can't run is
 //! refused there, located. Every struct refuses an unknown key.
 
 use std::collections::BTreeMap;
@@ -11,8 +11,8 @@ use super::atoms::{AgentAtom, Invariant};
 use super::node::Workflow;
 use crate::core::config::{ContextDir, EvaluatorOverride, Hooks, IsolationPolicy, Limits, Memory, NotifyCfg, SessionIsolation,
                           Summary, Watchdog};
-use crate::workflow::process::format::{Dirs, QualitySpec, RepairSpec, RunSpec, UiSpec};
-use crate::workflow::process::settings::{Critic, Role};
+use crate::workflow::runner::format::{Dirs, QualitySpec, RepairSpec, RunSpec, UiSpec};
+use crate::workflow::runner::settings::{Critic, Role};
 
 /// The whole file.
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
@@ -108,7 +108,7 @@ pub struct WorkflowFile {
     #[serde(default)]
     pub isolation_policy: Option<IsolationPolicy>,
 
-    // the process runner's run settings
+    // the runner's run settings
     /// `{{ name }}` values for prompts, rubrics and every string of the file
     #[serde(default)]
     pub vars: BTreeMap<String, String>,
@@ -148,7 +148,7 @@ pub struct WorkflowFile {
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EvaluatorSpec {
-    /// every evaluator's time limit, seconds (default 300 on the loop engine, 3600 on the process runner)
+    /// every evaluator's time limit, seconds (default 300 on the loop engine, 3600 on the runner)
     #[serde(default)]
     pub timeout: Option<u64>,
     /// the most evidence (MiB) copied into `rlt/private/evidence/` in one run

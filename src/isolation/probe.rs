@@ -1,7 +1,7 @@
 //! The container tier's STARTUP PROBE: one short container per image the run will use, asking the
 //! two questions a container run cannot answer for itself until a session has already failed.
 //!
-//! 1. **Does the image have the CLI?** A worker step runs `claude`/`codex` inside its image, and the
+//! 1. **Does the image have the CLI?** A worker atom runs `claude`/`codex` inside its image, and the
 //!    evaluators' image runs the ruler's CLI for an rubric evaluator and `swe-metrics` for a metric or score
 //!    evaluator. Missing, every session dies at spawn.
 //! 2. **Can the engine see the paths rlt mounts?** A VM-backed engine (colima, lima) shares only
@@ -37,7 +37,7 @@ pub struct ImageFacts {
 struct Need {
     /// the config key that chose it first — where a failure to start it is reported.
     at: String,
-    /// each CLI it must have, with the key of what runs it there (a step's image, the evaluators').
+    /// each CLI it must have, with the key of what runs it there (an atom's image, the evaluators').
     bins: Vec<(String, String)>,
 }
 
@@ -111,12 +111,12 @@ fn needs(cfg: &RelentlessConfig, evaluators: &[Evaluator]) -> BTreeMap<String, N
             n.bins.push((b.to_string(), at));
         }
     };
-    for name in cfg.steps.keys() {
-        let Ok(s) = cfg.resolve_step(name) else { continue };
+    for name in cfg.atoms.keys() {
+        let Ok(s) = cfg.resolve_atom(name) else { continue };
         if s.isolation != Container {
             continue;
         }
-        let body = &cfg.steps[name];
+        let body = &cfg.atoms[name];
         let at = if body.image.is_some() {
             format!("atoms.{name}.image")
         } else if cfg.defaults.image.is_some() {
@@ -222,7 +222,7 @@ mod tests {
         cfg
     }
 
-    /// Each image once, with the CLIs it needs and the key that chose it: a container step's agent;
+    /// Each image once, with the CLIs it needs and the key that chose it: a container atom's agent;
     /// the ruler in the evaluators' image only when an rubric evaluator exists.
     #[test]
     fn every_container_image_is_needed_with_its_clis_at_its_key() {

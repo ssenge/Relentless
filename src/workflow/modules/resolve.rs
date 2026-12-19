@@ -6,7 +6,7 @@
 use super::rebase::rebase;
 use super::{Export, Module, Modules};
 use crate::problem::Problem;
-use crate::workflow::process::format::Check;
+use crate::workflow::runner::format::Check;
 use crate::workflow::term::{AgentAtom, Import, Workflow};
 
 impl Modules {

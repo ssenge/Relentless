@@ -235,7 +235,7 @@ pub fn render_buffer(state: &DashboardState, w: u16, h: u16) -> ratatui::buffer:
 }
 
 /// A representative snapshot for documentation/screenshots — a mixed claude+codex run mid-sequence,
-/// in a `reconsider` (staging) step: a binary invariant holding, a numeric evaluator climbing, a broken
+/// in a `reconsider` (staging) atom: a binary invariant holding, a numeric evaluator climbing, a broken
 /// evaluator surfaced, and the run-set `stalled` control evaluator that triggered the reconsider.
 #[doc(hidden)]
 pub fn sample_state() -> DashboardState {
@@ -294,7 +294,7 @@ pub fn sample_state() -> DashboardState {
                 max: Some(100.0),
                 target: 80.0,
                 delta: 12.0,
-                rationale: "64% of modules covered (was 52% last step)".into(),
+                rationale: "64% of modules covered (was 52% last session)".into(),
                 error: None,
             },
             EvaluatorView {
@@ -331,19 +331,19 @@ pub fn sample_state() -> DashboardState {
         now: "🔧 reading evaluators/no_todos.sh to fix the broken evaluator".into(),
         think: "build is green but no_todos has errored for two sessions and coverage stalled at 64% — fix the evaluator before pushing more code".into(),
         recent: vec![
-            ActivityEvent { ts: "14:31:02".into(), kind: "init".into(), text: "session #3 · step `reconsider` [claude] · Reconsider role".into() },
+            ActivityEvent { ts: "14:31:02".into(), kind: "init".into(), text: "session #3 · atom `reconsider` [claude] · Reconsider role".into() },
             ActivityEvent { ts: "14:31:04".into(), kind: "think".into(), text: "coverage stalled at 64%, no_todos evaluator erroring — diagnose before continuing".into() },
             ActivityEvent { ts: "14:31:09".into(), kind: "tool".into(), text: "$ cat evaluators/no_todos.sh".into() },
             ActivityEvent { ts: "14:31:16".into(), kind: "tool_result".into(), text: "rg not found — evaluator depends on a tool the runner lacks".into() },
             ActivityEvent { ts: "14:31:22".into(), kind: "think".into(), text: "rewrite the evaluator to use grep -rn instead of rg".into() },
         ],
-        summary_cumulative: "17 lifetime sessions. Endpoints wired, build green since session 2. Coverage climbing (52%→64%). no_todos evaluator broken since session 2. Codex handled the implement steps; Claude handles reconsider + rules the evaluators.".into(),
-        summary_windowed: "This run: brought build to 0 warnings, raised coverage to 64%, hit a stall — now in a reconsider step to repair the evaluator.".into(),
+        summary_cumulative: "17 lifetime sessions. Endpoints wired, build green since session 2. Coverage climbing (52%→64%). no_todos evaluator broken since session 2. Codex handled the implement atoms; Claude handles reconsider + rules the evaluators.".into(),
+        summary_windowed: "This run: brought build to 0 warnings, raised coverage to 64%, hit a stall — now in a reconsider atom to repair the evaluator.".into(),
         memory_bytes: 14_208,
         // the sample drives `rlt dashboard --demo` and the SVG doc shots — flagged, because the
         // whole point of the flag is that it must be impossible to miss.
         notify_session: Some(17),
-        notify_reason: "STALLED — no evaluator moved across the last 3 merged steps".into(),
+        notify_reason: "STALLED — no evaluator moved across the last 3 merged sessions".into(),
         seq: 342,
         finished: false,
         finish_reason: String::new(),

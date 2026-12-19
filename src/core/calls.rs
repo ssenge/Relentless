@@ -58,9 +58,9 @@ impl NoteLevel {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CallRecord {
     Run { ord: u64, label: String, outcome: AtomOutcome, ts: u64 },
-    /// ⛔ `tokens`/`cost` are on Evaluator as well as on Step, and that is NOT redundancy. Evaluators spend:
+    /// ⛔ `tokens`/`cost` are on Evaluator as well as on Atom, and that is NOT redundancy. Evaluators spend:
     /// an LLM rubric is a real ruler call charged to the run counters. Restoring counters from the
-    /// last `Step` record alone would drop every evaluator's bill on the floor, and `over_budget` would
+    /// last `Atom` record alone would drop every evaluator's bill on the floor, and `over_budget` would
     /// gain that much fresh headroom on every resume — a laundered ceiling is a moat hole.
     Evaluate { ord: u64, label: String, evaluator: String, evaluation: Evaluation, tokens: u64, cost: f64, ts: u64 },
     /// ⛔ REQUIRED, and not merely for symmetry: it is the truncate boundary. Without a Attempt record
@@ -95,7 +95,7 @@ pub enum CallRecord {
     /// kept attempt: what was merged is on base, and is not merged again.
     Merge { ord: u64, label: String, name: String, tip: String, ts: u64 },
     /// The last record of a fork's own ledger, written when the fork ends merged or discarded. A boundary of a resume like a
-    /// kept attempt: a settled fork replays everything it did, a discarded try's rolled-back steps included, with no agent call.
+    /// kept attempt: a settled fork replays everything it did, a discarded try's rolled-back atoms included, with no agent call.
     Settled { ord: u64, label: String, how: String, ts: u64 },
 }
 
@@ -126,7 +126,7 @@ impl CallRecord {
         }
     }
 
-    /// WHAT this call was, as the identity a resumed run must match: a step's step-name, an evaluator's
+    /// WHAT this call was, as the identity a resumed run must match: an atom's atom-name, an evaluator's
     /// evaluator-name, `attempt`, or `note:<level>`.
     ///
     /// The level is part of a note's identity on purpose — an `info` that has become an `ask` is a
@@ -150,7 +150,7 @@ impl CallRecord {
 
     /// Spend to restore into the run counters when this record is fast-forwarded.
     ///
-    /// A `Step`'s counters are CUMULATIVE as of that step (they are assigned, not added); a
+    /// A `Atom`'s counters are CUMULATIVE as of that atom (they are assigned, not added); a
     /// `Evaluator`'s are that evaluator's own bill and accumulate on top. `None` = assign, `Some` = add.
     pub fn spend(&self) -> Option<(u64, f64)> {
         match self {
@@ -224,8 +224,8 @@ pub fn truncate(dir: &Path) -> Result<()> {
 ///
 /// # Why the boundary is a kept attempt and nothing else
 /// Fast-forward is sound only for a call whose effect LANDED ON BASE. Since `run()` always stages,
-/// every step's work sits on a per-run span branch until an attempt lands it — and span state is per-run
-/// and rebuilt empty, so the ledger does not carry it. Replaying a staged step as "done" tells the
+/// every atom's work sits on a per-run span branch until an attempt lands it — and span state is per-run
+/// and rebuilt empty, so the ledger does not carry it. Replaying a staged atom as "done" tells the
 /// next session that work exists which is in fact an orphaned ref: the exploration is silently gone,
 /// and it is then graded, merged and recorded as if it were there. That is not a lossy resume, it is
 /// a wrong one.
@@ -466,7 +466,7 @@ mod tests {
         assert!(truncate_to_base(&d).unwrap().is_empty(), "no kept attempt ⇒ nothing is fast-forwardable");
     }
 
-    /// With no attempt at all the whole ledger is unusable — every step is still staged.
+    /// With no attempt at all the whole ledger is unusable — every atom is still staged.
     #[test]
     fn a_ledger_with_no_kept_attempt_truncates_to_nothing() {
         let d = tmp("noattempt");
@@ -476,7 +476,7 @@ mod tests {
         assert!(load(&d).unwrap().is_empty(), "the file is rewritten empty, not left stale");
     }
 
-    /// An evaluator's spend rides on its OWN record. Restoring counters from `Step` records alone would
+    /// An evaluator's spend rides on its OWN record. Restoring counters from `Atom` records alone would
     /// drop every evaluator's bill and hand `over_budget` fresh headroom on every resume.
     #[test]
     fn an_evaluator_record_carries_its_own_spend() {

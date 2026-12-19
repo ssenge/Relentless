@@ -103,7 +103,7 @@ fn project() -> tempfile::TempDir {
     tmp
 }
 
-/// A driver step that costs one fake session.
+/// A driver atom that costs one fake session.
 fn work() -> Atom {
     Atom::new("implement").model("fake").prompt("do a chunk")
 }
@@ -176,13 +176,13 @@ fn seed_landed_met(dir: &Path, name: &str) {
 
 // ---------------------------------------------------------------------------------------------
 
-/// THE PIPELINE IS SHARED. A driver step runs the same hook dispatch a YAML lap does, so rlt's own
+/// THE PIPELINE IS SHARED. A driver atom runs the same hook dispatch a YAML lap does, so rlt's own
 /// artefacts appear without the facade writing any of them itself.
 ///
 /// ⚠ `evaluations.jsonl` is asserted NOWHERE here: with `run()` always staging, `evaluations::append` is
-/// not called by a step — it is called by an attempt.
+/// not called by an atom — it is called by an attempt.
 #[test]
-fn a_driver_step_runs_the_real_pipeline() {
+fn a_driver_atom_runs_the_real_pipeline() {
     let tmp = project();
     let dir = tmp.path();
 
@@ -226,7 +226,7 @@ fn a_session_that_changes_nothing_lands_nothing() {
 /// Asserted on the SESSION COUNTER, not on the error: an `Err` that is returned while the pipeline
 /// still runs a worker is exactly the failure this test exists to catch.
 #[test]
-fn after_a_ceiling_every_further_step_launches_no_worker() {
+fn after_a_ceiling_every_further_atom_launches_no_worker() {
     let tmp = project();
     let rlt = Relentless::open(tmp.path()).unwrap().limits(Limits { sessions: Some(1), ..Limits::default() });
 
@@ -250,10 +250,10 @@ fn after_a_ceiling_every_further_step_launches_no_worker() {
     assert_eq!(runs(tmp.path(), "always"), 0, "…and it did not RUN");
 }
 
-/// EVALUATORS ARE LAZY AND MEMOIZED PER STEP. Asking twice inside one step runs the evaluator once; the next
-/// step is a fresh world and it runs again.
+/// EVALUATORS ARE LAZY AND MEMOIZED PER STEP. Asking twice inside one atom runs the evaluator once; the next
+/// atom is a fresh world and it runs again.
 #[test]
-fn an_evaluator_asked_twice_in_one_step_runs_once_and_again_next_step() {
+fn an_evaluator_asked_twice_in_one_atom_runs_once_and_again_next_atom() {
     let tmp = project();
     let dir = tmp.path();
     let tests = marker_evaluator(dir, "tests_pass", true);
@@ -325,10 +325,10 @@ fn check_limits_is_opt_in_in_both_directions() {
     assert_eq!(rlt.ended(), Some(RunOutcome::MaxSessions));
 }
 
-/// ⛔ A STRAY LOOP FILE IS IGNORED — not merged, not a fallback.
+/// ⛔ A STRAY WORKFLOW FILE IS IGNORED — not merged, not a fallback.
 ///
 /// The project below declares a token ceiling of 1 in YAML; the driver declares a far larger one in
-/// Rust and runs past the YAML number. The second half is the sharper one: the loop file is
+/// Rust and runs past the YAML number. The second half is the sharper one: the workflow file is
 /// **malformed**, and the run does not care — a file that is never parsed cannot be malformed.
 ///
 /// The policy half of the rule (`on_regression`) is asserted with the `attempt()` tests, since a policy
@@ -357,7 +357,7 @@ fn a_stray_and_even_malformed_rlt_yaml_changes_nothing() {
     let last = last.unwrap();
     assert_eq!(rlt.sessions(), 3, "the YAML `limits.tokens: 1` never applied");
     assert!(last.tokens > 1, "…and the run really did spend past it: {} tokens", last.tokens);
-    assert_eq!(rlt.ended(), None, "a malformed loop file cannot fail a run that never reads it");
+    assert_eq!(rlt.ended(), None, "a malformed workflow file cannot fail a run that never reads it");
 }
 
 // ── the attempt ─────────────────────────────────────────────────────────────────────────────────
@@ -365,7 +365,7 @@ fn a_stray_and_even_malformed_rlt_yaml_changes_nothing() {
 /// `attempt()` SEES A EVALUATION ASKED FOR THE FIRST TIME AFTER EVERY STEP — under both policies.
 ///
 /// This is the test the pre-D2 design (an attempt inside `run()`) passes neither half of: the evaluator is
-/// never consulted while a step is running, so an attempt that closed inside `run()` would have had
+/// never consulted while an atom is running, so an attempt that closed inside `run()` would have had
 /// nothing to weigh. Both halves run the SAME script evaluator against the same seeded history and
 /// differ only in `on_regression`, so the policy is the only variable.
 #[test]
@@ -390,7 +390,7 @@ fn attempt_weighs_a_lazily_asked_evaluation_under_both_policies() {
     }
 }
 
-/// `attempt()` LANDS THE WHOLE SPAN, not the last session. Three steps stage on one span; one attempt puts
+/// `attempt()` LANDS THE WHOLE SPAN, not the last session. Three atoms stage on one span; one attempt puts
 /// all three on `main` and leaves NO span branch behind — every one of them, not just the tip.
 ///
 /// The rollback twin is the other half: `main` untouched, the intermediate branches gone, and the
@@ -465,10 +465,10 @@ fn a_protected_path_violation_rolls_the_whole_span_back() {
     assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept);
 }
 
-/// A pattern the step's tier cannot enforce is refused when the step is RESOLVED — the driver path
-/// has no startup check to catch it earlier, because its steps are built in code.
+/// A pattern the atom's tier cannot enforce is refused when the atom is RESOLVED — the driver path
+/// has no startup check to catch it earlier, because its atoms are built in code.
 #[test]
-fn a_driver_step_with_an_unparseable_write_deny_is_refused() {
+fn a_driver_atom_with_an_unparseable_write_deny_is_refused() {
     let tmp = project();
     let rlt = Relentless::open(tmp.path()).unwrap();
     let err = rlt.run(&work().write_deny(["../outside"])).unwrap_err();
@@ -476,7 +476,7 @@ fn a_driver_step_with_an_unparseable_write_deny_is_refused() {
 }
 
 /// `attempt()` WITH NOTHING STAGED returns `Nothing` and touches no ref. A driver may call it at the
-/// bottom of every `for` body without first asking whether a step ran.
+/// bottom of every `for` body without first asking whether an atom ran.
 #[test]
 fn attempt_with_nothing_staged_touches_no_ref() {
     let tmp = project();
@@ -801,7 +801,7 @@ fn the_sample_drivers_cycle_runs_end_to_end_and_lands_every_span() {
     assert!(rlt_branches(dir).is_empty(), "every span branch is gone: {:?}", rlt_branches(dir));
     assert!(rlt.unattempted_span().is_none(), "nothing is stranded — both spans were attempted");
 
-    // ⚠ ONE `evaluations.jsonl` ROW PER ATTEMPT, never per step — `evaluations::append` is the attempt's call.
+    // ⚠ ONE `evaluations.jsonl` ROW PER ATTEMPT, never per atom — `evaluations::append` is the attempt's call.
     // Both attempts kept, so both rows say `merged`, which is what `landed_met` reads back next run.
     let rows = relentless::core::evaluations::rows_for(dir, "tests_pass", false);
     assert_eq!(rows.len(), 2, "one row per attempt, not one per step: {rows:?}");
@@ -916,7 +916,7 @@ fn the_pos_breadcrumb_is_published_where_the_readers_look() {
     cycle.update(2);
     let attempt = rlt.pos("attempt", 3);
     attempt.update(1);
-    // a real step: `Relentless` boots LAZILY, so nothing is published at all until work happens.
+    // a real atom: `Relentless` boots LAZILY, so nothing is published at all until work happens.
     rlt.run(&Atom::new("worker").prompt("work")).unwrap();
 
     let snap: serde_json::Value =
@@ -968,7 +968,7 @@ fn a_resumed_driver_fast_forwards_recorded_calls_and_re_executes_the_rest() {
     let tally = std::env::temp_dir().join(format!("rlt-resume-tally-{}", std::process::id()));
     let _ = std::fs::remove_file(&tally);
 
-    // ── RUN 1: step, evaluator, attempt(Kept), step ── the last step lands AFTER the kept attempt, so OD-12
+    // ── RUN 1: atom, evaluator, attempt(Kept), atom ── the last atom lands AFTER the kept attempt, so OD-12
     //    must drop it: its work is parked on a per-run span branch the ledger cannot carry.
     let sessions_run1 = {
         let rlt = Relentless::open(dir).unwrap().limits(lim());
@@ -998,7 +998,7 @@ fn a_resumed_driver_fast_forwards_recorded_calls_and_re_executes_the_rest() {
         assert!(rlt.evaluate(&j).met());
         assert_eq!(tally_of(&tally), 1, "a fast-forwarded evaluator must not EXECUTE");
 
-        // …and asking a SECOND time in the same step still costs nothing and, crucially, consumes no
+        // …and asking a SECOND time in the same atom still costs nothing and, crucially, consumes no
         // second ordinal — memoization and the ledger have to agree on what counts as one call.
         assert!(rlt.evaluate(&j).met());
         assert_eq!(tally_of(&tally), 1);
@@ -1007,7 +1007,7 @@ fn a_resumed_driver_fast_forwards_recorded_calls_and_re_executes_the_rest() {
         // again. Re-running it would merge against a base that already has it.
         assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept);
 
-        // ord 3 — the ledger is exhausted here: the post-attempt step was truncated by OD-12, so this
+        // ord 3 — the ledger is exhausted here: the post-attempt atom was truncated by OD-12, so this
         // is REAL work again, and the counter continues from the restored value.
         rlt.run(&work()).unwrap();
         assert_eq!(rlt.sessions(), 2, "the truncated step re-executed");
@@ -1111,7 +1111,7 @@ fn opening_a_driver_does_not_touch_the_call_ledger() {
 
 /// A DRIVER'S EVALUATORS MUST BE CONFINED WHEN THE DRIVER DECLARED A CONFINING TIER.
 ///
-/// `cfg.run_isolation()` reads `cfg.steps`, which a DRIVER never populates — its steps are values in
+/// `cfg.run_isolation()` reads `cfg.atoms`, which a DRIVER never populates — its atoms are values in
 /// its own binary. So the run tier resolved to `None` on this path and every evaluator ran unconfined,
 /// which is precisely the escape §2.5 exists to close: a confined worker rewrites `rlt/evaluators/*.sh`
 /// in its writable cwd and rlt then executes it with no jail at all.
@@ -1120,7 +1120,7 @@ fn opening_a_driver_does_not_touch_the_call_ledger() {
 /// `cargo test --test driver_api -- --ignored a_drivers_evaluators_are_confined --nocapture`
 #[test]
 #[ignore = "spawns the real OS sandbox; run by hand on a real host"]
-fn a_drivers_evaluators_are_confined_when_a_step_declared_a_tier() {
+fn a_drivers_evaluators_are_confined_when_an_atom_declared_a_tier() {
     let tmp = project();
     let dir = tmp.path();
     assert!(relentless::isolation::available(), "no OS sandbox on this host — cannot prove confinement");
@@ -1141,7 +1141,7 @@ fn a_drivers_evaluators_are_confined_when_a_step_declared_a_tier() {
     chmod_x(&p);
 
     let rlt = Relentless::open(dir).unwrap();
-    // a SANDBOXED step — the driver's declaration of the tier this run works at.
+    // a SANDBOXED atom — the driver's declaration of the tier this run works at.
     rlt.run(&Atom::new("implement").model("fake").isolation(Isolation::Sandbox).prompt("go")).unwrap();
     assert!(rlt.evaluate(&Evaluator::script("escaper", rel)).met(), "the evaluator still runs and returns its evaluation");
 
@@ -1505,9 +1505,9 @@ fn a_driver_evaluator_evidence_is_kept_when_verified_and_named_at_the_attempt() 
 }
 
 /// `Atom::prompt_file` on the driver path: the file's text reaches the brief and its hash the prompt
-/// ledger; a step carrying both forms, or a file that does not exist, is refused before it runs.
+/// ledger; an atom carrying both forms, or a file that does not exist, is refused before it runs.
 #[test]
-fn a_driver_step_prompt_file_is_read_hashed_and_checked() {
+fn a_driver_atom_prompt_file_is_read_hashed_and_checked() {
     let tmp = project();
     let dir = tmp.path();
     std::fs::create_dir_all(dir.join("rlt/steps")).unwrap();
@@ -1551,7 +1551,7 @@ fn finish_with_names_the_drivers_stop_condition_in_the_report_and_the_ledger() {
 /// `Atom::role_prompt_file` on the driver path: the role text reaches the brief and its hash the
 /// prompt ledger, beside the task prompt's.
 #[test]
-fn a_driver_step_role_prompt_file_reaches_the_brief() {
+fn a_driver_atom_role_prompt_file_reaches_the_brief() {
     let tmp = project();
     let dir = tmp.path();
     std::fs::create_dir_all(dir.join("rlt/roles")).unwrap();
@@ -1565,9 +1565,9 @@ fn a_driver_step_role_prompt_file_reaches_the_brief() {
 }
 
 /// `Atom::memory(false)` (A-24): the session's brief names no forward state, no wiki and no memory,
-/// and no memory fold runs after it; the next step with memory on gets all of it as before.
+/// and no memory fold runs after it; the next atom with memory on gets all of it as before.
 #[test]
-fn a_driver_step_without_memory_gets_no_state_wiki_or_fold() {
+fn a_driver_atom_without_memory_gets_no_state_wiki_or_fold() {
     let tmp = project();
     let dir = tmp.path();
     std::fs::create_dir_all(dir.join("rlt/state/wiki")).unwrap();
@@ -1589,9 +1589,9 @@ fn a_driver_step_without_memory_gets_no_state_wiki_or_fold() {
     assert!(log.exists(), "the memory fold runs again");
 }
 
-/// `Relentless::memory(false)` is the run's default; a step's own `memory(true)` wins over it.
+/// `Relentless::memory(false)` is the run's default; an atom's own `memory(true)` wins over it.
 #[test]
-fn the_runs_memory_default_yields_to_the_steps_own() {
+fn the_runs_memory_default_yields_to_the_atoms_own() {
     let tmp = project();
     let dir = tmp.path();
     std::fs::create_dir_all(dir.join("rlt/state")).unwrap();
@@ -1627,9 +1627,9 @@ fn worker_args(dir: &Path) -> String {
     std::fs::read_to_string(dir.join(".git/rlt-worker.args")).unwrap_or_default()
 }
 
-/// A-33: a step reports its agent session; a later step resumes or forks it, on the same agent only.
+/// A-33: an atom reports its agent session; a later atom resumes or forks it, on the same agent only.
 #[test]
-fn a_step_resumes_or_forks_an_earlier_steps_agent_session() {
+fn an_atom_resumes_or_forks_an_earlier_atoms_agent_session() {
     let tmp = project();
     let dir = tmp.path();
     let rlt = Relentless::open(dir).unwrap().limits(Limits { sessions: Some(9), ..Limits::default() });
@@ -1654,9 +1654,9 @@ fn a_step_resumes_or_forks_an_earlier_steps_agent_session() {
     assert!(!worker_args(dir).contains("--resume"), "a foreign session starts fresh");
 }
 
-/// A-33: a session the agent no longer has fails before any work, and the step starts fresh.
+/// A-33: a session the agent no longer has fails before any work, and the atom starts fresh.
 #[test]
-fn a_session_the_agent_no_longer_has_starts_the_step_fresh() {
+fn a_session_the_agent_no_longer_has_starts_the_atom_fresh() {
     let tmp = project();
     let dir = tmp.path();
     let rlt = Relentless::open(dir).unwrap().limits(Limits { sessions: Some(9), ..Limits::default() });
@@ -1683,9 +1683,9 @@ fn a_run_without_user_settings_starts_workers_on_the_projects_settings_only() {
     assert!(worker_args(dir).contains("--setting-sources\nproject,local\n"), "{}", worker_args(dir));
 }
 
-/// A step's tools reach its Claude worker as one `--tools` list; a step that names none gets every tool.
+/// An atom's tools reach its Claude worker as one `--tools` list; an atom that names none gets every tool.
 #[test]
-fn a_steps_tools_limit_its_worker() {
+fn an_atoms_tools_limit_its_worker() {
     let tmp = project();
     let dir = tmp.path();
     let rlt = Relentless::open(dir).unwrap().limits(Limits { sessions: Some(9), ..Limits::default() });

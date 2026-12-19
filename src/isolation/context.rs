@@ -9,7 +9,7 @@
 //! | `sandbox` (macOS) | its host path | a Seatbelt `file-write*` deny on the directory, plus an unlink deny on each ancestor so it cannot be renamed away and replaced |
 //! | `sandbox` (Linux) | its host path | a `bwrap --ro-bind` of the directory (after the `/tmp` tmpfs, so one under `/tmp` stays visible) |
 //! | `container` | `/context/<as>` | a `:ro` bind mount |
-//! | `none` | — | nothing, so a run with a context and an unconfined step is **refused** |
+//! | `none` | — | nothing, so a run with a context and an unconfined atom is **refused** |
 //!
 //! Refused at startup: a path that does not exist or is not a directory; one that overlaps the
 //! project (which also covers `rlt/private/`) — inside it, a worker-writable copy would shadow the

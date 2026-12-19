@@ -1,8 +1,8 @@
 //! End-to-end integration tests driving the real `rlt` binary.
 //!
 //! An evaluator IS a goal now (§7.1): there is no `goals.yaml`. An evaluator is a file at
-//! `rlt/evaluators/<name>.sh` (or `.md`), resolved by the NAME referenced in `done_if` / `invariants` /
-//! an `if` condition. The config is one file, `rlt/loop.yaml` (roles/defaults/evaluator/steps/sequence).
+//! `rlt/evaluators/<name>.sh` (or `.md`), resolved by the NAME referenced in `until` / `invariants` /
+//! an `if` condition. The config is one file, `rlt/loop.yaml` (roles/defaults/evaluator/atoms/sequence).
 //!
 //! The loop spawns `claude -p` workers, so these tests put a FAKE `claude` on PATH: a tiny shell
 //! stub that emits valid stream-json and, as a side effect, advances the project state so an evaluator
@@ -39,18 +39,18 @@ fn chmod_x(p: &Path) {
 }
 
 /// Write a script evaluator to `rlt/evaluators/<name>.sh` (the project evaluators dir, §5.1) and make it
-/// executable. `name` is what `done_if` / `invariants` / an `if` condition references.
+/// executable. `name` is what `until` / `invariants` / an `if` condition references.
 fn write_evaluator(dir: &Path, name: &str, body: &str) {
     let p = write(dir, &format!("rlt/evaluators/{name}.sh"), body);
     chmod_x(&p);
 }
 
-/// A single-`worker`-atom workflow file. `done_if` is the workflow's `until` condition; `seq_extra` and `top_extra`
+/// A single-`worker`-atom workflow file. `until` is the workflow's `until` condition; `seq_extra` and `top_extra`
 /// are extra top-level lines (may be ""). `summary` is off — these fake-worker tests make no ruler calls.
-fn cfg(done_if: &str, seq_extra: &str, top_extra: &str) -> String {
+fn cfg(until: &str, seq_extra: &str, top_extra: &str) -> String {
     format!(
         "roles: {{ worker: {{ agent: claude, model: fake }} }}\natoms: {{ worker: {{}} }}\n\
-         workflow: {{ until: \"{done_if}\", do: worker }}\n\
+         workflow: {{ until: \"{until}\", do: worker }}\n\
          {seq_extra}summary: {{ enabled: false }}\n{top_extra}"
     )
 }
@@ -71,8 +71,8 @@ fn write_state_md(dir: &Path, content: &str) -> std::path::PathBuf {
 }
 
 /// Write `rlt/loop.yaml` (via [`cfg`]) + the forward state file (via [`write_state_md`]).
-fn write_cfg(dir: &Path, done_if: &str, seq_extra: &str, top_extra: &str) {
-    write(dir, "rlt/loop.yaml", &cfg(done_if, seq_extra, top_extra));
+fn write_cfg(dir: &Path, until: &str, seq_extra: &str, top_extra: &str) {
+    write(dir, "rlt/loop.yaml", &cfg(until, seq_extra, top_extra));
     write_state_md(dir, "do work\n");
 }
 
@@ -283,7 +283,7 @@ fn config_lives_in_the_rlt_folder() {
     assert!(out.status.success(), "foldered rlt run failed:\n{combined}");
     assert!(dir.join("did_work").exists(), "worker should create did_work at the project root");
     assert!(
-        combined.contains("done_if satisfied"),
+        combined.contains("until satisfied"),
         "foldered config should drive the loop to its Definition of Done, got:\n{combined}"
     );
 }
@@ -319,7 +319,7 @@ fi
     assert!(out.status.success(), "rlt run failed:\n{combined}");
     assert!(dir.join("did_work").exists(), "the fake worker should have created did_work");
     assert!(
-        combined.contains("done_if satisfied"),
+        combined.contains("until satisfied"),
         "loop should reach its Definition of Done, got:\n{combined}"
     );
 
@@ -381,11 +381,11 @@ fn doctor_flags_a_broken_setup() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let path = std::env::var("PATH").unwrap_or_default();
-    // A loop file that isn't there → doctor should fail and name what's missing.
+    // A workflow file that isn't there → doctor should fail and name what's missing.
     let out = rlt(dir, &path).args(["doctor", "rlt/loop.yaml"]).output_bounded().unwrap();
     assert!(!out.status.success(), "doctor on an empty dir should report failures");
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(said.contains("rlt/loop.yaml exists"), "it names the missing loop file:\n{said}");
+    assert!(said.contains("rlt/loop.yaml exists"), "it names the missing workflow file:\n{said}");
 }
 
 /// The dry-run commands inherit the `notify_if` validation for free, because `doctor` and `plan`
@@ -735,7 +735,7 @@ exit 0
     write_evaluator(dir, "build_ok", "#!/bin/sh\n[ -f .regressed ] && echo '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"broke the build\"}' || echo '{\"met\":true,\"value\":1,\"max\":1,\"target\":1,\"rationale\":\"build ok\"}'\n");
     // feature: never met (so the loop actually launches a worker rather than stopping at baseline).
     write_evaluator(dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"not yet\"}'\n");
-    // done_if: feature; build_ok is the invariant that must STAY met.
+    // until: feature; build_ok is the invariant that must STAY met.
     write_cfg(dir, "feature", "invariant: { conditions: [build_ok] }\n", "memory: { enabled: false }\n");
     g(&["add", "-A"]);
     g(&["commit", "-qm", "base"]);
@@ -810,7 +810,7 @@ fn rollback_attempt_ignores_a_run_set_only_control_evaluator_flipping() {
     // `any_regressed` does. A run-set-only control evaluator named solely in an `if` condition (here
     // `stalled`) is DESIGNED to flip met→unmet — that flip is the signal that fires `reconsider`. If
     // the attempt treated the flip as a regression it would ROLL BACK the very work that escaped the
-    // stall, and since rolled-back rows never land, every later step would keep "regressing" on the
+    // stall, and since rolled-back rows never land, every later atom would keep "regressing" on the
     // stale window → livelock. The good work must be KEPT. (The buggy attempt scanned ALL fresh_evaluations.)
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
@@ -845,7 +845,7 @@ exit 0
     // (`.escaped` absent), then FLIPS to not-met once the worker drops `.escaped`. Its landed baseline
     // `met:true` is exactly what a naive attempt would read as a regression when it goes false.
     write_evaluator(dir, "stalled", "#!/bin/sh\n[ -f .escaped ] && echo '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"escaped the stall\"}' || echo '{\"met\":true,\"value\":1,\"max\":1,\"target\":1,\"rationale\":\"stalled\"}'\n");
-    // feature (the DoD evaluator, via done_if): never met → the loop runs a real session and reaches the
+    // feature (the DoD evaluator, via until): never met → the loop runs a real session and reaches the
     // cap rather than stopping at baseline. false→false is not a regression, so it never rolls back.
     write_evaluator(dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"not yet\"}'\n");
     write(
@@ -1154,14 +1154,14 @@ echo '{"met":false,"value":0,"max":1,"target":1,"rationale":"not yet"}'
 // NEW-behaviour integration tests (§4.1 / §5.3 / §5.4 / §5.7)
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
-/// §5.4: a sequence that references a step not defined in `steps:` is a HARD ERROR at STARTUP —
+/// §5.4: a sequence that references an atom not defined in `atoms:` is a HARD ERROR at STARTUP —
 /// caught in the foreground (before any session), listing what IS defined. Never a runtime surprise.
 #[test]
-fn an_unknown_step_in_the_sequence_is_a_startup_error() {
+fn an_unknown_atom_in_the_sequence_is_a_startup_error() {
     let (tmp, path) = project_with_fake_claude();
     let dir = tmp.path();
     write_evaluator(dir, "worked", "#!/bin/sh\necho '{\"met\":true}'\n");
-    // `ghost` is named in the sequence but is not a key in `steps:`.
+    // `ghost` is named in the sequence but is not a key in `atoms:`.
     write(
         dir,
         "rlt/loop.yaml",
@@ -1181,7 +1181,7 @@ fn an_unknown_step_in_the_sequence_is_a_startup_error() {
     );
 }
 
-/// §5.7: a sequence of ONLY `stage_only` steps never merges, so `done_if` can never fire — this is
+/// §5.7: a sequence of ONLY `stage_only` atoms never merges, so `until` can never fire — this is
 /// refused at startup rather than spinning forever staging work nothing ever attempts.
 #[test]
 fn a_sequence_of_only_stage_only_is_refused_at_startup() {
@@ -1207,11 +1207,11 @@ fn a_sequence_of_only_stage_only_is_refused_at_startup() {
     );
 }
 
-/// §5.7: a `stage_only` step STAGES its work (nothing merges); the NEXT verified step attempts the whole
-/// span — pass ⇒ the entire span merges. Proof: the skip step's commit AND the verified step's commit
+/// §5.7: a `stage_only` atom STAGES its work (nothing merges); the NEXT verified atom attempts the whole
+/// span — pass ⇒ the entire span merges. Proof: the skip atom's commit AND the verified atom's commit
 /// both land on `main` together, cut from the span tip, not from base.
 #[test]
-fn a_stage_only_span_is_attempted_and_merged_by_the_next_verified_step() {
+fn a_stage_only_span_is_attempted_and_merged_by_the_next_verified_atom() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let bin = dir.join("bin");
@@ -1244,7 +1244,7 @@ exit 0
     g(&["config", "user.name", "t"]);
     write(dir, "tracked.txt", "ok\n");
     // feature: met once `work-1` (the SECOND session's line) is present — so the span must run the
-    // stage step then the verified step before it can pass.
+    // stage atom then the verified atom before it can pass.
     write_evaluator(dir, "feature", "#!/bin/sh\ngrep -q 'work-1' tracked.txt && echo '{\"met\":true,\"value\":1,\"max\":1,\"target\":1,\"rationale\":\"two rounds done\"}' || echo '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"not yet\"}'\n");
     // stage (stage_only) → worker (verified), in that order.
     write(
@@ -1263,10 +1263,10 @@ exit 0
     let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "4"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 0, &combined);
-    assert!(combined.contains("done_if satisfied"), "the verified step attempts the span to done:\n{combined}");
+    assert!(combined.contains("until satisfied"), "the verified step attempts the span to done:\n{combined}");
 
-    // the WHOLE span merged: BOTH the skipped step's commit (work-0) and the verified step's (work-1)
-    // are now on base. If the span logic branched the verified step off `base` instead of the span
+    // the WHOLE span merged: BOTH the skipped atom's commit (work-0) and the verified atom's (work-1)
+    // are now on base. If the span logic branched the verified atom off `base` instead of the span
     // tip, work-0 would be missing.
     let on_main = std::process::Command::new("git").args(["show", "main:tracked.txt"]).current_dir(dir).output_bounded().unwrap();
     let content = String::from_utf8_lossy(&on_main.stdout);
@@ -1277,11 +1277,11 @@ exit 0
 }
 
 /// §5.3 end-to-end: the aggregates range over the DoD-set, NOT the run-set. An evaluator named only in an
-/// `until:` condition (`stalled`) is in the run-set but not the DoD-set, so `done_if: all_goals` can
+/// `until:` condition (`stalled`) is in the run-set but not the DoD-set, so `until: all_goals` can
 /// fire while `stalled` is unmet. If aggregates ranged over the run-set, the run would never finish
 /// (the success condition would become "we got stuck") and hit the session cap (exit 4) instead.
 #[test]
-fn done_if_all_goals_ignores_an_until_condition_evaluator() {
+fn until_all_goals_ignores_an_until_condition_evaluator() {
     let (tmp, path) = project_with_fake_claude();
     let dir = tmp.path();
     // feature (the DoD evaluator, via `invariants` → it is in the DoD-set): met once did_work exists.
@@ -1305,7 +1305,7 @@ fn done_if_all_goals_ignores_an_until_condition_evaluator() {
     // exit 0 — NOT 4. all_goals fired over the DoD-set {feature} despite stalled being unmet.
     assert_exit(&out, 0, &combined);
     assert!(
-        combined.contains("done_if satisfied"),
+        combined.contains("until satisfied"),
         "all_goals must fire over the DoD-set even while the until-condition evaluator `stalled` is unmet:\n{combined}"
     );
 }
@@ -1378,14 +1378,14 @@ exit 0
     );
 }
 
-/// #2 — CEILINGS ARE CHECKED AFTER A `stage_only` STEP TOO. A skip step runs NO evaluators, but the
-/// run-level ceilings must still be evaluated after it — else a run of skip steps sails past
+/// #2 — CEILINGS ARE CHECKED AFTER A `stage_only` STEP TOO. A skip atom runs NO evaluators, but the
+/// run-level ceilings must still be evaluated after it — else a run of skip atoms sails past
 /// `limits.sessions`/`limits.tokens`. Sequence `[worker, stage]`: `stage` (stage_only) is session 2,
 /// which is exactly when `over_iterations` (limits.sessions: 2) first trips, so the abort (exit 3)
-/// lands ON the skip step. If the skip path stopped checking ceilings, the loop would slip to the
+/// lands ON the skip atom. If the skip path stopped checking ceilings, the loop would slip to the
 /// loop's own exit-4 session-cap precheck instead.
 #[test]
-fn ceilings_are_checked_after_a_stage_only_step_too() {
+fn ceilings_are_checked_after_a_stage_only_atom_too() {
     let (tmp, path) = project_with_fake_claude();
     let dir = tmp.path();
     write_evaluator(dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"never\"}'\n");
@@ -1479,12 +1479,12 @@ fn a_clean_not_met_evaluator_does_not_trip_any_evaluator_error() {
     assert!(!combined.contains("ABORT"), "a cleanly not-met evaluator must NOT trip any_evaluator_error:\n{combined}");
 }
 
-/// Build a two-step project (`plan` then `build`) whose fake worker APPENDS its full argv to
+/// Build a two-atom project (`plan` then `build`) whose fake worker APPENDS its full argv to
 /// `sessions.txt` (one block per session, separated by `=== SESSION ===`), never meets the DoD, runs
 /// exactly two sessions (plan then build) and exits 4 at the cap. Returns the two recorded argv blocks
 /// `(plan_argv, build_argv)`. The worker echoing its own args is the only honest observation channel
-/// for per-step overrides — rlt logs none of `--model`/`--effort`/`worker_args`. `head` is the YAML above `atoms:`
-/// (`roles:`, `defaults:`), `build_body` the flow-mapping body of the `build` step.
+/// for per-atom overrides — rlt logs none of `--model`/`--effort`/`worker_args`. `head` is the YAML above `atoms:`
+/// (`roles:`, `defaults:`), `build_body` the flow-mapping body of the `build` atom.
 fn two_step_argv(head: &str, build_body: &str) -> (String, String) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
@@ -1530,11 +1530,11 @@ fn arg_value(argv: &str, flag: &str) -> Option<String> {
     lines.iter().position(|l| *l == flag).and_then(|i| lines.get(i + 1)).map(|s| s.to_string())
 }
 
-/// #4 — a step's ROLE sets the worker's `--model` argv. `build` names the role `coder`, `plan` defaults to
-/// `worker`; the two sessions must carry DIFFERENT `--model` values. If the step's role were ignored (build fell
+/// #4 — an atom's ROLE sets the worker's `--model` argv. `build` names the role `coder`, `plan` defaults to
+/// `worker`; the two sessions must carry DIFFERENT `--model` values. If the atom's role were ignored (build fell
 /// back to the worker), `model-bravo` would never reach argv.
 #[test]
-fn per_step_model_override_reaches_the_worker_argv() {
+fn per_atom_model_override_reaches_the_worker_argv() {
     let roles = "roles: { worker: { agent: claude, model: model-alpha }, coder: { agent: claude, model: model-bravo } }";
     let (plan, build) = two_step_argv(roles, "{ role: coder }");
     assert_eq!(arg_value(&plan, "--model").as_deref(), Some("model-alpha"), "plan uses the default model:\n{plan}");
@@ -1545,10 +1545,10 @@ fn per_step_model_override_reaches_the_worker_argv() {
     );
 }
 
-/// #5 — a step's ROLE sets `--effort`. `plan` runs on the role `worker` (`effort: low`); `build` names `coder`
-/// (`effort: high`). If the step's role were ignored, build would run on `low` and `high` would never reach argv.
+/// #5 — an atom's ROLE sets `--effort`. `plan` runs on the role `worker` (`effort: low`); `build` names `coder`
+/// (`effort: high`). If the atom's role were ignored, build would run on `low` and `high` would never reach argv.
 #[test]
-fn per_step_effort_override_reaches_the_worker_argv() {
+fn per_atom_effort_override_reaches_the_worker_argv() {
     let roles = "roles: { worker: { agent: claude, model: fake, effort: low }, coder: { agent: claude, model: fake, effort: high } }";
     let (plan, build) = two_step_argv(roles, "{ role: coder }");
     assert_eq!(arg_value(&plan, "--effort").as_deref(), Some("low"), "plan runs on the worker's effort:\n{plan}");
@@ -1559,7 +1559,7 @@ fn per_step_effort_override_reaches_the_worker_argv() {
     );
 }
 
-/// #6 — an EMPTIED `worker_args: []` in a step overrides the inherited defaults list. `plan` inherits
+/// #6 — an EMPTIED `worker_args: []` in an atom overrides the inherited defaults list. `plan` inherits
 /// the sentinel flag; `build` empties the list and must carry NONE of it. If `Some([])` were treated
 /// like `None` (unset → inherit), build would carry the sentinel too.
 #[test]
@@ -1641,10 +1641,10 @@ exit 0
 }
 
 /// #8 — a run-set-only `until:`-condition evaluator is EVALUATED and its evaluation ends the repetition
-/// (the execution half; the DoD-EXCLUSION half is already covered by `done_if_all_goals_ignores_…`).
+/// (the execution half; the DoD-EXCLUSION half is already covered by `until_all_goals_ignores_…`).
 /// `stalled` is named ONLY in the `until:` of the `worker` entry, so it is in the run-set but not the
-/// DoD-set. It must actually RUN each verified step (a filesystem side-effect proves it) AND, once met,
-/// end `worker`'s repetition early so the walk reaches `reconsider` (whose per-step prompt marker then
+/// DoD-set. It must actually RUN each verified atom (a filesystem side-effect proves it) AND, once met,
+/// end `worker`'s repetition early so the walk reaches `reconsider` (whose per-atom prompt marker then
 /// appears) INSIDE the 3-session cap — `max: 3` alone would spend the whole cap on `worker`. If
 /// `until:` evaluators were left out of the run-set, `stalled` would never run and the walk would never
 /// converge.
@@ -1693,7 +1693,7 @@ exit 0
     let ran = fs::read_to_string(dir.join("stalled_ran.txt")).expect("`stalled` should have run at least once");
     assert!(ran.contains("STALLED_RAN"), "the if-condition evaluator `stalled` must be EVALUATED (run):\n{ran}");
     // (b) its evaluated evaluation ended the repetition — the walk moved on and reconsider fired,
-    // injecting its per-step prompt.
+    // injecting its per-atom prompt.
     let prompts = fs::read_to_string(dir.join("prompts.txt")).unwrap_or_default();
     assert!(
         prompts.contains("RECONSIDER_MARKER_888"),
@@ -1702,7 +1702,7 @@ exit 0
 }
 
 /// FLAGSHIP CIRCUIT-BREAKER, end-to-end: the BUILTIN `stalled` evaluator — the one that ships inside the
-/// binary and reads `rlt/private/evaluations.jsonl` (met when, across the last K=3 MERGED steps, no binary
+/// binary and reads `rlt/private/evaluations.jsonl` (met when, across the last K=3 MERGED atoms, no binary
 /// evaluator changed `met` and no numeric evaluator changed `value`) — must actually flip to met on a
 /// no-progress run and end `worker`'s repetition so `reconsider` runs. Unlike `…ends_its_repetition`
 /// above (which
@@ -1710,10 +1710,10 @@ exit 0
 /// real library evaluator resolved from `~/.rlt/evaluators/` (installed by `ensure_library`), driven purely
 /// by the evaluation history the loop records.
 ///
-/// Setup: `done_if: feature`, and `feature` is NEVER met and constant → flat across every merged
-/// step. The fake worker COMMITS a unique no-op line each session (so worker steps MERGE — stalled
+/// Setup: `until: feature`, and `feature` is NEVER met and constant → flat across every merged
+/// atom. The fake worker COMMITS a unique no-op line each session (so worker atoms MERGE — stalled
 /// counts only merged rows) while touching nothing any evaluator reads, and records every `-p` prompt to
-/// an UNTRACKED file (survives all branch churn). After 3 flat merged worker steps the builtin
+/// an UNTRACKED file (survives all branch churn). After 3 flat merged worker atoms the builtin
 /// `stalled` flips to met, so `until: stalled` ends the `worker` entry and the walk dispatches
 /// `reconsider`, whose injected marker prompt reaches the worker — that marker's presence PROVES the
 /// mechanism fired.
@@ -1726,7 +1726,7 @@ fn the_builtin_stalled_evaluator_fires_reconsider_on_a_no_progress_run() {
     // The fake worker: (1) records the brief it actually reads (rlt/private/INSTRUCTIONS.md — the `-p`
     // is now a tiny pointer at it) to prompts.txt — left UNTRACKED so it survives session branch
     // resets and accumulates the reconsider marker; (2) commits a UNIQUE no-op line per session to a
-    // TRACKED file so the worker step MERGES (the builtin stalled counts only `merged` evaluation rows)
+    // TRACKED file so the worker atom MERGES (the builtin stalled counts only `merged` evaluation rows)
     // while moving NO evaluator's met/value. `rlt/private/` is auto-gitignored by rlt, so the
     // evaluations.jsonl stalled reads is never committed or clobbered.
     write(
@@ -1746,7 +1746,7 @@ exit 0
     chmod_x(&bin.join("claude"));
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
 
-    // `feature` (the DoD) is NEVER met and CONSTANT — flat across every merged step, so the builtin
+    // `feature` (the DoD) is NEVER met and CONSTANT — flat across every merged atom, so the builtin
     // stalled sees no movement. It is the ONLY non-`stalled` evaluator in the run-set (stalled ignores
     // its own rows), so nothing masks the stall.
     write_evaluator(dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"never\"}'\n");
@@ -1764,7 +1764,7 @@ exit 0
     git_init(dir);
 
     // feature never met + no abort_if → the ONLY terminator is the session cap (exit 4). 8 is ample:
-    // stalled fires during session 4's verify (it then sees 3 flat merged steps), so reconsider is
+    // stalled fires during session 4's verify (it then sees 3 flat merged atoms), so reconsider is
     // dispatched at session 5.
     let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "8"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -1786,7 +1786,7 @@ exit 0
     // …and the loop actually dispatched the reconsider STEP (the session banner names it).
     assert!(
         combined.contains("`reconsider`"),
-        "the walk must dispatch the reconsider step, not merely evaluate the condition:\n{combined}"
+        "the walk must dispatch the reconsider atom, not merely evaluate the condition:\n{combined}"
     );
 }
 
@@ -1843,7 +1843,7 @@ exit 1
     );
 }
 
-/// R2 (HOOK_STAGE_PLAN): the session that MEETS `done_if` is NOT special-cased out of session-end
+/// R2 (HOOK_STAGE_PLAN): the session that MEETS `until` is NOT special-cased out of session-end
 /// work — it still fires the on_session_end hook and folds the post-evaluator memory refinement BEFORE
 /// the run stops. (The run-stop check is the LAST on_session_end handler, not part of the attempt; a
 /// attempt-placed stop would skip the winning session's fold + hook.) Outcome-invisible → pinned here.
@@ -1856,7 +1856,7 @@ fn a_winning_session_still_folds_memory_and_fires_on_session_end() {
 
     let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "3"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert_exit(&out, 0, &combined); // done_if fires on session 1 → GoalsMet.
+    assert_exit(&out, 0, &combined); // until fires on session 1 → GoalsMet.
 
     // the WINNING session still fired its on_session_end hook…
     assert!(dir.join("session_end_ran").exists(), "on_session_end must fire on the winning session:\n{combined}");
@@ -2000,19 +2000,19 @@ fn a_sequence_entry_that_exhausts_max_without_converging_aborts_the_run() {
     assert!(combined.contains("until: worked"), "…and the condition that never held:\n{combined}");
 }
 
-/// A step whose whole OUTPUT is gitignored worker-state must still be able to satisfy its `until:`.
+/// An atom whose whole OUTPUT is gitignored worker-state must still be able to satisfy its `until:`.
 ///
 /// `rlt/state/` is gitignored BY DESIGN — the OKF wiki and STATE.md are durable, multi-session and
-/// first-class — so a `survey`/`spec`/`plan` step commits NOTHING every time and resolves as
+/// first-class — so a `survey`/`spec`/`plan` atom commits NOTHING every time and resolves as
 /// `NoChanges`. The attempt's `_` arm used to `restore_goal_state` on that, throwing away the evaluation
-/// the evaluator had just measured against the real filesystem and putting the pre-step value back.
+/// the evaluator had just measured against the real filesystem and putting the pre-atom value back.
 ///
 /// The consequence was invisible until `max:` became a contract: a real `examples/workflow.yaml` run
 /// had `spec` score 100/100, get restored to 75, re-dispatch, score 100/100 again, and then abort
 /// with "exhausted `max: 2` without `until: spec_sound` ever holding" — about a condition that had
 /// held twice. This asserts the loop CONVERGES instead: exit 0, not exit 3.
 #[test]
-fn a_step_that_commits_nothing_can_still_satisfy_its_until() {
+fn an_atom_that_commits_nothing_can_still_satisfy_its_until() {
     let (tmp, path) = project_with_fake_claude();
     let dir = tmp.path();
     // gitignore the worker-state dir, exactly as a real project does — so the worker's output is
@@ -2047,7 +2047,7 @@ fn a_step_that_commits_nothing_can_still_satisfy_its_until() {
          if [ \"$n\" -ge 2 ]; then echo '{\"met\":true,\"value\":1,\"max\":1,\"target\":1}'; \
          else echo '{\"met\":false,\"value\":0,\"max\":1,\"target\":1}'; fi\n",
     );
-    // never met, so `done_if` cannot end the run before the walk re-visits the entry — which is the
+    // never met, so `until` cannot end the run before the walk re-visits the entry — which is the
     // only moment `until:` is evaluated, and therefore the only moment the bug is observable.
     write_evaluator(dir, "never", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1}'\n");
     write(
@@ -2068,7 +2068,7 @@ fn a_step_that_commits_nothing_can_still_satisfy_its_until() {
         "the evaluator measured the real filesystem and said MET — the bound must not be spent:\n{combined}"
     );
     assert!(
-        combined.contains("step `second`"),
+        combined.contains("atom `second`"),
         "converging on the first entry must ADVANCE the walk, not re-dispatch it:\n{combined}"
     );
     assert_exit(&out, 4, &combined); // `never` never fires, so the session cap is the exit
@@ -2189,8 +2189,8 @@ fn flaky_project(fail: u32, error: &str, defaults: &str) -> (tempfile::TempDir, 
     (tmp, path)
 }
 
-/// The step records of the call ledger: `(step, attempts)`.
-fn step_attempts(dir: &Path) -> Vec<(String, u64)> {
+/// The atom records of the call ledger: `(atom, attempts)`.
+fn run_attempts(dir: &Path) -> Vec<(String, u64)> {
     let text = fs::read_to_string(dir.join("rlt/private/calls.jsonl")).unwrap();
     text.lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
@@ -2209,7 +2209,7 @@ fn a_transient_failure_is_tried_again_inside_the_same_session() {
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 0, &said);
     assert!(said.contains("try 1 of 3 failed (transient)") && said.contains("[3 tries]"), "{said}");
-    assert_eq!(step_attempts(dir), vec![("worker".to_string(), 3)], "one record for the three tries");
+    assert_eq!(run_attempts(dir), vec![("worker".to_string(), 3)], "one record for the three tries");
     assert_eq!(fs::read_to_string(dir.join("tries")).unwrap().trim(), "3");
     let branches = Command::new("git").args(["branch", "--list", "rlt/*"]).current_dir(dir).output().unwrap();
     assert!(!String::from_utf8_lossy(&branches.stdout).contains("session-2"), "no second session branch");
@@ -2238,7 +2238,7 @@ fn an_auth_failure_is_not_retried_and_retry_false_and_exhaustion_are_honoured() 
     assert_exit(&out, 4, &said);
 }
 
-/// A step's `timeout` kills a session that hangs; the policy tries again, and the second try works.
+/// An atom's `timeout` kills a session that hangs; the policy tries again, and the second try works.
 #[test]
 fn a_timeout_kills_a_hung_session_and_the_retry_goes_on() {
     let (tmp, path) = flaky_project(1, "hang", "timeout: 10s, retry: { attempts: 2, backoff: { initial: 1s, jitter: false } }");
@@ -2247,7 +2247,7 @@ fn a_timeout_kills_a_hung_session_and_the_retry_goes_on() {
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_exit(&out, 0, &said);
     assert!(said.contains("TIMEOUT") && said.contains("failed (timeout)"), "{said}");
-    assert_eq!(step_attempts(dir), vec![("worker".to_string(), 2)], "{said}");
+    assert_eq!(run_attempts(dir), vec![("worker".to_string(), 2)], "{said}");
 }
 
 /// `rlt stop` ends a retry's backoff wait at once (exit 5), instead of sleeping it out.

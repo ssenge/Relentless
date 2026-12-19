@@ -1,5 +1,5 @@
 //! Parallel work the Rust way: `fork()` gives an instance of the engine in a worktree of its own, `merge()` brings its work
-//! back, and the parallelism is any Rust you like: `rayon::join`, `std::thread::scope`, a thread pool. The steps here are plain
+//! back, and the parallelism is any Rust you like: `rayon::join`, `std::thread::scope`, a thread pool. The atoms here are plain
 //! functions that write a file, so no tokens are spent (the engine still wants an agent CLI on `PATH`, like any run).
 //!
 //!     cargo run --example forks
@@ -15,7 +15,7 @@ fn git(dir: &Path, args: &[&str]) {
     assert!(ok, "git {args:?} failed in {}", dir.display());
 }
 
-/// Stands for a step that makes something: a file, committed in the fork's worktree (`dir()` is the worktree).
+/// Stands for an atom that makes something: a file, committed in the fork's worktree (`dir()` is the worktree).
 fn write(fork: &Relentless, file: &str) -> Result<(), Fatal> {
     std::fs::write(fork.dir().join(file), format!("{file}\n"))?;
     git(fork.dir(), &["add", "-A"]);
@@ -37,7 +37,7 @@ fn drive() -> Result<(), Fatal> {
 
     let mut rlt = Relentless::open(&dir)?;
 
-    // Different steps at once: a fork each, run with rayon, then merged in the order you choose.
+    // Different atoms at once: a fork each, run with rayon, then merged in the order you choose.
     let (guide, slides) = (rlt.fork()?, rlt.fork()?);
     let (a, b) = rayon::join(|| write(&guide, "guide.md"), || write(&slides, "slides.md"));
     a?;

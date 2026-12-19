@@ -1,5 +1,5 @@
-//! A workflow file — any name, any place — runs on the LOOP engine or the PROCESS runner, told apart by its term's shape
-//! (`crate::workflow::term`): a top-level `until` (or no term) is the loop engine's, anything else the process runner's.
+//! A workflow file — any name, any place — runs on the LOOP ENGINE or the RUNNER, told apart by its term's shape
+//! (`crate::workflow::term`): a top-level `until` (or no term) is the loop engine's, anything else the runner's.
 //! One command runs either (`rlt run <file> [<project>]`); a flag of the other engine is an error that says which
 //! engine runs the file. A fresh run notes its file in `rlt/private/workflow.json`, so a
 //! `--resume` continues the run of that file and no other.
@@ -12,15 +12,15 @@ use anyhow::{anyhow, bail, Context as _, Result};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Type {
     Loop,
-    Process,
+    Runner,
 }
 
 impl Type {
-    /// `loop` or `process`, as the run record notes it.
+    /// `loop` or `runner`, as the run record notes it.
     pub fn name(self) -> &'static str {
         match self {
             Type::Loop => "loop",
-            Type::Process => "process",
+            Type::Runner => "runner",
         }
     }
 
@@ -28,7 +28,7 @@ impl Type {
     pub fn engine(self) -> &'static str {
         match self {
             Type::Loop => "loop engine",
-            Type::Process => "process runner",
+            Type::Runner => "runner",
         }
     }
 }
@@ -108,12 +108,12 @@ mod tests {
     const LOOP: &str = "workflow: { until: done, do: w }\n";
     const PROCESS: &str = "workflow: { seq: [] }\n";
 
-    /// A top-level `until` (or no term) runs on the loop engine; any other term on the process runner.
+    /// A top-level `until` (or no term) runs on the loop engine; any other term on the runner.
     #[test]
     fn the_terms_shape_picks_the_engine() {
-        assert_eq!(type_of_text(PROCESS), Type::Process);
-        assert_eq!(type_of_text("workflow: { choice: [a], until: x }\n"), Type::Process, "a choice's `until` is no loop");
-        assert_eq!(type_of_text("workflow: w\n"), Type::Process);
+        assert_eq!(type_of_text(PROCESS), Type::Runner);
+        assert_eq!(type_of_text("workflow: { choice: [a], until: x }\n"), Type::Runner, "a choice's `until` is no loop");
+        assert_eq!(type_of_text("workflow: w\n"), Type::Runner);
         assert_eq!(type_of_text(LOOP), Type::Loop);
         assert_eq!(type_of_text("atoms: { w: {} }\n"), Type::Loop, "a file of evaluators and atoms");
         assert_eq!(type_of_text(""), Type::Loop);
@@ -124,14 +124,14 @@ mod tests {
     /// A flag of the other engine is refused, naming the flag and the file's engine; the file's own flags pass.
     #[test]
     fn a_flag_of_the_other_engine_is_refused() {
-        let given = |from: bool, max: bool| [("--from", Type::Process, from), ("--max-sessions", Type::Loop, max), ("--resume", Type::Loop, true)];
+        let given = |from: bool, max: bool| [("--from", Type::Runner, from), ("--max-sessions", Type::Loop, max), ("--resume", Type::Loop, true)];
         let f = Path::new("x.yaml");
         let err = refuse_foreign_flags(f, Type::Loop, &given(true, false)).unwrap_err().to_string();
-        assert_eq!(err, "`--from` is a flag of the process runner; x.yaml runs on the loop engine");
-        let err = refuse_foreign_flags(f, Type::Process, &given(false, true)).unwrap_err().to_string();
-        assert_eq!(err, "`--max-sessions` is a flag of the loop engine; x.yaml runs on the process runner");
+        assert_eq!(err, "`--from` is a flag of the runner; x.yaml runs on the loop engine");
+        let err = refuse_foreign_flags(f, Type::Runner, &given(false, true)).unwrap_err().to_string();
+        assert_eq!(err, "`--max-sessions` is a flag of the loop engine; x.yaml runs on the runner");
         assert!(refuse_foreign_flags(f, Type::Loop, &given(false, true)).is_ok());
-        assert!(refuse_foreign_flags(f, Type::Process, &[("--from", Type::Process, true)]).is_ok());
+        assert!(refuse_foreign_flags(f, Type::Runner, &[("--from", Type::Runner, true)]).is_ok());
     }
 
     /// A command of one engine refuses a file of the other.
@@ -143,7 +143,7 @@ mod tests {
         std::fs::write(&p, PROCESS).unwrap();
         assert!(require(&l, Type::Loop, "rlt plan").is_ok());
         let err = require(&p, Type::Loop, "rlt plan").unwrap_err().to_string();
-        assert!(err.starts_with("rlt plan takes a workflow of the loop engine;") && err.ends_with("p.yaml runs on the process runner"), "{err}");
+        assert!(err.starts_with("rlt plan takes a workflow of the loop engine;") && err.ends_with("p.yaml runs on the runner"), "{err}");
     }
 
     /// A fresh start notes its file; a resume with it passes, with another file it is refused naming both; a project

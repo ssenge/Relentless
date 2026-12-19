@@ -4,7 +4,7 @@ use anyhow::Result;
 use std::time::{Duration, Instant};
 
 use crate::bus::Bus;
-use crate::loop_::{RLTState, Flow, Handler, LoopState, RunOutcome, indent};
+use crate::loop_engine::{RLTState, Flow, Handler, LoopState, RunOutcome, indent};
 use crate::state::Phase;
 use crate::util::now_epoch;
 
@@ -34,7 +34,7 @@ impl Handler for Setup {
 
 /// Baseline pass (§5.5.1): evaluator the untouched repo ONCE before session 1 and write `baseline`
 /// evaluations, on `on_run_start`. Its two launch-time early exits — `abort_if` already true → Halt,
-/// `done_if` already satisfied → GoalsMet — come back as `Flow::Stop`; it finalizes dash + ledger
+/// `until` already satisfied → GoalsMet — come back as `Flow::Stop`; it finalizes dash + ledger
 /// itself (exactly as the old inline pass did) before returning, so the core just propagates the
 /// outcome. Verbatim port of the former inline baseline block.
 pub struct Baseline;
@@ -48,7 +48,7 @@ impl Handler for Baseline {
         let evaluator_timeout = ctx.evaluator_timeout;
         let rs = ctx.run_state();
         // Confined with the RUN-level tier, exactly as the `on_stop` hook is (registry.rs) — the
-        // same "no step context yet" problem, so the same answer.
+        // same "no atom context yet" problem, so the same answer.
         //
         // The old rationale here was "baseline runs on the clean committed tree, so the evaluators
         // cannot have been tampered with yet". That is false ACROSS RUNS, and was demonstrated: the
@@ -57,7 +57,7 @@ impl Handler for Baseline {
         // it — unconfined, before any jail exists — forging `merged` rows straight into the ledger.
         // `stalled` then reports met and an `abort_if: "stalled"` project has its worker end its own
         // run. Clean-and-committed is not the same as untampered.
-        let mut pre = ctx.eng.run_step(&ctx.dir, &rs, ruler, &evaluator_model, evaluator_timeout, "baseline", None, false, ctx.cfg.run_isolation());
+        let mut pre = ctx.eng.run_atom(&ctx.dir, &rs, ruler, &evaluator_model, evaluator_timeout, "baseline", None, false, ctx.cfg.run_isolation());
         // The RATCHET's references: a seed wins, else this pass measures them. A ratcheted evaluator
         // with no number — or one that errored with no seed — REFUSES the run here, before session
         // 1: a ratchet with nothing to compare against would silently pass every session. Then the
@@ -106,7 +106,7 @@ impl Handler for Baseline {
             return Ok(Flow::Stop(RunOutcome::Halt));
         }
         if pre.stop {
-            eprintln!("✔ done_if already satisfied at launch — nothing to do.");
+            eprintln!("✔ until already satisfied at launch — nothing to do.");
             ctx.dash.phase = Phase::Done;
             ctx.dash.finished = true;
             ctx.dash.finish_reason = "already satisfied at launch".into();
@@ -150,7 +150,7 @@ mod tests {
     ///
     /// Asserted on the CONFIG→tier mapping rather than by spawning a sandbox (that lives in the
     /// `#[ignore]`d kernel test): the defect was reading `None` from a hardcode, so what needs
-    /// pinning is that the tier is DERIVED and non-`None` whenever any step asks for confinement.
+    /// pinning is that the tier is DERIVED and non-`None` whenever any atom asks for confinement.
     #[test]
     fn a_sandboxed_config_gives_the_baseline_pass_a_confining_tier() {
         use crate::core::config::RelentlessConfig;

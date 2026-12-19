@@ -1,5 +1,5 @@
 //! Contracts at run time on the three paths that run an atom: the loop engine (`rlt run` of a loop-shaped file, a fake
-//! `claude` that writes `src/lib.txt` and an ignored `build.log`), the process runner (`rlt run` of a process-shaped
+//! `claude` that writes `src/lib.txt` and an ignored `build.log`), the runner (`rlt run` of a process-shaped
 //! file of script atoms) and the Rust interpreter (`Relentless::run_workflow` with function atoms). Each path: a
 //! precondition that does not hold keeps the atom from running; a write outside `writes` fails the atom (inside, and
 //! ignored files, pass; no `writes`, no check); an atom's invariant holds beside the run's.
@@ -156,7 +156,7 @@ fn run_process(file: &Path, d: &Path) -> (Option<i32>, String) {
 }
 
 #[test]
-fn the_process_runner_halts_before_an_atom_whose_precondition_does_not_hold() {
+fn the_runner_halts_before_an_atom_whose_precondition_does_not_hold() {
     let (tmp, file) = process_project("    - script: { id: first, run: \"./step.sh a.txt\" }\n    - script: { id: second, run: \"./step.sh b.txt\", precondition: [no] }\n");
     let d = tmp.path().join("project");
     let (code, text) = run_process(&file, &d);
@@ -167,7 +167,7 @@ fn the_process_runner_halts_before_an_atom_whose_precondition_does_not_hold() {
 
 /// A script that writes inside its `writes` (and an ignored log) is done; one that writes outside fails, naming the path.
 #[test]
-fn the_process_runner_fails_an_atom_that_writes_outside_writes() {
+fn the_runner_fails_an_atom_that_writes_outside_writes() {
     let (tmp, file) = process_project("    - script: { id: inside, run: \"./step.sh out/a.txt x.log\", writes: [out/] }\n    \
                                        - script: { id: outside, run: \"./step.sh stray.txt\", writes: [out/], precondition: [yes] }\n");
     let d = tmp.path().join("project");
@@ -178,16 +178,16 @@ fn the_process_runner_fails_an_atom_that_writes_outside_writes() {
 }
 
 #[test]
-fn the_process_runner_checks_no_writes_where_none_are_declared() {
+fn the_runner_checks_no_writes_where_none_are_declared() {
     let (tmp, file) = process_project("    - script: { id: any, run: \"./step.sh stray.txt\" }\n");
     let d = tmp.path().join("project");
     let (code, text) = run_process(&file, &d);
     assert_eq!(code, Some(0), "{text}");
 }
 
-/// A step's invariant `clean` holds over a step that keeps it met and fails the one whose work breaks it.
+/// An atom's invariant `clean` holds over an atom that keeps it met and fails the one whose work breaks it.
 #[test]
-fn the_process_runner_holds_a_steps_invariant() {
+fn the_runner_holds_a_steps_invariant() {
     let (tmp, file) = process_project("    - script: { id: tidy, run: \"./step.sh a.txt\", invariant: { conditions: [clean] } }\n    \
                                        - script: { id: messy, run: \"./step.sh dirt\", invariant: { conditions: [clean] } }\n");
     let d = tmp.path().join("project");

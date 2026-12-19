@@ -121,7 +121,7 @@ mod tests {
         assert_eq!(tokens, 11);
     }
 
-    /// OpenCode's recorded step reports every token kind and a cost for the step; its stream names no model, so the
+    /// OpenCode's recorded atom reports every token kind and a cost for the atom; its stream names no model, so the
     /// model stays unknown (never guessed, never zero).
     #[test]
     fn opencode_reports_every_token_kind_it_has_and_no_model() {

@@ -7,7 +7,7 @@
 /// The outer loop's current stage. The four deterministic stages (INJECT → RUN → EVALUATE → ATTEMPT)
 /// plus the three off-cycle ones.
 ///
-/// Was a bare `String` assigned from literals at ~10 sites in loop_.rs and re-matched by literal
+/// Was a bare `String` assigned from literals at ~10 sites in loop_engine.rs and re-matched by literal
 /// in the dashboard and status renderers — a typo at either end was a silent mis-render, and
 /// adding a stage meant remembering to touch two `match`es with `_` arms that would happily
 /// swallow it.
@@ -30,7 +30,7 @@ pub enum Phase {
     Evaluate,
     Attempt,
     Backoff,
-    /// a `stage_only` step whose work is staged onto the span (§7.4).
+    /// a `stage_only` atom whose work is staged onto the span (§7.4).
     Staging,
     Done,
     /// A stage name this build doesn't know — from a state.json written by another rlt version.

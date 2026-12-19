@@ -3,7 +3,7 @@
 //! A retry is not a work session. It stays inside one session of the loop: one ledger record (with `attempts`), no new
 //! session branch, nothing counted toward `stalled`, the repair budget or the dud streak. Its tokens and cost are
 //! charged. It retries only what is not the work's fault (an overloaded API, a dropped connection, a crash, a timeout);
-//! what an evaluator sees (repairs, ladders, the repair) is a different mechanism.
+//! what an evaluator sees (rounds, choices, the repair) is a different mechanism.
 
 use std::time::Duration;
 
@@ -19,7 +19,7 @@ pub enum FailureClass {
     Transient,
     /// a rejected key or login: never retried, the same call fails the same way
     Auth,
-    /// the step's `timeout` fired, or the stall watchdog killed a hung session
+    /// the atom's `timeout` fired, or the stall watchdog killed a hung session
     Timeout,
     /// a non-zero exit with nothing to classify it by
     Crash,
@@ -180,7 +180,7 @@ impl Default for Backoff {
     }
 }
 
-/// The retry policy of a step.
+/// The retry policy of an atom.
 #[derive(Debug, Clone, PartialEq, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Retry {
@@ -233,7 +233,7 @@ impl RetrySetting {
     }
 }
 
-/// The policy a step runs with: the one it names (`false` = none), else the default.
+/// The policy an atom runs with: the one it names (`false` = none), else the default.
 pub fn resolved(setting: Option<&RetrySetting>) -> Option<Retry> {
     setting.map_or_else(|| Some(Retry::default()), RetrySetting::policy)
 }

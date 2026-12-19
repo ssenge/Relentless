@@ -1,5 +1,5 @@
-//! A workflow run (A-27, A-29): rlt, plus where the run starts and ends, the steps it reached, its history,
-//! the checks around every step, and a scratch folder outside the project for the files a step's brief names,
+//! A workflow run (A-27, A-29): rlt, plus where the run starts and ends, the atoms it reached, its history,
+//! the checks around every atom, and a scratch folder outside the project for the files an atom's brief names,
 //! removed when the run ends.
 
 use std::cell::{Cell, RefCell};
@@ -18,17 +18,17 @@ use crate::plugin::RunOutcome;
 /// [--until <step>] [--reentries <n>]`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Run {
-    /// the key of the step the run starts at; the steps before it are skipped.
+    /// the key of the atom the run starts at; the atoms before it are skipped.
     pub from: Option<String>,
-    /// what a later step found wrong with the `from` step's result: it leads that step's brief.
+    /// what a later atom found wrong with the `from` atom's result: it leads that atom's brief.
     pub note: Option<String>,
-    /// take back what the `from` step and every later step changed, instead of refreshing it.
+    /// take back what the `from` atom and every later atom changed, instead of refreshing it.
     pub reset: bool,
-    /// the key of the step after which the run ends, done.
+    /// the key of the atom after which the run ends, done.
     pub until: Option<String>,
     /// how often the repair already sent this run back.
     pub reentries: u32,
-    /// the note is what humans decided at an approval, not a fault a later step found: the `from` step
+    /// the note is what humans decided at an approval, not a fault a later atom found: the `from` atom
     /// adjusts its result to it, and a result it doesn't concern stays unchanged.
     pub decided: bool,
 }
@@ -61,7 +61,7 @@ impl Run {
     pub const VALUED: [&'static str; 8] = ["--from", "--note", "--note-file", "--until", "--reentries", "--brief", "--columns", "--only-with"];
 }
 
-/// When a step's checks run: before its work, or after it, before its own evaluators.
+/// When an atom's checks run: before its work, or after it, before its own evaluators.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum When {
     Before,
@@ -71,11 +71,11 @@ pub enum When {
 type Hooks = Box<dyn Fn(&Flow, &str, When) -> Vec<Evaluator>>;
 type OnStart = Box<dyn Fn(&Flow, &str) -> Result<(), String>>;
 
-/// A rule over the repair's proposals: (the failed step, the step to re-enter) → go ahead without a human's yes.
+/// A rule over the repair's proposals: (the failed atom, the atom to re-enter) → go ahead without a human's yes.
 pub(crate) type Trust = dyn Fn(&str, &str) -> bool;
-/// What a failed step must keep to, as the driver knows it (its scope, its rubric): the repair too.
+/// What a failed atom must keep to, as the driver knows it (its scope, its rubric): the repair too.
 pub(crate) type Constraints = dyn Fn(&Flow, &str) -> Option<String>;
-/// The checks a repair in place must pass, as the driver knows them: given the failed step and the commit
+/// The checks a repair in place must pass, as the driver knows them: given the failed atom and the commit
 /// before the repair, the evaluators that run after it (an unmet one rejects the repair).
 pub(crate) type FixChecks = dyn Fn(&Flow, &str, &str) -> Vec<Evaluator>;
 
@@ -95,18 +95,18 @@ pub struct Flow {
     pub(crate) repair: Option<(Atom, u32)>,
     /// how often the repair repaired a failure in place in this run; with the re-entries, within its limit.
     pub(crate) fixes: Cell<u32>,
-    /// which of the repair's proposals go ahead without a human's yes: (the failed step, the step to re-enter).
+    /// which of the repair's proposals go ahead without a human's yes: (the failed atom, the atom to re-enter).
     pub(crate) trusted: Option<Box<Trust>>,
     /// the keys of every step the driver has, in order, built or not: where `--until` lies among them.
     order: Vec<String>,
-    /// what a failed step must keep to, for the repair's brief.
+    /// what a failed atom must keep to, for the repair's brief.
     pub(crate) constraints: Option<Box<Constraints>>,
-    /// the checks a repair in place must pass before the failed step goes on.
+    /// the checks a repair in place must pass before the failed atom goes on.
     pub(crate) fix_checks: Option<Box<FixChecks>>,
 }
 
 impl Drop for Flow {
-    /// Removes the run's scratch folder, however the run ended: what a step left there was for this run.
+    /// Removes the run's scratch folder, however the run ended: what an atom left there was for this run.
     fn drop(&mut self) {
         super::scratch::remove(&self.scratch);
     }
@@ -168,29 +168,29 @@ impl Flow {
         self
     }
 
-    /// The checks around every step: `f(flow, step, when)`; each evaluation is recorded (kind `hook`), and an
-    /// unmet one fails the step (before: without its work; after: before its own evaluators read the result).
+    /// The checks around every atom: `f(flow, atom, when)`; each evaluation is recorded (kind `hook`), and an
+    /// unmet one fails the atom (before: without its work; after: before its own evaluators read the result).
     pub fn hooks(mut self, f: impl Fn(&Flow, &str, When) -> Vec<Evaluator> + 'static) -> Flow {
         self.hooks = Some(Box::new(f));
         self
     }
 
     /// The keys of all the driver's steps in order, those it doesn't build or run included: a run `--until` a
-    /// step ends before the first step after it, though the steps up to it never come (not built, skipped).
+    /// atom ends before the first atom after it, though the atoms up to it never come (not built, skipped).
     pub fn order<I: IntoIterator<Item = S>, S: Into<String>>(mut self, keys: I) -> Flow {
         self.order = keys.into_iter().map(Into::into).collect();
         self
     }
 
-    /// What failed step `name` must keep to, `f(flow, name)` (the files it may change, the rubric it is reviewed
-    /// by): the repair's brief carries it, so a repair in place doesn't fail on another of the step's rules.
+    /// What failed atom `name` must keep to, `f(flow, name)` (the files it may change, the rubric it is reviewed
+    /// by): the repair's brief carries it, so a repair in place doesn't fail on another of the atom's rules.
     pub fn constraints(mut self, f: impl Fn(&Flow, &str) -> Option<String> + 'static) -> Flow {
         self.constraints = Some(Box::new(f));
         self
     }
 
-    /// The checks a repair in place must pass, `f(flow, name, base)` (the failed step, the commit before the repair):
-    /// run after the step is verified again and met; an unmet one rejects the repair, which counts against the limit
+    /// The checks a repair in place must pass, `f(flow, name, base)` (the failed atom, the commit before the repair):
+    /// run after the atom is verified again and met; an unmet one rejects the repair, which counts against the limit
     /// and whose evaluation goes into the next attempt's brief.
     pub fn fix_checks(mut self, f: impl Fn(&Flow, &str, &str) -> Vec<Evaluator> + 'static) -> Flow {
         self.fix_checks = Some(Box::new(f));
@@ -198,8 +198,8 @@ impl Flow {
     }
 
     /// Names the key of each step: `(name, key)` pairs. A step's key is what `--from` and `--until` name, what
-    /// the history, `refs/rlt/before/<key>` and the repair's re-entries go by; a step not named here has
-    /// its name's first word. A process file names each step's id.
+    /// the history, `refs/rlt/before/<key>` and the repair's re-entries go by; an atom not named here has
+    /// its name's first word. A workflow file names each atom's id.
     pub fn keys<I: IntoIterator<Item = (S, T)>, S: AsRef<str>, T: AsRef<str>>(self, pairs: I) -> Flow {
         for (name, key) in pairs {
             self.history.name_key(name.as_ref(), key.as_ref());
@@ -207,28 +207,28 @@ impl Flow {
         self
     }
 
-    /// The name step `key` was named for, else the key itself.
+    /// The name atom `key` was named for, else the key itself.
     pub(crate) fn name_for(&self, key: &str) -> String {
         self.history.name_of(key).unwrap_or_else(|| key.to_string())
     }
 
-    /// Names the key of one more step while the run goes on (the instances of a loop come with its items).
+    /// Names the key of one more atom while the run goes on (the instances of a loop come with its items).
     pub fn name_key(&self, name: &str, key: &str) {
         self.history.name_key(name, key);
     }
 
-    /// The key of step `name`: the one named for it ([`Flow::keys`]), else its first word.
+    /// The key of atom `name`: the one named for it ([`Flow::keys`]), else its first word.
     pub fn key_of(&self, name: &str) -> String {
         self.history.key_of(name)
     }
 
-    /// Whether step `name` comes after step `until` in the driver's order (false when either isn't in it).
+    /// Whether atom `name` comes after atom `until` in the driver's order (false when either isn't in it).
     fn past(&self, name: &str, until: &str) -> bool {
         let at = |k: &str| self.order.iter().position(|o| o == k);
         matches!((at(&self.key_of(name)), at(until)), (Some(n), Some(u)) if n > u)
     }
 
-    /// What the driver does when a step starts (e.g. checks between phases); an error fails the step.
+    /// What the driver does when an atom starts (e.g. checks between phases); an error fails the atom.
     pub fn on_start(mut self, f: impl Fn(&Flow, &str) -> Result<(), String> + 'static) -> Flow {
         self.on_start = Some(Box::new(f));
         self
@@ -240,16 +240,16 @@ impl Flow {
     }
 
     /// The run's history.
-    pub fn steps(&self) -> &History {
+    pub fn log(&self) -> &History {
         &self.history
     }
 
-    /// The keys of the steps this run reached, in order.
+    /// The keys of the atoms this run reached, in order.
     pub fn seen(&self) -> Vec<String> {
         self.seen.borrow().clone()
     }
 
-    /// Records one event of step `name` (kind `done`, `tool`, `skipped`, …), written at the next boundary.
+    /// Records one event of atom `name` (kind `done`, `tool`, `skipped`, …), written at the next boundary.
     pub fn record(&self, name: &str, kind: &str, met: bool, rationale: &str) {
         self.history.defer(name, kind, met, rationale);
     }
@@ -260,7 +260,7 @@ impl Flow {
         Ok(self.history.commit()?)
     }
 
-    /// Whether step `name` runs: the run reached its `from` step and not past its `until` step. A step that
+    /// Whether atom `name` runs: the run reached its `from` atom and not past its `until` atom. An atom that
     /// runs marks where the base branch stands (`refs/rlt/before/<key>`), so a later `--reset` can go back.
     /// Past its `until` without having come to its `from`, the run ran nothing and halts.
     pub fn runs(&self, name: &str) -> Result<bool, Fatal> {
@@ -285,7 +285,7 @@ impl Flow {
         if !self.started.get() {
             return Ok(false);
         }
-        // a pending entry would count as the next session's change, and a step run again would never be unchanged
+        // a pending entry would count as the next session's change, and an atom run again would never be unchanged
         self.flush()?;
         self.history.at(name);
         git(&self.project, &["update-ref", &before(&key), "HEAD"])?;
@@ -295,7 +295,7 @@ impl Flow {
         Ok(true)
     }
 
-    /// Runs the hooks of step `name` (`when`), recording each evaluation; the unmet ones' rationales joined.
+    /// Runs the hooks of atom `name` (`when`), recording each evaluation; the unmet ones' rationales joined.
     pub fn check(&self, name: &str, when: When) -> Result<(), String> {
         let which = if when == When::Before { "before" } else { "after" };
         let evaluators = self.hook_evaluators(name, when);
@@ -307,12 +307,12 @@ impl Flow {
         if failed.is_empty() { Ok(()) } else { Err(failed.join("; ")) }
     }
 
-    /// The hooks of step `name` (`when`), as the driver gives them.
+    /// The hooks of atom `name` (`when`), as the driver gives them.
     pub(crate) fn hook_evaluators(&self, name: &str, when: When) -> Vec<Evaluator> {
         self.hooks.as_ref().map(|f| f(self, name, when)).unwrap_or_default()
     }
 
-    /// The step with its prompt file as rlt resolves it (relative: under the project's `rlt/`), so the blocks
+    /// The atom with its prompt file as rlt resolves it (relative: under the project's `rlt/`), so the blocks
     /// can read and extend its task.
     pub(crate) fn absolute(&self, step: &Atom) -> Atom {
         match &step.prompt_file {
@@ -334,13 +334,13 @@ impl Flow {
         evaluator
     }
 
-    /// The step failed: the repair looks for its origin when the run has one (A-30), else the run ends.
+    /// The atom failed: the repair looks for its origin when the run has one (A-30), else the run ends.
     pub fn fail(&self, name: &str, why: &str) -> Result<(), Fatal> {
         super::repair::fail(self, name, why, None)
     }
 
-    /// The step failed, and `again` evaluators it again (`None`: met now, else why not): the repair may repair the
-    /// cause in place (A-35), and when the step is met then, this returns and the step goes on. Otherwise as
+    /// The atom failed, and `again` evaluators it again (`None`: met now, else why not): the repair may repair the
+    /// cause in place (A-35), and when the atom is met then, this returns and the atom goes on. Otherwise as
     /// [`Flow::fail`].
     pub fn recover(&self, name: &str, why: &str, again: super::repair::Again) -> Result<(), Fatal> {
         super::repair::fail(self, name, why, Some(again))
@@ -377,11 +377,11 @@ impl Flow {
         Ok(path.display().to_string())
     }
 
-    /// A script step (A-27): `script` does the work and gives the evaluation. Met, what it wrote is committed and
-    /// the step recorded (kind `tool`); unmet, the step fails, and after the repair in place the script
-    /// runs again. After a re-entry, a step whose `set` (what it reads and writes) is unchanged since its result is
+    /// A script atom (A-27): `script` does the work and gives the evaluation. Met, what it wrote is committed and
+    /// the atom recorded (kind `tool`); unmet, the atom fails, and after the repair in place the script
+    /// runs again. After a re-entry, an atom whose `set` (what it reads and writes) is unchanged since its result is
     /// refreshed without running: the script is its own postcondition, and on the same reads it gives the same result.
-    pub fn script_step(&self, name: &str, script: &Evaluator, set: super::ReadSet) -> Result<(), Fatal> {
+    pub fn script_atom(&self, name: &str, script: &Evaluator, set: super::ReadSet) -> Result<(), Fatal> {
         if !self.runs(name)? {
             return Ok(());
         }
@@ -406,8 +406,8 @@ impl Flow {
         self.flush()
     }
 
-    /// Whether step `name` applies (A-27): `when` (a script) is met. One that doesn't is recorded as skipped
-    /// with the reason and costs no session; a condition that errs fails the step instead of skipping it. The
+    /// Whether atom `name` applies (A-27): `when` (a script) is met. One that doesn't is recorded as skipped
+    /// with the reason and costs no session; a condition that errs fails the atom instead of skipping it. The
     /// condition is asked as one ([`Relentless::condition`]): its flip between runs is no regression of the work.
     pub fn applies(&self, name: &str, when: &Evaluator) -> Result<bool, Fatal> {
         if !self.runs(name)? {
@@ -430,7 +430,7 @@ impl Flow {
 mod tests {
     use super::*;
 
-    /// The run's flags come from the arguments; a note needs a step to go to.
+    /// The run's flags come from the arguments; a note needs an atom to go to.
     #[test]
     fn the_run_reads_its_flags_and_leaves_the_rest() {
         let args: Vec<String> = ["proj", "--from", "2.5", "--note", "fix x", "--until", "2.13", "--reentries", "2"]

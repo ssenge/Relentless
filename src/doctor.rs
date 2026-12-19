@@ -21,8 +21,8 @@ pub fn run(dir: &Path, file: Option<&Path>) -> Result<()> {
     let mut fail = 0;
     let worker = match file {
         None => host(&mut fail),
-        Some(f) if crate::workflow_file::type_of(f).ok() == Some(crate::workflow_file::Type::Process) => {
-            let problems = crate::workflow::process::check::check(f);
+        Some(f) if crate::workflow_file::type_of(f).ok() == Some(crate::workflow_file::Type::Runner) => {
+            let problems = crate::workflow::runner::check::check(f);
             for p in &problems {
                 check(false, p, "", &mut fail);
             }
@@ -67,11 +67,11 @@ fn host(fail: &mut u32) -> String {
     crate::skills::host_agent().or(installed.first().copied()).unwrap_or("claude").to_string()
 }
 
-/// What a loop file asks of the host: it parses, its agents are on PATH, its evaluators resolve, the agents can do what
+/// What a workflow file asks of the host: it parses, its agents are on PATH, its evaluators resolve, the agents can do what
 /// it asks, its isolation tiers are available, its state file exists. The worker's agent, for the skills.
 fn loop_file(dir: &Path, config: &Path, fail: &mut u32) -> String {
     let base = crate::paths::inputs_base(config);
-    // 1) the loop file present + parses.
+    // 1) the workflow file present + parses.
     let cfg = match (config.exists(), RelentlessConfig::load(config, dir)) {
         (true, Ok(c)) => {
             check(true, &format!("{} parses", config.display()), "", fail);
@@ -87,7 +87,7 @@ fn loop_file(dir: &Path, config: &Path, fail: &mut u32) -> String {
         }
     };
 
-    // 2) EVERY agent the roles name is on PATH (§7.3) — the worker, the ruler, each step's role.
+    // 2) EVERY agent the roles name is on PATH (§7.3) — the worker, the ruler, each atom's role.
     let agent_names: Vec<String> = match &cfg {
         Some(c) => c.agent_names(),
         None => vec![RelentlessConfig::agent_name(config)],
@@ -114,7 +114,7 @@ fn loop_file(dir: &Path, config: &Path, fail: &mut u32) -> String {
 
     // 3) build the run-set engine + parse the sequence exactly as `rlt run` does — this resolves
     //    every evaluator name to a file, validates the sequence, and checks the done/abort expressions.
-    match crate::loop_::assemble(c, &base, dir) {
+    match crate::loop_engine::assemble(c, &base, dir) {
         Ok(asm) => {
             check(true, &format!("workflow + evaluators resolve ({} evaluator(s))", asm.engine.evaluators.len()), "", fail);
             // 3b) the chosen agent(s) can do what the config asks.
@@ -138,11 +138,11 @@ fn loop_file(dir: &Path, config: &Path, fail: &mut u32) -> String {
     c.defaults.agent.clone()
 }
 
-/// Blast-radius isolation: a tier a step asks for must be available here — `sandbox` an OS wrapper
+/// Blast-radius isolation: a tier an atom asks for must be available here — `sandbox` an OS wrapper
 /// (bwrap / sandbox-exec) for EVERY agent, since §2.4 rlt wraps them all rather than trusting an
 /// agent's own sandbox; `container` an engine whose daemon ANSWERS. Checked only when the config asks.
 fn tiers(c: &RelentlessConfig, fail: &mut u32) {
-    let wants = |tier: crate::isolation::Isolation| c.steps.keys().filter_map(|n| c.resolve_step(n).ok()).any(|s| s.isolation == tier);
+    let wants = |tier: crate::isolation::Isolation| c.atoms.keys().filter_map(|n| c.resolve_atom(n).ok()).any(|s| s.isolation == tier);
     if wants(crate::isolation::Isolation::Sandbox) {
         check(
             crate::isolation::available(),

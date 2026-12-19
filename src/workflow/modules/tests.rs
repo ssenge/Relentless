@@ -1,11 +1,11 @@
 //! Modules on files: loading one, resolving an import (its atom inlined, its paths rebased, its own imports resolved), a
-//! slot that strengthens the postcondition, `with:` on the process runner, rule 1, rule 2, an unknown module, export or
+//! slot that strengthens the postcondition, `with:` on the runner, rule 1, rule 2, an unknown module, export or
 //! slot, and the check seeing what an imported atom reads and writes.
 
 use std::path::Path;
 
 use super::*;
-use crate::workflow::process::format::{Check, Kind, Process};
+use crate::workflow::runner::format::{Check, Kind, Program};
 use crate::workflow::term::{self, Workflow};
 
 /// The files `(path, text)` written under `root`.
@@ -34,8 +34,8 @@ fn tree(body: &str) -> tempfile::TempDir {
 }
 
 /// The process of `top.yaml` in `d`, or its problems as one text.
-fn process(d: &Path) -> Result<Process, String> {
-    Process::load(&d.join("top.yaml")).map_err(|e| e.to_string())
+fn process(d: &Path) -> Result<Program, String> {
+    Program::load(&d.join("top.yaml")).map_err(|e| e.to_string())
 }
 
 /// A module loads from its folder: name, version, dependencies relative to it, and exports (a file or a file's atom).
@@ -52,13 +52,13 @@ fn a_module_loads_from_its_folder() {
     assert!(Module::load(&d.path().join("bad")).unwrap_err().contains("without dots"));
 }
 
-/// An import becomes its export's term on the process runner: the atom inlined with its id, its prompt, script and bare
+/// An import becomes its export's term on the runner: the atom inlined with its id, its prompt, script and bare
 /// evaluator rebased to the module's folder; a `seq` export spliced into the phase, its own import resolved in it.
 #[test]
 fn an_import_is_resolved_and_rebased() {
     let d = tree("[{ import: greet.hello }, { import: app.sign }]");
     let p = process(d.path()).unwrap();
-    let steps = &p.phases[0].steps;
+    let steps = &p.phases[0].nodes;
     let ids: Vec<&str> = steps.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(ids, ["hello", "stamp", "sign"]);
     let greet = std::fs::canonicalize(d.path().join("greet")).unwrap();
@@ -71,11 +71,11 @@ fn an_import_is_resolved_and_rebased() {
 }
 
 /// The `postcondition` slot adds the caller's conditions to an atom export's own, unrebased (they are the caller's); on
-/// an export that is no atom the process runner can't place it.
+/// an export that is no atom the runner can't place it.
 #[test]
 fn a_slot_adds_to_the_postcondition() {
     let d = tree("[{ import: greet.hello, slots: { postcondition: [evaluators/polite.sh] } }]");
-    let checks = process(d.path()).unwrap().phases[0].steps[0].checks.clone();
+    let checks = process(d.path()).unwrap().phases[0].nodes[0].checks.clone();
     assert_eq!(checks.len(), 2);
     assert!(matches!(&checks[1], Check::Command(c) if c == "evaluators/polite.sh"), "the caller's, as written");
     let d = tree("[{ import: app.sign, slots: { postcondition: [x.sh] } }]");
@@ -83,7 +83,7 @@ fn a_slot_adds_to_the_postcondition() {
     assert!(err.contains("workflow.seq[0].seq[0].slots.postcondition") && err.contains("not interpretable yet"), "{err}");
 }
 
-/// `with:` binds the import's variables: on the process runner they join the run's variables; the same name bound to
+/// `with:` binds the import's variables: on the runner they join the run's variables; the same name bound to
 /// two values can't be placed.
 #[test]
 fn with_binds_variables() {
@@ -153,6 +153,6 @@ fn modules_built_in_rust_resolve() {
     let mut w = crate::algebra::import("m.e");
     assert!(set.resolve(&mut w, "workflow").is_empty());
     assert!(matches!(&w, Workflow::Import(i) if matches!(i.resolved.as_deref(), Some(Workflow::Skip(_)))));
-    let err = term::process("workflow: { seq: [{ id: p, seq: [{ import: m.e }] }] }\n").unwrap_err().to_string();
+    let err = term::program("workflow: { seq: [{ id: p, seq: [{ import: m.e }] }] }\n").unwrap_err().to_string();
     assert!(err.contains("unresolved `import`"), "{err}");
 }

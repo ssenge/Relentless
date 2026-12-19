@@ -1,5 +1,5 @@
-//! `rlt run workflow/process.yaml <project>` with the process file named by a RELATIVE path: a script step runs in the
-//! project folder, so the path it resolves from the process file's folder must not stay relative to where rlt was started
+//! `rlt run workflow/process.yaml <project>` with the workflow file named by a RELATIVE path: a script atom runs in the
+//! project folder, so the path it resolves from the workflow file's folder must not stay relative to where rlt was started
 //! (field report 2026-12-04: `env: workflow/../scripts/check_tools.py: No such file or directory`).
 
 mod common;
@@ -9,7 +9,7 @@ use std::fs;
 use std::process::Command;
 
 #[test]
-fn a_script_step_of_a_process_file_named_by_a_relative_path_is_found() {
+fn a_script_step_of_a_workflow_file_named_by_a_relative_path_is_found() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     fs::create_dir_all(d.join("workflow")).unwrap();

@@ -14,7 +14,7 @@ pub fn render(dir: &Path) -> String {
     match DashboardState::read(dir) {
         Some(s) => render_state(&s) + &process_line(dir) + &lanes_table(dir),
         None => "no run snapshot yet (rlt/private/state.json not found).\n  \
-                 • `rlt run <loop file>` to start the loop (it publishes state as it goes), or\n  \
+                 • `rlt run <workflow file>` to start the loop (it publishes state as it goes), or\n  \
                  • `rlt plan <file>` to evaluate the evaluators once now (a dry run — this re-verifys)."
             .to_string(),
     }
@@ -29,9 +29,9 @@ fn lanes_table(dir: &Path) -> String {
     crate::lanes::table(&views, crate::util::now_epoch())
 }
 
-/// The process run's current phase and step as one line, when the project runs a process (A-38).
+/// The process run's current phase and atom as one line, when the project runs a process (A-38).
 fn process_line(dir: &Path) -> String {
-    let Some(map) = crate::workflow::process::report::of(dir, "map") else { return String::new() };
+    let Some(map) = crate::workflow::runner::report::of(dir, "map") else { return String::new() };
     let Some(current) = map["current"].as_str() else { return String::new() };
     let found = map["phases"].as_array().into_iter().flatten().find_map(|p| {
         let s = p["steps"].as_array()?.iter().find(|s| s["id"] == current)?;
@@ -64,7 +64,7 @@ fn render_state(s: &DashboardState) -> String {
         // empty model = rlt pins no `--model`, the agent uses its own default (e.g. codex, whose
         // DEFAULT_MODEL is "" on purpose). Say so rather than showing a bare em-dash.
         let model = if s.step_model.is_empty() { "agent default" } else { s.step_model.as_str() };
-        out.push_str(&format!("step   {}  ·  {agent} / {model}\n", s.step));
+        out.push_str(&format!("atom   {}  ·  {agent} / {model}\n", s.step));
     }
     // a driver's own loop position; empty on the YAML path and for a driver with no `pos()`.
     if !s.pos.is_empty() {
@@ -172,7 +172,7 @@ fn render_state(s: &DashboardState) -> String {
 /// One evaluator's scoreboard entry (§7.4): a compact line + its rationale, e.g.
 /// ```text
 /// ◑ coverage           64/80 [████████░░]  ▲+12  evaluator:llm
-///     ↳ 64% of modules covered (was 52% last step)
+///     ↳ 64% of modules covered (was 52% last session)
 /// ```
 fn evaluator_block(j: &EvaluatorView) -> String {
     let delta = if j.value.is_some() && j.delta.abs() > f64::EPSILON {
@@ -362,13 +362,13 @@ mod tests {
     }
 
     #[test]
-    fn renders_header_step_evaluators_and_summaries() {
+    fn renders_header_atom_evaluators_and_summaries() {
         let out = render_state(&sample());
         assert!(out.contains("demo"));
         assert!(out.contains("evaluators 1/3")); // DoD-set aggregate (excludes run-set `stalled`)
         assert!(out.contains("session #7 (#11 lifetime)"));
         assert!(out.contains("up 3h12m"));
-        assert!(out.contains("step   reconsider  ·  claude / claude-opus-4-8"));
+        assert!(out.contains("atom   reconsider  ·  claude / claude-opus-4-8"));
         assert!(out.contains("tokens 2100000 / 5000000 (42%)"));
         assert!(out.contains("usage  $1.25 / $5.00 (25%, API-equiv)"));
         assert!(out.contains("memory 2.0 KB"));

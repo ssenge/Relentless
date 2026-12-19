@@ -1,8 +1,8 @@
-//! The work a stopped session left, found again by the step it belonged to.
+//! The work a stopped session left, found again by the atom it belonged to.
 //!
 //! A session branch (`<prefix>/<project>/session-<N>`, parked as `…/orphaned-<ts>/session-<N>` by the next run) and a
-//! partial ref (`refs/rlt/partial/<run>/<session>`) carry no step name of their own, and the ledger only records a
-//! step once it finished. So rlt writes the step into the repository's config when the branch is cut or the ref
+//! partial ref (`refs/rlt/partial/<run>/<session>`) carry no atom name of their own, and the ledger only records a
+//! atom once it finished. So rlt writes the atom into the repository's config when the branch is cut or the ref
 //! saved: `branch.<name>.rlt-step` (git moves a branch's config section along when the branch is renamed, as parking
 //! does) and `rlt-partial.<ref>.step`. rlt only reads this to tell a later session of the step; it never merges it.
 
@@ -34,8 +34,8 @@ pub fn note_ref_step(dir: &Path, name: &str, step: &str) {
     let _ = git(dir, &["config", &format!("rlt-partial.{name}.step"), step]);
 }
 
-/// The step a stopped session's ref belongs to, if rlt noted it.
-fn step_of(dir: &Path, name: &str) -> Option<String> {
+/// The atom a stopped session's ref belongs to, if rlt noted it.
+fn atom_of(dir: &Path, name: &str) -> Option<String> {
     let key = match name.strip_prefix("refs/heads/") {
         Some(branch) => format!("branch.{branch}.rlt-step"),
         None => format!("rlt-partial.{name}.step"),
@@ -56,7 +56,7 @@ pub fn stopped_work(dir: &Path, step: &str) -> Vec<Stopped> {
         return Vec::new();
     }
     let mut found: Vec<Stopped> = Vec::new();
-    for name in refs.lines().filter(|n| is_stopped_ref(n) && step_of(dir, n).as_deref() == Some(step)) {
+    for name in refs.lines().filter(|n| is_stopped_ref(n) && atom_of(dir, n).as_deref() == Some(step)) {
         let (merged, base, _) = git(dir, &["merge-base", "HEAD", name]);
         let (_, files, _) = git(dir, &["diff", "--name-only", &base, name, "--", "."]);
         let files: Vec<&str> = files.lines().filter(|f| !f.starts_with("rlt/state/") && !f.starts_with("rlt/private/")).collect();

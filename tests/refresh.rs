@@ -1,7 +1,7 @@
-//! Refresh by read set (`refresh(s) = u_s + ¬u_s·s`) on a chain of script steps, a → b → c: a reads `input.txt` and writes
-//! `a.txt`, b reads `a.txt` and writes `b.txt` (its first character), c reads `b.txt` and writes `c.txt`. Every step logs
+//! Refresh by read set (`refresh(s) = u_s + ¬u_s·s`) on a chain of script atoms, a → b → c: a reads `input.txt` and writes
+//! `a.txt`, b reads `a.txt` and writes `b.txt` (its first character), c reads `b.txt` and writes `c.txt`. Every atom logs
 //! that it ran to `.git/ran`, so each assertion reads what really ran. No agent is involved. And `examples/refresh` played
-//! through its scenario: the same rule on the process runner, an agent atom and an `each` refreshed per item.
+//! through its scenario: the same rule on the runner, an agent atom and an `each` refreshed per item.
 
 mod common;
 
@@ -24,7 +24,7 @@ fn write_exe(p: &Path, text: &str) {
     std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// A repo on `main` with the input and the three steps' scripts.
+/// A repo on `main` with the input and the three atoms' scripts.
 fn project() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
@@ -43,7 +43,7 @@ fn project() -> tempfile::TempDir {
     tmp
 }
 
-/// One pass over the chain, then the free step `d` that declares no reads; what ran, in order.
+/// One pass over the chain, then the free atom `d` that declares no reads; what ran, in order.
 fn pass(d: &Path, run: Run) -> Vec<String> {
     let _ = std::fs::remove_file(d.join(".git/ran"));
     let f = Flow::new(Relentless::open(d).unwrap().memory(false), run);
@@ -51,14 +51,14 @@ fn pass(d: &Path, run: Run) -> Vec<String> {
     let (input, a, b, c) = (v(&["input.txt"]), v(&["a.txt"]), v(&["b.txt"]), v(&["c.txt"]));
     for (name, reads, writes) in [("a", &input, &a), ("b", &a, &b), ("c", &b, &c)] {
         let set = ReadSet { reads: Some(reads), writes: Some(writes) };
-        f.script_step(name, &Evaluator::script(name, format!("rlt/evaluators/{name}.sh")), set).unwrap();
+        f.script_atom(name, &Evaluator::script(name, format!("rlt/evaluators/{name}.sh")), set).unwrap();
     }
-    f.script_step("d", &Evaluator::script("d", "rlt/evaluators/d.sh"), ReadSet::default()).unwrap();
+    f.script_atom("d", &Evaluator::script("d", "rlt/evaluators/d.sh"), ReadSet::default()).unwrap();
     f.flush().unwrap();
     std::fs::read_to_string(d.join(".git/ran")).unwrap_or_default().lines().map(String::from).collect()
 }
 
-/// The kind of each of step `name`'s entries in the history, in order.
+/// The kind of each of atom `name`'s entries in the history, in order.
 fn kinds(d: &Path, name: &str) -> Vec<String> {
     let text = std::fs::read_to_string(d.join(relentless::workflow::HISTORY)).unwrap();
     text.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
@@ -71,7 +71,7 @@ fn from_a() -> Run {
 
 /// Re-entered at a with its output unchanged, b and c are refreshed; d, which reads everything, runs.
 #[test]
-fn an_unchanged_read_set_refreshes_the_steps_after_the_reentry() {
+fn an_unchanged_read_set_refreshes_the_atoms_after_the_reentry() {
     let tmp = project();
     let d = tmp.path();
     assert_eq!(pass(d, Run::default()), ["a", "b", "c", "d"]);
@@ -83,7 +83,7 @@ fn an_unchanged_read_set_refreshes_the_steps_after_the_reentry() {
 
 /// A's output changed: b runs again; c runs again only when b's output changed.
 #[test]
-fn a_changed_read_runs_the_step_again_and_only_a_changed_output_goes_on() {
+fn a_changed_read_runs_the_atom_again_and_only_a_changed_output_goes_on() {
     let tmp = project();
     let d = tmp.path();
     pass(d, Run::default());
@@ -99,10 +99,10 @@ fn a_changed_read_runs_the_step_again_and_only_a_changed_output_goes_on() {
     assert_eq!(std::fs::read_to_string(d.join("c.txt")).unwrap(), "2");
 }
 
-/// A step's output changed by someone else since its result is no longer its result: it runs again. After a reset, and
-/// with a new file under a glob a step reads, it runs too.
+/// An atom's output changed by someone else since its result is no longer its result: it runs again. After a reset, and
+/// with a new file under a glob an atom reads, it runs too.
 #[test]
-fn a_changed_write_a_reset_and_a_new_read_run_the_step_again() {
+fn a_changed_write_a_reset_and_a_new_read_run_the_atom_again() {
     let tmp = project();
     let d = tmp.path();
     pass(d, Run::default());
@@ -117,9 +117,9 @@ fn a_changed_write_a_reset_and_a_new_read_run_the_step_again() {
     std::fs::write(d.join("a.txt.new"), "").unwrap();
     let (input, globbed) = (vec!["input.txt".to_string()], vec!["a.txt*".to_string()]);
     let f = Flow::new(Relentless::open(d).unwrap().memory(false), from_a());
-    f.script_step("a", &Evaluator::script("a", "rlt/evaluators/a.sh"), ReadSet { reads: Some(&input), writes: None }).unwrap();
+    f.script_atom("a", &Evaluator::script("a", "rlt/evaluators/a.sh"), ReadSet { reads: Some(&input), writes: None }).unwrap();
     let _ = std::fs::remove_file(d.join(".git/ran"));
-    f.script_step("b", &Evaluator::script("b", "rlt/evaluators/b.sh"), ReadSet { reads: Some(&globbed), writes: None }).unwrap();
+    f.script_atom("b", &Evaluator::script("b", "rlt/evaluators/b.sh"), ReadSet { reads: Some(&globbed), writes: None }).unwrap();
     assert_eq!(std::fs::read_to_string(d.join(".git/ran")).unwrap(), "b\n", "a new file under its reads: b runs");
 }
 

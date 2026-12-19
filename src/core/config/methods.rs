@@ -1,5 +1,5 @@
-//! `impl RelentlessConfig` behaviour: the ruler/worker backend resolution, the per-step merge into a
-//! [`ResolvedStep`], the agent-name collection, `load` + its CI-friendly env overrides, plus the
+//! `impl RelentlessConfig` behaviour: the ruler/worker backend resolution, the per-atom merge into a
+//! [`ResolvedAtom`], the agent-name collection, `load` + its CI-friendly env overrides, plus the
 //! partial-parse agent reader and the `env_u64`/`env_f64` parse helpers. Pure behaviour — the serde
 //! shape and the `default_*` fns live in the parent module.
 
@@ -14,7 +14,7 @@ impl RelentlessConfig {
     }
 
     /// The default WORKER backend (the role `worker`'s agent) — for the banner/dashboard and for the paths
-    /// that want "the primary agent" without a specific step. Per-step, use [`Self::resolve_step`].
+    /// that want "the primary agent" without a specific atom. Per-atom, use [`Self::resolve_atom`].
     pub fn worker_backend(&self) -> Result<&'static dyn AgentBackend> {
         for_name(&self.defaults.agent)
     }
@@ -24,11 +24,11 @@ impl RelentlessConfig {
         self.evaluator.model.clone().unwrap_or_else(|| ruler.default_summary_model().to_string())
     }
 
-    /// Merge a named step's body over [`Defaults`] into a [`ResolvedStep`]. Errors (listing the
-    /// palette) if the name is not a key in `steps:` — a startup hard error, never a runtime surprise.
-    pub fn resolve_step(&self, name: &str) -> Result<ResolvedStep> {
-        let body = self.steps.get(name).ok_or_else(|| {
-            let names: Vec<&str> = self.steps.keys().map(String::as_str).collect();
+    /// Merge a named atom's body over [`Defaults`] into a [`ResolvedAtom`]. Errors (listing the
+    /// palette) if the name is not a key in `atoms:` — a startup hard error, never a runtime surprise.
+    pub fn resolve_atom(&self, name: &str) -> Result<ResolvedAtom> {
+        let body = self.atoms.get(name).ok_or_else(|| {
+            let names: Vec<&str> = self.atoms.keys().map(String::as_str).collect();
             anyhow!("unknown atom `{name}` — not a key in `atoms:`. defined: {}", names.join(", "))
         })?;
         let role = if body.role_prompt.is_some() || body.role_prompt_file.is_some() {
@@ -36,13 +36,13 @@ impl RelentlessConfig {
         } else {
             (&self.defaults.role_prompt, &self.defaults.role_prompt_file)
         };
-        // a step on a role of its own (not `worker`) takes that role's agent, model and effort TOGETHER: a codex
+        // an atom on a role of its own (not `worker`) takes that role's agent, model and effort TOGETHER: a codex
         // reviewer must not inherit the claude worker's model.
         let (model, effort) = match &body.agent {
             Some(_) => (body.model.clone(), body.effort.clone()),
             None => (self.defaults.model.clone(), self.defaults.effort.clone()),
         };
-        Ok(ResolvedStep {
+        Ok(ResolvedAtom {
             name: name.to_string(),
             agent: body.agent.clone().unwrap_or_else(|| self.defaults.agent.clone()),
             model,
@@ -56,14 +56,14 @@ impl RelentlessConfig {
             news: None,
             user_settings: true,
             system_prompt: None,
-            // the pair inherits AS A PAIR: a step naming either form replaces both of the defaults'.
+            // the pair inherits AS A PAIR: an atom naming either form replaces both of the defaults'.
             role_prompt: role.0.clone(),
             role_prompt_file: role.1.clone(),
             prompt: body.prompt.clone(),
             prompt_file: body.prompt_file.clone(),
             stage_only: body.stage_only,
             inline: vec![],
-            // Copy type → no clone. step overrides defaults; both absent ⇒ Isolation::None.
+            // Copy type → no clone. atom overrides defaults; both absent ⇒ Isolation::None.
             isolation: body.isolation.or(self.defaults.isolation).unwrap_or_default(),
             image: body
                 .image
@@ -74,11 +74,11 @@ impl RelentlessConfig {
             // subtracts by string, so `writable: [rlt/evaluators]` against `readonly: [rlt/evaluators/]`
             // would otherwise subtract nothing while reading like it worked. There is no
             // `defaults.readonly`: the YAML path has one defaults block and repeating the list per
-            // step is the shape `sample_workflow.yaml` documents (the Rust path's templates are the
+            // atom is the shape `sample_workflow.yaml` documents (the Rust path's templates are the
             // answer to that repetition).
             readonly: crate::isolation::normalize_paths(&body.readonly),
             writable: crate::isolation::normalize_paths(&body.writable),
-            // UNION, never override: a step can add protected paths, never drop the default ones.
+            // UNION, never override: an atom can add protected paths, never drop the default ones.
             write_deny: crate::protect::union(&self.defaults.write_deny, &body.write_deny),
             contract: body.contract.clone(),
             // YAML cannot name a driver-supplied backend; `agent:` is a string there.
@@ -86,9 +86,9 @@ impl RelentlessConfig {
         })
     }
 
-    /// The RUN-LEVEL blast-radius tier — the STRONGEST tier the defaults or any step names. The
+    /// The RUN-LEVEL blast-radius tier — the STRONGEST tier the defaults or any atom names. The
     /// tier evaluators run in (§2.5, "evaluators take the run tier") and the run-level teardown hook
-    /// (`on_stop`) fires in. Over-approximates deliberately: a step that overrides the defaults'
+    /// (`on_stop`) fires in. Over-approximates deliberately: an atom that overrides the defaults'
     /// tier downward does not lower it — confining an evaluator that maybe didn't need it is harmless;
     /// leaving it unconfined when a confined worker ran is the escape.
     ///
@@ -100,21 +100,21 @@ impl RelentlessConfig {
     /// ([`crate::hooks::run`]).
     pub fn run_isolation(&self) -> crate::isolation::Isolation {
         let base = self.defaults.isolation.unwrap_or_default();
-        self.steps.values().filter_map(|b| b.isolation).fold(base, |t, s| t.strongest(s))
+        self.atoms.values().filter_map(|b| b.isolation).fold(base, |t, s| t.strongest(s))
     }
 
     /// The image evaluators run in when [`Self::run_isolation`] is `container`: `evaluator.image`, else
-    /// `defaults.image`, else the ONE image every container step resolves to, else the default
-    /// base image. `Err` (the problem, for `evaluator.image`) when container steps name several
+    /// `defaults.image`, else the ONE image every container atom resolves to, else the default
+    /// base image. `Err` (the problem, for `evaluator.image`) when container atoms name several
     /// different images and neither key says which one the evaluators' toolchain is in.
     pub fn evaluator_image(&self) -> Result<String, String> {
         if let Some(i) = self.evaluator.image.as_ref().or(self.defaults.image.as_ref()) {
             return Ok(i.clone());
         }
         let mut images: Vec<String> = self
-            .steps
+            .atoms
             .keys()
-            .filter_map(|n| self.resolve_step(n).ok())
+            .filter_map(|n| self.resolve_atom(n).ok())
             .filter(|s| s.isolation == crate::isolation::Isolation::Container)
             .map(|s| s.image)
             .collect();
@@ -133,11 +133,11 @@ impl RelentlessConfig {
         }
     }
 
-    /// Every distinct agent the roles give (the worker, the ruler, each step's role) — so `rlt doctor` and the
+    /// Every distinct agent the roles give (the worker, the ruler, each atom's role) — so `rlt doctor` and the
     /// capability check can cover EVERY agent the sequence names (§7.3), not just one.
     pub fn agent_names(&self) -> Vec<String> {
         let mut names = vec![self.defaults.agent.clone(), self.evaluator.agent.clone()];
-        for body in self.steps.values() {
+        for body in self.atoms.values() {
             if let Some(a) = &body.agent {
                 names.push(a.clone());
             }
@@ -148,14 +148,14 @@ impl RelentlessConfig {
     }
 
     /// Read ONLY the worker agent (the inline role `worker`'s), tolerating a missing / unparseable /
-    /// partial file — for `doctor`, which must name an agent when the loop file may be broken.
+    /// partial file — for `doctor`, which must name an agent when the workflow file may be broken.
     /// Missing → `"claude"`.
     pub fn agent_name(path: &Path) -> String {
         read_agent(path, "worker")
     }
 
     /// Read ONLY the ruler agent (the inline role `ruler`'s) — for `evaluate`, which runs an evaluator on
-    /// the RULER off a loop file that may not load.
+    /// the RULER off a workflow file that may not load.
     pub fn ruler_name(path: &Path) -> String {
         read_agent(path, "ruler")
     }
@@ -185,7 +185,7 @@ impl RelentlessConfig {
         dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "project".into())
     }
 
-    /// Fills the agent, model and effort of the worker (`defaults`), the ruler (`evaluator`) and each step whose
+    /// Fills the agent, model and effort of the worker (`defaults`), the ruler (`evaluator`) and each atom whose
     /// `role:` is not `worker` from `roles:`; each problem located. A role left out keeps rlt's default.
     pub(crate) fn apply_roles(&mut self, project: &Path) -> Vec<crate::problem::Problem> {
         use crate::problem::Problem;
@@ -206,10 +206,10 @@ impl RelentlessConfig {
                 problems.push(Problem::new("roles.ruler.effort", "the ruler of a loop takes no effort: its one-shot calls run at the agent's own"));
             }
         }
-        for (name, body) in &mut self.steps {
+        for (name, body) in &mut self.atoms {
             let role = body.role.as_deref().unwrap_or("worker");
             match find(role) {
-                // the worker's role is `defaults`, which the step inherits
+                // the worker's role is `defaults`, which the atom inherits
                 _ if role == "worker" => {}
                 Some(r) => {
                     (body.agent, body.model) = (Some(r.agent.name().to_string()), r.model.clone());
@@ -306,7 +306,7 @@ impl RelentlessConfig {
             }
         }
 
-        let mut exprs: Vec<(&str, &str)> = vec![("workflow.until", self.sequence.done_if.as_str())];
+        let mut exprs: Vec<(&str, &str)> = vec![("workflow.until", self.sequence.until.as_str())];
         for (what, e) in [("abort_if", &self.sequence.abort_if), ("notify_if", &self.sequence.notify_if)] {
             if let Some(e) = e.as_deref() {
                 exprs.push((what, e));
@@ -369,7 +369,7 @@ impl RelentlessConfig {
     }
 }
 
-/// Partial-parse the agent of the inline role `role` from a loop file without the deny_unknown_fields
+/// Partial-parse the agent of the inline role `role` from a workflow file without the deny_unknown_fields
 /// full parse, so it survives a file that is missing / broken / half-written. Missing → `"claude"`.
 fn read_agent(path: &Path, role: &str) -> String {
     let doc: Option<serde_yaml::Value> = std::fs::read_to_string(path).ok().and_then(|t| serde_yaml::from_str(&t).ok());

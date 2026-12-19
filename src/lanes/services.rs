@@ -3,7 +3,7 @@
 //! what the views show of each lane.
 //!
 //! An engine instance holds an `Option<Arc<Shared>>`: `None` is an ordinary run, and every call site keeps its own code then.
-//! The forks of a driver and the lanes of a process file share one: the operator's commands reach them through it, their
+//! The forks of a driver and the lanes of a workflow file share one: the operator's commands reach them through it, their
 //! asks are the run's, and their views are published from it.
 
 use serde::{Deserialize, Serialize};

@@ -1,19 +1,19 @@
-//! What a step was told when it gave its result (SR-P3): kept per step in `rlt/private/instructions/`, so a later
+//! What an atom was told when it gave its result (SR-P3): kept per atom in `rlt/private/instructions/`, so a later
 //! call can say how its instructions changed since. A `--from` after a prompt change otherwise hands the worker
 //! its whole task beside a result that looks done, and it keeps the result as it is.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// How much of the instructions' changes a step gets in its brief.
+/// How much of the instructions' changes an atom gets in its brief.
 const DIFF_LIMIT: usize = 8_000;
 
-/// Where the instructions of the step with key `key` are kept.
+/// Where the instructions of the atom with key `key` are kept.
 fn kept(project: &Path, key: &str) -> PathBuf {
     crate::paths::private_dir(project).join("instructions").join(format!("{key}.md"))
 }
 
-/// Keeps `text` as what the step with key `key` was told for the result it just gave.
+/// Keeps `text` as what the atom with key `key` was told for the result it just gave.
 pub(crate) fn keep(project: &Path, key: &str, text: &str) {
     let path = kept(project, key);
     if let Some(dir) = path.parent() {
@@ -22,8 +22,8 @@ pub(crate) fn keep(project: &Path, key: &str, text: &str) {
     let _ = std::fs::write(path, text);
 }
 
-/// How the instructions `now` differ from those the step's last result was given, as a diff; `None` when they
-/// are the same or none were kept (a step that gave no result yet, or one from before rlt kept them).
+/// How the instructions `now` differ from those the atom's last result was given, as a diff; `None` when they
+/// are the same or none were kept (an atom that gave no result yet, or one from before rlt kept them).
 pub(crate) fn changed(project: &Path, key: &str, now: &str) -> Option<String> {
     let before = kept(project, key);
     let earlier = std::fs::read_to_string(&before).ok()?;

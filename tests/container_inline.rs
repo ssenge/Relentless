@@ -1,4 +1,4 @@
-//! The inline evaluator in the container tier, end to end: the real `rlt` drives a step in a REAL container whose image holds a fake
+//! The inline evaluator in the container tier, end to end: the real `rlt` drives an atom in a REAL container whose image holds a fake
 //! `claude` (`tests/fixtures/container/inline-agent`) and a Linux build of `rlt`, so the Stop hook is the image's own `rlt inline-hook`: it
 //! reads the spec through the bind mount, runs the project's evaluator in the container, and counts its block in the worker-writable
 //! `rlt/state/`.
@@ -43,7 +43,7 @@ fn image(linux_rlt: &Path) -> String {
     tag
 }
 
-/// An inline-evaluated step in a container: `hello` and `notes` must both be met; the fake agent writes `hello.txt`, and `notes.txt` only when
+/// An inline-evaluated atom in a container: `hello` and `notes` must both be met; the fake agent writes `hello.txt`, and `notes.txt` only when
 /// the Stop hook blocks it with a reason.
 fn project(root: &Path, img: &str) -> PathBuf {
     let d = root.join("proj");
@@ -78,7 +78,7 @@ fn project(root: &Path, img: &str) -> PathBuf {
 }
 
 #[test]
-fn a_container_step_runs_the_stop_hook_with_the_images_rlt() {
+fn a_container_atom_runs_the_stop_hook_with_the_images_rlt() {
     let Some(linux_rlt) = std::env::var_os("RLT_LINUX_RLT").map(PathBuf::from) else {
         eprintln!("SKIPPED: RLT_LINUX_RLT names no Linux build of rlt");
         return;

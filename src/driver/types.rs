@@ -131,10 +131,10 @@ impl std::error::Error for Fatal {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Step results
+// Atom results
 // ---------------------------------------------------------------------------------------------
 
-/// Where a step's work ENDED UP. Not a bool, because the driver's next `if` usually has to tell
+/// Where an atom's work ENDED UP. Not a bool, because the driver's next `if` usually has to tell
 /// "staged on the span, waiting for an attempt" from "nothing happened at all".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Landing {
@@ -162,29 +162,29 @@ pub enum Landing {
 pub struct AtomOutcome {
     /// the atom's name, as the driver spelled it.
     pub atom: String,
-    /// the run's session number after this step.
+    /// the run's session number after this atom.
     pub session: u32,
     pub landed: Landing,
     /// the RUN-SET evaluations (the ceiling detectors), in order.
     ///
     /// ⚠ **Empty on the driver path**, and that is correct rather than a gap: nothing is declared to
     /// rlt here (no `abort_if`/`notify_if`/`invariants`), so there is no run-set to run. The evaluators
-    /// a driver asks for are LAZY — they live in `rlt.evaluate(..)`'s per-step cache, not here.
+    /// a driver asks for are LAZY — they live in `rlt.evaluate(..)`'s per-atom cache, not here.
     pub evaluations: Vec<(String, Evaluation)>,
-    /// cumulative output tokens spent by the run as of this step.
+    /// cumulative output tokens spent by the run as of this atom.
     pub tokens: u64,
-    /// cumulative dollars spent by the run as of this step.
+    /// cumulative dollars spent by the run as of this atom.
     pub cost: f64,
-    /// wall-clock seconds this step took.
+    /// wall-clock seconds this atom took.
     pub secs: u64,
     /// the agent process's exit code.
     pub exit: i32,
-    /// the agent's own session this step ran in, if the agent reported one — the handle a later
-    /// step hands to [`crate::driver::Atom::resume`] or [`crate::driver::Atom::fork`] (A-33).
+    /// the agent's own session this atom ran in, if the agent reported one — the handle a later
+    /// atom hands to [`crate::driver::Atom::resume`] or [`crate::driver::Atom::fork`] (A-33).
     #[serde(default)]
     pub agent_session: Option<AgentSession>,
     /// tries made in all, the first included ([`crate::retry`]): a worker session that failed for no fault of the work is
-    /// tried again inside the same step, which stays one record. Absent in a ledger written before retries, meaning 1.
+    /// tried again inside the same atom, which stays one record. Absent in a ledger written before retries, meaning 1.
     #[serde(default = "one_try", skip_serializing_if = "is_one_try")]
     pub attempts: u32,
 }
@@ -197,7 +197,7 @@ fn is_one_try(n: &u32) -> bool {
     *n <= 1
 }
 
-/// An agent's own session: which agent ran it and the id that agent gave it. A step can continue
+/// An agent's own session: which agent ran it and the id that agent gave it. An atom can continue
 /// it ([`crate::driver::Atom::resume`]) or branch off it ([`crate::driver::Atom::fork`]); only the
 /// same agent can, so the agent is part of the handle.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -277,7 +277,7 @@ pub struct Opts {
 // Agent + effort
 // ---------------------------------------------------------------------------------------------
 
-/// Which agent CLI drives a step.
+/// Which agent CLI drives an atom.
 ///
 /// The three unit variants are exactly `backend::KNOWN`; naming them as an enum instead of a string
 /// is the one place where the Rust path is strictly better than YAML, because a typo is a compile
@@ -290,8 +290,8 @@ pub enum Agent {
     Copilot,
     /// A backend the driver implements itself.
     ///
-    /// ⚠ This is **the documented exception** to "`Atom` ≅ `ResolvedStep`, one struct with two
-    /// constructors": a step carrying an `Arc<dyn AgentBackend>` cannot be `Deserialize`, so YAML
+    /// ⚠ This is **the documented exception** to "`Atom` ≅ `ResolvedAtom`, one struct with two
+    /// constructors": an atom carrying an `Arc<dyn AgentBackend>` cannot be `Deserialize`, so YAML
     /// can never express it. The Rust builder is a superset of the YAML shape, not a mirror of it.
     ///
     /// ⛔ It is still a *subprocess* backend. An in-process agent arm was rejected: `isolation:`
@@ -339,11 +339,11 @@ impl std::fmt::Debug for Agent {
     }
 }
 
-/// Thinking effort for a step.
+/// Thinking effort for an atom.
 ///
 /// The vocabulary is `low|medium|high|xhigh|max` — Claude's and Copilot's shared scale
 /// (`backend/mod.rs`). Codex takes no effort flag at all, which is why [`Effort::Default`] exists
-/// and why the field on a step is an `Effort` rather than an `Option<Effort>`: "I did not ask for an
+/// and why the field on an atom is an `Effort` rather than an `Option<Effort>`: "I did not ask for an
 /// effort" is a real, nameable choice, and rlt's blanket `max` would otherwise be a demand no Codex
 /// run could satisfy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -359,8 +359,8 @@ pub enum Effort {
 }
 
 impl Effort {
-    /// The literal loop file/CLI spelling, or `None` for [`Effort::Default`] (= defer to the
-    /// backend). Mirrors `ResolvedStep::effort`'s `Option<String>`, so the two paths agree.
+    /// The literal workflow file/CLI spelling, or `None` for [`Effort::Default`] (= defer to the
+    /// backend). Mirrors `ResolvedAtom::effort`'s `Option<String>`, so the two paths agree.
     pub fn as_str(self) -> Option<&'static str> {
         match self {
             Effort::Default => None,
@@ -409,7 +409,7 @@ mod tests {
     }
 
     /// `Agent` must name exactly the backends `backend::for_name` resolves, or a driver could
-    /// construct a step that refuses at preflight.
+    /// construct an atom that refuses at preflight.
     #[test]
     fn agent_names_match_the_known_backends() {
         let named = [Agent::Claude, Agent::Codex, Agent::Copilot];

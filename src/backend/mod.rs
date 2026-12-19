@@ -8,7 +8,7 @@
 //! # Why there is no `active()` singleton
 //! There was one: a `OnceLock` that latched on FIRST READ and **silently defaulted to Claude**.
 //! The config's `model` / `effort` / `summary.model` / rubric evaluator `model` defaults resolved
-//! THROUGH it — so a loop file could not be PARSED without already knowing the agent, and any
+//! THROUGH it — so a workflow file could not be PARSED without already knowing the agent, and any
 //! parse in the wrong order pinned the wrong agent, silently, first-wins. It shipped that bug
 //! three times: `rlt init --agent codex` (fixed by using `for_name` locally), `rlt doctor` on a
 //! `copilot` project (reported `claude`), and `rlt evaluator <id>`, which never selected a backend at
@@ -241,7 +241,7 @@ pub trait AgentBackend: Send + Sync {
     /// rubric evaluator and the summarizer.
     ///
     /// `isolation` confines it exactly like a worker session (ISOLATION.md §12): an evaluator grading a
-    /// sandboxed step must not itself be an escape hatch. The rubric evaluator already denies tool writes
+    /// sandboxed atom must not itself be an escape hatch. The rubric evaluator already denies tool writes
     /// at the agent-permission layer, but that is defense-in-depth, "NOT a host jail" — so under
     /// `Sandbox` EVERY backend gets the real OS wrapper here too (§2.4; Codex's own
     /// `--sandbox read-only` no longer exempts it). Requires a `cwd` to anchor the jail; a `None`
@@ -264,7 +264,7 @@ pub trait AgentBackend: Send + Sync {
         schema: Option<&str>,
     ) -> Result<OneShot, String>;
 
-    /// Wrap a one-shot's built [`Command`] in the OS sandbox whenever the step is confined — the
+    /// Wrap a one-shot's built [`Command`] in the OS sandbox whenever the atom is confined — the
     /// shared tail of every `one_shot`. A `None` cwd cannot be jailed (no anchor), so it is
     /// returned unwrapped.
     ///
@@ -280,7 +280,7 @@ pub trait AgentBackend: Send + Sync {
     ) -> Result<Command, String> {
         match cwd {
             Some(dir) if isolation == crate::isolation::Isolation::Sandbox => {
-                // `&[]`: a one-shot is not a step, so there is no per-step `readonly` list to
+                // `&[]`: a one-shot is not an atom, so there is no per-atom `readonly` list to
                 // deliver — only the derived `rlt/private/` carve-out, which `wrap` adds itself.
                 crate::isolation::wrap(command, dir, &self.writable_state_paths(), &[])
                     .map_err(|e| e.to_string())
@@ -359,7 +359,7 @@ pub trait AgentBackend: Send + Sync {
     /// [`crate::capability::check`] will put it in the error.
     ///
     /// Copilot, for example, takes `--max-ai-credits <n>` (it bills in GitHub AI Credits, not
-    /// dollars) — passable through the loop file's `worker_args`. Claude returns `None`: rlt's own cost
+    /// dollars) — passable through the workflow file's `worker_args`. Claude returns `None`: rlt's own cost
     /// guard works, so there is nothing to fall back to.
     fn spend_ceiling_hint(&self) -> Option<&'static str> {
         None
@@ -367,7 +367,7 @@ pub trait AgentBackend: Send + Sync {
 
     /// Why `isolation: sandbox` or `container` cannot confine this agent, if it cannot: its work may run in a process
     /// rlt's wrapper does not wrap (a shared background server the CLI hands the session to). `None` (the default):
-    /// the wrapped process does the work. A run that sets such a tier on a step of this agent is refused.
+    /// the wrapped process does the work. A run that sets such a tier on an atom of this agent is refused.
     fn cannot_confine(&self) -> Option<String> {
         None
     }

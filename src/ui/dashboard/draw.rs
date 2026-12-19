@@ -81,7 +81,7 @@ pub(super) fn focusable_block(title: &str, focused: bool) -> Block<'_> {
 }
 
 /// Info block: the run's identity + spend. Line 1 is WHO/WHERE — project, session, phase, and the
-/// current step with its agent + resolved model (§7.4: a mixed run is uninterpretable without it).
+/// current atom with its agent + resolved model (§7.4: a mixed run is uninterpretable without it).
 /// Line 2 is the ledger — tokens, usage, memory, idle, and the stop/abort conditions.
 pub(super) fn draw_info(f: &mut Frame, area: Rect, s: &DashboardState) {
     let project = if s.project.is_empty() { "—" } else { &s.project };
@@ -100,8 +100,8 @@ pub(super) fn draw_info(f: &mut Frame, area: Rect, s: &DashboardState) {
     };
     let halt = if s.halt_when.is_empty() { "—".to_string() } else { s.halt_when.clone() };
     let phase = Span::styled(s.phase.to_string(), Style::default().fg(phase_color(&s.phase)).bold());
-    // the current step + its agent/model (§7.4). `step_model` falls back to the worker-default
-    // `model` so an older state.json (no per-step model) still shows something real.
+    // the current atom + its agent/model (§7.4). `step_model` falls back to the worker-default
+    // `model` so an older state.json (no per-atom model) still shows something real.
     let step = if s.step.is_empty() { "—" } else { s.step.as_str() };
     let step_agent = if s.step_agent.is_empty() { "—" } else { s.step_agent.as_str() };
     let step_model = if !s.step_model.is_empty() {
@@ -132,7 +132,7 @@ pub(super) fn draw_info(f: &mut Frame, area: Rect, s: &DashboardState) {
         label("phase "),
         phase,
         sep(),
-        label("step "),
+        label("atom "),
         Span::styled(step.to_string(), Style::default().fg(Color::Cyan).bold()),
         Span::styled(format!(" [{step_agent} · {step_model}]"), Style::default().fg(Color::Blue)),
     ];
@@ -170,7 +170,7 @@ pub(super) fn draw_info(f: &mut Frame, area: Rect, s: &DashboardState) {
     // ADAPTIVE, unlike its neighbours: every other segment is short and fixed-width, but the reason
     // is a free-text rationale. A fixed 60-char truncation makes the segment ~70 wide, which does
     // not fit an 80-col terminal — and because the greedy loop below STOPS at the first segment that
-    // won't fit, an oversized flag would take done_if/abort_if/memory/idle down with it. So the
+    // won't fit, an oversized flag would take until/abort_if/memory/idle down with it. So the
     // reason is sized to the space actually left, and drops out entirely below that, leaving the
     // badge — which is the part that must survive.
     if let Some(sess) = s.notify_session {
@@ -187,7 +187,7 @@ pub(super) fn draw_info(f: &mut Frame, area: Rect, s: &DashboardState) {
     }
     segments.push(vec![
         sep(),
-        label("done_if "),
+        label("until "),
         Span::styled(s.stop_when.clone(), Style::default().fg(Color::Green)),
         sep(),
         label("abort_if "),
@@ -341,14 +341,14 @@ pub(super) fn evaluator_detail_line(j: &EvaluatorView) -> Line<'static> {
     } else {
         String::new()
     };
-    let flag = if j.invariant { "  [guard]" } else { "" };
+    let flag = if j.invariant { "  [invariant]" } else { "" };
     let mut spans = vec![
         Span::styled(format!("{glyph} "), Style::default().fg(color)),
         Span::styled(format!("{:<18}", fit(&j.name, 18)), Style::default().fg(color).bold()),
     ];
     spans.extend(evaluator_measure_spans(j, color));
     // `evaluator:kind` starts at a CONSTANT column for every row: measure is a fixed 22 cols (below),
-    // delta a fixed 7, and the variable-width `[guard]` flag trails the kind rather than shoving it
+    // delta a fixed 7, and the variable-width `[invariant]` flag trails the kind rather than shoving it
     // right — so the kind column no longer ratchets across guarded/numeric/binary rows.
     spans.extend([
         Span::styled(format!("{:<7}", delta), Style::default().fg(Color::Green)),

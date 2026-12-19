@@ -1,5 +1,5 @@
 //! The map page's data (`rlt serve`): what the workers did (`GET /api/activity`) and the two code graphs a run reads
-//! and writes (`GET /api/map`), from the process file's `ui.map`.
+//! and writes (`GET /api/map`), from the workflow file's `ui.map`.
 //!
 //! A graph is built by Graphify (AST only, offline) from a COPY of the side's files in `rlt/state/map/<side>/src/`:
 //! Graphify writes beside what it reads, and must never write into the project's own folders. It builds in a thread
@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::workflow::process::format::Process;
-use crate::workflow::process::{number::number, template};
+use crate::workflow::runner::format::Program;
+use crate::workflow::runner::{number::number, template};
 
 /// The most events one `/api/activity` answer carries.
 const PAGE: usize = 2000;
@@ -41,9 +41,9 @@ pub struct Resolved {
     pub home: PathBuf,
 }
 
-/// The process file's `ui.map`, or `None` where it declares none.
+/// The workflow file's `ui.map`, or `None` where it declares none.
 pub fn resolve(file: &Path, project: &Path) -> Result<Option<Resolved>, String> {
-    let process = Process::load(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let process = Program::load(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let Some(map) = process.ui.as_ref().and_then(|u| u.map.clone()) else { return Ok(None) };
     let home = file.parent().unwrap_or(Path::new(".")).to_path_buf();
     let vars = template::variables(&process, &number(&process), &home, &project.display().to_string())?;
@@ -299,7 +299,7 @@ fn trace(project: &Path, home: &Path, command: &str) -> Result<Value, String> {
 
 fn run_trace(project: &Path, home: &Path, command: &str) -> Result<Value, String> {
     let mut cmd = Command::new("sh");
-    cmd.arg("-c").arg(format!("{} \"$0\"", crate::workflow::process::exec::absolutize_in(home, command))).arg(project).current_dir(project);
+    cmd.arg("-c").arg(format!("{} \"$0\"", crate::workflow::runner::exec::absolutize_in(home, command))).arg(project).current_dir(project);
     let out = crate::os::proc::run_with_input(cmd, b"", 60)?;
     if !out.success {
         return Err(format!("`{command}` failed: {}", String::from_utf8_lossy(&out.stderr).trim().lines().last().unwrap_or_default()));

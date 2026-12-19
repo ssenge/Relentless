@@ -192,7 +192,7 @@ fn tool_result_text(block: &Value) -> String {
 }
 
 /// True if a stream-json line is a terminal `result` event reporting a real
-/// rate-limit / usage-limit error. GATE: only the terminal result event is scanned, with
+/// rate-limit / usage-limit error. Only the terminal result event is scanned, with
 /// tight API-error patterns (not prose) — so a tool_result that merely mentions "429" or
 /// "rate_limit_error" in passing never trips a false backoff.
 pub fn line_is_rate_limited_result(line: &str) -> bool {

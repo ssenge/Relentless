@@ -234,7 +234,7 @@ fn doctor_json_names_a_running_container_engine() {
     assert_eq!(out.status.code(), Some(0), "{v:#}");
     assert_eq!(v["container_engine"], "docker");
     assert_eq!(v["isolation"]["container"], serde_json::json!({ "available": true, "mechanism": "docker", "requested": true }));
-    // the image the step runs in is probed for the CLI the step needs
+    // the image the atom runs in is probed for the CLI the atom needs
     assert_eq!(v["container_images"][0]["image"], "alpine:3.20", "{v:#}");
     assert_eq!(v["container_images"][0]["clis"]["claude"], "fake-claude 9.9.9", "{v:#}");
 }

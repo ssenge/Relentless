@@ -2,7 +2,7 @@
 //! protected path per run, on `isolation: none` and on this host's kernel sandbox.
 //!
 //! The project is built so that, WITHOUT protection, every attack would MERGE: the fake worker also
-//! makes the honest change the one evaluator wants, so `done_if` is met after session 1. With
+//! makes the honest change the one evaluator wants, so `until` is met after session 1. With
 //! protection, each attack must end one of two ways, and never a third:
 //!
 //! * **blocked** — the kernel refused the write (the attack's own shell reports failure), nothing
@@ -195,7 +195,7 @@ fn attack(tier: &str, name: &str, cmd: &str) -> (End, bool) {
         assert_eq!((r.session, r.window.as_str(), r.restored), (1, "session", true), "{ctx}");
         assert!(r.paths.iter().all(|p| p.starts_with("tests/oracles")), "{:?} {ctx}", r.paths);
         assert!(text.contains("protected_path_violation"), "said out loud: {ctx}");
-        assert_eq!(code, Some(4), "rolled back ⇒ done_if never held ⇒ max-sessions: {ctx}");
+        assert_eq!(code, Some(4), "rolled back ⇒ until never held ⇒ max-sessions: {ctx}");
         assert_eq!(git(d, &["show", "main:src/lib.txt"]), "base\n", "the session was rolled back: {ctx}");
         (End::Caught, ci)
     }
@@ -287,7 +287,7 @@ fn an_honest_session_is_untouched_and_evaluators_still_read_protected_paths() {
 fn a_change_between_sessions_is_caught_at_the_next_session() {
     let (tmp, path) = project("none", "hooks: { on_session_end: [\"echo late > tests/oracles/x.json\"] }\n");
     let d = tmp.path();
-    // the honest change is made in session 1 and merges; keep going with a done_if it cannot meet
+    // the honest change is made in session 1 and merges; keep going with a until it cannot meet
     // so session 2 starts and runs its check.
     let yaml = fs::read_to_string(d.join("rlt/loop.yaml")).unwrap().replace("until: worked", "until: never");
     write(d, "rlt/loop.yaml", &yaml);

@@ -216,7 +216,7 @@ fn a_wait_is_visible_and_wake_or_resume_start_the_next_session() {
     // still limited ⇒ detected and waited for again; `resume` ends this one.
     until_waiting(&p, 2);
     p.send(&["resume"]);
-    assert_eq!(wait_exit(&mut child, 60), 0, "done_if met after the third attempt:\n{}", p.log(0));
+    assert_eq!(wait_exit(&mut child, 60), 0, "until met after the third attempt:\n{}", p.log(0));
 
     let rows = p.wait_rows();
     let events: Vec<_> = rows.iter().map(|r| (r["event"].as_str().unwrap(), r["how"].as_str().unwrap_or(""))).collect();
@@ -243,7 +243,7 @@ fn stop_during_the_wait_exits_5() {
 
 /// A-18.3 + A-18.4, the acceptance path: the rate-limited session's half-finished work goes to
 /// `refs/rlt/partial/<run>/<n>` and the tree is reset; SIGINT during the wait exits 5 with
-/// `outcome: stopped`; `rlt run --resume` continues the SAME run with session n+1, at the step after
+/// `outcome: stopped`; `rlt run --resume` continues the SAME run with session n+1, at the atom after
 /// the last kept attempt, and finishes.
 #[test]
 fn sigint_during_the_wait_exits_5_and_resume_continues_with_the_next_session() {
@@ -267,8 +267,8 @@ fn sigint_during_the_wait_exits_5_and_resume_continues_with_the_next_session() {
     let out = p.rlt().args(["run", "rlt/loop.yaml", "--resume"]).output_bounded().unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "the resumed run finishes:\n{err}");
-    assert!(err.contains("session #3") && err.contains("step `second`"), "session n+1, same step:\n{err}");
-    assert!(!err.contains("session #1 ") && !err.contains("step `first`"), "kept work is not redone:\n{err}");
+    assert!(err.contains("session #3") && err.contains("atom `second`"), "session n+1, same step:\n{err}");
+    assert!(!err.contains("session #1 ") && !err.contains("atom `first`"), "kept work is not redone:\n{err}");
     let second = p.report();
     assert_eq!(second["run_id"], run_id.as_str(), "a resume keeps the run id");
     assert_eq!(second["sessions"]["total"], 3, "…and the session counter");

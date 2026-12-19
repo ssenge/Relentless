@@ -1,12 +1,12 @@
-//! A step's brief, put together: its own task with sections after it, or before it for what is new in a
-//! session that continues the step's own (a review, a note, the changes since), which a worker reads first
+//! An atom's brief, put together: its own task with sections after it, or before it for what is new in a
+//! session that continues the atom's own (a review, a note, the changes since), which a worker reads first
 //! where it takes the rest for known and skims it; what leads also goes into such a session's opening message.
 
 use anyhow::anyhow;
 
 use crate::driver::{Fatal, Atom};
 
-/// The step's own task with `section` added at its end.
+/// The atom's own task with `section` added at its end.
 pub fn with_section(step: &Atom, section: &str) -> Result<Atom, Fatal> {
     if section.trim().is_empty() {
         return Ok(step.clone());
@@ -14,8 +14,8 @@ pub fn with_section(step: &Atom, section: &str) -> Result<Atom, Fatal> {
     Ok(step.clone().prompt(format!("{}\n\n{section}\n", task(step)?)))
 }
 
-/// The step's own task with `section` before it, and `section` as the step's news: a session that continues
-/// the step's own gets it in its opening message too.
+/// The atom's own task with `section` before it, and `section` as the atom's news: a session that continues
+/// the atom's own gets it in its opening message too.
 pub fn with_lead(step: &Atom, section: &str) -> Result<Atom, Fatal> {
     Ok(step.clone().prompt(format!("{section}\n\n{}\n", task(step)?)).news(section))
 }
@@ -28,7 +28,7 @@ pub fn stopped_section(dir: &std::path::Path, step: &str) -> String {
         return String::new();
     }
     let mut out = String::from(
-        "## Work a stopped session left\n\nAn earlier session of this step was stopped before its work was verified \
+        "## Work a stopped session left\n\nAn earlier session of this atom was stopped before its work was verified \
          or merged. What it did is kept on the refs below, and rlt does not merge it: you decide what of it holds. \
          Look with `git diff <base> <ref>` (all of it) or `git show <ref>:<path>` (a file); take a file as it is with \
          `git checkout <ref> -- <path>`. Take only what this task needs and is right, and check it like your own \
@@ -39,7 +39,7 @@ pub fn stopped_section(dir: &std::path::Path, step: &str) -> String {
     out
 }
 
-/// The step's brief as it stands: its prompt, or its prompt file read now.
+/// The atom's brief as it stands: its prompt, or its prompt file read now.
 pub fn task(step: &Atom) -> Result<String, Fatal> {
     match &step.prompt_file {
         Some(file) => {

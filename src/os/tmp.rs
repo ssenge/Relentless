@@ -1,4 +1,4 @@
-//! A short temp folder per worker session, evaluator and script step: `/tmp/rlt-<run>/<n>/`.
+//! A short temp folder per worker session, evaluator and script atom: `/tmp/rlt-<run>/<n>/`.
 //!
 //! Every session gets its own `TMPDIR`, emptied when it ends, so what a test or a tool leaves there (one project made
 //! 682 synthesised stacks of 34 MB each in a day) never piles up on the host. The path is short on purpose: a unix

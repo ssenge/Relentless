@@ -1,11 +1,11 @@
 //! Render the four-stage loop to an SVG for the README.
 //!
 //! Deliberately simple: four nodes on a circle, arrows clockwise, closing back to INJECT.
-//! RUN is filled — it is the one stochastic step (the model). The other three are outlined:
+//! RUN is filled — it is the one stochastic stage (the model). The other three are outlined:
 //! plain, deterministic code. No sub-boxes, no branch arrows; the detail belongs in the docs.
 //!
 //! Drawn programmatically rather than hand-written so it can't drift from the real
-//! `src/loop_.rs` stage names.
+//! `src/loop_engine.rs` stage names.
 //!
 //! Usage:  cargo run --example loop_svg > assets/loop.svg
 //!         rsvg-convert -z 2 -o assets/loop.png assets/loop.svg
@@ -25,9 +25,9 @@ const RUN_FILL: &str = "#1f6feb";
 /// (label, sub-label, angle in degrees; 0° = top, clockwise)
 const STAGES: [(&str, &str, f64); 4] = [
     ("INJECT", "state + steering → prompt", 0.0),
-    ("RUN", "Claude Code — one fresh `claude -p` session", 90.0),
+    ("RUN", "one fresh agent session", 90.0),
     ("EVALUATE", "evaluators run against the filesystem", 180.0),
-    ("ATTEMPT", "keep or roll back · repeat until done_if", 270.0),
+    ("ATTEMPT", "keep or roll back", 270.0),
 ];
 
 fn pos(angle_deg: f64, radius: f64) -> (f64, f64) {

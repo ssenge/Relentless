@@ -9,7 +9,7 @@ use crate::workflow::term::{Contract, Invariant};
 
 impl Walk<'_> {
     /// The condition of a combinator (`until`, `when`, a `choice`'s `until`, `keep_if`): only the interpreter reads one
-    /// (the loop engine's are the assembly's; the process runner's `when` is a command its own check reads).
+    /// (the loop engine's are the assembly's; the runner's `when` is a command its own check reads).
     pub(super) fn combinator_condition(&mut self, at: &str, expr: &str) {
         if self.scope.engine == Engine::Interpreter {
             self.condition(at, expr);

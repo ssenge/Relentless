@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 
-use crate::loop_::{RLTScratch, RLTState, Flow, Handler, LifecycleEvent, LoopState, RunOutcome};
+use crate::loop_engine::{RLTScratch, RLTState, Flow, Handler, LifecycleEvent, LoopState, RunOutcome};
 
 /// Institutional memory: the post-evaluator refinement fold. Attempted on the floor fold (`scratch.mem_folded`)
 /// and reads `scratch.rolled_back` + the summary — exactly the old post-evaluator fold.
@@ -96,7 +96,7 @@ impl Handler for CheckRunStop {
         }
         if decided == Some(Outcome::Done) {
             let (mt, tt) = ctx.eng.tally();
-            eprintln!("\n✔ done_if satisfied — {mt}/{tt} goals met. Done after {} session(s).", ctx.session);
+            eprintln!("\n✔ until satisfied — {mt}/{tt} goals met. Done after {} session(s).", ctx.session);
             ctx.emit(LifecycleEvent::Finished {
                 reason: format!("{mt}/{tt} goals met after {} session(s)", ctx.session),
                 ledger_tag: "goals-met".into(),

@@ -3,7 +3,7 @@
 //! `refs/rlt/partial/<run>/<session>` and the tree goes back to where the session started.
 
 use crate::features::inject::base_ref;
-use crate::loop_::{RLTState, LoopState};
+use crate::loop_engine::{RLTState, LoopState};
 
 /// Remember the untracked files that exist right before the worker starts, so a later reset removes
 /// only the files the SESSION created. Called by `LaunchWorker`.
@@ -12,7 +12,7 @@ pub fn note_untracked_before(ctx: &mut LoopState) {
     ctx.ext.get::<RLTState>().git.untracked_before = Some(files);
 }
 
-/// Save the current session's unverified work to its partial ref, reset the tree, and step off the
+/// Save the current session's unverified work to its partial ref, reset the tree, and atom off the
 /// session branch. Returns the ref when anything was saved.
 ///
 /// The session branch is deleted only when nothing on it can be lost: it carried no commits of its
@@ -26,7 +26,7 @@ pub fn save_and_reset(ctx: &mut LoopState) -> Option<String> {
     let ahead = branch.as_deref().is_some_and(|b| !crate::git::branch_has_no_new_commits(&ctx.dir, &base, b));
     let dirty = crate::git::has_uncommitted_work(&ctx.dir, keep.as_deref());
     let saved = crate::git::save_partial(&ctx.dir, &ctx.clock.run_id, ctx.session, ahead, keep.as_deref());
-    if let (Some(r), Some(step)) = (&saved, &ctx.cur_step) {
+    if let (Some(r), Some(step)) = (&saved, &ctx.cur_atom) {
         crate::git::note_ref_step(&ctx.dir, r, &step.name);
     }
     if dirty && saved.is_none() {

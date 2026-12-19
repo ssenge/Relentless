@@ -231,7 +231,7 @@ fn aggregates_range_over_the_dod_set_not_the_run_set() {
     // THE quantifier split (§5.3): `stalled` is a run-set-only evaluator (named in an `until:`/
     // `notify_if` condition, so in_dod:false) and is UNMET; `feature` is in the DoD-set and met.
     // If the aggregates ranged
-    // over the run-set, `done_if: all_goals` could not fire until `stalled` was met — i.e. the
+    // over the run-set, `until: all_goals` could not fire until `stalled` was met — i.e. the
     // loop would "succeed" only once it got stuck. They must range over the DoD-set, so:
     let feature = g("feature", true, false); // in_dod:true (via the helper)
     let mut stalled = g("stalled", false, false);
@@ -446,15 +446,15 @@ fn float_literals_survive_the_dotted_lexer() {
 #[test]
 fn any_evaluator_error_is_true_only_when_an_evaluator_that_ran_errored() {
     let goals = [g("a", true, false)];
-    // no evaluator errored this step
+    // no evaluator errored this atom
     assert!(!evaluate("any_evaluator_error", &StopContext::from_evaluators(&goals)).unwrap());
-    // an evaluator that RAN this step errored
+    // an evaluator that RAN this atom errored
     let errs = vec!["coverage".to_string()];
     let ctx = StopContext { evaluator_errors: &errs, ..StopContext::from_evaluators(&goals) };
     assert!(evaluate("any_evaluator_error", &ctx).unwrap());
     // composes into a real abort guard
     assert!(evaluate("all_goals OR any_evaluator_error", &ctx).unwrap());
-    // NOT stale: the set is per-step, so a step where no evaluator ran is false even though the
+    // NOT stale: the set is per-atom, so an atom where no evaluator ran is false even though the
     // goal's own last_evaluation may still carry an old error.
     let stale = [errored("coverage")];
     assert!(!evaluate("any_evaluator_error", &StopContext::from_evaluators(&stale)).unwrap());

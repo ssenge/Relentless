@@ -36,12 +36,12 @@ pub enum Outcome {
     /// when the span later merges; readers of "was met" and `stalled` ignore `staged` rows.
     Staged,
     /// `sequence.merge_requires_improvement` refused the merge: nothing regressed and nothing
-    /// improved. The work did not land, so "was met" ignores it; `stalled` counts it as a step in
+    /// improved. The work did not land, so "was met" ignores it; `stalled` counts it as an atom in
     /// which nothing moved.
     NoImprovement,
     /// the session changed nothing git-visible: there was no merge to decide about, and its evaluations
     /// are a reading of base itself. "Was met" ignores it (nothing landed); `stalled` counts it as a
-    /// step, with its own readings — the ones the next session starts from.
+    /// atom, with its own readings — the ones the next session starts from.
     NoChanges,
 }
 
@@ -51,7 +51,7 @@ pub enum Outcome {
 pub struct EvaluationRecord {
     /// the session that produced it; `None` for the baseline pass (§5.5.1).
     pub session: Option<u32>,
-    /// which step's session ran the evaluator (§5.4 step name).
+    /// which atom's session ran the evaluator (§5.4 atom name).
     pub step: String,
     /// the evaluator / goal id.
     pub evaluator: String,

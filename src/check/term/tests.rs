@@ -127,7 +127,7 @@ fn a_condition_parses_and_resolves_to_a_name_or_a_file() {
 #[test]
 fn each_engine_checks_the_conditions_it_reads() {
     let w = term("{ seq: [{ when: \"scripts/has.sh x\", do: { script: { id: s, precondition: [nope] } } }, ghost] }");
-    let process = Scope { engine: Engine::Process, ..scope(&[]) };
+    let process = Scope { engine: Engine::Program, ..scope(&[]) };
     assert_eq!(found(&w, &process), [(Severity::Error, "workflow.seq[0].do.script.precondition[0]".to_string())]);
     assert!(found(&w, &Scope { engine: Engine::Loop, ..scope(&[]) }).is_empty());
     let interpreted: Vec<String> = found(&w, &scope(&[])).into_iter().map(|(_, p)| p).collect();

@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::node::Workflow;
-use crate::workflow::process::format::Check;
+use crate::workflow::runner::format::Check;
 
 /// An export's parameters, filled by its caller. The one kind built: `postcondition`.
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]

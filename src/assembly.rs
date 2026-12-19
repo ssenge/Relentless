@@ -2,7 +2,7 @@
 
 use std::path::Path;
 use anyhow::Result;
-use crate::core::config::{RelentlessConfig, SeqStep};
+use crate::core::config::{RelentlessConfig, WalkEntry};
 use crate::core::engine::Engine;
 use crate::core::model::Evaluator;
 use crate::core::stop;
@@ -12,7 +12,7 @@ use crate::problem::{self, Problem};
 /// `rlt plan`).
 pub struct Assembly {
     pub engine: Engine,
-    pub steps: Vec<SeqStep>,
+    pub walk: Vec<WalkEntry>,
 }
 
 /// A refused [`build`]: EVERY problem found, plus the evaluators that did resolve — so `rlt check` can
@@ -23,7 +23,7 @@ pub struct Refused {
 }
 
 /// Build the run-set engine + validate the sequence from `cfg` (§5.3/§5.4). Refuses at startup:
-/// an unknown step name, an all-`stage_only` sequence (nothing could ever merge), an unbounded or
+/// an unknown atom name, an all-`stage_only` sequence (nothing could ever merge), an unbounded or
 /// zero repetition, an evaluator name that resolves to no file, or a ratchet that cannot mean anything.
 ///
 /// The startup face of [`build`]: every problem in ONE error (a lone problem reads exactly as it
@@ -31,8 +31,8 @@ pub struct Refused {
 ///
 /// # The DRIVER variant (BUILD.md §3.6)
 ///
-/// An EMPTY `sequence.steps` **is** a Rust-driver project: the flow lives in the driver's own
-/// `for`/`if`, so there is no entry list to validate and no `done_if` for rlt to evaluate. Every
+/// An EMPTY `sequence.atoms` **is** a Rust-driver project: the flow lives in the driver's own
+/// `for`/`if`, so there is no entry list to validate and no `until` for rlt to evaluate. Every
 /// refusal below is about the entry list, so with no entries there is nothing to refuse — and the
 /// all-`stage_only` guard would otherwise reject every driver project outright.
 /// The resulting run-set is EMPTY (nothing is declared to rlt on that path: no `abort_if`, no
@@ -54,17 +54,17 @@ pub fn build(cfg: &RelentlessConfig, config_base: &Path, project: &Path) -> std:
         eprintln!("  ⚠ could not refresh ~/.rlt/evaluators: {e}");
     }
 
-    let entries = &cfg.sequence.steps;
+    let entries = &cfg.sequence.walk;
     let driver = entries.is_empty();
     let mut problems: Vec<Problem> = Vec::new();
 
     for (i, e) in entries.iter().enumerate() {
         problems.extend(entry_problems(cfg, i, e));
     }
-    // an all-`stage_only` sequence never merges, so `done_if` can never fire (§5.7) — refuse.
+    // an all-`stage_only` sequence never merges, so `until` can never fire (§5.7) — refuse.
     let has_verified = entries
         .iter()
-        .any(|e| cfg.steps.get(&e.step).map(|b| !b.stage_only).unwrap_or(false));
+        .any(|e| cfg.atoms.get(&e.atom).map(|b| !b.stage_only).unwrap_or(false));
     if !driver && !has_verified {
         problems.push(Problem::new(
             "workflow",
@@ -135,9 +135,9 @@ pub fn build(cfg: &RelentlessConfig, config_base: &Path, project: &Path) -> std:
     // The expressions themselves — the checks `Engine::new` makes, one per key so each problem is
     // located. An expression naming an unresolved evaluator is skipped: its one real problem (the
     // missing file) is already listed, and "unknown identifier" would only repeat it.
-    let done_if = (!driver).then(|| cfg.sequence.done_if.clone());
+    let until = (!driver).then(|| cfg.sequence.until.clone());
     let attempt = crate::core::ratchet::Attempt::new(declared.ratchets, cfg.sequence.oscillation_window).with_bases(declared.bases);
-    let groups = groups_for(cfg, done_if.as_deref());
+    let groups = groups_for(cfg, until.as_deref());
 
     // `merge_requires_improvement` with nothing that COULD improve — no DoD-set evaluator, no ratchet —
     // would never merge a session. Refused like the all-`stage_only` sequence, for the same reason.
@@ -155,7 +155,7 @@ pub fn build(cfg: &RelentlessConfig, config_base: &Path, project: &Path) -> std:
     }
 
     for (path, expr) in [
-        ("workflow.until", done_if.as_ref()),
+        ("workflow.until", until.as_ref()),
         ("abort_if", cfg.sequence.abort_if.as_ref()),
         ("notify_if", cfg.sequence.notify_if.as_ref()),
     ] {
@@ -172,17 +172,17 @@ pub fn build(cfg: &RelentlessConfig, config_base: &Path, project: &Path) -> std:
     if !problems.is_empty() {
         return Err(Refused { problems, evaluators: evaluators_vec });
     }
-    match Engine::with_attempt(evaluators_vec, done_if, cfg.sequence.abort_if.clone(), cfg.sequence.notify_if.clone(), attempt, groups) {
-        Ok(engine) => Ok(Assembly { engine, steps: cfg.sequence.steps.clone() }),
+    match Engine::with_attempt(evaluators_vec, until, cfg.sequence.abort_if.clone(), cfg.sequence.notify_if.clone(), attempt, groups) {
+        Ok(engine) => Ok(Assembly { engine, walk: cfg.sequence.walk.clone() }),
         Err(e) => Err(Refused { problems: vec![Problem::new("workflow", format!("{e:#}"))], evaluators: vec![] }),
     }
 }
 
-/// The configured groups, with what the attempt needs: the groups `done_if` names (verified as a unit)
-/// and the evaluators it holds one by one (named bare in `done_if`, or invariants).
-fn groups_for(cfg: &RelentlessConfig, done_if: Option<&str>) -> crate::core::groups::Groups {
+/// The configured groups, with what the attempt needs: the groups `until` names (verified as a unit)
+/// and the evaluators it holds one by one (named bare in `until`, or invariants).
+fn groups_for(cfg: &RelentlessConfig, until: Option<&str>) -> crate::core::groups::Groups {
     let mut g = crate::core::groups::Groups::from_map(cfg.sequence.groups.clone());
-    if let Some(d) = done_if {
+    if let Some(d) = until {
         g.attempted = stop::subsets(d).unwrap_or_default().into_iter().filter(|s| g.map.contains_key(s)).collect();
         g.direct = stop::evaluator_names(d).unwrap_or_default().into_iter().collect();
     }
@@ -191,15 +191,15 @@ fn groups_for(cfg: &RelentlessConfig, done_if: Option<&str>) -> crate::core::gro
 }
 
 /// The refusals for ONE entry of the walk: an unknown atom name, and a repetition that is unbounded or zero.
-fn entry_problems(cfg: &RelentlessConfig, i: usize, e: &SeqStep) -> Vec<Problem> {
+fn entry_problems(cfg: &RelentlessConfig, i: usize, e: &WalkEntry) -> Vec<Problem> {
     let at = cfg.sequence.entry_path(i);
     let mut out = Vec::new();
     // every atom name must be a key in `atoms:` (§5.4).
-    if !cfg.steps.contains_key(&e.step) {
-        let defined: Vec<&str> = cfg.steps.keys().map(String::as_str).collect();
+    if !cfg.atoms.contains_key(&e.atom) {
+        let defined: Vec<&str> = cfg.atoms.keys().map(String::as_str).collect();
         out.push(Problem::new(
             at.clone(),
-            format!("the workflow names unknown atom `{}` — defined atoms: {}", e.step, defined.join(", ")),
+            format!("the workflow names unknown atom `{}` — defined atoms: {}", e.atom, defined.join(", ")),
         ));
     }
     // the repetition must be BOUNDED and non-zero, or the walk either spins forever on one
@@ -209,11 +209,11 @@ fn entry_problems(cfg: &RelentlessConfig, i: usize, e: &SeqStep) -> Vec<Problem>
     if e.until.is_some() && e.max.is_none() {
         out.push(Problem::new(
             format!("{at}.until"),
-            format!("atom `{}`: `until:` requires `max:` — an unbounded repetition is not expressible in a workflow file.", e.step),
+            format!("atom `{}`: `until:` requires `max:` — an unbounded repetition is not expressible in a workflow file.", e.atom),
         ));
     }
     if e.max == Some(0) {
-        out.push(Problem::new(format!("{at}.max"), format!("atom `{}`: `max: 0` dispatches nothing — it must be >= 1.", e.step)));
+        out.push(Problem::new(format!("{at}.max"), format!("atom `{}`: `max: 0` dispatches nothing — it must be >= 1.", e.atom)));
     }
     out
 }
@@ -227,22 +227,22 @@ struct Named {
 
 /// The run-set, in run-set order, each name with the key that first named it.
 ///
-/// DoD-set = done_if ∪ invariants; run-set = DoD ∪ abort_if ∪ notify_if ∪ every `until:` ∪ every
+/// DoD-set = until ∪ invariants; run-set = DoD ∪ abort_if ∪ notify_if ∪ every `until:` ∪ every
 /// ratchet key ∪ every group member (§5.3). A group an expression uses as a subset contributes its
-/// members on that expression's terms — so a group in `done_if` is in the DoD-set.
+/// members on that expression's terms — so a group in `until` is in the DoD-set.
 /// On the driver path there is no DoD at all — rlt is never told what "done" means, so it must
-/// not claim success. `Sequence::done_if` still carries its YAML default; it is simply not read.
+/// not claim success. `Sequence::until` still carries its YAML default; it is simply not read.
 ///
 /// `notify_if` joins the RUN-SET on exactly the same terms as `abort_if` (STUCK_NOTIFY §12.1): its
-/// detectors must EXECUTE each step, but they are machinery, not goals — never in the DoD-set, so
+/// detectors must EXECUTE each atom, but they are machinery, not goals — never in the DoD-set, so
 /// `all_goals` can't be blocked by `stuck` and the regression attempt (scoped to `in_dod`) can't roll
 /// a session back because a detector flipped. An `until:` expression joins on the same terms: its
-/// evaluators must execute every step or the condition could never become true.
+/// evaluators must execute every atom or the condition could never become true.
 fn run_set(cfg: &RelentlessConfig, driver: bool, problems: &mut Vec<Problem>) -> Vec<Named> {
     let seq = &cfg.sequence;
     let mut out: Vec<Named> = Vec::new();
     if !driver {
-        add_names(&mut out, problems, "workflow.until".into(), &seq.done_if, true, &seq.groups);
+        add_names(&mut out, problems, "workflow.until".into(), &seq.until, true, &seq.groups);
     }
     for (i, inv) in seq.invariants.iter().enumerate() {
         add_name(&mut out, inv, format!("invariant.conditions[{i}]"), true);
@@ -253,18 +253,18 @@ fn run_set(cfg: &RelentlessConfig, driver: bool, problems: &mut Vec<Problem>) ->
     if let Some(n) = &seq.notify_if {
         add_names(&mut out, problems, "notify_if".into(), n, false, &seq.groups);
     }
-    for (i, e) in seq.steps.iter().enumerate() {
+    for (i, e) in seq.walk.iter().enumerate() {
         if let Some(c) = &e.until {
             add_names(&mut out, problems, format!("{}.until", seq.entry_path(i)), c, false, &seq.groups);
         }
     }
     if !driver {
-        for (name, body) in &cfg.steps {
+        for (name, body) in &cfg.atoms {
             contract_names(&mut out, problems, &format!("atoms.{name}"), &body.contract, &seq.groups);
         }
     }
     // A RATCHETED evaluator joins the run-set on the same terms as an `until:` evaluator: it must EXECUTE
-    // every verified step or there is no value to hold to its reference — and it stays OUT of the
+    // every verified atom or there is no value to hold to its reference — and it stays OUT of the
     // DoD-set, because the ratchet is an attempt rule, not a goal. On the driver path evaluators are lazy
     // and named by the driver, so the ratchet is kept but nothing joins a run-set.
     for (name, spec) in &seq.ratchet {
@@ -276,7 +276,7 @@ fn run_set(cfg: &RelentlessConfig, driver: bool, problems: &mut Vec<Problem>) ->
         }
     }
     // Every member of every GROUP joins the run-set, named by a condition or not (a group in
-    // `done_if` already put its members in the DoD-set above). A group that cannot mean anything —
+    // `until` already put its members in the DoD-set above). A group that cannot mean anything —
     // a name the grammar cannot read, no members, a member twice — is refused at its own key.
     for (g, members) in &seq.groups {
         for (path, msg) in crate::core::groups::problems(g, members) {
@@ -301,13 +301,13 @@ fn run_set(cfg: &RelentlessConfig, driver: bool, problems: &mut Vec<Problem>) ->
 }
 
 /// The evaluators an atom's contract names join the run-set on the terms of an `until:` evaluator (machinery, never a
-/// goal): they must execute every verified step for the engine to read its precondition, postcondition and invariant.
+/// goal): they must execute every verified atom for the engine to read its precondition, postcondition and invariant.
 /// An atom's ratchet must say its `direction`.
 fn contract_names(
     out: &mut Vec<Named>,
     problems: &mut Vec<Problem>,
     at: &str,
-    c: &crate::core::contract::StepContract,
+    c: &crate::core::contract::AtomContract,
     groups: &std::collections::BTreeMap<String, Vec<String>>,
 ) {
     for (key, list) in [("precondition", &c.precondition), ("postcondition", &c.postcondition), ("invariant.conditions", &c.stays)] {
@@ -379,9 +379,9 @@ mod tests {
         crate::workflow::term::loop_config(&body).unwrap_or_else(|e| panic!("test config must parse: {e}\n--- body ---\n{body}"))
     }
 
-    /// `cfg_with`'s twin for the entry shape: `seq_steps` is the whole `sequence.steps` list as it
-    /// would be written inline in YAML. One verified step (`worker`) is always defined.
-    fn cfg_with_steps(seq_steps: &str) -> RelentlessConfig {
+    /// `cfg_with`'s twin for the entry shape: `seq_steps` is the whole `sequence.atoms` list as it
+    /// would be written inline in YAML. One verified atom (`worker`) is always defined.
+    fn cfg_with_atoms(seq_steps: &str) -> RelentlessConfig {
         let body = format!(
             "atoms: {{ worker: {{}} }}\nworkflow: {{ until: goal, do: {{ seq: {seq_steps} }} }}\n"
         );
@@ -398,7 +398,7 @@ mod tests {
     }
 
     /// THE PORTED REFUSAL (BUILD.md §4 row 12, RUST_API §11.3(2)). An all-`stage_only` sequence can
-    /// never merge, so `done_if` can never fire — and the failure is INVISIBLE until the ceiling
+    /// never merge, so `until` can never fire — and the failure is INVISIBLE until the ceiling
     /// fires hours later, which is why this stays a STARTUP check. It now reads the serde entry
     /// structs (`e.step`) instead of a parsed statement list; the fixture is all that changed.
     #[test]
@@ -416,10 +416,10 @@ mod tests {
         }
     }
 
-    /// The other half of the same rule: ONE verified step is enough, whatever the entry looks like.
-    /// A repeated (`times:`) or bounded (`until:`+`max:`) entry is still a verified step.
+    /// The other half of the same rule: ONE verified atom is enough, whatever the entry looks like.
+    /// A repeated (`times:`) or bounded (`until:`+`max:`) entry is still a verified atom.
     #[test]
-    fn one_verified_step_anywhere_in_the_sequence_is_enough() {
+    fn one_verified_atom_anywhere_in_the_sequence_is_enough() {
         let tmp = base_with_evaluators(&["goal"]);
         let body = "atoms: { stage: { stage_only: true }, worker: {} }\n\
                     workflow: { until: goal, do: { seq: [stage, { until: goal, max: 3, do: worker }] } }\n";
@@ -429,7 +429,7 @@ mod tests {
 
     /// BUILD.md §3.6 / §12.6: an EMPTY `sequence:` is a DRIVER project — it starts, and NEITHER
     /// startup refusal fires (the all-`stage_only` one would otherwise reject every driver project,
-    /// which has no `steps:` at all).
+    /// which has no `atoms:` at all).
     #[test]
     fn an_empty_sequence_assembles_and_neither_refusal_fires() {
         let tmp = base_with_evaluators(&["goal"]);
@@ -440,12 +440,12 @@ mod tests {
         }
     }
 
-    /// A name in an entry that is not a key in `steps:` is the same hard startup error it always was
+    /// A name in an entry that is not a key in `atoms:` is the same hard startup error it always was
     /// (§5.4) — the check moved from a statement's `step_names()` to the one `e.step` field, not away.
     #[test]
-    fn an_entry_naming_an_unknown_step_is_refused() {
+    fn an_entry_naming_an_unknown_atom_is_refused() {
         let tmp = base_with_evaluators(&["goal"]);
-        let cfg = cfg_with_steps("[worker, ghost]");
+        let cfg = cfg_with_atoms("[worker, ghost]");
         let err = assemble_err(&cfg, tmp.path());
         assert!(err.contains("ghost"), "the refusal must NAME the unknown step, got: {err}");
     }
@@ -460,18 +460,18 @@ mod tests {
             ("[{ until: goal, do: worker }]", "max"),
             ("[{ until: goal, max: 0, do: worker }]", ">= 1"),
         ] {
-            let err = assemble_err(&cfg_with_steps(steps), tmp.path());
+            let err = assemble_err(&cfg_with_atoms(steps), tmp.path());
             assert!(err.contains(needle), "`{steps}` must be refused mentioning `{needle}`, got: {err}");
         }
     }
 
     /// An `until:` expression is a RUN-SET member on exactly the terms the old `if` condition was:
-    /// its evaluator must EXECUTE every step or the condition could never become true, and it must stay
+    /// its evaluator must EXECUTE every atom or the condition could never become true, and it must stay
     /// out of the DoD-set (it is machinery, not a goal).
     #[test]
     fn an_until_condition_evaluator_joins_the_run_set_but_never_the_dod() {
         let tmp = base_with_evaluators(&["goal", "converged"]);
-        let cfg = cfg_with_steps("[{ until: \"converged.value >= 85\", max: 3, do: worker }]");
+        let cfg = cfg_with_atoms("[{ until: \"converged.value >= 85\", max: 3, do: worker }]");
         let asm = assemble(&cfg, tmp.path(), tmp.path()).expect("an until-condition evaluator must assemble");
         let c = asm
             .engine
@@ -484,7 +484,7 @@ mod tests {
     }
 
     /// THE §12.1 REGRESSION — the gap that would have made the whole feature dead on arrival. An evaluator
-    /// named ONLY in `notify_if` (in no `done_if`, no `invariants`, no `abort_if`, no `if` condition)
+    /// named ONLY in `notify_if` (in no `until`, no `invariants`, no `abort_if`, no `if` condition)
     /// must join the RUN-SET and must stay OUT of the DoD-set. The two halves fail in opposite
     /// directions:
     ///
@@ -510,12 +510,12 @@ mod tests {
         // …and the DoD-set is not merely empty: `goal` IS in it, so `detector` is the one exclusion.
         assert!(
             asm.engine.evaluators.iter().any(|g| g.name == "goal" && g.in_dod),
-            "the done_if evaluator must still be in the DoD-set"
+            "the until evaluator must still be in the DoD-set"
         );
         assert_eq!(asm.engine.tally(), (0, 1), "the N/M scoreboard must count the goal only, never the detector");
     }
 
-    /// A `notify_if` name that resolves to no file is the same hard startup error as a bad `done_if`
+    /// A `notify_if` name that resolves to no file is the same hard startup error as a bad `until`
     /// name. Run-set membership (§12.1) buys `notify_if` the validation — it must not buy it a pass.
     #[test]
     fn a_notify_if_evaluator_with_no_file_is_a_startup_error_naming_it() {
@@ -525,7 +525,7 @@ mod tests {
         assert!(err.contains("ghost_detector"), "the error must NAME the unresolvable evaluator, got: {err}");
     }
 
-    /// A RATCHETED evaluator must EXECUTE every verified step (or there is nothing to hold to its
+    /// A RATCHETED evaluator must EXECUTE every verified atom (or there is nothing to hold to its
     /// reference), so it joins the run-set — and it is an attempt rule, not a goal, so it stays out of
     /// the DoD-set. `.ref` is accepted on it and refused on anything else, at startup.
     #[test]
@@ -571,7 +571,7 @@ mod tests {
         let tmp = base_with_evaluators(&["goal", "detector"]);
         let base = tmp.path();
 
-        // row 1 — notify_if + non-empty notify.cmd: the notify ladder.
+        // row 1 — notify_if + non-empty notify.cmd: the notify escalation.
         assemble(&cfg_with("notify_if: detector\nnotify: { cmd: [\"true\"] }\n"), base, base)
             .expect("row 1: notify_if with a delivery command is the supported shape");
 
@@ -632,7 +632,7 @@ mod tests {
     #[test]
     fn a_refusal_keeps_the_resolved_evaluators_and_renders_every_problem() {
         let tmp = base_with_evaluators(&["goal"]);
-        let cfg = cfg_with_steps("[ghost, { until: goal, max: 0, do: worker }]");
+        let cfg = cfg_with_atoms("[ghost, { until: goal, max: 0, do: worker }]");
         match build(&cfg, tmp.path(), tmp.path()) {
             Ok(_) => panic!("must refuse"),
             Err(r) => assert_eq!(r.evaluators.iter().map(|j| j.name.as_str()).collect::<Vec<_>>(), ["goal"]),
@@ -660,20 +660,20 @@ mod tests {
         assert_eq!(refused_paths(&cfg, tmp.path()), ["abort_if"]);
     }
 
-    /// A group is its members: a group named in `done_if` puts them in the DoD-set, one named only
+    /// A group is its members: a group named in `until` puts them in the DoD-set, one named only
     /// in `abort_if` (or named nowhere) puts them in the run-set alone — and the attempt learns which
     /// groups to verify as a unit and which evaluators it holds one by one.
     #[test]
-    fn group_members_join_the_run_set_and_the_dod_only_through_done_if() {
+    fn group_members_join_the_run_set_and_the_dod_only_through_until() {
         let tmp = base_with_evaluators(&["goal", "a", "b", "c", "d", "e"]);
         let cfg = cfg_with(
             "invariant: { conditions: [a] }\ngroups: { qs: [a, b, c], ops: [d], spare: [e] }\nabort_if: count_met(ops) == 0\n",
         );
         let mut cfg = cfg;
-        cfg.sequence.done_if = "goal AND count_met(qs) >= 2".into();
+        cfg.sequence.until = "goal AND count_met(qs) >= 2".into();
         let asm = assemble(&cfg, tmp.path(), tmp.path()).expect("groups must assemble");
         let dod = |n: &str| asm.engine.evaluators.iter().find(|j| j.name == n).map(|j| j.in_dod);
-        assert_eq!([dod("a"), dod("b"), dod("c")], [Some(true); 3], "a done_if group is its members");
+        assert_eq!([dod("a"), dod("b"), dod("c")], [Some(true); 3], "a until group is its members");
         assert_eq!(dod("d"), Some(false), "an abort_if group is run-set only");
         assert_eq!(dod("e"), Some(false), "a group named nowhere still runs");
         let g = &asm.engine.groups;
@@ -703,7 +703,7 @@ mod tests {
         assert_eq!(refused_paths(&cfg, tmp.path()), ["abort_if"]);
 
         let mut cfg = cfg_with("groups: { q: [a, b] }\n");
-        cfg.sequence.done_if = "count_met(q) >= 3".into();
+        cfg.sequence.until = "count_met(q) >= 3".into();
         assert_eq!(refused_paths(&cfg, tmp.path()), ["workflow.until"]);
         assert!(assemble_err(&cfg, tmp.path()).contains("can never hold"));
     }
@@ -714,7 +714,7 @@ mod tests {
     fn merge_requires_improvement_needs_something_that_can_improve() {
         let tmp = base_with_evaluators(&["goal", "cc"]);
         let mut cfg = cfg_with("merge_requires_improvement: true\n");
-        cfg.sequence.done_if = "over_iterations".into();
+        cfg.sequence.until = "over_iterations".into();
         assert_eq!(refused_paths(&cfg, tmp.path()), ["merge_requires_improvement"]);
         cfg.sequence.ratchet.insert("cc".into(), crate::core::ratchet::Ratchet::down(0.0).into());
         assemble(&cfg, tmp.path(), tmp.path()).expect("a ratchet can improve");

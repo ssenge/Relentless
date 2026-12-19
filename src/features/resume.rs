@@ -24,13 +24,13 @@ use anyhow::{bail, Result};
 use crate::core::calls::CallRecord;
 use crate::core::ratchet::AttemptState;
 use crate::driver::{AttemptOutcome, Landing, AtomOutcome};
-use crate::loop_::{RLTScratch, LoopState};
+use crate::loop_engine::{RLTScratch, LoopState};
 use crate::state::AgentUsage;
 
 /// What a resumed YAML run restores, read before this run writes anything.
 #[derive(Debug)]
 pub struct Resume {
-    /// the walk position after the last replayed step: (entry, repetitions, step name).
+    /// the walk position after the last replayed atom: (entry, repetitions, atom name).
     walk: Option<(usize, u32, String)>,
     /// the attempt state as of the last kept attempt.
     attempt: Option<AttemptState>,
@@ -55,7 +55,7 @@ pub fn load(dir: &Path) -> Result<Resume> {
         bail!("--resume: this project has no previous run to continue — start one with `rlt run`")
     };
     if last.end_reason == "goals-met" {
-        bail!("--resume: the last run (#{}) already met done_if — there is nothing to continue", last.run);
+        bail!("--resume: the last run (#{}) already met its `until` — there is nothing to continue", last.run);
     }
     let Some(state) = crate::state::DashboardState::read(dir) else {
         bail!("--resume: no {} from the previous run to continue from", crate::paths::state_json(dir).display())
@@ -176,7 +176,7 @@ mod tests {
         CallRecord::Run { ord, label: label.into(), outcome, ts: 0 }
     }
 
-    /// The walk resumes from the last step BEFORE the truncation point, and the attempt state from
+    /// The walk resumes from the last atom BEFORE the truncation point, and the attempt state from
     /// the last kept attempt; a project whose last run met its DoD has nothing to resume.
     #[test]
     fn load_reads_the_walk_and_the_attempt_as_of_the_last_kept_attempt() {
@@ -209,6 +209,6 @@ mod tests {
         let mut l = crate::project::RunLedger::begin(dir, "p", 1, 3);
         l.finish(4, "goals-met");
         drop(l);
-        assert!(load(dir).unwrap_err().to_string().contains("already met done_if"));
+        assert!(load(dir).unwrap_err().to_string().contains("already met its `until`"));
     }
 }

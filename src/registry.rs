@@ -23,9 +23,9 @@ pub fn run_hook(hooks: &[Box<dyn Handler>], st: &mut LoopState) -> Result<Option
     Ok(None)
 }
 
-/// A HIGH-LEVEL feature hook: one named registry entry composing several ordered sub-steps (each its
+/// A HIGH-LEVEL feature hook: one named registry entry composing several ordered sub-atoms (each its
 /// own small `Handler`). The registry reads as the loop's lifecycle (Inject / Run / Verify / Attempt /
-/// Finalize …) while each step stays a focused unit. It dispatches its steps with the SAME `run_hook`
+/// Finalize …) while each atom stays a focused unit. It dispatches its atoms with the SAME `run_hook`
 /// semantics (Flow, `runs_on_skip`), so grouping changes NOTHING about behavior — it is the flat
 /// handler list, nested one level. This is what keeps the registry readable without micro-task soup.
 struct Feature {
@@ -75,13 +75,13 @@ impl Lifecycle {
     }
     /// Split out from `default_pipeline` so the registration ORDER is testable without a full
     /// `RelentlessConfig` (`Hooks: Default`). `run_isolation` is the tier for RUN-LEVEL hooks that fire
-    /// without a step context — only `on_stop` uses it (post-worker teardown); the per-session
-    /// hooks resolve their tier from the live step, and `on_start` is pre-worker so it stays `None`.
+    /// without an atom context — only `on_stop` uses it (post-worker teardown); the per-session
+    /// hooks resolve their tier from the live atom, and `on_start` is pre-worker so it stays `None`.
     pub(crate) fn with_hooks(hooks: &crate::core::config::Hooks, dir: &Path, run_isolation: crate::isolation::Isolation) -> Self {
         use crate::isolation::Isolation;
         let mut l = Lifecycle::default();
         // `iso` is the BAKED run-level tier for hooks fired via `fire()` (no ctx). Per-session hooks
-        // ignore it — their `run(ctx)` reads the current step's tier — so they bake `None`.
+        // ignore it — their `run(ctx)` reads the current atom's tier — so they bake `None`.
         let shell = |label: &'static str, cmds: &[String], iso: Isolation| -> Box<dyn Handler> {
             Box::new(crate::features::shell::ShellHook { label, cmds: cmds.to_vec(), dir: dir.to_path_buf(), isolation: iso })
         };
@@ -90,7 +90,7 @@ impl Lifecycle {
         };
         // ── THE REGISTRY, read top-to-bottom = the loop's lifecycle. Each hook point holds a
         //    HIGH-LEVEL FEATURE; a feature's `vec![…]` is its internal structure (small, focused
-        //    steps), dispatched with the same Flow/skip semantics — grouping changes no behavior. ──
+        //    atoms), dispatched with the same Flow/skip semantics — grouping changes no behavior. ──
         l.pre_start.push(Box::new(crate::features::gitsetup::GitSetup)); // git preconditions (before the loop state exists)
         // on_start fires pre-worker on the clean committed tree → nothing tampered yet → unconfined.
         l.on_start.push(shell("on_start", &hooks.on_start, Isolation::None));
@@ -101,9 +101,9 @@ impl Lifecycle {
             "Inject",
             vec![
                 Box::new(crate::features::inject::BusDrain),
-                Box::new(crate::features::inject::PickStep),
+                Box::new(crate::features::inject::PickAtom),
                 Box::new(crate::features::inject::SessionBranchCut),
-                // per-session: run(ctx) confines with the LIVE step's tier — baked None is just a fallback.
+                // per-session: run(ctx) confines with the LIVE atom's tier — baked None is just a fallback.
                 shell("on_session_start", &hooks.on_session_start, Isolation::None),
                 Box::new(crate::features::inject::WriteInstructions),
                 Box::new(crate::features::inject::ClearMemScratch),
@@ -135,14 +135,14 @@ impl Lifecycle {
         l.on_session_end.push(feature(
             "Finalize",
             vec![
-                // per-session, POST-worker: run(ctx) confines with the step the worker just ran under.
+                // per-session, POST-worker: run(ctx) confines with the atom the worker just ran under.
                 shell("on_session_end", &hooks.on_session_end, Isolation::None),
                 Box::new(crate::features::summary::Summarize),
                 Box::new(crate::features::finalize::RefineFold),
                 Box::new(crate::features::finalize::CheckRunStop),
             ],
         ));
-        // on_stop fires via the Drop guard AFTER all workers, with no step context — confine it with
+        // on_stop fires via the Drop guard AFTER all workers, with no atom context — confine it with
         // the run-level tier so a worker-rewritten teardown script can't escape at the very end.
         l.on_stop.push(shell("on_stop", &hooks.on_stop, run_isolation));
         l

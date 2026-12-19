@@ -3,14 +3,14 @@
 //! A [`Evaluator`] is a goal made executable (§7.1 — "an evaluator IS a goal"): resolved by NAME from disk
 //! (§5.1), it carries its run-set membership and the [`Lifecycle`] derived from its evaluation
 //! history, so we can detect `Regressed` — an evaluator that was met and is now unmet. A [`Evaluation`] is
-//! what an evaluator returns each step.
+//! what an evaluator returns each atom.
 
 use serde::{Deserialize, Serialize};
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Derived lifecycle state of an evaluator across steps.
+/// Derived lifecycle state of an evaluator across atoms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Lifecycle {
@@ -20,7 +20,7 @@ pub enum Lifecycle {
     InProgress,
     /// currently meets target
     Met,
-    /// was Met in a prior step, now unmet — first-class signal
+    /// was Met in a prior atom, now unmet — first-class signal
     Regressed,
 }
 
@@ -70,7 +70,7 @@ pub struct Evaluation {
     /// regression, and it does not replace the evaluator's last landed reading. Absent = false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub vacuous: bool,
-    /// what the goal waits on lies in another step's result (a path or a step's name), so no repair of the
+    /// what the goal waits on lies in another atom's result (a path or an atom's name), so no repair of the
     /// verified work can meet it. Optional in the contract; absent = nothing blocks it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked_by: Option<String>,
@@ -230,7 +230,7 @@ impl Evaluation {
 /// # What it can reach
 ///
 /// Committed repo state (`dir`, `read`, `diff`) and rlt's own ledger (`previous`, `history`), plus
-/// the other evaluators — through the SAME lazy per-step cache `rlt.evaluate()` uses, so asking for an
+/// the other evaluators — through the SAME lazy per-atom cache `rlt.evaluate()` uses, so asking for an
 /// unconsulted evaluator RUNS it, memoized, with its spend charged exactly as a direct ask would be.
 /// That is the price of `met`/`evaluation` returning non-`Option` values, and it is the right price:
 /// the alternative is fabricating an evaluation. Recursion (an evaluator asking for itself, directly or
@@ -250,7 +250,7 @@ pub struct EvaluatorCtx<'a> {
 /// "Give me the evaluation for this evaluator, running it if needed."
 ///
 /// The ONE seam both [`EvaluatorCtx`] construction sites go through, so they build the ctx identically
-/// while seeing different evaluation stores: the facade's per-step `RefCell` cache on the Rust path,
+/// while seeing different evaluation stores: the facade's per-atom `RefCell` cache on the Rust path,
 /// and `Engine` state on the YAML path.
 pub trait EvaluatorSource {
     fn evaluation_for(&self, j: &Evaluator) -> Evaluation;
@@ -283,7 +283,7 @@ impl<'a> EvaluatorCtx<'a> {
         &self.scratch
     }
 
-    /// Did `j` say GOOD? Runs `j` if this step has not asked for it yet.
+    /// Did `j` say GOOD? Runs `j` if this atom has not asked for it yet.
     pub fn met(&self, j: &Evaluator) -> bool {
         self.evaluation(j).met
     }
@@ -293,7 +293,7 @@ impl<'a> EvaluatorCtx<'a> {
         self.evaluation(j).value
     }
 
-    /// `j`'s whole evaluation this step, from the shared lazy cache (running it on a miss).
+    /// `j`'s whole evaluation this atom, from the shared lazy cache (running it on a miss).
     pub fn evaluation(&self, j: &Evaluator) -> Evaluation {
         self.source.evaluation_for(j)
     }
@@ -316,8 +316,8 @@ impl<'a> EvaluatorCtx<'a> {
         self.session
     }
 
-    /// The step whose session is being graded.
-    pub fn step(&self) -> &str {
+    /// The atom whose session is being graded.
+    pub fn atom(&self) -> &str {
         self.step
     }
 
@@ -436,9 +436,9 @@ impl EvaluatorKind {
     }
 }
 
-/// An evaluator's yield: how many unmet evaluations it decides its step with before it gives way, and it gives way at once when
-/// an unmet evaluation repeats the one before (a repair changed nothing: the step would only be stopped there). The count is
-/// shared by every clone of the evaluator (a step's repair rounds and tiers), so it is one count per step run; a met evaluation
+/// An evaluator's yield: how many unmet evaluations it decides its atom with before it gives way, and it gives way at once when
+/// an unmet evaluation repeats the one before (a repair changed nothing: the atom would only be stopped there). The count is
+/// shared by every clone of the evaluator (an atom's repair rounds and tiers), so it is one count per atom run; a met evaluation
 /// clears the shortfall it left. [`YieldAfter::pending`] is that shortfall, for the one who hands it to the humans.
 #[derive(Debug, Clone)]
 pub struct YieldAfter {
@@ -451,7 +451,7 @@ struct YieldState {
     unmet: std::sync::atomic::AtomicU32,
     /// the rationale of the last unmet evaluation that decided
     last: std::sync::Mutex<Option<String>>,
-    /// it has yielded: it stays out of the way for the rest of the step run
+    /// it has yielded: it stays out of the way for the rest of the atom run
     yielded: std::sync::atomic::AtomicBool,
     shortfall: std::sync::Mutex<Option<String>>,
 }
@@ -462,7 +462,7 @@ impl YieldAfter {
         YieldAfter { limit, state: Arc::default() }
     }
 
-    /// The evaluation this evaluator's step counts: `evaluation` while it is met or within the limit, else the observed-only reading
+    /// The evaluation this evaluator's atom counts: `evaluation` while it is met or within the limit, else the observed-only reading
     /// of it, marked as a yield (and kept as the shortfall until an evaluation is met). An evaluator that could not run counts as unmet.
     pub fn count(&self, name: &str, evaluation: Evaluation) -> Evaluation {
         use std::sync::atomic::Ordering;
@@ -536,7 +536,7 @@ pub struct Evaluator {
     pub kind: EvaluatorKind,
     /// named in `sequence.invariants` — must STAY met.
     pub invariant: bool,
-    /// in the DoD-set (`done_if` ∪ `invariants`) — the set the AGGREGATES range over (§5.3). A
+    /// in the DoD-set (`until` ∪ `invariants`) — the set the AGGREGATES range over (§5.3). A
     /// evaluator named ONLY in an `if` condition (e.g. `stalled`) is in the run-set but NOT the DoD-set,
     /// so `all_goals` can't be blocked on "we got stuck".
     pub in_dod: bool,
@@ -550,7 +550,7 @@ pub struct Evaluator {
     /// met (see [`Evaluation::observed`]), so a new evaluator can be calibrated against real work (how often it would have
     /// blocked, and whether it was right) before it is enforced. Set with [`Evaluator::observe`].
     pub observe: bool,
-    /// YIELD: the evaluator decides its step for its first `limit` unmet evaluations; after that an unmet evaluation reads like an
+    /// YIELD: the evaluator decides its atom for its first `limit` unmet evaluations; after that an unmet evaluation reads like an
     /// observe-only one (met, with what it really said), so an attempt that cannot be reached never blocks a run for ever.
     /// See [`YieldAfter`]. Set with [`Evaluator::yield_after`].
     pub yield_after: Option<YieldAfter>,
@@ -632,7 +632,7 @@ impl Evaluator {
         self
     }
 
-    /// Make this evaluator YIELD after `n` unmet evaluations (see [`Evaluator::yield_after`]'s field): it decides its step for
+    /// Make this evaluator YIELD after `n` unmet evaluations (see [`Evaluator::yield_after`]'s field): it decides its atom for
     /// the first `n` (or until an evaluation repeats), then its unmet evaluation counts like an observe-only one, and the
     /// shortfall is left to the humans.
     pub fn yield_after(mut self, n: u32) -> Evaluator {
@@ -685,7 +685,7 @@ impl Evaluator {
     ///
     /// `invariant`/`in_dod` are BOTH false, and that is correct rather than a gap: on the driver
     /// path nothing is declared to rlt (no `abort_if`, no `notify_if`, no `invariants`, no
-    /// `done_if`), so there is no run-set and no DoD-set for an evaluator to be a member of. Evaluators are
+    /// `until`), so there is no run-set and no DoD-set for an evaluator to be a member of. Evaluators are
     /// lazy and the driver asks.
     fn declared(name: impl Into<String>, kind: EvaluatorKind) -> Evaluator {
         Evaluator {
@@ -710,7 +710,7 @@ impl Evaluator {
     /// An evaluation carrying `error` (spawn failure, timeout, garbage stdout — every
     /// [`Evaluation::failed`] path) is the evaluator saying *"I could not grade this"*, NOT *"this is not
     /// met"*. It therefore **never changes the lifecycle**: never a regression, never satisfies
-    /// `done_if`, never marks an evaluator met. We record the evaluation (its `rationale` carries the error
+    /// `until`, never marks an evaluator met. We record the evaluation (its `rationale` carries the error
     /// text) and leave `state`/`ever_met` exactly as they were. `any_evaluator_error` (see `core::stop`)
     /// is the front-door signal, and `abort_if: … OR any_evaluator_error` the explicit policy.
     pub fn apply(&mut self, evaluation: Evaluation) -> Lifecycle {
@@ -887,7 +887,7 @@ mod tests {
         assert_eq!(ctx.value(&other), Some(7.0));
         assert_eq!(ctx.evaluation(&other).value(), Some(7.0));
         assert_eq!(ctx.session(), 4);
-        assert_eq!(ctx.step(), "implement");
+        assert_eq!(ctx.atom(), "implement");
         assert_eq!(ctx.dir(), tmp.path());
         assert_eq!(ctx.read("VERSION").unwrap(), "1.2.3");
         assert!(ctx.read("nope.txt").is_err(), "a missing file is an Err, never an empty string");

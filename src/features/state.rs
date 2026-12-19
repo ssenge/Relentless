@@ -41,7 +41,7 @@ pub struct GitIso {
     pub session_base: Option<String>,
     /// the branch the NEXT session cuts off — the TIP of the staged span, or `None` = base (§5.7).
     pub span_tip: Option<String>,
-    /// staged span branches accumulated by `stage_only` steps (for reporting on abort).
+    /// staged span branches accumulated by `stage_only` atoms (for reporting on abort).
     pub span_branches: Vec<String>,
     /// the untracked files present right before this session's worker started — what a partial
     /// save's reset must leave in place (`features::partial`). `None` outside a session.
@@ -79,7 +79,7 @@ pub struct Operator {
 pub struct Inject {
     /// `prompt_includes` fragments, composed once at launch.
     pub prompt_prefix: String,
-    /// content of the step's state file at session start, to warn if the agent never touched it.
+    /// content of the atom's state file at session start, to warn if the agent never touched it.
     pub state_before: Option<String>,
 }
 
@@ -90,8 +90,8 @@ pub struct Inject {
 pub struct RLTScratch {
     /// `WriteInstructions` (on_session_start) → the RUN launch.
     pub prompt: Option<String>,
-    /// `PickStep` sets it from `cur_step.stage_only`; `run_hook`'s predicate bypasses a handler that
-    /// opts out of skip steps (`runs_on_skip()==false`).
+    /// `PickAtom` sets it from `cur_atom.stage_only`; `run_hook`'s predicate bypasses a handler that
+    /// opts out of skip atoms (`runs_on_skip()==false`).
     pub stage_only: bool,
     /// `LaunchWorker` (on_run) → EVALUATE/ATTEMPT.
     pub outcome: Option<SessionOutcome>,
@@ -101,10 +101,10 @@ pub struct RLTScratch {
     pub pre_cycle_goals: Vec<GoalRuntime>,
     /// `StageSpan` (skip) XOR `RunEvaluators` (verified) → ATTEMPT; REWRITTEN by ATTEMPT on a rollback.
     pub res: Option<CycleResult>,
-    /// `StageSpan` (skip) → the step's `Landing`: this session committed nothing. It is still staged,
-    /// so the attempt counts the span as a no-change one; the step reports `Landing::Nothing`.
+    /// `StageSpan` (skip) → the atom's `Landing`: this session committed nothing. It is still staged,
+    /// so the attempt counts the span as a no-change one; the atom reports `Landing::Nothing`.
     pub span_empty: bool,
-    /// `StageMerge` (verified) → ATTEMPT's keep/rollback. `None` on a skip step.
+    /// `StageMerge` (verified) → ATTEMPT's keep/rollback. `None` on a skip atom.
     pub staged: Option<(String, crate::git::StagedSession)>,
     /// `AttemptKeepRollback` (on_attempt) → `RefineFold`'s "session ROLLED BACK" prefix. Staged-!keep only.
     pub rolled_back: bool,
@@ -114,6 +114,6 @@ pub struct RLTScratch {
     /// `Summarize` (on_session_end) → `RefineFold`'s mechanical+summary source choice.
     pub summarized_this_cycle: bool,
     /// `protect::before_worker` → `protect::after_worker`: the protected entries as they were the
-    /// moment the worker started. `None` for a step with no `write_deny`.
+    /// moment the worker started. `None` for an atom with no `write_deny`.
     pub protect_before: Option<crate::protect::snapshot::Snapshot>,
 }

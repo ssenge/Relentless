@@ -31,19 +31,19 @@ pub struct Capabilities {
     /// Can continue a prior session's context. Required by `resume_sessions: true`.
     pub supports_resume: bool,
     /// Can BRANCH a new session off a prior one, leaving the prior one as it was. Required by
-    /// `Atom::fork`; without it the step starts fresh.
+    /// `Atom::fork`; without it the atom starts fresh.
     pub supports_fork: bool,
     /// Can start a worker with the project's settings only, without the operator's own (plugins, MCP
     /// servers, hooks, personal instructions). Required by `Relentless::user_settings(false)`; without it
-    /// the worker loads them and the step says so.
+    /// the worker loads them and the atom says so.
     pub supports_project_settings_only: bool,
     /// Can run a check when the worker tries to stop and send it back to work in the same session. Required by a
-    /// inline evaluator ([`crate::core::model::Evaluator::inline`]); without it an inline evaluator does nothing and the step says so.
+    /// inline evaluator ([`crate::core::model::Evaluator::inline`]); without it an inline evaluator does nothing and the atom says so.
     /// **Only Claude Code does** (its Stop hook).
     pub supports_inline: bool,
     /// Can add text to the worker's system prompt, so it holds for the whole session rather than as a
     /// brief read in its first turn. Used by `Relentless::system_prompt`; without it the worker runs without the
-    /// text and the step says so.
+    /// text and the atom says so.
     pub supports_system_prompt: bool,
     /// Accepts a thinking-effort level. Required by a non-empty `effort:`.
     pub supports_effort: bool,
@@ -79,7 +79,7 @@ pub struct Capabilities {
 pub struct SessionReport {
     /// dollars this session spent, if the agent prices itself. Cumulative — SET, don't add — unless `cost_adds`.
     pub cost_usd: Option<f64>,
-    /// `cost_usd` is THIS line's own cost (an agent that prices each step, as OpenCode does): ADD it to the session's.
+    /// `cost_usd` is THIS line's own cost (an agent that prices each atom, as OpenCode does): ADD it to the session's.
     pub cost_adds: bool,
     /// the terminal event reported a rate/usage limit.
     pub rate_limited: bool,
@@ -97,7 +97,7 @@ pub struct SessionReport {
 /// and stderr the caller needs to tell "the model said no" from "the call itself failed".
 ///
 /// It also carries USAGE (§5.6): an `.md` evaluator and the summarizer are LLM calls on the ruler that
-/// run every step, so their spend must count against `budget`/`cost`. Before this, `one_shot` had
+/// run every atom, so their spend must count against `budget`/`cost`. Before this, `one_shot` had
 /// nowhere to report it and evaluator spend was simply uncounted.
 pub struct OneShot {
     pub body: String,
@@ -125,7 +125,7 @@ pub struct SessionSpec<'a> {
     pub user_settings: bool,
     /// text added to the worker's system prompt (only where the backend supports it).
     pub system_prompt: Option<&'a str>,
-    /// operator-supplied extra flags (the loop file's `worker_args`), passed through verbatim.
+    /// operator-supplied extra flags (the workflow file's `worker_args`), passed through verbatim.
     pub extra_args: &'a [String],
     /// the project directory the worker runs in.
     pub cwd: &'a Path,

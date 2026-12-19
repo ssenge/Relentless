@@ -1,4 +1,4 @@
-//! The verifying side of an agent step: the critic's rubric in the worker's brief, the critic with the worker's
+//! The verifying side of an agent atom: the critic's rubric in the worker's brief, the critic with the worker's
 //! task below its rubric, the narrowed re-review after a repair, and the checks the worker runs itself.
 
 use std::path::Path;
@@ -18,7 +18,7 @@ pub(crate) struct Earlier {
     pub(crate) by_critic: bool,
 }
 
-/// The step with the critic's criteria in hand, so its first result aims at what the review checks.
+/// The atom with the critic's criteria in hand, so its first result aims at what the review checks.
 pub(crate) fn with_rubric(step: &Atom, critic: &Evaluator) -> Result<Atom, Fatal> {
     let EvaluatorKind::Llm { path, .. } = &critic.kind else { return Ok(step.clone()) };
     let rubric = read(path)?;
@@ -65,7 +65,7 @@ fn rewritten(flow: &Flow, critic: &Evaluator, file: &str, f: impl FnOnce(&str) -
     Ok(evaluator)
 }
 
-/// The step with its checks in hand: the worker runs them before it finishes and fixes what they report,
+/// The atom with its checks in hand: the worker runs them before it finishes and fixes what they report,
 /// in seconds, instead of a whole repair round after the session.
 pub(crate) fn self_checked(step: &Atom, checks: &[Evaluator]) -> Result<Atom, Fatal> {
     let scripts: Vec<String> = checks.iter().filter_map(|c| match &c.kind {
@@ -82,10 +82,10 @@ pub(crate) fn self_checked(step: &Atom, checks: &[Evaluator]) -> Result<Atom, Fa
          find out how they work.", scripts.join(", ")))
 }
 
-/// The brief's way out for a failure the worker can't fix: its cause lies in what the step may not change.
+/// The brief's way out for a failure the worker can't fix: its cause lies in what the atom may not change.
 pub(crate) fn cannot_fix(path: &Path) -> String {
     format!("## When you can't fix it\n\nIf a check fails because of something outside what you may change (a \
-             file another step owns, a decision, the environment), don't try around it: write in two or three \
+             file another atom owns, a decision, the environment), don't try around it: write in two or three \
              sentences what fails, why you can't fix it, and which step or decision can, to {}, and finish.",
             path.display())
 }

@@ -1,6 +1,6 @@
-//! The repair (A-30, A-35): when a step fails, an agent looks for the cause. Where it can, it repairs
-//! the cause in place, and the step is verified again; met, the run goes on. Otherwise it proposes to go back to
-//! the earliest step whose result is wrong, with a note, and after a human's yes the run ends and [`run`]
+//! The repair (A-30, A-35): when an atom fails, an agent looks for the cause. Where it can, it repairs
+//! the cause in place, and the atom is verified again; met, the run goes on. Otherwise it proposes to go back to
+//! the earliest atom whose result is wrong, with a note, and after a human's yes the run ends and [`run`]
 //! starts it again from there (A-29); or it leaves the failure to a human.
 
 use std::cell::{Cell, RefCell};
@@ -11,7 +11,7 @@ use super::brief::with_section;
 use super::flow::{Flow, Run};
 use crate::driver::{Fatal, Atom};
 
-/// Where the next run re-enters: the step, its note, the project, and whether the note is the humans' decision.
+/// Where the next run re-enters: the atom, its note, the project, and whether the note is the humans' decision.
 pub type Reentry = (String, String, PathBuf, bool);
 
 // Per thread, because a flow is `!Send` and runs on one: a lane runs on a thread of its own and hands what it
@@ -20,13 +20,13 @@ thread_local! {
     /// Where the next run re-enters: set by the repair or the driver (the first request wins), read by [`run`]
     /// after the run.
     static REENTRY: RefCell<Option<Reentry>> = const { RefCell::new(None) };
-    /// Set when the run halts because the repair's limit for the failed step is spent: [`run`] then exits with
-    /// [`SPENT_EXIT`], so a supervisor can't take it for a halt a restart of that step mends (a field run restarted
-    /// a spent step three times in three minutes).
+    /// Set when the run halts because the repair's limit for the failed atom is spent: [`run`] then exits with
+    /// [`SPENT_EXIT`], so a supervisor can't take it for a halt a restart of that atom mends (a field run restarted
+    /// a spent atom three times in three minutes).
     static LIMIT_SPENT: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Asks for the next run to re-enter at `request`'s step; an earlier request of this thread stays.
+/// Asks for the next run to re-enter at `request`'s atom; an earlier request of this thread stays.
 fn ask_reentry(request: Reentry) {
     REENTRY.with(|r| {
         r.borrow_mut().get_or_insert(request);
@@ -48,13 +48,13 @@ pub fn limit_spent_from_lanes() {
 pub fn take_requests() -> (Option<Reentry>, bool) {
     (REENTRY.with(|r| r.borrow_mut().take()), LIMIT_SPENT.with(|l| l.replace(false)))
 }
-/// The exit code of a halt whose step has no repairs left: only a human's change of what the step works on helps.
+/// The exit code of a halt whose atom has no repairs left: only a human's change of what the atom works on helps.
 pub const SPENT_EXIT: u8 = 6;
 
-/// How a failed step is verified again after a repair in place: `None` when it is met now, else why not.
+/// How a failed atom is verified again after a repair in place: `None` when it is met now, else why not.
 pub type Again<'a> = &'a dyn Fn() -> Result<Option<String>, Fatal>;
 
-/// The repair's answer: `outcome` (`fixed`, `reenter` or `escalate`), the step to re-enter, the cause, the note.
+/// The repair's answer: `outcome` (`fixed`, `reenter` or `escalate`), the atom to re-enter, the cause, the note.
 struct Answer {
     outcome: String,
     at: String,
@@ -69,18 +69,18 @@ impl Flow {
         self
     }
 
-    /// The repair's proposals that `rule` (the failed step, the step to re-enter) accepts go ahead without a
-    /// human's yes, still within the run's re-entries: for a failure the driver knows is the re-entered step's
-    /// own to repair (a check of a step's script, sent back to the step that writes it).
+    /// The repair's proposals that `rule` (the failed atom, the atom to re-enter) accepts go ahead without a
+    /// human's yes, still within the run's re-entries: for a failure the driver knows is the re-entered atom's
+    /// own to repair (a check of an atom's script, sent back to the atom that writes it).
     pub fn trust(mut self, rule: impl Fn(&str, &str) -> bool + 'static) -> Flow {
         self.trusted = Some(Box::new(rule));
         self
     }
 
-    /// Ends this run and starts it again at step `at` (one this run has seen) with `note`, as after a proposal
+    /// Ends this run and starts it again at atom `at` (one this run has seen) with `note`, as after a proposal
     /// a human said yes to; it counts as a re-entry. For a driver that knows itself where the run must go
-    /// back: a decision taken at an approval that an earlier step's result doesn't carry yet. The note is a
-    /// decision (`--decided`): step `at` adjusts its result to it, and stays unchanged where it doesn't concern it.
+    /// back: a decision taken at an approval that an earlier atom's result doesn't carry yet. The note is a
+    /// decision (`--decided`): atom `at` adjusts its result to it, and stays unchanged where it doesn't concern it.
     pub fn reenter(&self, at: &str, note: &str) -> Result<(), Fatal> {
         if !self.seen().iter().any(|s| s == at) {
             return Err(Fatal::Other(anyhow::anyhow!("re-entering at {at}: no step of this run")));
@@ -91,7 +91,7 @@ impl Flow {
     }
 }
 
-/// Atom `name` failed for `why`: the repair fixes it in place (when `again` can evaluate the step again), proposes
+/// Atom `name` failed for `why`: the repair fixes it in place (when `again` can evaluate the atom again), proposes
 /// a re-entry a human decides, or leaves it to a human; without the repair, or past its limit, the run ends.
 pub(crate) fn fail(flow: &Flow, name: &str, why: &str, again: Option<Again>) -> Result<(), Fatal> {
     fail_from(flow, name, why, again, None)
@@ -104,7 +104,7 @@ fn fail_from(flow: &Flow, name: &str, why: &str, again: Option<Again>, base: Opt
     let Some((force, max)) = flow.repair.as_ref() else {
         return flow.halt(reason);
     };
-    // the limit holds per failed step: one step's early repairs leave a later step its own (a field run spent the
+    // the limit holds per failed atom: one atom's early repairs leave a later atom its own (a field run spent the
     // whole run's three on test fixes in Phase 6, and every failure after them halted unrepaired)
     if spent_on(flow.project(), &flow.key_of(name)) >= *max {
         LIMIT_SPENT.with(|l| l.set(true));
@@ -115,7 +115,7 @@ fn fail_from(flow: &Flow, name: &str, why: &str, again: Option<Again>, base: Opt
     let step = with_section(&flow.absolute(force), &brief(flow, name, why, &file, again.is_some()))?;
     flow.flush()?;
     let head = super::git::git_out(flow.project(), &["rev-parse", "HEAD"]).unwrap_or_default();
-    // best effort: without the mark, a step's write check counts the repair's work as the step's
+    // best effort: without the mark, an atom's write check counts the repair's work as the atom's
     let _ = super::git::git(flow.project(), &["update-ref", &super::git::repaired(&flow.key_of(name)), base.unwrap_or(head.trim())]);
     flow.run(&step)?;
     flow.attempt()?;
@@ -130,10 +130,10 @@ fn fail_from(flow: &Flow, name: &str, why: &str, again: Option<Again>, base: Opt
     }
 }
 
-/// The repair's brief: the failure, the run's steps, and the answer it writes to `file`.
+/// The repair's brief: the failure, the run's atoms, and the answer it writes to `file`.
 fn brief(flow: &Flow, name: &str, why: &str, file: &std::path::Path, in_place: bool) -> String {
     let fixed = if in_place {
-        "`fixed`: you repaired the cause in place, and the failed step is verified again"
+        "`fixed`: you repaired the cause in place, and the failed atom is verified again"
     } else {
         "`fixed` is no answer here: this failure can't be verified again in place"
     };
@@ -141,7 +141,7 @@ fn brief(flow: &Flow, name: &str, why: &str, file: &std::path::Path, in_place: b
         "## What step {name} must keep to\n\nA repair in place is verified by all of the step's rules, not only the one \
          that failed: keep within these. Where the cause can't be repaired within them, answer `reenter` or \
          `escalate` instead.\n\n{c}\n\n")).unwrap_or_default();
-    format!("## The failure\n\nStep {name} failed:\n\n{why}\n\n{keep}## The steps of this run, in order\n\n{}\n\nThis \
+    format!("## The failure\n\nAtom {name} failed:\n\n{why}\n\n{keep}## The steps of this run, in order\n\n{}\n\nThis \
              run was re-entered {} times already.\n\n## Your answer\n\nWrite it to {} as YAML with four keys: \
              `outcome`, one of `fixed`, `reenter` or `escalate` ({fixed}; `reenter`: an earlier step's result is \
              wrong, and the run goes back to it; `escalate`: only a human can decide it); `reenter`, for that \
@@ -150,7 +150,7 @@ fn brief(flow: &Flow, name: &str, why: &str, file: &std::path::Path, in_place: b
             flow.seen().join(", "), flow.run.reentries, file.display())
 }
 
-/// The repair repaired the cause in place: the step verified again goes on when met; else what is left is a new
+/// The repair repaired the cause in place: the atom verified again goes on when met; else what is left is a new
 /// failure, which the repair gets again while its limit lasts (a repair often uncovers the next point).
 fn fixed(flow: &Flow, name: &str, a: &Answer, (again, head, base): (Again, &str, &str)) -> Result<(), Fatal> {
     flow.fixes.set(flow.fixes.get() + 1);
@@ -199,7 +199,7 @@ fn reentered(flow: &Flow, name: &str, reason: &str, a: Answer) -> Result<(), Fat
     }
     let (at, cause, note) = (a.at, a.cause, a.note);
     // an approval takes no note: what is decided there is the humans' own, never an agent's proposal
-    if flow.steps().is_approval(&at) {
+    if flow.log().is_approval(&at) {
         flow.record(name, "repair", false, &format!("humans decide at {at}: {cause}"));
         return flow.halt(format!("{reason} (repair: humans decide at {at}: {cause})"));
     }
@@ -242,12 +242,12 @@ fn keep_spent(project: &std::path::Path, reentries: u32, fixes: u32) {
     write_spent(project, &kept);
 }
 
-/// The re-entries and repairs the repair spent on failures of step `name` in this run.
+/// The re-entries and repairs the repair spent on failures of atom `name` in this run.
 fn spent_on(project: &std::path::Path, name: &str) -> u32 {
     read_spent(project)["steps"][name].as_u64().unwrap_or(0) as u32
 }
 
-/// Counts one more re-entry or repair for a failure of step `name`.
+/// Counts one more re-entry or repair for a failure of atom `name`.
 fn spend_on(project: &std::path::Path, name: &str) {
     let mut kept = read_spent(project);
     if !kept["steps"].is_object() {
@@ -268,7 +268,7 @@ fn write_spent(project: &std::path::Path, kept: &serde_json::Value) {
     let _ = std::fs::write(&file, kept.to_string());
 }
 
-/// The repair's answer in `file`; a key that is missing is empty, and without `outcome` a step to re-enter means
+/// The repair's answer in `file`; a key that is missing is empty, and without `outcome` an atom to re-enter means
 /// `reenter`, none `escalate` (the answer before A-35).
 fn answer(file: &std::path::Path) -> Answer {
     let parsed = std::fs::read_to_string(file).map_err(|e| e.to_string())
@@ -288,8 +288,8 @@ fn answer(file: &std::path::Path) -> Answer {
     Answer { outcome, at, cause, note: field("note") }
 }
 
-/// Runs a workflow driver (`relentless::driver::run`), an error that ends it recorded in the history against the step
-/// running then; when the repair sent it back, starts it again at the step it chose, with the note and one more
+/// Runs a workflow driver (`relentless::driver::run`), an error that ends it recorded in the history against the atom
+/// running then; when the repair sent it back, starts it again at the atom it chose, with the note and one more
 /// re-entry, keeping the call log the new run would replace.
 pub fn run(drive: impl FnOnce() -> Result<(), Fatal>) -> ExitCode {
     let code = crate::driver::run(|| drive().inspect_err(|e| {
@@ -318,7 +318,7 @@ pub fn run(drive: impl FnOnce() -> Result<(), Fatal>) -> ExitCode {
 
 /// The arguments of the re-entered run: the driver's own, `--until` kept, the step and note replaced, and
 /// `--decided` when the note is the humans' decision. Only the repair's re-entries count against its limit:
-/// a decision's keeps the count, or approvals with decisions would use up the repairs of the steps after them.
+/// a decision's keeps the count, or approvals with decisions would use up the repairs of the atoms after them.
 fn rerun(args: &[String], at: &str, note: &str, decided: bool) -> Vec<String> {
     let reentries = Run::from_args(args).map(|r| r.reentries).unwrap_or(0) + u32::from(!decided);
     let mut kept = vec![];
@@ -345,7 +345,7 @@ mod tests {
     /// A re-entered run keeps the driver's arguments and `--until`, and replaces step, note and count; a
     /// decision's re-entry says so and keeps the count, and the next one, the repair's, doesn't.
     #[test]
-    fn a_reentered_run_replaces_the_step_and_counts_one_more() {
+    fn a_reentered_run_replaces_the_atom_and_counts_one_more() {
         let filed: Vec<String> = ["proj", "--from", "6.13", "--note-file", "/n.md"].map(String::from).to_vec();
         assert_eq!(rerun(&filed, "6.3", "fix z", false),
                    ["proj", "--from", "6.3", "--note", "fix z", "--reentries", "1"].map(String::from), "the file's note is replaced");
@@ -361,7 +361,7 @@ mod tests {
         assert_eq!(Run::from_args(&again).unwrap().reentries, 2);
     }
 
-    /// A driver's own error is recorded against the step running; an ended run's end is not an error.
+    /// A driver's own error is recorded against the atom running; an ended run's end is not an error.
     #[test]
     fn a_drivers_error_is_recorded_and_an_end_is_not() {
         let dir = tempfile::tempdir().unwrap();
@@ -386,9 +386,9 @@ mod tests {
         assert_eq!(spent_before(dir.path(), &from(0)), (0, 0), "the run from the start began the count anew");
     }
 
-    /// Each failed step has its own limit, kept across the driver's processes and begun anew by a run from the start.
+    /// Each failed atom has its own limit, kept across the driver's processes and begun anew by a run from the start.
     #[test]
-    fn the_limit_holds_per_failed_step() {
+    fn the_limit_holds_per_failed_atom() {
         let dir = tempfile::tempdir().unwrap();
         spend_on(dir.path(), "6.3 Transform");
         spend_on(dir.path(), "6.3 Transform");
@@ -401,7 +401,7 @@ mod tests {
         assert_eq!(spent_on(dir.path(), "6.3 Transform"), 0, "a run from the start begins anew");
     }
 
-    /// The answer's keys, or why there is none; without `outcome`, a step means `reenter` and none `escalate`.
+    /// The answer's keys, or why there is none; without `outcome`, an atom means `reenter` and none `escalate`.
     #[test]
     fn the_answer_is_read_from_its_file() {
         let dir = tempfile::tempdir().unwrap();

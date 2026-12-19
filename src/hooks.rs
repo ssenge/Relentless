@@ -3,7 +3,7 @@
 //! rlt is TOOL-AGNOSTIC: it never references engram / graphify / rtk / any specific tool. It
 //! just (a) runs the user's shell commands at lifecycle moments and (b) prepends the user's
 //! text files to the worker prompt. Whatever cross-session machinery a user wants — a code
-//! graph, a memory cache, a linter — they wire in via these hooks in the loop file. A user with
+//! graph, a memory cache, a linter — they wire in via these hooks in the workflow file. A user with
 //! no such tools leaves them empty and nothing happens.
 
 use std::path::Path;
@@ -14,7 +14,7 @@ use std::process::{Command, Stdio};
 /// auxiliary tooling, not the loop's core job). `label` names the phase for the log line.
 ///
 /// Under `isolation: Sandbox` each hook command runs in the OS jail (ISOLATION.md §13) — an
-/// loop file hook like `sh ./notify.sh` invokes a file inside the worker-writable cwd, so a
+/// workflow file hook like `sh ./notify.sh` invokes a file inside the worker-writable cwd, so a
 /// confined worker could rewrite that file and escape through the hook exactly as it once could
 /// through an evaluator. A hook that CANNOT be confined is SKIPPED (loud), never run unconfined: hooks
 /// are best-effort, so refusing to run one is safe, but reopening the escape is not.
@@ -23,7 +23,7 @@ pub fn run(label: &str, cmds: &[String], dir: &Path, isolation: crate::isolation
         eprintln!("  [hook:{label}] $ {cmd}");
         let mut command = shell(cmd, dir);
         if isolation == crate::isolation::Isolation::Sandbox {
-            // `&[]`: a hook is not a step and carries no `readonly` list of its own; the derived
+            // `&[]`: a hook is not an atom and carries no `readonly` list of its own; the derived
             // `rlt/private/` carve-out still applies, which is the escape this wrapping is for.
             match crate::isolation::wrap(command, dir, &[], &[]) {
                 Ok(c) => command = c,
@@ -121,7 +121,7 @@ mod tests {
     }
 
     /// The wiring for ISOLATION.md §13: a SANDBOXED hook — the escape a confined worker plants by
-    /// rewriting a script a loop file's hook execs — can write its own cwd but NOT outside it.
+    /// rewriting a script a workflow file's hook execs — can write its own cwd but NOT outside it.
     /// `#[ignore]`d like its isolation/evaluator twins: nested Seatbelt is refused in CI. Run on a real
     /// host: `cargo test -- --ignored sandboxed_hook`.
     #[test]

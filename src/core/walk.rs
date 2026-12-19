@@ -16,35 +16,35 @@
 //! guarded — which is why deleting it was safe.
 //!
 //! The walk is written as a cursor rather than as literal nested `for`s because the caller is the
-//! handler pipeline: `PickStep` asks for ONE step name per session and everything between two
+//! handler pipeline: `PickAtom` asks for ONE atom name per session and everything between two
 //! dispatches (the worker, the evaluators, the attempt) happens in between. `until` is therefore evaluated
 //! at the top of the next lap — after the dispatch it is verifying, which is the same order the
 //! pseudo-code above reads in.
 
-use crate::core::config::SeqStep;
+use crate::core::config::WalkEntry;
 use anyhow::{bail, Result};
 
-/// A cursor over `sequence.steps` yielding ONE step name per call, wrapping forever (§5.5).
+/// A cursor over `sequence.atoms` yielding ONE atom name per call, wrapping forever (§5.5).
 /// The `until` expression is evaluated by a caller-supplied closure, so the walk stays free of
 /// evaluator state.
 pub struct Walk {
-    entries: Vec<SeqStep>,
+    entries: Vec<WalkEntry>,
     idx: usize,
     /// dispatches of `entries[idx]` so far in this visit.
     reps: u32,
 }
 
 impl Walk {
-    pub fn new(entries: Vec<SeqStep>) -> Self {
+    pub fn new(entries: Vec<WalkEntry>) -> Self {
         Walk { entries, idx: 0, reps: 0 }
     }
 
-    /// The next step to dispatch. `eval` decides an `until` expression.
+    /// The next atom to dispatch. `eval` decides an `until` expression.
     ///
     /// Errors only on an EMPTY entry list, which never reaches here on either path — a driver
-    /// project's steps arrive through `ctx.next_step` (`PickStep` takes it first) and `rlt run`
+    /// project's atoms arrive through `ctx.next_atom` (`PickAtom` takes it first) and `rlt run`
     /// needs a list. It bails rather than indexing into nothing.
-    pub fn next_step(&mut self, eval: &mut impl FnMut(&str) -> Result<bool>) -> Result<String> {
+    pub fn next_atom(&mut self, eval: &mut impl FnMut(&str) -> Result<bool>) -> Result<String> {
         if self.entries.is_empty() {
             bail!("the workflow is empty — `rlt run` needs at least one atom in `workflow.do`");
         }
@@ -71,26 +71,26 @@ impl Walk {
             if self.reps >= cap {
                 // ⛔ `max` BOUNDS an `until`; it does not SATISFY it. An entry that burns its whole
                 // budget without the condition ever holding has FAILED, and the walk says so —
-                // `PickStep` turns this into an abort carrying the reason.
+                // `PickAtom` turns this into an abort carrying the reason.
                 //
                 // Advancing here (what this did until 2026-08-05) made exhaustion and convergence
                 // take the SAME branch, so a bound blown was indistinguishable from a bound
                 // respected. A real run spent three `survey` sessions against an evaluator that was
                 // timing out, moved on as if it had converged, and the only trace was one log line.
                 if let Some(cond) = &e.until {
-                    bail!("step `{}` exhausted `max: {cap}` without `until: {cond}` ever holding", e.step);
+                    bail!("atom `{}` exhausted `max: {cap}` without `until: {cond}` ever holding", e.atom);
                 }
                 self.idx += 1;
                 self.reps = 0;
                 continue;
             }
             self.reps += 1;
-            return Ok(e.step.clone());
+            return Ok(e.atom.clone());
         }
     }
 
     /// Where the walk stands after its last dispatch: `(entry index, dispatches of it so far)`.
-    /// `rlt run --resume` records it on every step of the call ledger.
+    /// `rlt run --resume` records it on every atom of the call ledger.
     pub fn position(&self) -> (usize, u32) {
         (self.idx, self.reps)
     }
@@ -98,12 +98,12 @@ impl Walk {
     /// Put the walk back where a previous process left it, right after it dispatched `step`.
     ///
     /// Restoring the position is exact where replaying the dispatches is not: which way an
-    /// `until:` went is not on record, and both answers can yield the same next step with different
+    /// `until:` went is not on record, and both answers can yield the same next atom with different
     /// repetition counts. ⛔ A position that does not name `step` means `sequence.steps` changed
     /// since the ledger was written — refused, like the driver's `resume DIVERGED`.
     pub fn seek(&mut self, idx: usize, reps: u32, step: &str) -> Result<()> {
         match self.entries.get(idx) {
-            Some(e) if e.step == step && reps >= 1 => {
+            Some(e) if e.atom == step && reps >= 1 => {
                 (self.idx, self.reps) = (idx, reps);
                 Ok(())
             }
@@ -111,7 +111,7 @@ impl Walk {
                 "resume DIVERGED: the ledger recorded step `{step}` at sequence entry {idx}, but \
                  `sequence.steps` has {} there — the sequence changed since the run was interrupted.\n  \
                  Re-run WITHOUT --resume to start fresh, or restore the workflow file that wrote it.",
-                self.entries.get(idx).map(|e| format!("`{}`", e.step)).unwrap_or_else(|| "nothing".into())
+                self.entries.get(idx).map(|e| format!("`{}`", e.atom)).unwrap_or_else(|| "nothing".into())
             ),
         }
     }
@@ -121,13 +121,13 @@ impl Walk {
 mod tests {
     use super::*;
 
-    fn entry(step: &str, until: Option<&str>, max: Option<u32>) -> SeqStep {
-        SeqStep { step: step.into(), until: until.map(String::from), max }
+    fn entry(step: &str, until: Option<&str>, max: Option<u32>) -> WalkEntry {
+        WalkEntry { atom: step.into(), until: until.map(String::from), max }
     }
 
     /// The dispatch order, with no condition to evaluate.
     fn plain(w: &mut Walk, n: usize) -> Vec<String> {
-        (0..n).map(|_| w.next_step(&mut |_| Ok(false)).unwrap()).collect()
+        (0..n).map(|_| w.next_atom(&mut |_| Ok(false)).unwrap()).collect()
     }
 
     /// TODAY'S ORDER, REPRODUCED: a bare list dispatches each entry once per lap and wraps forever
@@ -144,8 +144,8 @@ mod tests {
         let mut w = Walk::new(vec![entry("fix", Some("green"), Some(8)), entry("ship", None, None)]);
         // one dispatch happens before the condition is ever consulted (`repeat … until`), so a
         // condition true from the start still buys exactly one session.
-        assert_eq!(w.next_step(&mut |_| Ok(true)).unwrap(), "fix");
-        assert_eq!(w.next_step(&mut |_| Ok(true)).unwrap(), "ship");
+        assert_eq!(w.next_atom(&mut |_| Ok(true)).unwrap(), "fix");
+        assert_eq!(w.next_atom(&mut |_| Ok(true)).unwrap(), "ship");
     }
 
     /// … and blowing through `max` without ever converging is an ERROR, not a silent advance to the
@@ -155,7 +155,7 @@ mod tests {
     fn exhausting_max_without_converging_aborts() {
         let mut w = Walk::new(vec![entry("fix", Some("green"), Some(3)), entry("ship", None, None)]);
         assert_eq!(plain(&mut w, 3), vec!["fix", "fix", "fix"], "it still gets its full `max`");
-        let err = w.next_step(&mut |_| Ok(false)).unwrap_err().to_string();
+        let err = w.next_atom(&mut |_| Ok(false)).unwrap_err().to_string();
         assert!(err.contains("exhausted `max: 3`"), "the bound is named: {err}");
         assert!(err.contains("green"), "…and so is the condition that never held: {err}");
     }
@@ -166,7 +166,7 @@ mod tests {
         let mut w = Walk::new(vec![entry("fix", Some("green"), Some(8)), entry("ship", None, None)]);
         let mut answers = [false, true].into_iter();
         let got: Vec<String> = (0..3)
-            .map(|_| w.next_step(&mut |_| Ok(answers.next().unwrap_or(false))).unwrap())
+            .map(|_| w.next_atom(&mut |_| Ok(answers.next().unwrap_or(false))).unwrap())
             .collect();
         assert_eq!(got, vec!["fix", "fix", "ship"]);
     }
@@ -176,8 +176,8 @@ mod tests {
     #[test]
     fn an_eval_error_propagates() {
         let mut w = Walk::new(vec![entry("fix", Some("boom"), Some(2))]);
-        w.next_step(&mut |_| Ok(false)).unwrap();
-        let err = w.next_step(&mut |_| anyhow::bail!("bad expression")).unwrap_err().to_string();
+        w.next_atom(&mut |_| Ok(false)).unwrap();
+        let err = w.next_atom(&mut |_| anyhow::bail!("bad expression")).unwrap_err().to_string();
         assert!(err.contains("bad expression"), "got: {err}");
     }
 
@@ -194,7 +194,7 @@ mod tests {
         let mut resumed = Walk::new(entries.clone());
         resumed.seek(idx, reps, "fix").unwrap();
         assert_eq!(plain(&mut resumed, 1), vec!["fix"], "the third and last `fix`");
-        assert!(resumed.next_step(&mut |_| Ok(false)).is_err(), "…after which `max: 3` is spent, as in the original");
+        assert!(resumed.next_atom(&mut |_| Ok(false)).is_err(), "…after which `max: 3` is spent, as in the original");
 
         let err = Walk::new(entries.clone()).seek(0, 2, "ship").unwrap_err().to_string();
         assert!(err.contains("DIVERGED") && err.contains("`fix`"), "{err}");
@@ -204,7 +204,7 @@ mod tests {
     /// A driver project never reaches the walk; if it somehow does, it must bail, not panic.
     #[test]
     fn an_empty_walk_bails_instead_of_indexing_nothing() {
-        let err = Walk::new(vec![]).next_step(&mut |_| Ok(false)).unwrap_err().to_string();
+        let err = Walk::new(vec![]).next_atom(&mut |_| Ok(false)).unwrap_err().to_string();
         assert!(err.contains("at least one atom"), "got: {err}");
     }
 }

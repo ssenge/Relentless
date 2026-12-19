@@ -115,7 +115,7 @@ const KB: &str = "context:\n  - { path: \"{KB}\", as: \"kb\", mode: \"ro\" }\n";
 
 /// Under `none` nothing would stop a write — so the run is refused, at the key that set the tier.
 #[test]
-fn a_context_with_an_unconfined_step_is_refused() {
+fn a_context_with_an_unconfined_atom_is_refused() {
     let (tmp, _kb, path) = project("none", KB);
     let p = check_problems(tmp.path(), &path);
     assert!(p.iter().any(|(at, m)| at == "defaults.isolation" && m.contains("context")), "{p:#?}");

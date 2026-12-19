@@ -6,7 +6,7 @@
 //! and the container's own tmp; network = open** — reached a different way, and the READ side is
 //! much tighter than `sandbox`, because the host filesystem simply is not in there.
 //!
-//! Recipe (`internal/ISOLATION.md` §4 the ladder, §15 this tier):
+//! Recipe (`internal/ISOLATION.md` §4 the tiers, §15 this tier):
 //! ```text
 //! docker run --rm --network host -v <cwd>:<cwd> -w <cwd> [-v <w>:<w> …] [-e K=V …] <image> <prog> <args…>
 //! ```
@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
-/// The base image an `isolation: container` step runs in when `image:` is not set. Small, present
+/// The base image an `isolation: container` atom runs in when `image:` is not set. Small, present
 /// on every engine's cache, and enough to prove the mechanism — it is NOT an agent image (above).
 pub const DEFAULT_IMAGE: &str = "alpine:3.20";
 
@@ -93,7 +93,7 @@ pub struct Spec<'a> {
     pub writable: &'a [PathBuf],
     /// extra host paths mounted READ-ONLY at the same path (a library evaluator's directory).
     pub readonly: &'a [PathBuf],
-    /// this step's `readonly` minus `writable` — added to the derived `rlt/private/` carve-out.
+    /// this atom's `readonly` minus `writable` — added to the derived `rlt/private/` carve-out.
     pub denies: &'a [String],
     /// mount the project READ-ONLY (an evaluator grades the tree, it never changes it).
     pub project_ro: bool,
@@ -167,17 +167,17 @@ pub fn containerize_spec(cmd: Command, cwd: &Path, spec: &Spec) -> Result<Comman
     if let Some(tmp) = made {
         mount(&mut out, &canonical(tmp), false)?;
     }
-    // The DENIES: rlt's private state and this step's `readonly` minus `writable` all sit inside the
+    // The DENIES: rlt's private state and this atom's `readonly` minus `writable` all sit inside the
     // mounted cwd, so re-mount each of them READ-ONLY on top. The engine applies the more specific
     // mount, and `:ro` is enforced by the kernel inside the container exactly as the Seatbelt deny /
     // bwrap `--ro-bind` are on the other tiers.
     //
     // The derived carve-out comes from the SAME [`super::deny_set`] the `sandbox` tier uses, so the
     // two tiers cannot drift about what `readonly:` means — or about `rlt/private/` being in the set
-    // whether or not the step listed anything.
+    // whether or not the atom listed anything.
     //
     // A path that does not exist is materialized first rather than skipped ([`super::materialize_deny`]):
-    // skipping was a silent hole (the step could create the directory it named and then write it),
+    // skipping was a silent hole (the atom could create the directory it named and then write it),
     // and creating it ourselves also avoids the root-owned stray dir `docker run` leaves behind when
     // it invents a missing bind source.
     for d in super::deny_set(&cwd_resolved, spec.denies) {
@@ -289,8 +289,8 @@ fn engine() -> Option<&'static str> {
 
 /// `<engine> version` — exits 0 only when the CLI is present AND the daemon answers.
 ///
-/// `--version` would NOT do: it succeeds against a dead daemon, so a step would pass the startup
-/// check and then fail every session — the silent-downgrade shape this ladder exists to avoid.
+/// `--version` would NOT do: it succeeds against a dead daemon, so an atom would pass the startup
+/// check and then fail every session — the silent-downgrade shape these tiers exist to avoid.
 fn runnable(bin: &str) -> bool {
     Command::new(bin)
         .arg("version")
@@ -397,12 +397,12 @@ mod tests {
         assert!(argv(&cmd).contains(&want), "writable path mounted: {:?}", argv(&cmd));
     }
 
-    /// A step's `readonly` minus `writable` reaches the engine as a `:ro` re-mount — and the DERIVED
+    /// An atom's `readonly` minus `writable` reaches the engine as a `:ro` re-mount — and the DERIVED
     /// `rlt/private/` carve-out is still there beside it. The second argument never replaces the
     /// first (BUILD.md §3.8), which is the assertion that keeps the moat from being one edit away
-    /// from a step that lists nothing.
+    /// from an atom that lists nothing.
     #[test]
-    fn containerize_denies_the_per_step_paths_and_still_carves_out_private() {
+    fn containerize_denies_the_per_atom_paths_and_still_carves_out_private() {
         let cwd = std::env::temp_dir().join(format!("rlt-container-deny-{}", std::process::id()));
         std::fs::create_dir_all(cwd.join("rlt/evaluators")).unwrap();
         let cmd = containerize(Command::new("true"), &cwd, &[], &["rlt/evaluators".to_string()], DEFAULT_IMAGE)
@@ -418,7 +418,7 @@ mod tests {
     }
 
     /// The platform divergence, closed on this tier too: a deny path that does not exist yet is
-    /// MATERIALIZED and mounted, not skipped. Skipping let a step create the very directory its
+    /// MATERIALIZED and mounted, not skipped. Skipping let an atom create the very directory its
     /// `readonly:` list named and then write it — while the same config bound on macOS, where
     /// Seatbelt denies by path string.
     #[test]

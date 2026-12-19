@@ -14,8 +14,8 @@
 //! attempt is what makes "the worker cannot change an oracle" true even where no kernel layer exists.
 //!
 //! # Union, never subtraction
-//! A step's list is ADDED to `defaults.write_deny`. Unlike `readonly:`, nothing subtracts from it —
-//! `writable:` does not reach these patterns — so a step can only ever be MORE restricted than the
+//! An atom's list is ADDED to `defaults.write_deny`. Unlike `readonly:`, nothing subtracts from it —
+//! `writable:` does not reach these patterns — so an atom can only ever be MORE restricted than the
 //! project default. That is what lets an operator rely on the default list.
 
 pub mod glob;
@@ -43,7 +43,7 @@ pub struct PatternSet {
 
 impl PatternSet {
     /// Compile `patterns` for the project at `root`. Every pattern must parse; startup validation
-    /// ([`check_step`]) has already said so in the operator's terms, so an error here is a bug
+    /// ([`check_atom`]) has already said so in the operator's terms, so an error here is a bug
     /// path, not a config path.
     pub fn compile(root: &Path, patterns: &[String]) -> Result<PatternSet> {
         let globs = patterns.iter().map(|p| Glob::parse(p)).collect::<Result<Vec<_>>>()?;
@@ -61,7 +61,7 @@ impl PatternSet {
 }
 
 /// Normalise a `write_deny` list: each pattern to its one canonical spelling, duplicates dropped.
-/// A pattern that does not parse is kept VERBATIM, so [`check_step`] can refuse it by name rather
+/// A pattern that does not parse is kept VERBATIM, so [`check_atom`] can refuse it by name rather
 /// than this function dropping it quietly — dropping a protection is the unsafe direction.
 pub fn normalize<I, S>(patterns: I) -> Vec<String>
 where
@@ -78,7 +78,7 @@ where
     out
 }
 
-/// `defaults ∪ step`, normalised — the only way a step's protected set is ever formed.
+/// `defaults ∪ atom`, normalised — the only way an atom's protected set is ever formed.
 pub fn union(defaults: &[String], step: &[String]) -> Vec<String> {
     normalize(defaults.iter().chain(step))
 }
@@ -125,7 +125,7 @@ pub fn binds(tier: Isolation) -> bool {
     }
 }
 
-/// Validate one step's protected set for its tier — the startup refusal (A-5 "refuse rather than
+/// Validate one atom's protected set for its tier — the startup refusal (A-5 "refuse rather than
 /// degrade"). `Ok(Some(w))` = runs, with a warning to print (bare text, no `⚠` prefix); `Err(problems)` = refuse to start.
 ///
 /// | tier | outcome |
@@ -133,16 +133,16 @@ pub fn binds(tier: Isolation) -> bool {
 /// | `none` | runs; WARNS that only the attempt check applies (nothing stops the write itself) |
 /// | `sandbox` on macOS | runs; every pattern becomes a Seatbelt rule |
 /// | `sandbox` on Linux, `container` | runs if every pattern is a literal path or `dir/**`; a deeper wildcard is REFUSED |
-pub fn check_step(step: &str, tier: Isolation, patterns: &[String]) -> Result<Option<String>, Vec<String>> {
+pub fn check_atom(step: &str, tier: Isolation, patterns: &[String]) -> Result<Option<String>, Vec<String>> {
     if patterns.is_empty() {
         return Ok(None);
     }
     let mut problems = Vec::new();
     for p in patterns {
         match Glob::parse(p) {
-            Err(e) => problems.push(format!("step `{step}`: write_deny {e}")),
+            Err(e) => problems.push(format!("atom `{step}`: write_deny {e}")),
             Ok(g) if binds(tier) && g.shape() == Shape::Other => problems.push(format!(
-                "step `{step}`: write_deny `{}` cannot be enforced by the kernel under \
+                "atom `{step}`: write_deny `{}` cannot be enforced by the kernel under \
                  `isolation: {}` on this platform — it denies writes by read-only bind of a path \
                  that exists at session start, and this pattern can name files that do not exist yet \
                  in directories it does not list.\n      \
@@ -158,7 +158,7 @@ pub fn check_step(step: &str, tier: Isolation, patterns: &[String]) -> Result<Op
     }
     Ok((tier == Isolation::None).then(|| {
         format!(
-            "step `{step}` protects {} under `isolation: none` — only the ATTEMPT CHECK applies: \
+            "atom `{step}` protects {} under `isolation: none` — only the ATTEMPT CHECK applies: \
              nothing stops the write itself, but a session that changed a protected path is rolled \
              back and the path restored. Set `isolation: sandbox` to also deny the write.",
             patterns.join(", ")
@@ -217,7 +217,7 @@ pub fn seatbelt_rules(root: &Path, patterns: &[String]) -> Result<Vec<String>> {
 /// `dir/**` ⇒ `dir` (rlt creates it first if absent — see [`materialize`]); a literal path ⇒ that
 /// path if it exists. A literal path that does NOT exist yet has no mount point and is left to the
 /// attempt check, with a warning: binding its parent would deny the whole directory, and creating it
-/// would mean guessing whether it is meant to be a file or a directory. [`check_step`] has already
+/// would mean guessing whether it is meant to be a file or a directory. [`check_atom`] has already
 /// refused every other shape.
 pub fn bind_paths(root: &Path, patterns: &[String]) -> Vec<String> {
     let mut out = Vec::new();

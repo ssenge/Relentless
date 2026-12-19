@@ -2,14 +2,14 @@
 
 use anyhow::Result;
 
-use crate::loop_::{RLTState, RLTScratch, Flow, Handler, LoopState, LifecycleEvent, RunOutcome, indent};
+use crate::loop_engine::{RLTState, RLTScratch, Flow, Handler, LoopState, LifecycleEvent, RunOutcome, indent};
 use crate::core::engine::{CycleResult, GoalRuntime};
 use crate::core::model::Evaluation;
 use crate::core::ratchet::{AttemptDecision, RatchetRegression};
 use crate::core::evaluations::Outcome;
 use crate::git::StagedSession;
 
-/// FIRST on on_attempt: a skip-step ceiling halt (nothing staged, no evaluations) stops the run WITHOUT the
+/// FIRST on on_attempt: a skip-atom ceiling halt (nothing staged, no evaluations) stops the run WITHOUT the
 /// session-end work — and crucially WITHOUT `emit(Attempt)`, so the poison path never publishes a Attempt
 /// phase (R10). Emits nothing; reads scratch by ref (leaves `res`/`staged` for AttemptKeepRollback).
 pub struct CeilingPoisonGuard;
@@ -38,13 +38,13 @@ impl Handler for CeilingPoisonGuard {
 }
 
 /// Keep / roll back the verified merge. `emit(Attempt)` is its FIRST line (fires for skip + verified; the
-/// poison path never reaches here, so it stays Attempt-free — R10). Runs on skip steps too (an internal
-/// `if stage_only` guard makes the keep/rollback a no-op there — a skip step emits Attempt but merges
+/// poison path never reaches here, so it stays Attempt-free — R10). Runs on skip atoms too (an internal
+/// `if stage_only` guard makes the keep/rollback a no-op there — a skip atom emits Attempt but merges
 /// nothing). On a rollback it REWRITES `scratch.res` and sets `scratch.rolled_back`. The
 /// `evaluations::append` `?` is a HARD disk Err that bubbles out of `run()` (R7) — NOT a clean Halt.
 ///
 /// The decision itself lives in [`keep_or_rollback`], because the Rust driver's `attempt()` makes the
-/// same one and this handler is a NO-OP on that path (every driver step is `stage_only`, so the
+/// same one and this handler is a NO-OP on that path (every driver atom is `stage_only`, so the
 /// guard above returns first).
 pub struct AttemptKeepRollback;
 impl Handler for AttemptKeepRollback {
@@ -63,7 +63,7 @@ impl Handler for AttemptKeepRollback {
         // that flip is the very signal that fired `reconsider` — so counting its flip as a
         // regression would roll back the work that escaped the stall (and, because rolled-back rows
         // never land, livelock the loop). §5.7 protects the DoD-set; an evaluator named only in an `if`
-        // condition is not in it. An evaluator in the DoD-set only through a `done_if` GROUP is verified
+        // condition is not in it. An evaluator in the DoD-set only through a `until` GROUP is verified
         // with its group, net (`core::groups`): a swap inside a k-of-n group is not a regression.
         //
         // ⚠ This is exactly the half the DRIVER path spells differently (BUILD.md §3.5 item 5:
@@ -176,7 +176,7 @@ pub(crate) enum Attempted {
 /// The keep / roll-back BODY: the git finalization, the `evaluations.jsonl` row and the span teardown.
 ///
 /// ⚠ **Two call sites, not one lifted out.** [`AttemptKeepRollback`] runs it on the YAML path; on the
-/// driver path every step is `stage_only`, so that handler returns at its guard and never gets
+/// driver path every atom is `stage_only`, so that handler returns at its guard and never gets
 /// here, and [`crate::driver::Relentless::attempt`] calls this directly instead. Keeping the body inline in
 /// the handler would have left the driver free to grow a second, drifting copy of the one decision
 /// in the loop that can lose the worker's commits.
@@ -194,7 +194,7 @@ pub(crate) fn keep_or_rollback(
     pre_goals: &[GoalRuntime],
 ) -> Result<Attempted> {
     let Verified { fresh, regressed, improved, ratchet, signature, rejected } = verified;
-    let step_name = ctx.cur_step.as_ref().map(|s| s.name.clone()).unwrap_or_default();
+    let step_name = ctx.cur_atom.as_ref().map(|s| s.name.clone()).unwrap_or_default();
     // ⛔ A protected-path violation anywhere in the span vetoes the merge — before the regression
     // policy, and regardless of it: `gate_regressions: false` relaxes what a REGRESSION means, it
     // does not license a session that rewrote an oracle. Taken (cleared) on every arm, because
@@ -267,12 +267,12 @@ pub(crate) fn keep_or_rollback(
         }
         // ⚠ `NoChanges` IS NOT A DISCARD. Nothing was committed because nothing GIT-VISIBLE changed,
         // so base is byte-for-byte the tree the evaluators just graded and their evaluations describe it
-        // EXACTLY. Restoring the pre-step state overwrites a true reading with a stale one.
+        // EXACTLY. Restoring the pre-atom state overwrites a true reading with a stale one.
         //
-        // It bites the moment a step's whole output is worker-state rather than source. `rlt/state/`
+        // It bites the moment an atom's whole output is worker-state rather than source. `rlt/state/`
         // is gitignored BY DESIGN — the OKF wiki and STATE.md are durable, multi-session and
-        // first-class — so a `survey`/`spec`/`plan` step produces zero commits EVERY time, and such a
-        // step could therefore never satisfy an `until:`. A real run of examples/workflow.yaml
+        // first-class — so a `survey`/`spec`/`plan` atom produces zero commits EVERY time, and such a
+        // atom could therefore never satisfy an `until:`. A real run of examples/workflow.yaml
         // surfaced it: `spec` wrote rlt/state/wiki/spec.md, the evaluator read it and scored 100/100, the
         // restore put 75 back, `until: spec_sound` read the stale 75 and re-dispatched — twice, then
         // aborted on `max: 2` reporting that a condition which HAD held "never held".
@@ -305,7 +305,7 @@ pub(crate) fn keep_or_rollback(
             // Vetoed / Conflict / CheckoutFailed: work EXISTED and did not reach base — it was
             // discarded, or it is stranded on a branch. Either way the verified evaluations describe a
             // tree that base is not, so record them rolled_back and restore base truth, or the next
-            // step is attempted against a phantom.
+            // atom is attempted against a phantom.
             ctx.eng.restore_goal_state(pre_goals);
             crate::report::record_attempt(ctx, Outcome::RolledBack, staged.map(|(br, _)| br.as_str()));
             clear_span(ctx, staged.map(|(br, _)| br.as_str()));

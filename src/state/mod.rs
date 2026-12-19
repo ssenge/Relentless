@@ -137,14 +137,14 @@ pub struct ActivityEvent {
 pub struct DashboardState {
     pub project: String,
     pub model: String,
-    /// the CURRENT step's name (§7.4) — empty before the first step / off-cycle. The step's AGENT
+    /// the CURRENT atom's name (§7.4) — empty before the first atom / off-cycle. The atom's AGENT
     /// is already in the session banner (the source-of-truth log, per the two-stream discipline
     /// above); a per-agent token/cost BREAKDOWN is deferred to the UI workflow — the aggregate
     /// `tokens_spent`/`cost_spent` below already sum worker + evaluator across agents (§5.6), so the
     /// spend guards stay correct without it.
     pub step: String,
-    /// the current step's AGENT and its resolved MODEL (§7.4). A mixed claude/codex run is
-    /// uninterpretable without knowing who ran THIS step. Empty before the first step / off-cycle.
+    /// the current atom's AGENT and its resolved MODEL (§7.4). A mixed claude/codex run is
+    /// uninterpretable without knowing who ran THIS atom. Empty before the first atom / off-cycle.
     pub step_agent: String,
     pub step_model: String,
     /// A Rust DRIVER's position in its own control flow — `cycle 3/20 › attempt 2/3` — assembled from
@@ -334,7 +334,7 @@ impl DashboardState {
             .map(|g| {
                 let v = g.last_evaluation.as_ref();
                 let value = v.and_then(|v| v.value);
-                // delta only where both this and the prior step carried a real number.
+                // delta only where both this and the prior atom carried a real number.
                 let prev_value = prev.iter().find(|p| p.name == g.name).and_then(|p| p.value);
                 let delta = match (value, prev_value) {
                     (Some(now), Some(was)) => now - was,

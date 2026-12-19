@@ -6,7 +6,7 @@
 //!
 //! A term is MET or not (`Ok(true)` / `Ok(false)`); an abort (a ceiling, `rlt stop`, a precondition that does not hold, a
 //! name nothing resolves) is an `Err` that ends the whole term. A workflow file is still LOWERED onto the loop engine or the
-//! process runner (`workflow::term`); this interpreter is the general case those two shapes are special cases of.
+//! runner (`workflow::term`); this interpreter is the general case those two shapes are special cases of.
 
 mod atoms;
 
@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use super::{Fatal, Relentless};
 use crate::core::model::Evaluator;
 use crate::driver::AttemptOutcome;
-use crate::workflow::process::format::{Items, Parallel, TargetKind};
+use crate::workflow::runner::format::{Items, Parallel, TargetKind};
 use crate::workflow::term::node::SeqHead;
 use crate::workflow::modules::{Module, Modules};
 use crate::workflow::term::{Condition, Conditions, Import, Workflow};
@@ -198,7 +198,7 @@ impl Relentless {
     /// the other (the first unmet ends it), or with `lanes` in forks like a `par`.
     fn term_each(&mut self, lanes: Option<&Parallel>, src: &Items, body: &Workflow) -> Result<bool, Fatal> {
         let file = crate::core::vars::render(&src.file, &self.vars).map_err(Fatal::from_message)?;
-        let items = crate::workflow::process::run::items_in(&self.dir, &file, src).map_err(Fatal::from_message)?;
+        let items = crate::workflow::runner::run::items_in(&self.dir, &file, src).map_err(Fatal::from_message)?;
         if lanes.is_some() {
             return self.term_par(lanes, items.into_iter().map(|i| (i.vars, body)).collect());
         }

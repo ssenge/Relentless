@@ -1,4 +1,4 @@
-//! A discussion before an agent step (A-36): agents on other roles take positions on the step's task before
+//! A discussion before an agent atom (A-36): agents on other roles take positions on the atom's task before
 //! anyone carries it out, each on its own first, then in turn each reads the others' latest and revises its own,
 //! until all agree or the rounds are spent. Agreement, not stillness, ends it: a diligent voice keeps refining
 //! its points after the disagreements are gone, and the refining is the worker's. The worker then carries out the task with their last positions in its
@@ -89,7 +89,7 @@ fn revised(me: usize, file: &Path, own: &Path, others: &[PathBuf]) -> String {
             file.display())
 }
 
-/// The task's step on `voice`'s agent, model and effort, named `name`.
+/// The task's atom on `voice`'s agent, model and effort, named `name`.
 fn as_voice(step: &Atom, voice: &Role, name: String) -> Atom {
     let mut session = step.clone().agent(voice.agent.clone()).effort(voice.effort);
     session.model = voice.model.clone();

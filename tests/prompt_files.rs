@@ -1,7 +1,7 @@
 //! `prompt_file` / `role_prompt_file` end to end: the real `rlt` binary, a fake `claude` that saves
 //! every brief it is handed, and a prompt file OUTSIDE the repo that the fake edits mid-run.
 //!
-//! The acceptance criteria, each its own test: a step using the file keys gets the same brief as the
+//! The acceptance criteria, each its own test: an atom using the file keys gets the same brief as the
 //! inline form; an edited file applies from the next session and shows a new hash in the ledger;
 //! naming both forms, or a file that does not exist, is refused at startup at its config path.
 
@@ -38,7 +38,7 @@ cp rlt/private/INSTRUCTIONS.md "$BRIEFS/brief-$((n + 1))"
 printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"ok","usage":{"output_tokens":1},"total_cost_usd":0.01}'
 "#;
 
-/// A git project whose loop file has `steps_yaml` as its `steps:` body, an evaluator that is never met
+/// A git project whose workflow file has `steps_yaml` as its `atoms:` body, an evaluator that is never met
 /// and a two-session cap; plus an outside dir (`briefs/`, prompt files) the fake may write.
 fn project(steps_yaml: &str, files: &[(&str, &str)]) -> (tempfile::TempDir, tempfile::TempDir) {
     let tmp = tempfile::tempdir().unwrap();
@@ -89,7 +89,7 @@ fn brief(out: &Path, n: u32) -> String {
 
 /// The file keys produce byte-for-byte the brief the inline keys do.
 #[test]
-fn a_step_using_prompt_files_gets_the_same_brief_as_the_inline_form() {
+fn an_atom_using_prompt_files_gets_the_same_brief_as_the_inline_form() {
     let role = "You are the tester.\nBreak things.\n";
     let task = "Write one failing test.\n";
     let inline = format!("  w: {{ role_prompt: {role:?}, prompt: {task:?} }}");

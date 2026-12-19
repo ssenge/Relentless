@@ -11,7 +11,7 @@
 //!     `cwd` read-write, sets it as the workdir, mounts each `writable` path, re-mounts each
 //!     `denies` path `:ro`, leaves the network open, and runs the original program+args INSIDE
 //!     `image`. Analogous to `wrap()` for sandbox, except the command runs in a container rather
-//!     than a jailed host process. (`denies` — this step's `readonly` minus `writable` — was added
+//!     than a jailed host process. (`denies` — this atom's `readonly` minus `writable` — was added
 //!     in BUILD.md commit 9; every assertion below predates it and is unchanged.)
 //!   * `relentless::isolation::container_available() -> bool` — is a container engine (docker/podman) runnable.
 //!

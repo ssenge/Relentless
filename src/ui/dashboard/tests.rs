@@ -127,7 +127,7 @@ fn renders_all_panels() {
     assert!(text.contains("Info"));
     assert!(text.contains("myproject"));
     assert!(text.contains("#7"));            // session number
-    // the current step + its agent/model live in Info (§7.4).
+    // the current atom + its agent/model live in Info (§7.4).
     assert!(text.contains("worker"));        // step name
     assert!(text.contains("gpt-5-codex"));   // step model (a mixed-run codex step)
     assert!(text.contains("Progress"));
@@ -385,13 +385,13 @@ fn a_flagged_loop_says_so_and_survives_a_narrow_terminal() {
     assert!(!render(&s, 120, 40).contains("FLAGGED"), "an unflagged loop must not cry wolf");
 
     s.notify_session = Some(7);
-    s.notify_reason = "STALLED — no evaluator moved across the last 3 merged steps".into();
+    s.notify_reason = "STALLED — no evaluator moved across the last 3 merged sessions".into();
     let wide = render(&s, 120, 40);
     assert!(wide.contains("FLAGGED"), "the flag renders:\n{wide}");
     assert!(wide.contains("s7"), "…naming the session it started:\n{wide}");
     assert!(wide.contains("STALLED"), "…and why:\n{wide}");
 
-    // At a width that cannot fit everything, the flag outranks `done_if`/`abort_if`/memory/idle.
+    // At a width that cannot fit everything, the flag outranks `until`/`abort_if`/memory/idle.
     let narrow = render(&s, 72, 40);
     assert!(narrow.contains("FLAGGED"), "the flag must outlive the droppable segments:\n{narrow}");
 }

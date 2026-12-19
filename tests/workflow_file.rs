@@ -10,7 +10,7 @@ use std::process::{Command, Output};
 const LOOP: &str = "atoms: { w: {} }\nworkflow: { until: g, do: { seq: [w] } }\nsummary: { enabled: false }\n";
 const PROCESS: &str = "workflow: { seq: [{ id: p, name: P, seq: [{ script: { id: s, name: S, run: s.sh } }] }] }\n";
 
-/// A folder holding a loop file (with its evaluator beside it) and a process file (with its script).
+/// A folder holding a workflow file (with its evaluator beside it) and a workflow file (with its script).
 fn files() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
@@ -45,15 +45,15 @@ fn check_takes_either_type() {
     assert_eq!(evaluation["met"], true, "{}", said(&out));
 }
 
-/// `show` takes a process file, `plan` and `evaluate` a loop file; each refuses the other type, naming it.
+/// `show` takes a workflow file, `plan` and `evaluate` a workflow file; each refuses the other type, naming it.
 #[test]
 fn a_command_of_one_type_refuses_a_file_of_the_other() {
     let tmp = files();
     let d = tmp.path();
     for (args, want) in [
-        (&["show", "loop.yaml", "--list"][..], "rlt show takes a workflow of the process runner; loop.yaml runs on the loop engine"),
-        (&["plan", "process.yaml"][..], "rlt plan takes a workflow of the loop engine; process.yaml runs on the process runner"),
-        (&["evaluate", "process.yaml", "g"][..], "rlt evaluate takes a workflow of the loop engine; process.yaml runs on the process runner"),
+        (&["show", "loop.yaml", "--list"][..], "rlt show takes a workflow of the runner; loop.yaml runs on the loop engine"),
+        (&["plan", "process.yaml"][..], "rlt plan takes a workflow of the loop engine; process.yaml runs on the runner"),
+        (&["evaluate", "process.yaml", "g"][..], "rlt evaluate takes a workflow of the loop engine; process.yaml runs on the runner"),
     ] {
         let out = rlt(d, args);
         assert!(!out.status.success() && said(&out).contains(want), "{args:?}: {}", said(&out));
@@ -69,10 +69,10 @@ fn a_flag_of_the_other_type_is_refused_naming_the_files_type() {
     let tmp = files();
     let d = tmp.path();
     for (args, want) in [
-        (&["run", "loop.yaml", "--from", "s"][..], "`--from` is a flag of the process runner; loop.yaml runs on the loop engine"),
-        (&["run", "loop.yaml", "--scenario", "x.yaml"][..], "`--scenario` is a flag of the process runner; loop.yaml runs on the loop engine"),
-        (&["run", "process.yaml", "--max-sessions", "1"][..], "`--max-sessions` is a flag of the loop engine; process.yaml runs on the process runner"),
-        (&["run", "process.yaml", "--detach"][..], "`--detach` is a flag of the loop engine; process.yaml runs on the process runner"),
+        (&["run", "loop.yaml", "--from", "s"][..], "`--from` is a flag of the runner; loop.yaml runs on the loop engine"),
+        (&["run", "loop.yaml", "--scenario", "x.yaml"][..], "`--scenario` is a flag of the runner; loop.yaml runs on the loop engine"),
+        (&["run", "process.yaml", "--max-sessions", "1"][..], "`--max-sessions` is a flag of the loop engine; process.yaml runs on the runner"),
+        (&["run", "process.yaml", "--detach"][..], "`--detach` is a flag of the loop engine; process.yaml runs on the runner"),
     ] {
         let out = rlt(d, args);
         assert!(!out.status.success() && said(&out).contains(want), "{args:?}: {}", said(&out));
@@ -99,7 +99,7 @@ fn the_removed_forms_are_refused_and_the_schema_is_the_workflow_files() {
     let out = rlt(d, &["schema", "workflow"]);
     let schema: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(schema["title"], "workflow file");
-    for old in ["steps: { w: {} }\nsequence: { steps: [w], done_if: g }\n", "phases: [{ id: p, name: P, steps: [] }]\n"] {
+    for old in ["steps: { w: {} }\nsequence: { steps: [w], until: g }\n", "phases: [{ id: p, name: P, steps: [] }]\n"] {
         std::fs::write(d.join("old.yaml"), old).unwrap();
         assert!(!rlt(d, &["check", "old.yaml"]).status.success(), "the old form is refused: {old}");
     }
@@ -118,7 +118,7 @@ fn a_resume_with_another_file_is_refused_naming_both() {
     let p = project.to_str().unwrap();
     for (started, ty, resumed) in [
         ("loop.yaml", relentless::workflow_file::Type::Loop, "other.yaml"),
-        ("process.yaml", relentless::workflow_file::Type::Process, "other-process.yaml"),
+        ("process.yaml", relentless::workflow_file::Type::Runner, "other-process.yaml"),
     ] {
         relentless::workflow_file::record(&project, &d.join(started), ty).unwrap();
         let out = rlt(d, &["run", resumed, p, "--resume"]);

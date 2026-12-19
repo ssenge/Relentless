@@ -1,4 +1,4 @@
-//! A workflow's variables: `{{ name }}` in a step's prompt file (the role prompt's too) and in an LLM
+//! A workflow's variables: `{{ name }}` in an atom's prompt file (the role prompt's too) and in an LLM
 //! evaluator's rubric, its `inputs:` frontmatter included, is filled in from the map the driver set
 //! ([`Relentless::vars`](crate::driver::Relentless::vars)). Only files are templates: inline text a driver builds may
 //! carry a project's content (a doc with a template language of its own), and code has `format!`. A

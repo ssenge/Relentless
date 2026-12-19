@@ -1,18 +1,18 @@
 //! The loop engine's half of an atom's contract at its attempt ([`crate::core::contract`] holds the rules): its
 //! postcondition (its own conditions beside the workflow's `until`), its invariant (conditions that stay met, ratchets,
 //! `no_regression`) and its write check. A broken one rejects the staged merge, which rolls the atom's work back as an
-//! unmet postcondition does. The precondition is `PickStep`'s, before the atom runs.
+//! unmet postcondition does. The precondition is `PickAtom`'s, before the atom runs.
 
 use crate::core::contract;
 use crate::core::engine::GoalRuntime;
 use crate::core::stop;
 use crate::features::inject::stop_context;
-use crate::loop_::{LoopState, RLTState};
+use crate::loop_engine::{LoopState, RLTState};
 
 /// Why the current atom's contract is broken by the staged merge of its session branch `branch`, or none. `pre` is the
 /// evaluators' state before the session, `regressed` whether the attempt found a regression.
 pub(crate) fn broken(ctx: &mut LoopState, pre: &[GoalRuntime], regressed: bool, branch: &str) -> Option<String> {
-    let step = ctx.cur_step.clone()?;
+    let step = ctx.cur_atom.clone()?;
     let c = &step.contract;
     let rs = ctx.run_state();
     let mut why: Vec<String> = c.postcondition.iter().filter_map(|expr| match stop::evaluate(expr, &stop_context(&ctx.eng, &rs, &[])) {
@@ -31,7 +31,7 @@ pub(crate) fn broken(ctx: &mut LoopState, pre: &[GoalRuntime], regressed: bool, 
 }
 
 /// The invariant's conditions that were met before the session and are not now, and its ratchets that got worse.
-fn invariant(ctx: &LoopState, c: &contract::StepContract, pre: &[GoalRuntime]) -> Vec<String> {
+fn invariant(ctx: &LoopState, c: &contract::AtomContract, pre: &[GoalRuntime]) -> Vec<String> {
     let at = |name: &str| ctx.eng.evaluators.iter().position(|e| e.name == name);
     let before = |i: usize| pre.get(i).and_then(|g| g.last_evaluation.clone());
     let mut out = vec![];

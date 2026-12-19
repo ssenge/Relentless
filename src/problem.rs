@@ -10,7 +10,7 @@ use serde::Serialize;
 /// A single problem with a config, located by a dotted path.
 ///
 /// `path` spells keys with dots and list entries with `[i]` — `steps.worker.isolation`,
-/// `sequence.steps[1].until`. The empty string means the file as a whole (it is missing, or it is
+/// `sequence.atoms[1].until`. The empty string means the file as a whole (it is missing, or it is
 /// not YAML at all). `message` is exactly the text startup would print for it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Problem {

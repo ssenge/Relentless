@@ -20,8 +20,8 @@
 
 use anyhow::{bail, Context, Result};
 
-use crate::core::config::ResolvedStep;
-use crate::loop_::{RLTScratch, RLTState, LoopState};
+use crate::core::config::ResolvedAtom;
+use crate::loop_engine::{RLTScratch, RLTState, LoopState};
 use crate::protect::snapshot::{self, Snapshot};
 use crate::protect::{PatternSet, ViolationRecord, VIOLATION};
 
@@ -32,8 +32,8 @@ pub struct ProtectState {
     pub span_violation: Vec<String>,
     /// how the protected entries looked when the last check finished (restored if need be) — the
     /// reference for catching a change made between two sessions. `None` after a session that
-    /// protected nothing, so a step with a different list never compares against it; and `None` when a
-    /// driver hands rlt its next step, the driver's own writes in between being no worker's.
+    /// protected nothing, so an atom with a different list never compares against it; and `None` when a
+    /// driver hands rlt its next atom, the driver's own writes in between being no worker's.
     pub last: Option<LastCheck>,
 }
 
@@ -45,8 +45,8 @@ pub struct LastCheck {
     pub step: String,
 }
 
-/// Snapshot the step's protected entries before its worker runs. No-op for a step with none.
-pub fn before_worker(ctx: &mut LoopState, step: &ResolvedStep) -> Result<()> {
+/// Snapshot the atom's protected entries before its worker runs. No-op for an atom with none.
+pub fn before_worker(ctx: &mut LoopState, step: &ResolvedAtom) -> Result<()> {
     if step.write_deny.is_empty() {
         ctx.ext.get::<RLTState>().protect.last = None;
         return Ok(());
@@ -84,7 +84,7 @@ pub fn before_worker(ctx: &mut LoopState, step: &ResolvedStep) -> Result<()> {
 
 /// Compare against [`before_worker`]'s snapshot; on any difference restore, record and mark the
 /// span for rollback.
-pub fn after_worker(ctx: &mut LoopState, step: &ResolvedStep) -> Result<()> {
+pub fn after_worker(ctx: &mut LoopState, step: &ResolvedAtom) -> Result<()> {
     let Some(before) = ctx.scratch.get::<RLTScratch>().protect_before.take() else {
         return Ok(());
     };

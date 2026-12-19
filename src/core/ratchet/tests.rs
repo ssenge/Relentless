@@ -100,21 +100,21 @@ fn without_a_seed_the_baseline_pass_sets_the_reference_or_refuses() {
     assert_eq!(g.state.reference("cc"), None);
 }
 
-/// The driver's baseline: a pre-step ask sets the reference once; a seed is checked, not replaced.
+/// The driver's baseline: a pre-atom ask sets the reference once; a seed is checked, not replaced.
 #[test]
-fn a_pre_step_ask_is_the_driver_baseline() {
+fn a_pre_atom_ask_is_the_driver_baseline() {
     let mut g = attempt(&[("cc", Ratchet::down(0.0))]);
-    assert!(g.observe_pre_step("cc", &val(5.0)).is_none());
-    assert!(g.observe_pre_step("cc", &val(9.0)).is_none());
+    assert!(g.observe_pre_atom("cc", &val(5.0)).is_none());
+    assert!(g.observe_pre_atom("cc", &val(9.0)).is_none());
     assert_eq!(g.state.reference("cc"), Some(5.0), "the FIRST pre-step value is the baseline");
-    assert!(g.observe_pre_step("other", &val(1.0)).is_none(), "an unratcheted evaluator is ignored");
+    assert!(g.observe_pre_atom("other", &val(1.0)).is_none(), "an unratcheted evaluator is ignored");
 
     let mut g = attempt(&[("cc", Ratchet::down(0.0).baseline(5.0))]);
-    assert!(g.observe_pre_step("cc", &val(8.0)).unwrap().contains("drift"));
+    assert!(g.observe_pre_atom("cc", &val(8.0)).unwrap().contains("drift"));
     assert_eq!(g.state.reference("cc"), Some(5.0));
 
     let mut g = attempt(&[("cc", Ratchet::down(0.0))]);
-    let w = g.observe_pre_step("cc", &Evaluation::binary(true)).unwrap();
+    let w = g.observe_pre_atom("cc", &Evaluation::binary(true)).unwrap();
     assert!(w.contains("no `value`") && w.contains("ratchet regression"), "{w}");
 }
 

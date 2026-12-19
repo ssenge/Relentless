@@ -278,15 +278,15 @@ fn union_adds_and_dedupes_across_spellings() {
 
 #[test]
 fn none_warns_that_only_the_attempt_applies() {
-    let w = check_step("impl", Isolation::None, &["tests/oracles/**".into()]).unwrap().expect("a warning");
+    let w = check_atom("impl", Isolation::None, &["tests/oracles/**".into()]).unwrap().expect("a warning");
     assert!(w.contains("ATTEMPT CHECK") && w.contains("impl") && w.contains("tests/oracles/**"), "{w}");
-    assert_eq!(check_step("impl", Isolation::None, &[]), Ok(None), "nothing listed, nothing to say");
+    assert_eq!(check_atom("impl", Isolation::None, &[]), Ok(None), "nothing listed, nothing to say");
 }
 
 #[test]
 fn an_unparseable_pattern_is_refused_on_every_tier() {
     for tier in [Isolation::None, Isolation::Sandbox, Isolation::Container] {
-        let e = check_step("s", tier, &["/abs".into()]).unwrap_err();
+        let e = check_atom("s", tier, &["/abs".into()]).unwrap_err();
         assert!(e[0].contains("absolute"), "{e:?}");
     }
 }
@@ -295,11 +295,11 @@ fn an_unparseable_pattern_is_refused_on_every_tier() {
 #[test]
 fn a_bind_tier_refuses_deep_wildcards_and_accepts_dirs_and_literals() {
     let ok: Vec<String> = vec!["tests/oracles/**".into(), ".gitlab-ci.yml".into()];
-    assert!(check_step("s", Isolation::Container, &ok).unwrap().is_none());
-    let e = check_step("s", Isolation::Container, &["**/*.golden".into()]).unwrap_err();
+    assert!(check_atom("s", Isolation::Container, &ok).unwrap().is_none());
+    let e = check_atom("s", Isolation::Container, &["**/*.golden".into()]).unwrap_err();
     assert!(e[0].contains("cannot be enforced by the kernel") && e[0].contains("container"), "{e:?}");
     // the sandbox tier: Seatbelt takes any glob; bwrap is a bind tier like the container.
-    let sb = check_step("s", Isolation::Sandbox, &["**/*.golden".into()]);
+    let sb = check_atom("s", Isolation::Sandbox, &["**/*.golden".into()]);
     if cfg!(target_os = "macos") {
         assert_eq!(sb, Ok(None));
     } else {

@@ -14,7 +14,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::bus::Command;
-use crate::loop_::{RLTScratch, Flow, Handler, LifecycleEvent, LoopState, RunOutcome};
+use crate::loop_engine::{RLTScratch, Flow, Handler, LifecycleEvent, LoopState, RunOutcome};
 use crate::state::{Waiting, RATE_LIMIT};
 
 /// Slack added to a reported reset time, so the next attempt lands after the boundary, not on it.
@@ -89,7 +89,7 @@ fn sort_commands(cmds: Vec<Command>, deferred: &mut Vec<Command>) -> Option<Sign
     signal
 }
 
-/// The wait itself, as an `on_evaluate` step right after the worker. Plain rate limit →
+/// The wait itself, as an `on_evaluate` atom right after the worker. Plain rate limit →
 /// `SkipSession` (no verifying, no attempt); a stop, an interrupt or a tripped ceiling → `Stop`.
 pub struct RateLimitBackoff;
 impl Handler for RateLimitBackoff {
@@ -107,7 +107,7 @@ impl Handler for RateLimitBackoff {
             crate::core::memory::clear_scratch(&ctx.dir, ctx.session);
         }
         let partial = crate::features::partial::save_and_reset(ctx);
-        let agent = ctx.cur_step.as_ref().map(|s| s.agent.clone()).unwrap_or_default();
+        let agent = ctx.cur_atom.as_ref().map(|s| s.agent.clone()).unwrap_or_default();
         if let Some((lane, _)) = &ctx.lane {
             lane.rate_hit(&agent, until);
         }

@@ -458,11 +458,11 @@ fn back_to_base_leaves_the_session_branch_at_run_end() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// A session branch's step is noted when it is cut and survives parking (a rename); a partial ref's step is noted too. A
-/// later session of the same step finds both, newest first and at most [`LIMIT`], with what each changed against its
-/// base; another step's work, and work HEAD already has, are not found.
+/// A session branch's atom is noted when it is cut and survives parking (a rename); a partial ref's atom is noted too. A
+/// later session of the same atom finds both, newest first and at most [`LIMIT`], with what each changed against its
+/// base; another atom's work, and work HEAD already has, are not found.
 #[test]
-fn a_stopped_sessions_work_is_found_again_by_its_step() {
+fn a_stopped_sessions_work_is_found_again_by_its_atom() {
     let d = repo_with_session_branch("stopped");
     note_branch_step(&d, "rlt/p/session-1", "1.3 Survey");
     assert!(rename_branch(&d, "rlt/p/session-1", "rlt/p/orphaned-5/session-1"), "parking keeps the note");
@@ -471,7 +471,7 @@ fn a_stopped_sessions_work_is_found_again_by_its_step() {
     assert_eq!((found[0].name.as_str(), found[0].base.len()), ("rlt/p/orphaned-5/session-1", 12));
     assert!(found[0].stat.contains("f.txt"), "{}", found[0].stat);
     assert!(stopped_work(&d, "2.1 Other").is_empty(), "another step's work is not offered");
-    // a partial ref of the same step: saved from the tree, its step noted
+    // a partial ref of the same atom: saved from the tree, its atom noted
     std::fs::write(d.join("new.rs"), "fn wip() {}\n").unwrap();
     let r = save_partial(&d, "run-7", 3, false, None).unwrap();
     note_ref_step(&d, &r, "1.3 Survey");

@@ -163,7 +163,7 @@ mod tests {
         }
     }
 
-    /// The spelling in a process file: a flag or a list.
+    /// The spelling in a workflow file: a flag or a list.
     #[test]
     fn it_reads_a_flag_or_a_list() {
         assert_eq!(serde_yaml::from_str::<UserEnv>("true").unwrap(), UserEnv::Flag(true));

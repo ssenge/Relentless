@@ -137,7 +137,7 @@ fn clear_stale(root: &Path, project: &str) {
 impl Relentless {
     /// A new instance of the engine in a worktree of its own, on a branch of its own cut from what this one has kept. It has
     /// this one's settings, shares the run's ceilings, its rate-limit barrier and its stop, and is a full `Relentless`: it
-    /// steps, attempts, verifies, and forks again. Run it on any thread; one thread works on it at a time.
+    /// atoms, attempts, verifies, and forks again. Run it on any thread; one thread works on it at a time.
     ///
     /// The worktree is made at the fork's first call, so forking many items and running a few at a time makes a few
     /// worktrees at a time. This instance must have attempted what it staged (a fork starts from what the run has kept), and the

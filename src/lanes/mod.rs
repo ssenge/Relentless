@@ -1,4 +1,4 @@
-//! Parallel lanes: the items of an `each` or the children of a `kind: parallel` step run at once, each in a linked worktree
+//! Parallel lanes: the items of an `each` or the children of a `kind: parallel` atom run at once, each in a linked worktree
 //! of its own, on a branch of its own and a thread of its own, and are joined into the run's branch in item order.
 //!
 //! * [`worktree`]: the worktrees and the names of a lane's branches;
@@ -36,7 +36,7 @@ pub fn read(project: &std::path::Path) -> Vec<LaneView> {
     std::fs::read_to_string(views_file(project)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
-/// The views as a table: key, state, step, tokens, time.
+/// The views as a table: key, state, atom, tokens, time.
 pub fn table(views: &[LaneView], now: u64) -> String {
     let mut out = format!("lanes  {} ({} running)\n", views.len(), views.iter().filter(|v| v.state == LaneState::Running).count());
     for v in views {

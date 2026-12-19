@@ -4,8 +4,8 @@
 //! writes).
 //!
 //! The interpreter is a LOWERING onto the machinery rlt already has: a term of the loop shape (a top-level `until`
-//! over atom names) becomes the loop engine's config ([`to_loop`]), every other shape the process runner's phases
-//! ([`to_process`]). A shape neither can run is a located "not interpretable yet" problem, which `rlt check` lists.
+//! over atom names) becomes the loop engine's config ([`to_loop`]), every other shape the runner's phases
+//! ([`to_runner`]). A shape neither can run is a located "not interpretable yet" problem, which `rlt check` lists.
 
 pub mod atoms;
 pub mod file;
@@ -13,7 +13,7 @@ pub mod func;
 pub mod import;
 pub mod node;
 mod to_loop;
-mod to_process;
+mod to_runner;
 
 #[cfg(test)]
 mod tests;
@@ -26,13 +26,13 @@ pub use node::{Condition, Conditions, Workflow};
 
 use crate::core::config::RelentlessConfig;
 use crate::problem::Problem;
-use crate::workflow::process::format::Process;
+use crate::workflow::runner::format::Program;
 use crate::workflow_file::Type;
 
 /// The engine named in a problem of the loop shape.
 const ENGINE_LOOP: &str = "the loop engine (a top-level `until`)";
 /// The engine named in a problem of the process shape.
-const ENGINE_PROCESS: &str = "the process runner";
+const ENGINE_PROCESS: &str = "the runner";
 
 /// A problem of a shape the engines can't run yet, at `at`.
 fn not_yet(at: &str, why: &str) -> Problem {
@@ -92,11 +92,11 @@ pub fn dotted(p: &serde_path_to_error::Path) -> String {
 }
 
 /// Which engine runs `f`: the loop engine for a top-level `until` (or no term at all: a file of evaluators), else the
-/// process runner.
+/// runner.
 pub fn shape(f: &WorkflowFile) -> Type {
     match &f.workflow {
         None | Some(Workflow::Until { .. }) => Type::Loop,
-        Some(_) => Type::Process,
+        Some(_) => Type::Runner,
     }
 }
 
@@ -104,8 +104,8 @@ pub fn shape(f: &WorkflowFile) -> Type {
 pub fn shape_of_text(text: &str) -> Type {
     let doc: Option<serde_yaml::Value> = serde_yaml::from_str(text).ok();
     match doc.as_ref().and_then(|d| d.get("workflow")) {
-        Some(serde_yaml::Value::Mapping(m)) if !m.contains_key("until") || m.contains_key("choice") => Type::Process,
-        Some(serde_yaml::Value::String(_)) => Type::Process,
+        Some(serde_yaml::Value::Mapping(m)) if !m.contains_key("until") || m.contains_key("choice") => Type::Runner,
+        Some(serde_yaml::Value::String(_)) => Type::Runner,
         _ => Type::Loop,
     }
 }
@@ -115,35 +115,35 @@ pub fn to_loop(f: &WorkflowFile) -> Result<RelentlessConfig, Vec<Problem>> {
     to_loop::lower(f)
 }
 
-/// The process runner's phases of a parsed file.
-pub fn to_process(f: &WorkflowFile) -> Result<Process, Vec<Problem>> {
-    to_process::lower(f)
+/// The runner's phases of a parsed file.
+pub fn to_runner(f: &WorkflowFile) -> Result<Program, Vec<Problem>> {
+    to_runner::lower(f)
 }
 
 /// The process of a workflow file's text, every problem rendered into one error. Its imports, if it has any, stay
-/// unresolved (a problem): [`process_file`] reads them from the file's folder.
-pub fn process(text: &str) -> anyhow::Result<Process> {
+/// unresolved (a problem): [`program_file`] reads them from the file's folder.
+pub fn program(text: &str) -> anyhow::Result<Program> {
     lowered(parse(text).map_err(render)?)
 }
 
 /// The process of the workflow file at `path`, its imports resolved ([`load`]), every problem rendered into one error.
-pub fn process_file(path: &std::path::Path) -> anyhow::Result<Process> {
+pub fn program_file(path: &std::path::Path) -> anyhow::Result<Program> {
     lowered(load(path).map_err(render)?)
 }
 
 /// The process of a parsed file, every problem rendered into one error.
-fn lowered(f: WorkflowFile) -> anyhow::Result<Process> {
+fn lowered(f: WorkflowFile) -> anyhow::Result<Program> {
     if shape(&f) == Type::Loop {
         anyhow::bail!("this workflow has a top-level `until`: it runs on the loop engine, not as a process");
     }
-    to_process(&f).map_err(render)
+    to_runner(&f).map_err(render)
 }
 
 /// The loop config of a workflow file's text (before the project fills it in), every problem rendered into one error.
 pub fn loop_config(text: &str) -> anyhow::Result<RelentlessConfig> {
     let f = parse(text).map_err(render)?;
-    if shape(&f) == Type::Process {
-        anyhow::bail!("this workflow has no top-level `until`: it runs on the process runner, not the loop engine");
+    if shape(&f) == Type::Runner {
+        anyhow::bail!("this workflow has no top-level `until`: it runs on the runner, not the loop engine");
     }
     to_loop(&f).map_err(render)
 }

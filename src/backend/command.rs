@@ -81,7 +81,7 @@ pub struct Fields {
     /// the dollar cost the session reports (default: `/total_cost_usd`)
     #[serde(default)]
     pub cost: Vec<String>,
-    /// each line's cost is that step's own: they ADD UP over the session (default: the cost is the session's
+    /// each line's cost is that atom's own: they ADD UP over the session (default: the cost is the session's
     /// cumulative total, and the last one wins)
     #[serde(default)]
     pub cost_adds: bool,
@@ -113,7 +113,7 @@ fn picks<'a>(v: &'a Value, fields: &[String], default: &[&str]) -> Vec<&'a Value
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CommandSpec {
-    /// the argv, with `{brief_file}` (a file holding the step's brief), `{brief}` (its text), `{workdir}` (the project),
+    /// the argv, with `{brief_file}` (a file holding the atom's brief), `{brief}` (its text), `{workdir}` (the project),
     /// `{model}` and `{session}` filled in
     pub command: Vec<String>,
     /// where it runs (default: the project); the same placeholders
@@ -142,7 +142,7 @@ pub struct CommandSpec {
     #[serde(default)]
     pub check_flags: bool,
     /// why `isolation: sandbox` or `container` cannot confine this CLI (it hands the session to a process rlt's wrapper
-    /// does not wrap, such as a shared background server): a run that sets either on a step of this agent is refused
+    /// does not wrap, such as a shared background server): a run that sets either on an atom of this agent is refused
     #[serde(default)]
     pub unconfinable: Option<String>,
 }
@@ -186,7 +186,7 @@ impl CommandBackend {
     }
 }
 
-/// The step's brief as a file the CLI can read, under the project's private folder (read by the worker, written by
+/// The atom's brief as a file the CLI can read, under the project's private folder (read by the worker, written by
 /// rlt): `rlt/private/brief.md`; the path, empty where it can't be written.
 fn brief_file(spec: &SessionSpec) -> String {
     let path = crate::paths::private_dir(spec.cwd).join("harness-brief.md");
@@ -477,9 +477,9 @@ mod tests {
         assert!(plain.parse_model("{\"m\":\"big-1\"}").is_none());
     }
 
-    /// A per-step cost says so (`cost_adds`), a cumulative one does not.
+    /// A per-atom cost says so (`cost_adds`), a cumulative one does not.
     #[test]
-    fn a_per_step_cost_is_marked_to_add_up() {
+    fn a_per_atom_cost_is_marked_to_add_up() {
         let caps = "capabilities: { cost: true }\noutput: json_lines\n";
         let steps = CommandBackend::new("j", spec(&format!("{caps}fields: {{ cost: [\"/c\"], cost_adds: true }}\n"))).unwrap();
         let r = steps.parse_result("{\"c\":0.25}").unwrap();

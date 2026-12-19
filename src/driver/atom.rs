@@ -1,38 +1,38 @@
 //! [`Atom`] — what a driver hands to `rlt.run(&s)`, and the TEMPLATE mechanism that keeps a
-//! family of steps from repeating its own protections.
+//! family of atoms from repeating its own protections.
 //!
 //! # The merge rules, in one place
 //!
 //! | field | rule |
 //! |---|---|
-//! | `agent` `model` `effort` `isolation` `image` `prompt` `state` `memory` `resume` `news` | **OVERRIDE** — the derived step wins |
+//! | `agent` `model` `effort` `isolation` `image` `prompt` `state` `memory` `resume` `news` | **OVERRIDE** — the derived atom wins |
 //! | `prompt` / `prompt_file` | **OVERRIDE AS A PAIR** — setting one clears the other |
 //! | `role_prompt` / `role_prompt_file` | **OVERRIDE AS A PAIR** — setting one clears the other; neither set = the run's defaults, as in YAML |
-//! | `readonly` | **ACCUMULATES** — a derived step cannot silently lose a deny its template set |
+//! | `readonly` | **ACCUMULATES** — a derived atom cannot silently lose a deny its template set |
 //! | `writable` | **SUBTRACTS** from what accumulated — re-grant exactly one deny, not the rest |
 //! | `write_deny` | **ACCUMULATES**, and nothing subtracts from it — not even `writable` |
 //!
 //! That asymmetry is the whole reason templates are worth having. A YAML project repeats
-//! `isolation: sandbox` + `readonly: [tests/, rlt/evaluators/]` on every step that needs it, and the
-//! fourth such step, added six months later, quietly forgets the line. A template makes the
+//! `isolation: sandbox` + `readonly: [tests/, rlt/evaluators/]` on every atom that needs it, and the
+//! fourth such atom, added six months later, quietly forgets the line. A template makes the
 //! protection the default of the family and the re-grant the exception a reader can see.
 
 use crate::core::model::Evaluator;
 use crate::driver::{Agent, AgentSession, Effort};
 use crate::isolation::{denied_paths, normalize_paths, Isolation};
 
-/// One step of a driver's flow: which agent, on what model, confined how, with what prompt.
+/// One atom of a driver's flow: which agent, on what model, confined how, with what prompt.
 ///
 /// Construct it named ([`Atom::new`]) or unnamed as a template ([`Atom::template`], then
-/// [`Atom::create`]). Every setter CONSUMES `self`, so a step is one `let` binding and one chain.
+/// [`Atom::create`]). Every setter CONSUMES `self`, so an atom is one `let` binding and one chain.
 ///
 /// Fields are `pub` (this crate has no facade), but the setters are what enforce the merge rules
 /// and the path normalisation — assigning `step.readonly` directly replaces the list instead of
 /// accumulating, and stores whatever spelling you wrote.
 #[derive(Debug, Clone, Default)]
 pub struct Atom {
-    /// `None` for a TEMPLATE. An unnamed step exists only to be [`Atom::create`]d from; the name is
-    /// what the banner, the dashboard's `cur_step` and `AtomOutcome.step` all show.
+    /// `None` for a TEMPLATE. An unnamed atom exists only to be [`Atom::create`]d from; the name is
+    /// what the banner, the dashboard's `cur_atom` and `AtomOutcome.step` all show.
     pub name: Option<String>,
     pub agent: Agent,
     /// `None` = the backend's own default model. A `String` and not an enum: new models arrive
@@ -41,18 +41,18 @@ pub struct Atom {
     pub effort: Effort,
     /// ⚠ [`Isolation::None`] (the default) means `readonly`/`writable` bind to NOTHING — the deny
     /// list is delivered by the OS wrapper and the wrapper only runs under `sandbox`/`container`.
-    /// rlt warns when it sees a list on an unconfined step; it does not silently pretend.
+    /// rlt warns when it sees a list on an unconfined atom; it does not silently pretend.
     pub isolation: Isolation,
-    /// the image this step runs in under [`Isolation::Container`]. `None` = the run's
+    /// the image this atom runs in under [`Isolation::Container`]. `None` = the run's
     /// ([`crate::driver::Relentless::image`], else the base image). Inert on every other tier.
     pub image: Option<String>,
-    /// paths this step may read but not write, normalised and accumulated. See [`Atom::readonly`].
+    /// paths this atom may read but not write, normalised and accumulated. See [`Atom::readonly`].
     pub readonly: Vec<String>,
     /// paths subtracted from [`Self::readonly`]. See [`Atom::writable`].
     pub writable: Vec<String>,
     /// PROTECTED globs, accumulated and never subtracted. See [`Atom::write_deny`].
     pub write_deny: Vec<String>,
-    /// the step's ROLE — who the worker is — opening the composed brief. `None` (with
+    /// the atom's ROLE — who the worker is — opening the composed brief. `None` (with
     /// [`Self::role_prompt_file`] also `None`) = the run's defaults. See [`Atom::role_prompt`].
     pub role_prompt: Option<String>,
     /// [`Self::role_prompt`] read from a FILE at every session start — relative to `rlt/`, or
@@ -63,22 +63,22 @@ pub struct Atom {
     /// [`Self::prompt`] read from a FILE at every session start — relative to `rlt/`, or absolute.
     /// See [`Atom::prompt_file`].
     pub prompt_file: Option<String>,
-    /// the forward-state file this step's worker rewrites. `None` = `"state/STATE.md"` under the
+    /// the forward-state file this atom's worker rewrites. `None` = `"state/STATE.md"` under the
     /// config base, as YAML's `defaults.state` resolves it.
     pub state: Option<String>,
-    /// whether this step's sessions keep rlt's working memory. `None` = the run's
+    /// whether this atom's sessions keep rlt's working memory. `None` = the run's
     /// ([`crate::driver::Relentless::memory`], on by default). See [`Atom::memory`].
     pub memory: Option<bool>,
-    /// the agent session this step's session continues, and whether it branches off it (`true`)
+    /// the agent session this atom's session continues, and whether it branches off it (`true`)
     /// instead of appending to it. `None` = a fresh session. See [`Atom::resume`] and [`Atom::fork`].
     pub resume: Option<(AgentSession, bool)>,
-    /// what is new for this attempt, said in the opening message of a session that continues the step's own
+    /// what is new for this attempt, said in the opening message of a session that continues the atom's own
     /// (`resume`, not a fork). See [`Atom::news`].
     pub news: Option<String>,
-    /// the agent's own tools this step's worker gets, by the agent's names; its MCP servers' tools come on
+    /// the agent's own tools this atom's worker gets, by the agent's names; its MCP servers' tools come on
     /// top. `None` = all of them. See [`Atom::tools`].
     pub tools: Option<Vec<String>>,
-    /// inline evaluators of this step: run in the session when the agent tries to stop (Claude Code), each at most its
+    /// inline evaluators of this atom: run in the session when the agent tries to stop (Claude Code), each at most its
     /// `max_blocks` times. See [`Atom::inline`].
     pub inline: Vec<Evaluator>,
     /// how a session that failed for no fault of the work is tried again. `None` = the default policy (three tries on
@@ -89,22 +89,22 @@ pub struct Atom {
 }
 
 impl Atom {
-    /// A named step, with everything else at its default (Claude, the backend's own model and
+    /// A named atom, with everything else at its default (Claude, the backend's own model and
     /// effort, [`Isolation::None`], no denies, no prompt).
     pub fn new(name: impl Into<String>) -> Atom {
         Atom { name: Some(name.into()), ..Atom::default() }
     }
 
-    /// An UNNAMED step — a family's shared shape. This is YAML's `defaults:` block, except YAML has
-    /// exactly one and a driver can have as many families as its workflow has kinds of step.
+    /// An UNNAMED atom — a family's shared shape. This is YAML's `defaults:` block, except YAML has
+    /// exactly one and a driver can have as many families as its workflow has kinds of atom.
     ///
-    /// A template is never runnable: `rlt.run()` takes a named step, and the way to name one is
+    /// A template is never runnable: `rlt.run()` takes a named atom, and the way to name one is
     /// [`Atom::create`].
     pub fn template() -> Atom {
         Atom::default()
     }
 
-    /// Clone this template into a real, NAMED step. Takes `&self` so one template creates many.
+    /// Clone this template into a real, NAMED atom. Takes `&self` so one template creates many.
     ///
     /// ⚠ It is `create`, not `named`: the template is not being renamed, it is being instantiated,
     /// and the two verbs mislead about whether the template survives (it does).
@@ -136,59 +136,59 @@ impl Atom {
         self.retry = Some(crate::retry::RetrySetting::Policy(policy));
         self
     }
-    /// No retry: a failed session is the end of the step's try (YAML's `retry: false`).
+    /// No retry: a failed session is the end of the atom's try (YAML's `retry: false`).
     pub fn no_retry(mut self) -> Atom {
         self.retry = Some(crate::retry::RetrySetting::Flag(false));
         self
     }
-    /// The longest one try of this step may run (YAML's `timeout:`); a session that passes it is killed and, by the
+    /// The longest one try of this atom may run (YAML's `timeout:`); a session that passes it is killed and, by the
     /// retry policy, tried again.
     pub fn timeout(mut self, d: std::time::Duration) -> Atom {
         self.timeout = Some(d);
         self
     }
-    /// The image this step runs in under [`Isolation::Container`] — one with the step's agent CLI
+    /// The image this atom runs in under [`Isolation::Container`] — one with the atom's agent CLI
     /// in it (the image contract, `docs/WORKFLOW_FILES.md`). The twin of YAML's `image:`.
     pub fn image(mut self, image: impl Into<String>) -> Atom {
         self.image = Some(image.into());
         self
     }
-    /// The step's role text — the twin of YAML's per-step `role_prompt:`. Replaces a
-    /// [`Atom::role_prompt_file`] the template set, and the run's defaults for this step.
+    /// The atom's role text — the twin of YAML's per-atom `role_prompt:`. Replaces a
+    /// [`Atom::role_prompt_file`] the template set, and the run's defaults for this atom.
     pub fn role_prompt(mut self, p: impl Into<String>) -> Atom {
         self.role_prompt = Some(p.into());
         self.role_prompt_file = None;
         self
     }
 
-    /// The step's role text, from a FILE (relative to `rlt/`, or absolute) — the twin of YAML's
-    /// per-step `role_prompt_file:`. Read at EVERY session start and hashed into
+    /// The atom's role text, from a FILE (relative to `rlt/`, or absolute) — the twin of YAML's
+    /// per-atom `role_prompt_file:`. Read at EVERY session start and hashed into
     /// `rlt/private/prompts.jsonl`, like [`Atom::prompt_file`]. Replaces a [`Atom::role_prompt`]
-    /// the template set; `rlt.run()` refuses a step with both, or an unreadable file.
+    /// the template set; `rlt.run()` refuses an atom with both, or an unreadable file.
     pub fn role_prompt_file(mut self, rel: impl Into<String>) -> Atom {
         self.role_prompt_file = Some(rel.into());
         self.role_prompt = None;
         self
     }
 
-    /// The step's task text. Replaces a [`Atom::prompt_file`] the template set.
+    /// The atom's task text. Replaces a [`Atom::prompt_file`] the template set.
     pub fn prompt(mut self, p: impl Into<String>) -> Atom {
         self.prompt = Some(p.into());
         self.prompt_file = None;
         self
     }
 
-    /// The step's task text, from a FILE (relative to `rlt/`, or absolute) — the twin of YAML's
+    /// The atom's task text, from a FILE (relative to `rlt/`, or absolute) — the twin of YAML's
     /// `prompt_file:`. Read at EVERY session start, so an edit applies from the next session, and
     /// its SHA-256 is recorded per session in `rlt/private/prompts.jsonl`. Replaces a
-    /// [`Atom::prompt`] the template set; `rlt.run()` refuses a step with both, or an unreadable file.
+    /// [`Atom::prompt`] the template set; `rlt.run()` refuses an atom with both, or an unreadable file.
     pub fn prompt_file(mut self, rel: impl Into<String>) -> Atom {
         self.prompt_file = Some(rel.into());
         self.prompt = None;
         self
     }
 
-    /// The forward-state file this step's worker rewrites, relative to the config base
+    /// The forward-state file this atom's worker rewrites, relative to the config base
     /// (`rlt/`) — the twin of YAML's `state:` key, and a field rather than prose because four
     /// consumers a `.prompt()` cannot reach read it: the `{{STATE}}` footer, the staleness snapshot,
     /// the "worker did not update its forward state" warning, and the exit brief.
@@ -200,21 +200,21 @@ impl Atom {
         self
     }
 
-    /// Whether this step's sessions keep rlt's WORKING MEMORY: the forward state, the wiki, the
-    /// memory log and the summary. On by default; it pays off where one step runs session after
-    /// session. Off suits a step that runs once and hands its result on in its own files: its brief
+    /// Whether this atom's sessions keep rlt's WORKING MEMORY: the forward state, the wiki, the
+    /// memory log and the summary. On by default; it pays off where one atom runs session after
+    /// session. Off suits an atom that runs once and hands its result on in its own files: its brief
     /// then names no state, wiki or memory, and no fold or summary runs after it. Off never deletes
-    /// memory — a later step with it on sees what earlier sessions left. Overrides [`crate::driver::Relentless::memory`].
+    /// memory — a later atom with it on sees what earlier sessions left. Overrides [`crate::driver::Relentless::memory`].
     pub fn memory(mut self, on: bool) -> Atom {
         self.memory = Some(on);
         self
     }
 
-    /// CONTINUE an earlier step's agent session: this step's worker starts with that session's
+    /// CONTINUE an earlier atom's agent session: this atom's worker starts with that session's
     /// context instead of a fresh one, and appends to it (A-33). Only the agent that ran the session
     /// can continue it; on another agent, a backend that can't resume, or a session the agent no
-    /// longer has, the step says so and starts fresh. The context is a cache, never the record: the
-    /// step must still pass started fresh.
+    /// longer has, the atom says so and starts fresh. The context is a cache, never the record: the
+    /// atom must still pass started fresh.
     pub fn resume(mut self, session: &AgentSession) -> Atom {
         self.resume = Some((session.clone(), false));
         self
@@ -228,18 +228,18 @@ impl Atom {
         self
     }
 
-    /// BRANCH OFF an earlier step's agent session: like [`Atom::resume`], but the session itself
-    /// stays as it was, so several steps can each start from it, and a rerun starts from the same
+    /// BRANCH OFF an earlier atom's agent session: like [`Atom::resume`], but the session itself
+    /// stays as it was, so several atoms can each start from it, and a rerun starts from the same
     /// context. A backend that can't fork starts fresh, as [`Atom::resume`] does.
     pub fn fork(mut self, session: &AgentSession) -> Atom {
         self.resume = Some((session.clone(), true));
         self
     }
 
-    /// Run `evaluator` INLINE at this step's stops: when the agent tries to stop, it runs in the session, and one that is not met sends
+    /// Run `evaluator` INLINE at this atom's stops: when the agent tries to stop, it runs in the session, and one that is not met sends
     /// the agent back to work, in the same session, with its reason (at most [`Inline::DEFAULT_BLOCKS`] times, or what
     /// [`Evaluator::max_blocks`] says). A script or a command evaluator, with Claude Code as the agent; any other agent runs
-    /// without it, and the step says so.
+    /// without it, and the atom says so.
     ///
     /// An inline evaluator is a nudge, not the contract: ask the same evaluator at the attempt (`rlt.evaluate(&v)` before `rlt.attempt()`), which
     /// is where work is kept or rolled back.
@@ -250,7 +250,7 @@ impl Atom {
 
     /// LIMIT the worker to these tools of its agent, by the agent's own names (Claude's `Bash`, `Read`, …);
     /// its MCP servers' tools come on top. A session then starts with only their descriptions in its context.
-    /// An agent that can't limit its tools runs with all of them, and the step says so.
+    /// An agent that can't limit its tools runs with all of them, and the atom says so.
     pub fn tools<I, S>(mut self, names: I) -> Atom
     where
         I: IntoIterator<Item = S>,
@@ -262,7 +262,7 @@ impl Atom {
 
     // ---- path lists: ACCUMULATE / SUBTRACT ----
 
-    /// ADD paths this step may read but not write. Accumulates over whatever a template already set.
+    /// ADD paths this atom may read but not write. Accumulates over whatever a template already set.
     ///
     /// Every entry is normalised on the way in ([`crate::isolation::normalize_path`]), so
     /// `"rlt/evaluators/"`, `"rlt/evaluators"` and `"./rlt/evaluators"` are one path and [`Atom::writable`]'s
@@ -280,7 +280,7 @@ impl Atom {
     /// RE-GRANT paths out of what [`Atom::readonly`] accumulated — the exception a reader can see.
     ///
     /// Subtraction is exact on the normalised spelling, so `writable(["src/foo"])` does not carve a
-    /// hole in `readonly(["src"])`. It only ever removes: it cannot widen a step's writable set
+    /// hole in `readonly(["src"])`. It only ever removes: it cannot widen an atom's writable set
     /// beyond what the tier already grants.
     pub fn writable<I, S>(mut self, paths: I) -> Atom
     where
@@ -291,9 +291,9 @@ impl Atom {
         self
     }
 
-    /// ADD protected paths: globs (`*`, `?`, `**`) this step may read but never change — the twin
+    /// ADD protected paths: globs (`*`, `?`, `**`) this atom may read but never change — the twin
     /// of YAML's `write_deny:`. Accumulates over the template's list and is NEVER reduced:
-    /// [`Atom::writable`] does not reach it, so a derived step cannot lose a protection.
+    /// [`Atom::writable`] does not reach it, so a derived atom cannot lose a protection.
     ///
     /// Unlike `readonly`, it binds on EVERY tier: the attempt rolls back a session that changed a
     /// covered path even under [`Isolation::None`]; a confining tier also denies the write itself.
@@ -308,7 +308,7 @@ impl Atom {
         self
     }
 
-    /// The paths this step may NOT write: `readonly` minus `writable`. What the OS wrapper is
+    /// The paths this atom may NOT write: `readonly` minus `writable`. What the OS wrapper is
     /// handed, beside — never instead of — its derived `rlt/private/` carve-out.
     pub fn denied(&self) -> Vec<String> {
         denied_paths(&self.readonly, &self.writable)
@@ -329,8 +329,8 @@ fn extend_unique(dst: &mut Vec<String>, more: Vec<String>) {
 mod tests {
     use super::*;
 
-    /// `prompt` and `prompt_file` override AS A PAIR: a derived step's choice replaces the
-    /// template's, so a step can never inherit both forms.
+    /// `prompt` and `prompt_file` override AS A PAIR: a derived atom's choice replaces the
+    /// template's, so an atom can never inherit both forms.
     #[test]
     fn prompt_and_prompt_file_replace_each_other() {
         let filed = Atom::template().prompt_file("steps/w.md");
@@ -371,7 +371,7 @@ mod tests {
         assert_eq!(b.readonly, ["tests", "rlt/evaluators"]);
     }
 
-    /// Scalars OVERRIDE: the derived step wins, and the template is untouched.
+    /// Scalars OVERRIDE: the derived atom wins, and the template is untouched.
     #[test]
     fn scalars_override() {
         let tmpl = Atom::template().agent(Agent::Claude).effort(Effort::Low).model("cheap");
@@ -384,7 +384,7 @@ mod tests {
         assert_eq!(tmpl.effort, Effort::Low);
     }
 
-    /// `readonly` ACCUMULATES: a derived step cannot silently drop a deny its template set.
+    /// `readonly` ACCUMULATES: a derived atom cannot silently drop a deny its template set.
     #[test]
     fn readonly_accumulates_down_a_template_chain() {
         let tmpl = Atom::template().isolation(Isolation::Sandbox).readonly(["tests/", "rlt/evaluators/"]);
@@ -401,11 +401,11 @@ mod tests {
     fn writable_subtracts_from_what_readonly_accumulated() {
         let sandboxed = Atom::template().isolation(Isolation::Sandbox).readonly(["tests/", "rlt/evaluators/"]);
 
-        // the step that SHOULD add tests re-grants exactly that one; `rlt/evaluators/` stays denied.
+        // the atom that SHOULD add tests re-grants exactly that one; `rlt/evaluators/` stays denied.
         let implement = sandboxed.create("implement").writable(["tests/"]);
         assert_eq!(implement.denied(), ["rlt/evaluators"]);
 
-        // the only step that may write graders — and `src/` is denied on top.
+        // the only atom that may write graders — and `src/` is denied on top.
         let author = sandboxed.create("author_evaluator").readonly(["src/"]).writable(["rlt/evaluators/"]);
         assert_eq!(author.denied(), ["tests", "src"]);
 
@@ -435,7 +435,7 @@ mod tests {
         assert_eq!(s.readonly, ["src", "rlt/evaluators"]);
     }
 
-    /// `write_deny` ACCUMULATES and `writable` cannot touch it — the one list a derived step can
+    /// `write_deny` ACCUMULATES and `writable` cannot touch it — the one list a derived atom can
     /// never shrink.
     #[test]
     fn write_deny_accumulates_and_writable_cannot_subtract_from_it() {

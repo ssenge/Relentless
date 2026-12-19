@@ -35,7 +35,7 @@ impl Group {
     }
 }
 
-/// Every member's evaluation for this step, in member order — what the aggregates count over.
+/// Every member's evaluation for this atom, in member order — what the aggregates count over.
 #[derive(Debug, Clone)]
 pub struct GroupEvaluation {
     pub name: String,

@@ -1,7 +1,7 @@
 //! Modules on both interpreters. The Rust interpreter (`Relentless::run_workflow`) runs an `import` of a module built in
 //! Rust (its `with:` variables bound for it, its `postcondition` slot strengthening the export's postcondition) and of a
 //! module loaded from its folder (its script rebased there); `rlt.import` and `rlt.check` report an unknown export. The
-//! YAML path: `examples/modules` checks clean and plays through its scenario on the process runner.
+//! YAML path: `examples/modules` checks clean and plays through its scenario on the runner.
 
 mod common;
 

@@ -1,8 +1,8 @@
-//! The step engine: run the run-set evaluators, fold evaluations into the evaluators, evaluate done/abort.
+//! The atom engine: run the run-set evaluators, fold evaluations into the evaluators, evaluate done/abort.
 //!
 //! This is the evaluator logic the loop calls once per STEP (after a worker session exits). `rlt plan`
-//! exercises it for a single dry-run step. There is NO recheck caching — every run-set evaluator runs
-//! every step (§5.5's ponytail note); `stage_only` is the only lever, and the caching upgrade path
+//! exercises it for a single dry-run atom. There is NO recheck caching — every run-set evaluator runs
+//! every atom (§5.5's ponytail note); `stage_only` is the only lever, and the caching upgrade path
 //! is ROADMAP #8, landing INSIDE [`Engine::run_evaluators`] and nowhere else.
 
 use crate::backend::AgentBackend;
@@ -60,7 +60,7 @@ pub(crate) fn sanitize_reason(text: &str, fallback: &str) -> String {
     }
 }
 
-/// Outcome of evaluating the run after a step.
+/// Outcome of evaluating the run after an atom.
 #[derive(Debug, Default)]
 pub struct CycleResult {
     /// the Definition of Done fired (success — exit 0).
@@ -68,21 +68,21 @@ pub struct CycleResult {
     /// the abort guard fired (giving up — exit 3).
     pub halt: bool,
     pub halt_reason: Option<String>,
-    /// the NON-TERMINAL signal (STUCK_NOTIFY §8.2): `Some(reason)` = `notify_if` is true THIS step.
+    /// the NON-TERMINAL signal (STUCK_NOTIFY §8.2): `Some(reason)` = `notify_if` is true THIS atom.
     /// It never sets `stop`/`halt` — a stuck loop keeps running; a human is a side-channel, not a
     /// attempt. `reason` is the one-line `{{reason}}` string (see [`Engine::notify_reason`]).
     pub notify: Option<String>,
-    /// per-evaluator changes this step (feeds the LLM summarizer).
+    /// per-evaluator changes this atom (feeds the LLM summarizer).
     pub deltas: Vec<GoalDelta>,
-    /// the evaluations an evaluator actually PRODUCED this step (name + evaluation), in evaluator order. The ATTEMPT
-    /// stamps and appends these to `evaluations.jsonl` (§5.8); a `stage_only` step produces none.
+    /// the evaluations an evaluator actually PRODUCED this atom (name + evaluation), in evaluator order. The ATTEMPT
+    /// stamps and appends these to `evaluations.jsonl` (§5.8); a `stage_only` atom produces none.
     pub fresh_evaluations: Vec<(String, Evaluation)>,
-    /// what each ruler call the rubric evaluators made this step reported (§5.6) — charged by the loop to
+    /// what each ruler call the rubric evaluators made this atom reported (§5.6) — charged by the loop to
     /// the run ceilings and the usage record. Script and native evaluators make no call.
     pub evaluator_usage: Vec<crate::usage::Usage>,
 }
 
-/// What changed for one evaluator across a step. The summarizer turns these into prose.
+/// What changed for one evaluator across an atom. The summarizer turns these into prose.
 #[derive(Debug, Clone)]
 pub struct GoalDelta {
     pub id: String,
@@ -127,7 +127,7 @@ pub struct RunState {
 }
 
 pub struct Engine {
-    /// the RUN-SET: every evaluator that can execute this run (done_if ∪ abort_if ∪ invariants ∪ every
+    /// the RUN-SET: every evaluator that can execute this run (until ∪ abort_if ∪ invariants ∪ every
     /// if-condition, §5.3). Each carries its `in_dod`/`invariant` membership.
     pub evaluators: Vec<Evaluator>,
     /// the Definition of Done (success stop).
@@ -136,7 +136,7 @@ pub struct Engine {
     /// `if`/`break` and nothing is declared to rlt (BUILD.md §3.6). An empty string cannot express
     /// that: it fails the expression parser. A `None` short-circuits the DoD read (`stop` is always
     /// false) and prints nothing in the scoreboard header.
-    pub done_if: Option<String>,
+    pub until: Option<String>,
     /// the giving-up guard.
     pub abort_if: Option<String>,
     /// the non-terminal notify guard (STUCK_NOTIFY §3). Same grammar, no effect on stop/halt.
@@ -153,13 +153,13 @@ pub struct Engine {
     pub base: Option<String>,
 }
 
-/// The YAML path's evaluation store for a native evaluator's [`crate::core::model::EvaluatorCtx`]: this step's
+/// The YAML path's evaluation store for a native evaluator's [`crate::core::model::EvaluatorCtx`]: this atom's
 /// run-set state, read by name.
 ///
 /// ponytail: it does NOT run an unconsulted evaluator on demand the way the facade's cache does. It
 /// cannot be reached: `evaluators::resolve` decides an evaluator's kind by FILE EXTENSION and has no way to
 /// produce a `Native` one, so no YAML run has a native evaluator to build a ctx for. CEILING: if that
-/// ever changes, a native evaluator asking about an evaluator that has not run this step gets a `failed`
+/// ever changes, a native evaluator asking about an evaluator that has not run this atom gets a `failed`
 /// evaluation rather than a fresh run. UPGRADE PATH: give `Engine` the same lazy cache the facade has,
 /// once there is a second producer of `EvaluatorKind::Native`.
 struct LastEvaluations<'a>(&'a [Evaluator]);
@@ -174,7 +174,7 @@ impl crate::core::model::EvaluatorSource for LastEvaluations<'_> {
     }
 }
 
-/// A snapshot of one evaluator's per-step runtime state (see [`Engine::snapshot_goal_state`]).
+/// A snapshot of one evaluator's per-atom runtime state (see [`Engine::snapshot_goal_state`]).
 #[derive(Debug, Clone)]
 pub struct GoalRuntime {
     pub state: Lifecycle,
@@ -187,28 +187,28 @@ impl Engine {
     /// typo fails at load, not 3 sessions into a run.
     pub fn new(
         evaluators: Vec<Evaluator>,
-        done_if: Option<String>,
+        until: Option<String>,
         abort_if: Option<String>,
         notify_if: Option<String>,
     ) -> Result<Self> {
         let groups = crate::core::groups::Groups::default();
-        Self::with_attempt(evaluators, done_if, abort_if, notify_if, crate::core::ratchet::Attempt::default(), groups)
+        Self::with_attempt(evaluators, until, abort_if, notify_if, crate::core::ratchet::Attempt::default(), groups)
     }
 
     /// [`Engine::new`] with a ratchet and evaluator groups configured — the expressions are validated
     /// against both, so a `<evaluator>.ref` on an unratcheted evaluator or an unknown group fails at load.
     pub fn with_attempt(
         evaluators: Vec<Evaluator>,
-        done_if: Option<String>,
+        until: Option<String>,
         abort_if: Option<String>,
         notify_if: Option<String>,
         attempt: crate::core::ratchet::Attempt,
         groups: crate::core::groups::Groups,
     ) -> Result<Self> {
-        for expr in [&done_if, &abort_if, &notify_if].into_iter().flatten() {
+        for expr in [&until, &abort_if, &notify_if].into_iter().flatten() {
             stop::validate_with(expr, &evaluators, Some(&attempt), &groups)?;
         }
-        Ok(Engine { evaluators, done_if, abort_if, notify_if, attempt, groups, base: None })
+        Ok(Engine { evaluators, until, abort_if, notify_if, attempt, groups, base: None })
     }
 
     /// The one-line `{{reason}}` for a `notify_if` that just fired (STUCK_NOTIFY §5 / §12.3): the
@@ -251,13 +251,13 @@ impl Engine {
     /// Run every run-set evaluator (unless `stage_only`), fold evaluations in, and evaluate done/abort
     /// against the current run-state.
     ///
-    /// On a `stage_only` step NO evaluator runs (§5.5): evaluator state is untouched, `fresh_evaluations` and
+    /// On a `stage_only` atom NO evaluator runs (§5.5): evaluator state is untouched, `fresh_evaluations` and
     /// `evaluator_errors` are empty, so `any_evaluator_error` is honestly false and the DoD terms read their
     /// prior (non-firing) values — only the run-state ceilings can newly trip. `cwd` is the project
     /// root; `ruler`/`evaluator_model`/`timeout` are the run-level `evaluator:` block; `session`/`step`
     /// populate the evaluator env contract.
     #[allow(clippy::too_many_arguments)]
-    pub fn run_step(
+    pub fn run_atom(
         &mut self,
         cwd: &Path,
         run: &RunState,
@@ -314,7 +314,7 @@ impl Engine {
     /// `evaluators[i]`).
     ///
     /// # seam
-    /// The single choke point through which every evaluator in a step runs: ROADMAP #8 (evaluator
+    /// The single choke point through which every evaluator in an atom runs: ROADMAP #8 (evaluator
     /// parallelism + result caching) lands INSIDE this function and nowhere else. `&self` (not
     /// `&mut`) because verifying is a pure read of evaluator state — the mutation stays in the caller,
     /// sequential and in order. Today it is a plain sequential map; the seam is the deliverable.
@@ -343,8 +343,8 @@ impl Engine {
             .collect()
     }
 
-    /// Snapshot every evaluator's per-step RUNTIME state (everything `apply` mutates). Paired with
-    /// [`restore_goal_state`] to undo a step's verifying when the rollback attempt discards a staged merge
+    /// Snapshot every evaluator's per-atom RUNTIME state (everything `apply` mutates). Paired with
+    /// [`restore_goal_state`] to undo an atom's verifying when the rollback attempt discards a staged merge
     /// (§5.7 / W5) — so the engine never reports success on discarded work.
     pub fn snapshot_goal_state(&self) -> Vec<GoalRuntime> {
         self.evaluators
@@ -405,9 +405,9 @@ impl Engine {
             attempt: Some(&self.attempt),
             groups: &self.groups,
         };
-        // No `done_if` ⇒ never a DoD stop. That is the driver path: rlt is not told what "done"
+        // No `until` ⇒ never a DoD stop. That is the driver path: rlt is not told what "done"
         // means there, so it must never claim the run succeeded.
-        let stop = self.done_if.as_deref().is_some_and(|d| eval_or_log(d, &ctx, "done_if"));
+        let stop = self.until.as_deref().is_some_and(|d| eval_or_log(d, &ctx, "until"));
         let (halt, halt_reason) = match &self.abort_if {
             Some(expr) => {
                 let h = eval_or_log(expr, &ctx, "abort_if");
@@ -444,8 +444,8 @@ impl Engine {
     /// Plain-text scoreboard.
     pub fn scoreboard(&self) -> String {
         let (met, total) = self.tally();
-        let mut out = match &self.done_if {
-            Some(d) => format!("Goals: {met}/{total}   done_if: {d}\n"),
+        let mut out = match &self.until {
+            Some(d) => format!("Goals: {met}/{total}   until: {d}\n"),
             None => format!("Goals: {met}/{total}\n"),
         };
         for g in &self.evaluators {
@@ -487,7 +487,7 @@ mod tests {
     }
 
     /// A graded DoD-set goal. Passing `met: false` is what keeps the non-terminality assertions
-    /// honest: a vacuously-satisfied `done_if` would set `stop` for reasons that have nothing to do
+    /// honest: a vacuously-satisfied `until` would set `stop` for reasons that have nothing to do
     /// with notify, and the test would pass while proving nothing.
     fn goal(name: &str, met: bool) -> Evaluator {
         let mut j = unverified(name, true);
@@ -559,7 +559,7 @@ mod tests {
 
     /// §5/§12.3: under a compound guard, `{{reason}}` is the rationale of whichever NAMED detector
     /// is shouting loudest — highest `value`. Not the first one listed, and not the loudest evaluator
-    /// in the run-set, or a `stuck.value >= 85 OR blocked` ladder would report the wrong stage.
+    /// in the run-set, or a `stuck.value >= 85 OR blocked` escalation would report the wrong stage.
     #[test]
     fn the_reason_comes_from_the_highest_value_evaluator_named_in_the_expression() {
         let expr = "stuck.value >= 85 OR blocked";
@@ -589,7 +589,7 @@ mod tests {
         assert_eq!(cycle(&flipped).notify.as_deref(), Some("waiting on a prod credential"));
     }
 
-    /// §12.3 step 4 — the reason is never empty, so a detector with nothing to say falls back to
+    /// §12.3 atom 4 — the reason is never empty, so a detector with nothing to say falls back to
     /// the expression text: "why did I get paged" must always be answerable. Two shapes reach it —
     /// an evaluator that ran and said nothing, and an evaluator that has not run yet (the baseline pass).
     #[test]
@@ -648,7 +648,7 @@ mod tests {
 
     /// §12.7 row 4 / §12.8: with no `notify_if`, `CycleResult.notify` is `None` on EVERY cycle —
     /// including the one that succeeds and the one that halts. The field means exactly one thing,
-    /// "notify_if fired this step"; success is not a cry for help ("ping me when the run ends" is
+    /// "notify_if fired this atom"; success is not a cry for help ("ping me when the run ends" is
     /// spelled `hooks.on_stop`), and the terminal halt ping (§8.5) is keyed off `halt` by the
     /// delivery handler, not smuggled into this field.
     #[test]

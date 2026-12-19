@@ -3,7 +3,7 @@
 //! # The load-bearing premise
 //!
 //! `rlt.run(&s)?` **IS** one iteration of `rlt run`'s loop body — the same hook dispatch, in the
-//! same order, hooks and all. It calls [`crate::loop_::step_once`]; it does not re-implement a loop.
+//! same order, hooks and all. It calls [`crate::loop_engine::step_once`]; it does not re-implement a loop.
 //! Any other answer would mean re-plumbing git session isolation, keep/rollback, memory, the
 //! summariser, notify, rate-limit backoff, per-agent accounting, `evaluations.jsonl`, `state.json`, the
 //! watchdog and the isolation tiers a second time, correctly, forever.
@@ -26,12 +26,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::core::calls::{CallRecord, NoteLevel};
-use crate::core::config::{RelentlessConfig, CustomBackend, Limits, ResolvedStep};
+use crate::core::config::{RelentlessConfig, CustomBackend, Limits, ResolvedAtom};
 use crate::core::engine::GoalRuntime;
 use crate::core::model::{Evaluator, EvaluatorKind, EvaluatorSource, Evaluation};
 use crate::driver::{Agent, Fatal, AttemptFailure, AttemptOutcome, Group, GroupEvaluation, OnRegression, Opts, Atom, AtomOutcome};
 use crate::git::StagedSession;
-use crate::loop_::{
+use crate::loop_engine::{
     run_hook, RLTState, End, Flow, Handler, Lifecycle, LoopState, RunPidGuard, RunOutcome, StopHooks,
 };
 
@@ -45,7 +45,7 @@ const BLOCK_CHUNK_SECS: u64 = 5;
 /// Built by [`Relentless::open`], configured by the self-consuming builder chain
 /// ([`Relentless::limits`] / [`Relentless::on_regression`] / [`Relentless::instructions`]), then used through `&self`.
 ///
-/// ⛔ **A loop file in the project is IGNORED** — not merged, not a fallback.
+/// ⛔ **A workflow file in the project is IGNORED** — not merged, not a fallback.
 /// [`RelentlessConfig::load`] is never called on this path. The two entry points share FILES
 /// (`rlt/evaluators/`, the instructions file, `rlt/state/`), never configuration.
 ///
@@ -70,7 +70,7 @@ pub struct Relentless {
     span: Locked<HashMap<String, Evaluation>>,
     /// the evaluators the driver asked BY NAME (`evaluate()`) since the last attempt — held one by one there.
     span_direct: Locked<HashSet<String>>,
-    /// the inline evaluators of the steps since the last attempt (`Atom::inline`): an inline evaluator no attempt asks for is only a nudge.
+    /// the inline evaluators of the atoms since the last attempt (`Atom::inline`): an inline evaluator no attempt asks for is only a nudge.
     span_inline: Locked<HashSet<String>>,
     /// the groups asked (`group()`) since the last attempt: a member asked only through one is verified
     /// with its group, net (`core::groups`).
@@ -81,11 +81,11 @@ pub struct Relentless {
     /// goals), and it is carried anyway so the shared keep/rollback body gets the same argument from
     /// both callers rather than a hard-coded `&[]` that would quietly rot if a driver ever grew one.
     span_goals: Locked<Vec<GoalRuntime>>,
-    /// the strongest isolation tier any step of this run has declared — the driver path's answer to
+    /// the strongest isolation tier any atom of this run has declared — the driver path's answer to
     /// `cfg.run_isolation()`.
     ///
-    /// ⚠ It exists because `cfg.run_isolation()` reads `cfg.steps`, which a DRIVER NEVER POPULATES:
-    /// its steps are values in its own binary, not config entries. So that call returns `None` here
+    /// ⚠ It exists because `cfg.run_isolation()` reads `cfg.atoms`, which a DRIVER NEVER POPULATES:
+    /// its atoms are values in its own binary, not config entries. So that call returns `None` here
     /// unconditionally, and §2.5's "evaluators take the RUN tier" silently meant "evaluators take no tier at
     /// all" — every driver evaluator ran unconfined, which is the exact escape §2.5 exists to close.
     /// Proven by a real-kernel test that watched a driver's evaluator write outside the project.
@@ -97,7 +97,7 @@ pub struct Relentless {
     /// the name of an [`Agent::Custom`] handed to [`Relentless::evaluator_agent`], refused when the run boots:
     /// the builder chain cannot fail, and the ruler is resolved BY NAME (`evaluator.agent`).
     custom_ruler: Option<String>,
-    /// the working-memory default of a step that doesn't set its own — see [`Relentless::memory`].
+    /// the working-memory default of an atom that doesn't set its own — see [`Relentless::memory`].
     memory: bool,
     /// whether workers load the operator's own agent settings — see [`Relentless::user_settings`].
     user_settings: bool,
@@ -290,8 +290,8 @@ impl Relentless {
         self
     }
 
-    /// The run's default for [`Atom::memory`]: whether a step's sessions keep rlt's working memory
-    /// (forward state, wiki, memory log, summary). On by default; a step's own setting wins. The
+    /// The run's default for [`Atom::memory`]: whether an atom's sessions keep rlt's working memory
+    /// (forward state, wiki, memory log, summary). On by default; an atom's own setting wins. The
     /// driver's twin of YAML's `memory.enabled`.
     pub fn memory(mut self, on: bool) -> Relentless {
         self.memory = on;
@@ -322,7 +322,7 @@ impl Relentless {
     /// Whether `step`'s agent can be reached: one tiny call, with the flags and the environment of its worker
     /// (`user_settings` and `user_env` as this run has them), made without starting the run. `Ok` with what answered,
     /// or the agent's error text, with the setting that would fix it where the operator's settings hold a gateway.
-    /// Where it comes before the run's first step, an unreachable agent stops the run with its cause.
+    /// Where it comes before the run's first atom, an unreachable agent stops the run with its cause.
     pub fn reachable(&self, step: &Atom) -> Result<String, Fatal> {
         let _call = self.enter();
         let passed = crate::backend::user_env::take(&self.user_env);
@@ -361,16 +361,16 @@ impl Relentless {
         self
     }
 
-    /// The image every [`Isolation::Container`](crate::isolation::Isolation::Container) step runs in
+    /// The image every [`Isolation::Container`](crate::isolation::Isolation::Container) atom runs in
     /// unless it names its own ([`Atom::image`]) — YAML's `defaults.image`. It must follow the
-    /// image contract (`docs/WORKFLOW_FILES.md`): the step's agent CLI on PATH for any uid, `/bin/sh`.
+    /// image contract (`docs/WORKFLOW_FILES.md`): the atom's agent CLI on PATH for any uid, `/bin/sh`.
     pub fn image(mut self, image: impl Into<String>) -> Relentless {
         self.cfg.defaults.image = Some(image.into());
         self
     }
 
     /// The RULER — the backend that runs the rubric evaluators and the summarizer. YAML's `evaluator.agent`;
-    /// default [`Agent::Claude`]. Its CLI is preflighted at boot like every step's.
+    /// default [`Agent::Claude`]. Its CLI is preflighted at boot like every atom's.
     ///
     /// ⛔ [`Agent::Custom`] is REFUSED when the run boots (the first `run()`/`evaluate()`/`attempt()`/
     /// `check_limits()` returns the error): the ruler is resolved by NAME, exactly as YAML's
@@ -420,8 +420,8 @@ impl Relentless {
         self
     }
 
-    /// The workflow's variables: `{{ name }}` in every step's prompt file (the role prompt's too) and every
-    /// rubric evaluator's rubric (its `inputs:` too) is filled in from `vars`; a name it lacks fails the step or
+    /// The workflow's variables: `{{ name }}` in every atom's prompt file (the role prompt's too) and every
+    /// rubric evaluator's rubric (its `inputs:` too) is filled in from `vars`; a name it lacks fails the atom or
     /// the evaluator. Inline prompts are not templates. One map per process: the last call wins.
     pub fn vars(mut self, vars: impl IntoIterator<Item = (impl Into<String>, impl Into<String>)>) -> Relentless {
         self.vars = vars.into_iter().map(|(k, v)| (k.into(), v.into())).collect();
@@ -452,7 +452,7 @@ impl Relentless {
         self
     }
 
-    /// The image evaluators run in when a step of the run is containerized — YAML's `evaluator.image`.
+    /// The image evaluators run in when an atom of the run is containerized — YAML's `evaluator.image`.
     /// `None` set = [`Relentless::image`], else the base image.
     pub fn evaluator_image(mut self, image: impl Into<String>) -> Relentless {
         self.cfg.evaluator.image = Some(image.into());
@@ -484,17 +484,17 @@ impl Relentless {
 
     /// The run's network EGRESS policy — YAML's `isolation_policy.network`. `Network::Allow(hosts)`
     /// confines every confined process to those `host[:port]` destinations through rlt's proxy;
-    /// every step must then run on a tier that enforces it, and its agent's endpoint must be listed
+    /// every atom must then run on a tier that enforces it, and its agent's endpoint must be listed
     /// (`run()` refuses otherwise).
     pub fn network(mut self, network: crate::isolation::egress::Network) -> Relentless {
         self.cfg.isolation_policy.network = network;
         self
     }
 
-    /// A READ-ONLY context directory from outside the project, seen by every step and evaluator of the
+    /// A READ-ONLY context directory from outside the project, seen by every atom and evaluator of the
     /// run — the driver's spelling of a YAML `context:` entry. `path` is absolute, `~/`-relative or
     /// relative to the project; `name` is the short `as:` (`/context/<name>` in a container,
-    /// `RLT_CONTEXT_<NAME>` everywhere). Validated when the run boots; every step must then be
+    /// `RLT_CONTEXT_<NAME>` everywhere). Validated when the run boots; every atom must then be
     /// confined (`Isolation::Sandbox` or `Container`), or `run()` refuses it.
     pub fn context(mut self, path: impl Into<String>, name: impl Into<String>) -> Relentless {
         self.cfg.context.push(crate::core::config::ContextDir {
@@ -568,7 +568,7 @@ impl Relentless {
         Ok(self.started.get().expect("just set"))
     }
 
-    /// `loop_::run_with`'s whole pre-loop, in the same order (BUILD.md §3.2).
+    /// `loop_engine::run_with`'s whole pre-loop, in the same order (BUILD.md §3.2).
     ///
     /// It is NOT in `open()` because at `open()` time the config is empty: the builder chain has not
     /// run yet, so `assemble`, `capability::check` and the banner would all read placeholder values.
@@ -587,8 +587,8 @@ impl Relentless {
         let dir = self.dir.clone();
         let config_base = crate::paths::config_base(&dir);
 
-        // the driver variant: an empty `sequence.steps` means no entry list to validate, no
-        // `done_if`, and an EMPTY run-set — evaluators are lazy and the driver asks.
+        // the driver variant: an empty `sequence.atoms` means no entry list to validate, no
+        // `until`, and an EMPTY run-set — evaluators are lazy and the driver asks.
         let asm = crate::assembly::assemble(&cfg, &config_base, &dir)?;
         crate::capability::check(&cfg, &asm.engine.evaluators, &dir)?;
         for name in cfg.agent_names() {
@@ -701,9 +701,9 @@ impl Relentless {
             dir: dir.clone(),
             config_base,
             eng: asm.engine,
-            cursor: crate::core::walk::Walk::new(asm.steps),
-            cur_step: None,
-            next_step: None,
+            cursor: crate::core::walk::Walk::new(asm.walk),
+            cur_atom: None,
+            next_atom: None,
             dash,
             live,
             ledger,
@@ -737,7 +737,7 @@ impl Relentless {
         *self.span_goals.borrow_mut() = st.eng.snapshot_goal_state();
 
         run_hook(&lifecycle.background, &mut st)?;
-        // the `Baseline` pass can stop the run at launch (abort_if already true / done_if already
+        // the `Baseline` pass can stop the run at launch (abort_if already true / until already
         // satisfied). It finalizes dash + ledger itself, so the facade only latches the outcome.
         if let Some(End::Stop(outcome)) = run_hook(&lifecycle.on_run_start, &mut st)? {
             self.ended.set(Some(outcome));
@@ -757,7 +757,7 @@ impl Relentless {
 }
 
 // ---------------------------------------------------------------------------------------------
-// step
+// atom
 // ---------------------------------------------------------------------------------------------
 
 impl Relentless {
@@ -771,22 +771,22 @@ impl Relentless {
         if let Some(o) = self.ended.get() {
             return Err(Fatal::Ended(o));
         }
-        // 2. a fresh step is a fresh world: this is what makes memoization PER-STEP.
+        // 2. a fresh atom is a fresh world: this is what makes memoization PER-STEP.
         self.evaluations.borrow_mut().clear();
         let body = self.resolve(step)?;
         self.span_inline.borrow_mut().extend(body.inline.iter().map(|g| g.name.clone()));
-        // the run's tier is the STRONGEST any step declared — recorded here because a driver's steps
-        // never reach `cfg.steps`, so `cfg.run_isolation()` cannot see them (see `iso_seen`).
+        // the run's tier is the STRONGEST any atom declared — recorded here because a driver's atoms
+        // never reach `cfg.atoms`, so `cfg.run_isolation()` cannot see them (see `iso_seen`).
         self.iso_seen.set(self.iso_seen.get().strongest(body.isolation));
         let started = self.ready()?;
 
-        // 3. THE FAST-FORWARD. A recorded step returns its recorded outcome with no worker launched,
+        // 3. THE FAST-FORWARD. A recorded atom returns its recorded outcome with no worker launched,
         //    no git touched and no tokens spent.
         if let Some(CallRecord::Run { outcome, .. }) = self.replayed(started, &body.name)? {
             {
                 let mut st = started.st.borrow_mut();
                 // ⛔ COUNTER RESTORATION, and it is not optional: a resume that launders the ceilings
-                // is a moat hole. These are CUMULATIVE as of that step, so they are ASSIGNED, not
+                // is a moat hole. These are CUMULATIVE as of that atom, so they are ASSIGNED, not
                 // added — `over_budget`/`over_cost`/`over_iterations` then survive the restart
                 // instead of getting the whole budget back for free.
                 st.session = outcome.session;
@@ -795,7 +795,7 @@ impl Relentless {
                 st.dash.pos = self.label_path();
                 st.publish();
             }
-            eprintln!("  [resume] ord {} · step `{}` — fast-forwarded", self.ord.get(), body.name);
+            eprintln!("  [resume] ord {} · atom `{}` — fast-forwarded", self.ord.get(), body.name);
             self.skip();
             return Ok(outcome);
         }
@@ -803,8 +803,8 @@ impl Relentless {
         let mut st = started.st.borrow_mut();
         // Between two `run()` calls the DRIVER ran — its own code, trusted, writing its history and reports.
         // The protected-path check's "between sessions" reference can't tell that from a process a worker left
-        // running, and would put the driver's writes back; a new step starts from the world the driver left.
-        // Between the sessions of ONE step (the `NextSession` retry below) the check still applies.
+        // running, and would put the driver's writes back; a new atom starts from the world the driver left.
+        // Between the sessions of ONE atom (the `NextSession` retry below) the check still applies.
         st.ext.get::<RLTState>().protect.last = None;
         // The breadcrumb, stamped where the driver's flow ENTERS rlt. rlt cannot observe the
         // hand-written `for` between two `run()` calls, so this is the only moment the live
@@ -812,11 +812,11 @@ impl Relentless {
         // publishes several times below and every one of them carries it.
         st.dash.pos = self.label_path();
         loop {
-            // ⚠ RE-SEEDED INSIDE THE LOOP. `PickStep` `take()`s `next_step`, so a `NextSession`
+            // ⚠ RE-SEEDED INSIDE THE LOOP. `PickAtom` `take()`s `next_atom`, so a `NextSession`
             // retry (the rate-limit path) would otherwise find `None` and fall through to the
             // sequence cursor — which on a driver project is empty.
-            st.next_step = Some(body.clone());
-            let end = crate::loop_::step_once(&mut st, &started.lc)?;
+            st.next_atom = Some(body.clone());
+            let end = crate::loop_engine::step_once(&mut st, &started.lc)?;
             match end.end {
                 Some(End::NextSession) => continue,
                 Some(End::Stop(outcome)) => {
@@ -842,18 +842,18 @@ impl Relentless {
         }
     }
 
-    /// A driver [`Atom`] as the pipeline's [`ResolvedStep`], with the run's defaults filled in.
-    fn resolve(&self, step: &Atom) -> Result<ResolvedStep, Fatal> {
+    /// A driver [`Atom`] as the pipeline's [`ResolvedAtom`], with the run's defaults filled in.
+    fn resolve(&self, step: &Atom) -> Result<ResolvedAtom, Fatal> {
         let Some(name) = step.name.clone() else {
             return Err(Fatal::Other(anyhow::anyhow!(
                 "rlt.run() was handed a TEMPLATE (an unnamed Atom). Name it first: \
                  `template.create(\"implement\")`"
             )));
         };
-        // a driver's steps never reach `assembly`, so the prompt-file refusals happen HERE: one form
-        // per step, and a file that can be read now (it is read again at every session start).
+        // a driver's atoms never reach `assembly`, so the prompt-file refusals happen HERE: one form
+        // per atom, and a file that can be read now (it is read again at every session start).
         let config_base = crate::paths::config_base(&self.dir);
-        let at = format!("step `{name}`");
+        let at = format!("atom `{name}`");
         let mut problems =
             crate::core::prompts::pair_problems(&at, "prompt", step.prompt.as_deref(), step.prompt_file.as_deref(), &config_base);
         problems.extend(crate::core::prompts::pair_problems(
@@ -875,10 +875,10 @@ impl Relentless {
             return Err(Fatal::Other(anyhow::anyhow!("{}", crate::problem::render(&problems))));
         }
         // The run's context dirs bind only on a confining tier; this is `capability::assess`'s rule,
-        // which a driver's code-built steps never reach.
+        // which a driver's code-built atoms never reach.
         if !self.cfg.context.is_empty() && step.isolation == crate::isolation::Isolation::None {
             return Err(Fatal::Other(anyhow::anyhow!(
-                "step `{name}` runs under `Isolation::None`, but the run names context directories — \
+                "atom `{name}` runs under `Isolation::None`, but the run names context directories — \
                  nothing would stop it from writing them. Confine it: `.isolation(Isolation::Sandbox)` \
                  or `Isolation::Container`"
             )));
@@ -894,20 +894,20 @@ impl Relentless {
                 Agent::Custom(b) => &**b,
                 a => crate::backend::for_name(a.name())?,
             };
-            let (on_tier, on_endpoint) = crate::isolation::egress::step_problems(step.isolation, agent, &allow);
+            let (on_tier, on_endpoint) = crate::isolation::egress::atom_problems(step.isolation, agent, &allow);
             if let Some(m) = on_tier.into_iter().chain(on_endpoint).next() {
-                return Err(Fatal::Other(anyhow::anyhow!("step `{name}`: {m}")));
+                return Err(Fatal::Other(anyhow::anyhow!("atom `{name}`: {m}")));
             }
         }
         let write_deny = crate::protect::union(&self.cfg.defaults.write_deny, &step.write_deny);
-        // The driver's steps are built in code, so `capability::check` never sees them: the
-        // write_deny refusal for this tier happens HERE, before the step can run unprotected.
-        match crate::protect::check_step(&name, step.isolation, &write_deny) {
+        // The driver's atoms are built in code, so `capability::check` never sees them: the
+        // write_deny refusal for this tier happens HERE, before the atom can run unprotected.
+        match crate::protect::check_atom(&name, step.isolation, &write_deny) {
             Err(problems) => return Err(Fatal::Other(anyhow::anyhow!("{}", problems.join("\n")))),
             Ok(Some(warning)) => eprintln!("  ⚠ {warning}"),
             Ok(None) => {}
         }
-        // the role pair inherits AS A PAIR, as `RelentlessConfig::resolve_step` does for YAML: a step naming
+        // the role pair inherits AS A PAIR, as `RelentlessConfig::resolve_atom` does for YAML: an atom naming
         // either form replaces both of the defaults'.
         let role = if step.role_prompt.is_some() || step.role_prompt_file.is_some() {
             (&step.role_prompt, &step.role_prompt_file)
@@ -919,7 +919,7 @@ impl Relentless {
         let user_settings = self.user_settings || !leaves_out_user_settings(&name, step);
         let system_prompt = self.system_prompt.clone().filter(|_| takes_system_prompt(&name, step));
         let worker_args = worker_args(&self.cfg.defaults.worker_args, &name, step);
-        Ok(ResolvedStep {
+        Ok(ResolvedAtom {
             name,
             agent: step.agent.name().to_string(),
             model: step.model.clone(),
@@ -983,7 +983,7 @@ impl Relentless {
     /// (met-when-bad) must be inverted before it is used as a driver evaluator.
     ///
     /// Because evaluators are LAZY, the evaluations that count are the ones the driver actually asked for —
-    /// including one asked for the first time long after the steps it evaluators. An attempt inside `run()`
+    /// including one asked for the first time long after the atoms it evaluators. An attempt inside `run()`
     /// could not see those, which is the reason `attempt()` is a separate call at all.
     pub fn attempt(&self) -> Result<AttemptOutcome, Fatal> {
         self.close_span(false)
@@ -1111,7 +1111,7 @@ impl Relentless {
         let attempt = Some(st.eng.attempt.state.clone());
         drop(st);
         self.clear_span_asks();
-        // ⚠ and the PER-STEP cache too. An attempt is a state discontinuity inside a step window: after
+        // ⚠ and the PER-STEP cache too. An attempt is a state discontinuity inside an atom window: after
         // a rollback the tree is base again while a memoized evaluation still describes the span that
         // was just discarded, and the driver's next `if` would read it as current.
         self.evaluations.borrow_mut().clear();
@@ -1145,26 +1145,26 @@ impl Relentless {
     /// The driver's baseline pass: a ratcheted evaluator asked before the first `run()` sets its
     /// reference (or is checked against its seed). Replayed asks take the same path, so a resume
     /// re-derives the same reference.
-    fn observe_pre_step(&self, name: &str, v: &Evaluation) {
+    fn observe_pre_atom(&self, name: &str, v: &Evaluation) {
         let Some(started) = self.started.get() else { return };
         let mut st = started.st.borrow_mut();
         if st.session != 0 {
             return;
         }
-        if let Some(w) = st.eng.attempt.observe_pre_step(name, v) {
+        if let Some(w) = st.eng.attempt.observe_pre_atom(name, v) {
             eprintln!("  ⚠ {w}");
         }
     }
 }
 
 // ---------------------------------------------------------------------------------------------
-// evaluator — lazy, memoized per step
+// evaluator — lazy, memoized per atom
 // ---------------------------------------------------------------------------------------------
 
 impl Relentless {
-    /// This step's evaluation for `j`, running it if this step has not asked for it yet.
+    /// This atom's evaluation for `j`, running it if this atom has not asked for it yet.
     ///
-    /// Memoized per step, which is what makes `&&` a cost gate:
+    /// Memoized per atom, which is what makes `&&` a cost gate:
     /// `rlt.evaluate(&build).met() && rlt.evaluate(&load_test).met()` never reaches the 40-minute load
     /// test on a cycle where the build is red.
     ///
@@ -1177,7 +1177,7 @@ impl Relentless {
         self.consult(j, true)
     }
 
-    /// A condition's evaluation: whether something applies (a step of a workflow, a branch of a driver), not a
+    /// A condition's evaluation: whether something applies (an atom of a workflow, a branch of a driver), not a
     /// quality the attempt guards. Run, recorded and memoized exactly like [`Relentless::evaluator`], so a resumed run
     /// replays it; but it never enters the attempt's regression set. A condition flips with the world (a tag
     /// that exists now and didn't when the last attempt landed), and the attempt would take that flip for a
@@ -1192,8 +1192,8 @@ impl Relentless {
         evaluation
     }
 
-    /// This step's evaluation for every member of `g`, each through the same lazy, memoized cache as
-    /// [`Relentless::evaluator`] — so a member already asked this step is not run again. Count over the result:
+    /// This atom's evaluation for every member of `g`, each through the same lazy, memoized cache as
+    /// [`Relentless::evaluator`] — so a member already asked this atom is not run again. Count over the result:
     /// `rlt.group(&quality).at_least(2)` is "two of three".
     ///
     /// At the next [`Relentless::attempt`], a member asked ONLY through a group is verified with the group, net:
@@ -1222,13 +1222,13 @@ impl Relentless {
         lazy.evaluation_for(j)
     }
 
-    /// Say it when an inline evaluator of a step was not asked at this attempt: an inline evaluator is a nudge, and nothing holds the
+    /// Say it when an inline evaluator of an atom was not asked at this attempt: an inline evaluator is a nudge, and nothing holds the
     /// work to an evaluator the attempt never saw.
     fn warn_inline_not_asked(&self, asked: &[(String, Evaluation)]) {
         let mut names: Vec<String> = self.span_inline.borrow().iter().filter(|n| !asked.iter().any(|(a, _)| a == *n)).cloned().collect();
         names.sort();
         for name in names {
-            eprintln!("  ⚠ `{name}` ran inline in a step, but this attempt never asked it: nothing holds the work to it (ask it with `rlt.evaluate(..)` before `rlt.attempt()`)");
+            eprintln!("  ⚠ `{name}` ran inline in an atom, but this attempt never asked it: nothing holds the work to it (ask it with `rlt.evaluate(..)` before `rlt.attempt()`)");
         }
     }
 
@@ -1253,7 +1253,7 @@ impl Relentless {
         };
         // THE FAST-FORWARD. A recorded evaluator returns its recorded evaluation — no ruler call, no script
         // fork. Its spend is ADDED (not assigned): a `Atom`'s counters are cumulative as of that
-        // step, but an evaluator's are its own bill, and dropping them would hand `over_budget` fresh
+        // atom, but an evaluator's are its own bill, and dropping them would hand `over_budget` fresh
         // headroom on every resume. The §5.4 flagship example is a three-hour evaluator.
         match self.replayed(started, &j.name) {
             Err(e) => return Evaluation::failed(format!("evaluator `{}`: {e}", j.name)),
@@ -1271,11 +1271,11 @@ impl Relentless {
         }
         let (run_ruler, timeout, session, step, isolation, iso_base) = {
             let mut st = started.st.borrow_mut();
-            let step = st.cur_step.as_ref().map(|s| s.name.clone()).unwrap_or_else(|| "driver".into());
-            // §2.5: the RUN tier, never `cur_step.isolation`. A driver's evaluator is an evaluator whose
-            // confinement follows from its ROLE, not from whichever step happened to run last —
-            // otherwise an evaluator asked after a `Isolation::None` step runs unconfined, and one asked
-            // after a hardened step inherits deny paths it exists to read and execute.
+            let step = st.cur_atom.as_ref().map(|s| s.name.clone()).unwrap_or_else(|| "driver".into());
+            // §2.5: the RUN tier, never `cur_atom.isolation`. A driver's evaluator is an evaluator whose
+            // confinement follows from its ROLE, not from whichever atom happened to run last —
+            // otherwise an evaluator asked after a `Isolation::None` atom runs unconfined, and one asked
+            // after a hardened atom inherits deny paths it exists to read and execute.
             let isolation = st.cfg.run_isolation().strongest(self.iso_seen.get());
             let base = st.ext.get::<RLTState>().git.iso_base.clone();
             (
@@ -1416,7 +1416,7 @@ impl Relentless {
     }
 }
 
-/// The lazy per-step evaluation store, shared by `Relentless::evaluate()` and by every `EvaluatorCtx` a native evaluator
+/// The lazy per-atom evaluation store, shared by `Relentless::evaluate()` and by every `EvaluatorCtx` a native evaluator
 /// receives — one memoization, one answer.
 ///
 /// It owns the recursion stack rather than `Relentless` because a nested ask goes through the SAME
@@ -1442,9 +1442,9 @@ impl EvaluatorSource for Lazy<'_> {
         self.asking.borrow_mut().push(j.name.clone());
         let evaluation = self.rlt.run_evaluator(j, self);
         self.asking.borrow_mut().pop();
-        self.rlt.observe_pre_step(&j.name, &evaluation);
+        self.rlt.observe_pre_atom(&j.name, &evaluation);
         // ⚠ THE CACHE IS POPULATED WHETHER THE EVALUATION WAS RUN OR REPLAYED. A ledger hit that skipped
-        // the cache would let a second ask in the same step reach the ledger AGAIN and consume a
+        // the cache would let a second ask in the same atom reach the ledger AGAIN and consume a
         // second ordinal — every later call would then answer from the wrong record, silently, by
         // one. Memoization and the ledger have to agree on what counts as ONE call.
         self.rlt.evaluations.borrow_mut().insert(j.name.clone(), evaluation.clone());
@@ -1654,7 +1654,7 @@ impl Relentless {
     // ⛔ THE WORKER CANNOT REACH THESE. `rlt gate` records an ask and exits; only a driver author,
     // at a call site they wrote, can make the loop wait. With no bound on the wait that asymmetry
     // is the ONLY thing standing between this feature and the interactive agent rlt replaces — so
-    // do not add a `--wait` to `rlt gate`, and do not give the loop file a `gate` key.
+    // do not add a `--wait` to `rlt gate`, and do not give the workflow file a `gate` key.
     //
     // Two things make an indefinite wait safe rather than reckless:
     //   · `rlt stop` / Ctrl-C interrupt it — the bus is drained on every poll (verified on the wire);
@@ -1742,7 +1742,7 @@ impl Relentless {
         let id = self.mint_ask_id();
         let (session, step) = {
             let st = started.st.borrow();
-            (st.session, st.cur_step.as_ref().map(|s| s.name.clone()))
+            (st.session, st.cur_atom.as_ref().map(|s| s.name.clone()))
         };
         let shown = match &self.fork_of {
             Some(fork) => format!("[fork {}] {question}", fork.name),
@@ -1986,7 +1986,7 @@ impl Relentless {
         Ok(Some(rec))
     }
 
-    /// Whether a resume's next recorded call is step `name`'s: the run replays what the step did then instead of
+    /// Whether a resume's next recorded call is atom `name`'s: the run replays what the atom did then instead of
     /// deciding again on today's files (a refresh that finds its inputs unchanged now ran a session then).
     pub fn replays_run(&self, name: &str) -> bool {
         let _call = self.enter();
@@ -2014,7 +2014,7 @@ impl Relentless {
         crate::ui::status::render(&self.dir)
     }
 
-    /// The ledger cursor. Phase 1 reads it; today it only counts completed steps.
+    /// The ledger cursor. Phase 1 reads it; today it only counts completed atoms.
     pub fn ord(&self) -> u64 {
         self.ord.get()
     }
@@ -2258,19 +2258,19 @@ fn evaluator_ruler(
     Ok((backend, model, effort, name.clone()))
 }
 
-/// Whether the step's agent can start a worker without the operator's own settings; says so when it can't.
+/// Whether the atom's agent can start a worker without the operator's own settings; says so when it can't.
 fn leaves_out_user_settings(name: &str, step: &Atom) -> bool {
     let can = match &step.agent {
         Agent::Custom(b) => b.capabilities().supports_project_settings_only,
         a => crate::backend::for_name(a.name()).is_ok_and(|b| b.capabilities().supports_project_settings_only),
     };
     if !can {
-        eprintln!("  step `{name}`: {} can't leave out the operator's own settings; its worker loads them", step.agent.name());
+        eprintln!("  atom `{name}`: {} can't leave out the operator's own settings; its worker loads them", step.agent.name());
     }
     can
 }
 
-/// The run's worker arguments, then those that limit the worker to the step's tools; says so where its agent
+/// The run's worker arguments, then those that limit the worker to the atom's tools; says so where its agent
 /// can't.
 fn worker_args(run: &[String], name: &str, step: &Atom) -> Vec<String> {
     let mut args = run.to_vec();
@@ -2280,26 +2280,26 @@ fn worker_args(run: &[String], name: &str, step: &Atom) -> Vec<String> {
         a => crate::backend::for_name(a.name()).map(|b| b.tool_args(tools)).unwrap_or_default(),
     };
     if limits.is_empty() {
-        eprintln!("  step `{name}`: {} can't limit its tools; its worker runs with all of them", step.agent.name());
+        eprintln!("  atom `{name}`: {} can't limit its tools; its worker runs with all of them", step.agent.name());
     }
     args.extend(limits);
     args
 }
 
-/// Whether the step's agent can add text to its system prompt; says so when it can't.
+/// Whether the atom's agent can add text to its system prompt; says so when it can't.
 fn takes_system_prompt(name: &str, step: &Atom) -> bool {
     let can = match &step.agent {
         Agent::Custom(b) => b.capabilities().supports_system_prompt,
         a => crate::backend::for_name(a.name()).is_ok_and(|b| b.capabilities().supports_system_prompt),
     };
     if !can {
-        eprintln!("  step `{name}`: {} can't take a system prompt; its worker runs without it", step.agent.name());
+        eprintln!("  atom `{name}`: {} can't take a system prompt; its worker runs without it", step.agent.name());
     }
     can
 }
 
-/// The agent session a step starts from — its id and whether to fork it — or `None` for a fresh
-/// one, saying why when the step asked for a session (A-33). A session belongs to the agent that
+/// The agent session an atom starts from — its id and whether to fork it — or `None` for a fresh
+/// one, saying why when the atom asked for a session (A-33). A session belongs to the agent that
 /// ran it, and only a backend that can resume (or fork) can start from it.
 fn resume_of(name: &str, step: &Atom) -> Option<(String, bool)> {
     let (session, fork) = step.resume.as_ref()?;
@@ -2309,7 +2309,7 @@ fn resume_of(name: &str, step: &Atom) -> Option<(String, bool)> {
         a => crate::backend::for_name(a.name()).ok()?.capabilities(),
     };
     let why = if session.agent != agent {
-        format!("it ran on {}, this step runs on {agent}", session.agent)
+        format!("it ran on {}, this atom runs on {agent}", session.agent)
     } else if !caps.supports_resume {
         format!("{agent} can't resume a session")
     } else if *fork && !caps.supports_fork {
@@ -2317,7 +2317,7 @@ fn resume_of(name: &str, step: &Atom) -> Option<(String, bool)> {
     } else {
         return Some((session.id.clone(), *fork));
     };
-    eprintln!("  step `{name}` starts fresh, not from session {}: {why}", session.id);
+    eprintln!("  atom `{name}` starts fresh, not from session {}: {why}", session.id);
     None
 }
 
@@ -2384,10 +2384,10 @@ mod tests {
         assert_eq!((rlt.custom_ruler.as_deref(), rlt.cfg.evaluator.agent.as_str()), (None, "copilot"));
     }
 
-    /// The resolved step's role pair: the step's own when it sets either form, else the defaults' —
-    /// AS A PAIR, exactly as `RelentlessConfig::resolve_step` merges a YAML step.
+    /// The resolved atom's role pair: the atom's own when it sets either form, else the defaults' —
+    /// AS A PAIR, exactly as `RelentlessConfig::resolve_atom` merges a YAML atom.
     #[test]
-    fn a_steps_role_prompt_replaces_the_defaults_as_a_pair() {
+    fn an_atoms_role_prompt_replaces_the_defaults_as_a_pair() {
         let (tmp, mut rlt) = open();
         std::fs::create_dir_all(tmp.path().join("rlt/roles")).unwrap();
         std::fs::write(tmp.path().join("rlt/roles/tester.md"), "you are a tester\n").unwrap();
@@ -2402,9 +2402,9 @@ mod tests {
         assert_eq!(role(&Atom::new("c").role_prompt_file("roles/tester.md")), (None, Some("roles/tester.md".into())));
     }
 
-    /// A step carrying both role forms, or a role file that cannot be read, is refused before it runs.
+    /// An atom carrying both role forms, or a role file that cannot be read, is refused before it runs.
     #[test]
-    fn a_bad_step_role_prompt_is_refused() {
+    fn a_bad_atom_role_prompt_is_refused() {
         let (_tmp, rlt) = open();
         let mut both = Atom::new("a").role_prompt("inline");
         both.role_prompt_file = Some("roles/r.md".into());

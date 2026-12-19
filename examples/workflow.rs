@@ -18,15 +18,15 @@
 //!
 //!   1. NO NODE MODEL. Flow is `for` / `if` / `break` / labeled `continue`. No Stage, Sequence,
 //!      Action, Loop, guard or if_else — reinventing Rust's control flow as data was backwards.
-//!   2. `rlt.run(&s)?` RETURNS the step's outcome. `rlt.evaluate(&j)` returns its evaluation.
-//!   3. EVALUATORS ARE LAZY and memoized per step, so `&&` short-circuits into attempting for free — and
+//!   2. `rlt.run(&s)?` RETURNS the atom's outcome. `rlt.evaluate(&j)` returns its evaluation.
+//!   3. EVALUATORS ARE LAZY and memoized per atom, so `&&` short-circuits into attempting for free — and
 //!      re-testing a condition costs nothing, which is what kills accumulator bools.
 //!   4. `&Relentless`, not `&mut Relentless`. Laziness means reads mutate a cache; interior mutability keeps that
 //!      out of the signature so `mut` never appears in user code.
 //!   5. THREE notification levels, because "tell me" and "I am stuck without you" are different.
 //!   6. `run()` ALWAYS STAGES; `rlt.attempt()` closes the span. The driver says WHEN a keep/rollback
 //!      decision happens, the `on_regression` policy says WHAT it decides. An attempt inside `run()`
-//!      could not work: lazy evaluators are consulted AFTER the step, so it had nothing to compare.
+//!      could not work: lazy evaluators are consulted AFTER the atom, so it had nothing to compare.
 //!
 //! The API is: `Relentless::open` · `rlt.run()` · `rlt.evaluate()` · `rlt.attempt()` · `rlt.info/ask/block()`
 //! · `rlt.pos()`.
@@ -37,7 +37,7 @@
 use relentless::prelude::*;
 
 /// `main` is the ENTRY POINT ONLY: it reads the two knobs a run needs from outside (where, and how
-/// many cycles), opens the project, and hands off. Everything that IS the sample — steps, evaluators,
+/// many cycles), opens the project, and hands off. Everything that IS the sample — atoms, evaluators,
 /// the flow — lives in [`drive`], so a harness can drive this exact driver against a scratch project
 /// (`scripts/samples_real.sh`) without a fork of it existing to drift from this one.
 ///
@@ -55,7 +55,7 @@ fn real_main() -> Result<(), Fatal> {
     let dir = arg(1, "RLT_SAMPLE_DIR").unwrap_or_else(|| ".".to_string());
     let cycles = arg(2, "RLT_SAMPLE_CYCLES").and_then(|s| s.parse().ok()).unwrap_or(20);
 
-    // NO CONFIG FILE. A Rust driver configures EVERYTHING in Rust; a stray loop file is ignored.
+    // NO CONFIG FILE. A Rust driver configures EVERYTHING in Rust; a stray workflow file is ignored.
     // The two paths are independent — half of the policy in YAML and half in code is the split-brain
     // this design spent months avoiding. What the paths share is FILES, not config: `rlt/evaluators/*`,
     // `rlt/RLT.md`, `rlt/state/`.
@@ -93,7 +93,7 @@ fn arg(n: usize, var: &str) -> Option<String> {
 
 /// A model name a RUN may need to pin. The default is the one the narrative names; the override is
 /// how `scripts/samples_real.sh` points a real session at a model that exists on the day it runs,
-/// without editing (and so drifting) the driver. Nothing else about the step changes.
+/// without editing (and so drifting) the driver. Nothing else about the atom changes.
 fn model(default: &str, var: &str) -> String {
     std::env::var(var).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| default.to_string())
 }
@@ -117,22 +117,22 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
     // ═════════════════════════════════════════════════════════════════════════════════════════
 
     // TEMPLATES. `Atom::template()` is an unnamed Atom; `.create(name)` clones it into a real,
-    // named step. This is YAML's `defaults:` block — except YAML has exactly ONE and Rust can have
-    // as many families as the workflow has kinds of step.
+    // named atom. This is YAML's `defaults:` block — except YAML has exactly ONE and Rust can have
+    // as many families as the workflow has kinds of atom.
     //
     // Merge rules: scalar fields (agent/model/effort/isolation/prompt) OVERRIDE; `readonly`
-    // ACCUMULATES, so a derived step cannot silently lose a protection the template set; and
+    // ACCUMULATES, so a derived atom cannot silently lose a protection the template set; and
     // `writable` subtracts from what accumulated. That asymmetry is what makes `implement` below
     // readable — it re-grants exactly one deny instead of re-listing the ones it still wants.
 
     // There is ONE agent enum — `Claude | Codex | Copilot | Custom(..)`, all coding harnesses.
     // Naked LLMs are cut: without tools a model cannot open a file or explore a repo, so it only
-    // ever covered fixed-input steps — not worth an HTTP client plus an async runtime in a codebase
+    // ever covered fixed-input atoms — not worth an HTTP client plus an async runtime in a codebase
     // that has neither.
     // ⚠ `.readonly()` IS A NO-OP WITHOUT A CONFINING TIER, so `reading` sets one. The deny list is
     // delivered by the OS wrapper, and the wrapper only runs under `sandbox`/`container` — under the
-    // default `none` there is no mechanism to deliver it to, and the step can write every path
-    // listed. rlt warns when it sees `readonly`/`writable` on an unconfined step; it does not
+    // default `none` there is no mechanism to deliver it to, and the atom can write every path
+    // listed. rlt warns when it sees `readonly`/`writable` on an unconfined atom; it does not
     // silently pretend. (An earlier revision of this file omitted the tier here and then claimed the
     // deny was doing the work. It was not.)
     let reading = Atom::template()           // reads and writes prose; never touches source
@@ -152,12 +152,12 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         .prompt("Survey rate-limiting approaches (token bucket, sliding window, GCRA). \
                  Cite sources. Write the comparison to rlt/state/wiki/survey.md.");
 
-    // A DIFFERENT REVIEWER looks at the survey — perspective diversity, which rlt buys per step and
-    // which a different prompt alone does not give you. Not built from `reading`, because this step
+    // A DIFFERENT REVIEWER looks at the survey — perspective diversity, which rlt buys per atom and
+    // which a different prompt alone does not give you. Not built from `reading`, because this atom
     // overrides the agent-level knobs that template fixes.
     //
     // ⚠ The STRONGEST form of this is a different VENDOR — `.agent(Agent::Codex)`, one word — and it
-    // is what this step shipped until 2026-08-05. It is written with a different MODEL here so the
+    // is what this atom shipped until 2026-08-05. It is written with a different MODEL here so the
     // sample runs for a reader who has only one agent installed; a run that has both should put the
     // vendor back. What is being demonstrated either way is that the knob is PER STEP.
     //
@@ -183,7 +183,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         // for the same reason a RUN can pin one (`RLT_SAMPLE_HEAVY_MODEL`), see `model()` above.
         .model(model("claude-opus-4-8[1m]", "RLT_SAMPLE_HEAVY_MODEL"))
         .effort(Effort::High)
-        // This step SHOULD add tests, so it re-grants that one deny. `rlt/evaluators/` stays denied —
+        // This atom SHOULD add tests, so it re-grants that one deny. `rlt/evaluators/` stays denied —
         // which is the payoff of `writable` subtracting rather than replacing.
         .writable(["tests/"])
         .prompt("Implement rlt/state/wiki/spec.md. Add tests alongside.");
@@ -220,7 +220,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
     let tests  = Evaluator::script("tests_pass", "rlt/evaluators/tests.sh");
 
     // 40 minutes of synthetic load. No `attempt` field: laziness plus `&&` in the flow is what stops
-    // it running on the ~55 steps where the build is still red.
+    // it running on the ~55 atoms where the build is still red.
     let load = Evaluator::script("load_ok", "rlt/evaluators/loadtest.sh")
         // SECONDS. Earlier revisions of this file wrote `45 * MINUTES`; there is no such constant,
         // and adding one to the prelude to serve two call sites is a worse trade than `45 * 60`.
@@ -289,7 +289,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
             }
             rlt.info("survey still thin — trying a different angle");
         }
-        // Re-testing is FREE — the evaluation is memoized for this step — so there is no accumulator
+        // Re-testing is FREE — the evaluation is memoized for this atom — so there is no accumulator
         // bool and no `Status::Exhausted` variant. Just ask again.
         if rlt.evaluate(&survey_good).value_or(0.0) < 85.0 {
             rlt.ask("3 surveys and still thin. Any prior art you want me to start from?");
@@ -305,9 +305,9 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         }
 
         // ── BUILD — first cut, then grind to green ─────────────────────────────────────────
-        // The step outcome is worth reading: it carries what the session cost and where the work
+        // The atom outcome is worth reading: it carries what the session cost and where the work
         // ended up. On the Rust path `landed` is normally `Span` — `run()` always stages, so `Base`
-        // is what an `attempt()` produces, not a step — and `Nothing` means the session committed
+        // is what an `attempt()` produces, not an atom — and `Nothing` means the session committed
         // nothing at all (empty or vetoed). That distinction is why `Landing` is an enum, not a bool.
         let r = rlt.run(&implement)?;
         // `{:?}`, not `{}` — `Landing` is a plain data enum (Debug/Clone/Copy/Serialize, §12.3) and
@@ -338,7 +338,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         //
         // ⚠ "ATTEMPT" USED TO MEAN TWO THINGS. Since 2026-08-04 it means only this one: the evaluator-level
         // `attempt:` field was cut from YAML as well (owner simplification — all evaluators run after every
-        // step there), so `rlt.attempt()` is the only attempt in the design. Its question is "does the
+        // atom there), so `rlt.attempt()` is the only attempt in the design. Its question is "does the
         // staged work LAND?", never "does this evaluator run?" — that one is `&&`, used just below.
         //
         // The outcome is worth matching on when the driver has something to say about it. `Failed`
@@ -356,7 +356,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         // already green. Over 20 cycles that is ~40 minutes of load testing instead of ~40 hours.
         // This is what an evaluator's `attempt:` FIELD was for — and since that field is now cut from YAML
         // too, this short-circuit is the ONLY evaluator-attempting anywhere in the design. It is also the
-        // sharpest reason to reach for the Rust path: a YAML project runs `load` after every step.
+        // sharpest reason to reach for the Rust path: a YAML project runs `load` after every atom.
         rlt.run(&harden)?;
         if !(rlt.evaluate(&tests).met() && rlt.evaluate(&load).met() && rlt.evaluate(&p99).met()) {
             rlt.ask("performance attempt failed — ship anyway, or keep tuning?");
@@ -423,8 +423,8 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
 // THE WRITABLE SET, three levels
 //   ALWAYS DENIED, derived from cwd, NOT configurable: `rlt/private/` — rlt's own ledger, bus and
 //     pidfile. Derived inside `wrap()` so no call site can forget it; there is no knob to disable it.
-//   DENIED BY DEFAULT under `sandbox`, re-grantable: `rlt/evaluators/`. A step that legitimately authors
-//     evaluators says `.writable(["rlt/evaluators/"])`; no other step can reach them.
+//   DENIED BY DEFAULT under `sandbox`, re-grantable: `rlt/evaluators/`. An atom that legitimately authors
+//     evaluators says `.writable(["rlt/evaluators/"])`; no other atom can reach them.
 //   PER-STEP, opt-in: `.readonly([..])` adds denies (see the `sandboxed` template), `.writable([..])`
 //     re-grants (see `implement`). readonly ACCUMULATES down a template chain; writable subtracts.
 //   Same mechanism as the private carve-out — Seatbelt `(deny file-write* (subpath ..))`, bwrap
@@ -438,7 +438,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
 //                   driver is code you compiled, not the worker. The moat that is NOT optional is
 //                   the worker's — `rlt/private/` is carved out of its writable set, so it cannot
 //                   forge an evaluation or raise its own budget no matter what it writes.
-//   done_if         YAML-only. On the Rust path the driver decides it is done by returning.
+//   until         YAML-only. On the Rust path the driver decides it is done by returning.
 //   fast-forward    OPT-IN, via `Relentless::open_with(".", Opts { resume: true })` — rlt does not own the
 //                   driver's argv, so a driver forwards its own `--resume` flag there. Completed
 //                   `rlt.run()`/`evaluate()`/`attempt()` calls then replay from the ledger at zero cost.
@@ -454,8 +454,8 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
 //   `git merge` that lands it.
 //
 // TWO CONSEQUENCES OF LAZINESS, worth knowing
-//   * The scoreboard shows only the evaluators a step actually consulted. Honest (nothing ran, so
-//     nothing to report) but the dashboard's evaluator list varies between steps on the Rust path.
+//   * The scoreboard shows only the evaluators an atom actually consulted. Honest (nothing ran, so
+//     nothing to report) but the dashboard's evaluator list varies between atoms on the Rust path.
 //   * `&Relentless` works because the evaluation cache lives behind interior mutability. The trade is that a
 //     borrow conflict becomes a runtime panic rather than a compile error — fine single-threaded,
 //     and the alternative is `mut` on something that reads immutable.

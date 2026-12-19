@@ -16,7 +16,7 @@
 //!   ui/       read-only views on a run     dashboard · status · serve · localtime
 //! ```
 //!
-//! Everything else sits at the top level because it spans the groups (`loop_` orchestrates all
+//! Everything else sits at the top level because it spans the groups (`loop_engine` orchestrates all
 //! four) or is a leaf they all lean on (`util`, `paths`, `state`, `bus`, `git`).
 //!
 //! The pure cores — `core::model`, `core::engine`, `core::stop`, `core::config`, `util`, `paths`,
@@ -47,7 +47,7 @@ pub mod lanes;
 pub mod hooks;
 pub mod init;
 pub mod isolation;
-pub mod loop_;
+pub mod loop_engine;
 pub mod metrics;
 pub mod observed;
 pub mod paths;

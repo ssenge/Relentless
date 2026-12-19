@@ -1,4 +1,4 @@
-//! The process's own look (`ui.brand: { file: <brand file> }` in the process file): the name, the accent colour and the
+//! The process's own look (`ui.brand: { file: <brand file> }` in the workflow file): the name, the accent colour and the
 //! logo the pages wear, kept in a file of their own. rlt knows nothing of whose look it is; a process that belongs to
 //! someone brings theirs, and without a `brand:` the pages keep rlt's own.
 
@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::workflow::process::format::{BrandRef, BrandSpec};
+use crate::workflow::runner::format::{BrandRef, BrandSpec};
 
 /// The largest logo file served.
 const MAX_LOGO: u64 = 512 * 1024;
@@ -18,7 +18,7 @@ pub fn is_colour(c: &str) -> bool {
     c.strip_prefix('#').is_some_and(|h| matches!(h.len(), 3 | 6) && h.chars().all(|x| x.is_ascii_hexdigit()))
 }
 
-/// The brand file named by `r` (relative to the process file's folder `home`), read, with the folder it sits in.
+/// The brand file named by `r` (relative to the workflow file's folder `home`), read, with the folder it sits in.
 pub fn load(home: &Path, r: &BrandRef) -> Result<(BrandSpec, PathBuf), String> {
     let file = home.join(&r.file);
     let text = std::fs::read_to_string(&file).map_err(|e| format!("ui.brand file `{}`: {e}", r.file))?;
@@ -115,7 +115,7 @@ mod tests {
         assert_eq!(page(d.path(), &r).unwrap()["accent_dim"], "#a100ff");
     }
 
-    /// The brand file is read beside the process file; a missing file or a typo in it is a problem that names it.
+    /// The brand file is read beside the workflow file; a missing file or a typo in it is a problem that names it.
     #[test]
     fn the_brand_file_is_read_and_checked() {
         let (d, r) = home("name: Acme\naccent: '#fff'\nlogo: mark.svg\n");

@@ -18,7 +18,7 @@
 //!   D act         `gate_bool`    — a real-world change, verified against the WORLD in a retry loop
 //!   E take over   `gate_bool`    — after `attempt()`, never before
 //!   A authorize   `gate_bool`    — the prod deploy, which blocks until a human says yes
-//!   F accept      `Evaluator::human`— a sign-off that BINDS `done_if`, not just a branch
+//!   F accept      `Evaluator::human`— a sign-off that BINDS `until`, not just a branch
 //!   G intervene   (nothing)     — already shipped: `rlt send inject|budget|pause|stop`
 //!   + worker-initiated asks, which never block the loop
 //!
@@ -66,7 +66,7 @@ fn real_main() -> Result<(), Fatal> {
 }
 
 fn drive(rlt: &Relentless) -> Result<(), Fatal> {
-    // Steps and evaluators are the ordinary surface — see `examples/workflow.rs` for the full treatment
+    // Atoms and evaluators are the ordinary surface — see `examples/workflow.rs` for the full treatment
     // of templates, isolation and the three evaluator kinds. Only what HiL needs is spelled out here.
     let build = Atom::template().agent(Agent::Claude).isolation(Isolation::Sandbox)
         .readonly(["tests/", "rlt/evaluators/"]);
@@ -278,11 +278,11 @@ fn drive(rlt: &Relentless) -> Result<(), Fatal> {
     // ═════════════════════════════════════════════════════════════════════════════════════════
     // 8 · ACCEPT (case F) — sign-off as a blocking question
     //
-    // ⚠ `Evaluator::human` — a human's answer becoming a EVALUATION ROW that counts in `done_if` and the
+    // ⚠ `Evaluator::human` — a human's answer becoming a EVALUATION ROW that counts in `until` and the
     // `N/M` scoreboard — is Stage 3 and NOT BUILT. It needs two rules the attempt does not have yet
     // (cache the answer on the graded artefact's commit sha; exempt an unanswered human evaluator from
     // the regression rule), or it becomes a pager loop: a run-set evaluator is re-evaluated after every
-    // verified step. See `internal/HUMAN_LOOP.md` §7.3.
+    // verified atom. See `internal/HUMAN_LOOP.md` §7.3.
     //
     // Until then, case F is a `gate_bool` before the final attempt. What you lose is only the sign-off
     // appearing in `N/M`; what you keep is the attempt.
@@ -293,7 +293,7 @@ fn drive(rlt: &Relentless) -> Result<(), Fatal> {
     //
     // Two rules make it safe, and both live in the implementation, not here (§7.3):
     //   · the answer is CACHED ON THE GRADED ARTEFACT'S COMMIT SHA — so the human is asked once per
-    //     CHANGE, not once per step, and a stale yes can never approve code nobody saw;
+    //     CHANGE, not once per atom, and a stale yes can never approve code nobody saw;
     //   · an UNANSWERED human evaluator is EXEMPT from the regression rule — otherwise "was met, now
     //     unmet" rolls back the very work it wants reviewed, and the run deadlocks.
     //
@@ -340,7 +340,7 @@ fn drive(rlt: &Relentless) -> Result<(), Fatal> {
 //      claims something about the world is checked, not trusted.
 //   2. An answer may NAME a secret, never CONTAIN one.
 //   3. `attempt()` before you block for a human who will touch the tree.
-//   4. Only a driver author may open a block. Not the worker, not the loop file. That asymmetry is the
+//   4. Only a driver author may open a block. Not the worker, not the workflow file. That asymmetry is the
 //      only thing standing between this feature and the interactive agent rlt exists to replace.
 //
 // ⚠ WHAT WRITING THIS FILE SURFACED — four additions the plan must absorb before Stage 1:

@@ -120,7 +120,7 @@ fn driver_metric_evaluators_share_a_measurement_and_ratchet() {
     assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::RolledBack, "p95 6 → 9 under a zero-tolerance ratchet");
 }
 
-/// A score of what a step changed in a sub-path measures that path's changes since the step's ref,
+/// A score of what an atom changed in a sub-path measures that path's changes since the atom's ref,
 /// with no incumbent to compare with; with no change it is vacuously met.
 #[test]
 fn a_score_of_changed_files_in_a_path_measures_them_alone() {

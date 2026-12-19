@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use crate::backend::worker::SessionOutcome;
-use crate::loop_::{RLTScratch, RLTState, Flow, Handler, LifecycleEvent, LoopState, indent};
+use crate::loop_engine::{RLTScratch, RLTState, Flow, Handler, LifecycleEvent, LoopState, indent};
 
 /// The early ENFORCED memory floor — FIRST on on_evaluate, BEFORE any verifying, so the session's facts
 /// survive a later panic (R1). Sets `scratch.mem_folded` for the post-evaluator refine fold in ATTEMPT.
@@ -20,18 +20,18 @@ impl Handler for FloorFold {
 
 // The rate-limit exit (`RateLimitBackoff`) lives in `features::backoff` (A-18).
 
-/// Snapshot the pre-step (base) evaluator truth so a ATTEMPT rollback can restore it (W5). Runs only past
+/// Snapshot the pre-atom (base) evaluator truth so a ATTEMPT rollback can restore it (W5). Runs only past
 /// the rate-limit exit — exactly like the old `pre_cycle_goals` snapshot after the rate-limit return.
 /// Auto-commit the worker's tracked edits on the session branch (GIT_REDESIGN: rlt owns git, the
 /// worker never runs git). Runs after the worker (on_run) and the rate-limit check, BEFORE staging
 /// (StageSpan/StageMerge) — the session branch is still checked out here, so the commit lands on it
 /// and the subsequent merge picks it up. Best-effort → Continue; skipped cleanly when isolation
-/// produced no session branch. Runs on skip AND verified steps (both stage the branch's work).
+/// produced no session branch. Runs on skip AND verified atoms (both stage the branch's work).
 pub struct GitAutoCommit;
 impl Handler for GitAutoCommit {
     fn run(&self, ctx: &mut LoopState) -> Result<Flow> {
         if let Some(br) = ctx.ext.get::<RLTState>().git.session_branch.clone() {
-            let step = ctx.cur_step.clone().expect("PickStep set cur_step");
+            let step = ctx.cur_atom.clone().expect("PickAtom set cur_atom");
             let msg = format!("rlt: session {} ({}) on {}", ctx.session, step.name, step.agent);
             if crate::git::auto_commit_tracked(&ctx.dir, &msg) {
                 eprintln!("  [git] rlt committed the worker's edits on {br}");
@@ -56,7 +56,7 @@ impl Handler for SnapshotGoals {
 }
 
 /// The `stage_only` path (§5.7): no evaluators — keep the branch, extend the span tip, run ceilings only.
-/// Runs on a skip step (an internal guard makes it a no-op on a verified step, where StageMerge/RunEvaluators
+/// Runs on a skip atom (an internal guard makes it a no-op on a verified atom, where StageMerge/RunEvaluators
 /// take over). Sets `scratch.res` (ceilings-only) and leaves `scratch.staged = None`.
 pub struct StageSpan;
 impl Handler for StageSpan {
@@ -83,10 +83,10 @@ impl Handler for StageSpan {
             git.span_tip = Some(br.clone());
             git.span_branches.push(br);
         }
-        // ceilings only (no evaluators ran) — done_if reads stale state and cannot fire, ceilings can.
-        let step = ctx.cur_step.clone().expect("PickStep set cur_step");
+        // ceilings only (no evaluators ran) — until reads stale state and cannot fire, ceilings can.
+        let step = ctx.cur_atom.clone().expect("PickAtom set cur_atom");
         let rs = ctx.run_state();
-        let res = ctx.eng.run_step(&ctx.dir, &rs, ctx.ruler, &ctx.evaluator_model, ctx.evaluator_timeout, &step.name, Some(ctx.session), true, ctx.cfg.run_isolation());
+        let res = ctx.eng.run_atom(&ctx.dir, &rs, ctx.ruler, &ctx.evaluator_model, ctx.evaluator_timeout, &step.name, Some(ctx.session), true, ctx.cfg.run_isolation());
         ctx.scratch.get::<RLTScratch>().res = Some(res);
         ctx.scratch.get::<RLTScratch>().staged = None;
         ctx.publish();
@@ -97,7 +97,7 @@ impl Handler for StageSpan {
     }
 }
 
-/// A VERIFIED step only (bypassed on a skip step): stage the merge so the evaluators test the MERGED tree.
+/// A VERIFIED atom only (bypassed on a skip atom): stage the merge so the evaluators test the MERGED tree.
 /// Sets `scratch.staged`.
 pub struct StageMerge;
 impl Handler for StageMerge {
@@ -119,12 +119,12 @@ impl Handler for StageMerge {
     }
 }
 
-/// A VERIFIED step only (bypassed on a skip step): run the run-set evaluators against the staged tree, count
+/// A VERIFIED atom only (bypassed on a skip atom): run the run-set evaluators against the staged tree, count
 /// their spend against the ceilings + the ruler's per-agent tally. Sets `scratch.res`.
 pub struct RunEvaluators;
 impl Handler for RunEvaluators {
     fn run(&self, ctx: &mut LoopState) -> Result<Flow> {
-        let step = ctx.cur_step.clone().expect("PickStep set cur_step");
+        let step = ctx.cur_atom.clone().expect("PickAtom set cur_atom");
         if let Some(why) = crate::os::disk::run_shortfall(ctx.cfg.min_free_disk, &ctx.dir) {
             return Ok(Flow::Stop(ctx.disk_halt(&why)));
         }
@@ -134,10 +134,10 @@ impl Handler for RunEvaluators {
         // §12: evaluators run in a kernel jail — a confined worker could otherwise rewrite
         // rlt/evaluators/*.sh (in its writable cwd) and escape through rlt's unconfined run.
         // §2.5: the tier is the RUN's, never `step.isolation`. An evaluator is an evaluator, not the
-        // worker: taking the step's tier let an evaluator fired from an `isolation: none` step run
-        // unconfined inside a run that sandboxes elsewhere, and dragged the step's `readonly:` list
+        // worker: taking the atom's tier let an evaluator fired from an `isolation: none` atom run
+        // unconfined inside a run that sandboxes elsewhere, and dragged the atom's `readonly:` list
         // — which names exactly the paths an evaluator most needs to execute — in with it.
-        let res = ctx.eng.run_step(&ctx.dir, &rs, ctx.ruler, &ctx.evaluator_model, ctx.evaluator_timeout, &step.name, Some(ctx.session), false, ctx.cfg.run_isolation());
+        let res = ctx.eng.run_atom(&ctx.dir, &rs, ctx.ruler, &ctx.evaluator_model, ctx.evaluator_timeout, &step.name, Some(ctx.session), false, ctx.cfg.run_isolation());
         // §5.6: evaluator spend counts against the ceilings — and against the RULER's per-agent tally.
         ctx.charge_ruler(&res.evaluator_usage);
         eprint!("{}", indent(&ctx.eng.scoreboard()));
@@ -158,7 +158,7 @@ impl Handler for RunEvaluators {
 /// The early ENFORCED memory floor (so the session's facts survive a later panic). Writes a
 /// mechanical session-start note to LOG.md before any verifying runs.
 pub fn fold_memory_floor(ctx: &mut LoopState, outcome: &SessionOutcome) -> bool {
-    if ctx.cfg.memory.enabled && crate::loop_::keeps_memory(ctx) && !outcome.rate_limited {
+    if ctx.cfg.memory.enabled && crate::loop_engine::keeps_memory(ctx) && !outcome.rate_limited {
         let scoreboard_now = ctx.eng.scoreboard();
         let ended = crate::util::now_epoch();
         let body = crate::core::memory::mechanical_note(

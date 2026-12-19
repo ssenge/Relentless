@@ -66,7 +66,7 @@ pub const SCHEMA_VERSION: u32 = 5;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
-    /// `done_if` held (exit 0).
+    /// `until` held (exit 0).
     Done,
     /// `abort_if` fired, or a session cap was reached (exit 3 / 4).
     Aborted,
@@ -170,7 +170,7 @@ pub struct Sessions {
     /// sessions an attempt did not merge because nothing improved — not a regression (A-15).
     pub no_improvement: u32,
     /// sessions that changed nothing git-visible, so there was nothing to merge (an idle worker, or
-    /// a step whose whole output is gitignored worker state). Defaults to 0 when read from a live
+    /// an atom whose whole output is gitignored worker state). Defaults to 0 when read from a live
     /// state an older rlt wrote.
     #[serde(default)]
     pub no_changes: u32,

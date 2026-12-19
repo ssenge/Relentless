@@ -134,7 +134,7 @@ pub enum StagedSession {
     Staged,
 }
 
-/// First half of the ROLLBACK GATE: get onto base, then STAGE the session's merge without
+/// First half of the attempt: get onto base, then STAGE the session's merge without
 /// committing (so the loop can re-test the merged working tree before keeping it). Mirrors
 /// `resolve_session`'s veto/checkout decision but stops at a staged (uncommitted) merge on the
 /// merge path. The companion `finalize_session` commits or rolls back.
@@ -170,7 +170,7 @@ pub fn stage_session(dir: &Path, base: &str, branch: &str, red_file: &str) -> St
     }
 }
 
-/// Second half of the ROLLBACK GATE: after verifying a staged merge, KEEP it (commit + delete the
+/// Second half of the attempt: after verifying a staged merge, KEEP it (commit + delete the
 /// branch) or ROLL IT BACK (abort the staged merge, leave base untouched, keep the branch for
 /// inspection). Only meaningful after `stage_session` returned `Staged`.
 pub fn finalize_session(dir: &Path, branch: &str, session: u32, keep: bool) -> SessionResolution {

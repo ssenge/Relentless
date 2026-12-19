@@ -1,4 +1,4 @@
-//! An evaluator that yields: it decides its step for its first `yield_after` unmet evaluations, then its unmet evaluation reads like an
+//! An evaluator that yields: it decides its atom for its first `yield_after` unmet evaluations, then its unmet evaluation reads like an
 //! observe-only one (met, vacuous, with what it really said), and its shortfall is kept for the humans until an evaluation is met.
 
 use relentless::core::model::{Evaluation, Evaluator, YieldAfter};
@@ -29,7 +29,7 @@ fn an_evaluator_decides_n_unmet_evaluations_then_yields() {
     assert_eq!(v.yield_after.as_ref().unwrap().pending().as_deref(), Some("yielded after 2, NOT met: 5 findings"));
 }
 
-/// A repair that changed nothing is where the step would be stopped for the same failure: the evaluator gives way there.
+/// A repair that changed nothing is where the atom would be stopped for the same failure: the evaluator gives way there.
 #[test]
 fn an_unmet_evaluation_that_repeats_yields_at_once() {
     let v = Evaluator::native("attempt", |_| unmet()).yield_after(5);
@@ -53,7 +53,7 @@ fn a_met_evaluation_clears_the_shortfall_and_a_broken_run_counts_as_unmet() {
     assert!(v.yield_after.as_ref().unwrap().pending().is_none(), "met again: no shortfall");
 }
 
-/// Every clone of an evaluator shares the count (a step's repair rounds and tiers hold clones): one count per step run.
+/// Every clone of an evaluator shares the count (an atom's repair rounds and tiers hold clones): one count per atom run.
 #[test]
 fn the_clones_of_an_evaluator_share_its_count() {
     let v = Evaluator::native("attempt", |_| unmet()).yield_after(2);
@@ -72,15 +72,15 @@ fn an_evaluator_that_does_not_yield_counts_as_it_did() {
     assert!(YieldAfter::new(3).pending().is_none());
 }
 
-/// A process file's check carries `yield_after` in each of its shapes, and the evaluator it makes yields.
+/// A workflow file's check carries `yield_after` in each of its shapes, and the evaluator it makes yields.
 #[test]
 fn a_process_check_can_yield() {
-    use relentless::workflow::process::format::Process;
-    let p = Process::parse(
+    use relentless::workflow::runner::format::Program;
+    let p = Program::parse(
         "workflow: { seq: [{ id: p, seq: [{ agent: { id: s, postcondition: [{ run: x.sh, yield_after: 3 }, { evaluator: t, yield_after: 1 }, y.sh] } }] }] }\n",
     )
     .unwrap();
-    let step = &p.phases[0].steps[0];
+    let step = &p.phases[0].nodes[0];
     let marks: Vec<_> = step.checks.iter().map(|c| c.yield_after()).collect();
     assert_eq!(marks, [Some(3), Some(1), None]);
     let made = step.checks[0].marked(Evaluator::native("x", |_| unmet()));
@@ -97,15 +97,15 @@ fn rlt_process_check_refuses_what_a_yield_cannot_be() {
         "workflow: { seq: [{ id: p, name: P, seq: [{ agent: { id: a, name: A, postcondition: [{ run: x.sh, yield_after: 0 }, { run: y.sh, observe: true, yield_after: 2 }, { run: z.sh, yield_after: 2 }] } }] }] }\n",
     )
     .unwrap();
-    let found = relentless::workflow::process::check::check(&file);
+    let found = relentless::workflow::runner::check::check(&file);
     assert!(found.iter().any(|f| f.contains("`yield_after: 0` would never decide")), "{found:#?}");
     assert!(found.iter().any(|f| f.contains("observe-only or yields, not both")), "{found:#?}");
     assert_eq!(found.iter().filter(|f| f.contains("yield")).count(), 2, "the third check is fine: {found:#?}");
 }
 
-/// An exam step has no open points of its own: `rlt check` refuses a yield among its checks.
+/// An exam atom has no open points of its own: `rlt check` refuses a yield among its checks.
 #[test]
-fn rlt_process_check_refuses_a_yield_on_an_exam_step() {
+fn rlt_process_check_refuses_a_yield_on_an_exam_atom() {
     let d = tempfile::tempdir().unwrap();
     let file = d.path().join("process.yaml");
     std::fs::write(
@@ -113,6 +113,6 @@ fn rlt_process_check_refuses_a_yield_on_an_exam_step() {
         "workflow: { seq: [{ id: p, name: P, seq: [{ exam: { id: e, name: E, examinee: { prompt: p.md }, answers: a.sh, grader: g.md, repairer: { prompt: r.md }, postcondition: [{ run: y.sh, yield_after: 2 }] } }] }] }\n",
     )
     .unwrap();
-    let found = relentless::workflow::process::check::check(&file);
-    assert!(found.iter().any(|f| f.contains("`yield_after` is for an agent step's checks")), "{found:#?}");
+    let found = relentless::workflow::runner::check::check(&file);
+    assert!(found.iter().any(|f| f.contains("`yield_after` is for an agent atom's checks")), "{found:#?}");
 }

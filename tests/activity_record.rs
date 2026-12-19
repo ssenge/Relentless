@@ -1,6 +1,6 @@
 //! A worker's tool calls and words reach `rlt/private/activity.jsonl`, as the stream reader reads them off the
 //! agent's stdout: a fake `claude` prints stream-json lines (a message, a read, a shell command, the result), a
-//! real driver step runs it, and the record is read back.
+//! real driver atom runs it, and the record is read back.
 
 mod common;
 
@@ -57,7 +57,7 @@ fn rows(dir: &Path) -> Vec<relentless::activity::Activity> {
 }
 
 #[test]
-fn a_step_leaves_what_the_worker_did_in_the_activity_record() {
+fn an_atom_leaves_what_the_worker_did_in_the_activity_record() {
     let tmp = project();
     let dir = tmp.path();
     Relentless::open(dir).unwrap().run(&Atom::new("implement").model("fake").prompt("do a chunk")).unwrap();

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 /// One lane's names and places.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lane {
-    /// the item's key, as the process file has it
+    /// the item's key, as the workflow file has it
     pub key: String,
     /// the each's id
     pub each: String,
@@ -137,7 +137,7 @@ pub fn fetch_back(project: &Path, lane: &Lane) -> Result<(), String> {
     }
 }
 
-/// Removes the lane's worktree and its branch; what a lane's steps marked under `refs/rlt/` goes with the engine's own.
+/// Removes the lane's worktree and its branch; what a lane's atoms marked under `refs/rlt/` goes with the engine's own.
 pub fn remove(project: &Path, lane: &Lane) {
     let _ = git(project, &["worktree", "remove", "--force", &lane.worktree.display().to_string()]);
     let _ = std::fs::remove_dir_all(&lane.worktree);

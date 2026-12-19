@@ -1,5 +1,5 @@
-//! The step history (A-27): one JSON line per event of a workflow run — what each step did, its evaluation and
-//! the commit its result stands on — so a driver can report on a run and a re-entry can go back to a step or
+//! The atom history (A-27): one JSON line per event of a workflow run — what each atom did, its evaluation and
+//! the commit its result stands on — so a driver can report on a run and a re-entry can go back to an atom or
 //! refresh what came after it.
 
 use std::cell::RefCell;
@@ -15,20 +15,20 @@ use super::git::{git, git_out};
 pub const DEFAULT: &str = "rlt/private/steps.jsonl";
 
 thread_local! {
-    /// The history and the step running in it: an error that ends the run past every block (a driver's own,
-    /// returned with `?`) is recorded against that step, since nothing else of the run sees it.
+    /// The history and the atom running in it: an error that ends the run past every block (a driver's own,
+    /// returned with `?`) is recorded against that atom, since nothing else of the run sees it.
     static AT: RefCell<Option<(PathBuf, PathBuf, String, String)>> = const { RefCell::new(None) };
 }
 
-/// The history file and the entries kept back until the next step boundary: an entry written while a
+/// The history file and the entries kept back until the next atom boundary: an entry written while a
 /// session's work waits on its span would leave the project changed, and keeping the work would fail.
 pub struct History {
     project: PathBuf,
     path: PathBuf,
     pending: RefCell<Vec<String>>,
-    /// the keys of the steps this run recorded a result of
+    /// the keys of the atoms this run recorded a result of
     given: RefCell<Vec<String>>,
-    /// the key of each step a driver named explicitly (A-37); a step not named has its name's first word
+    /// the key of each atom a driver named explicitly (A-37); an atom not named has its name's first word
     keys: RefCell<HashMap<String, String>>,
 }
 
@@ -39,17 +39,17 @@ impl History {
                   given: RefCell::new(vec![]), keys: RefCell::new(HashMap::new()) }
     }
 
-    /// Names the key of step `name` (a process file's id): what the history, the refs and `--from` go by.
+    /// Names the key of step `name` (a workflow file's id): what the history, the refs and `--from` go by.
     pub(crate) fn name_key(&self, name: &str, key: &str) {
         self.keys.borrow_mut().insert(name.to_string(), key.to_string());
     }
 
-    /// The name a key was named for (a process file's label), if one was: what a record of the step reads best under.
+    /// The name a key was named for (a workflow file's label), if one was: what a record of the atom reads best under.
     pub(crate) fn name_of(&self, key: &str) -> Option<String> {
         self.keys.borrow().iter().find(|(_, k)| k.as_str() == key).map(|(n, _)| n.clone())
     }
 
-    /// The key of step `name`: the one named for it, else its first word.
+    /// The key of atom `name`: the one named for it, else its first word.
     pub(crate) fn key_of(&self, name: &str) -> String {
         self.keys.borrow().get(name).cloned().unwrap_or_else(|| super::key(name).to_string())
     }
@@ -67,7 +67,7 @@ impl History {
         }
     }
 
-    /// Whether this run recorded a result (`done`, `unchanged`, `refreshed`, a met `tool`) of step `name`.
+    /// Whether this run recorded a result (`done`, `unchanged`, `refreshed`, a met `tool`) of atom `name`.
     pub(crate) fn gave(&self, name: &str) -> bool {
         let key = self.key_of(name);
         self.given.borrow().contains(&key)
@@ -95,7 +95,7 @@ impl History {
         Ok(())
     }
 
-    /// Marks step `name` as the one running, for [`ended_by`].
+    /// Marks atom `name` as the one running, for [`ended_by`].
     pub(crate) fn at(&self, name: &str) {
         let key = self.key_of(name);
         AT.with(|at| *at.borrow_mut() = Some((self.project.clone(), self.path.clone(), name.to_string(), key)));
@@ -107,25 +107,25 @@ impl History {
         text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
     }
 
-    /// The commit the last met entry of step `name` with one of `kinds` stands on.
+    /// The commit the last met entry of atom `name` with one of `kinds` stands on.
     pub fn last_commit(&self, name: &str, kinds: &[&str]) -> Option<String> {
         let key = self.key_of(name);
         self.entries().into_iter().rev().find(|e| entry_key(e) == key && e["met"] != false && kinds.iter().any(|k| e["kind"] == *k))
             .and_then(|e| e["commit"].as_str().map(String::from)).filter(|c| !c.is_empty())
     }
 
-    /// Whether the step with key `key` is an approval: what is decided there only humans decide.
+    /// Whether the atom with key `key` is an approval: what is decided there only humans decide.
     pub fn is_approval(&self, key: &str) -> bool {
         self.entries().iter().any(|e| e["kind"] == "approval" && entry_key(e) == key)
     }
 }
 
-/// The key of the step an entry is of: its `id`, else (an entry written before ids) its step's first word.
+/// The key of the atom an entry is of: its `id`, else (an entry written before ids) its atom's first word.
 fn entry_key(entry: &serde_json::Value) -> String {
     entry["id"].as_str().map(String::from).unwrap_or_else(|| super::key(entry["step"].as_str().unwrap_or_default()).to_string())
 }
 
-/// Records `why`, the error that ended the run, as an `error` of the step running then; none ran, nothing.
+/// Records `why`, the error that ended the run, as an `error` of the atom running then; none ran, nothing.
 pub(crate) fn ended_by(why: &str) {
     let Some((project, path, name, key)) = AT.with(|at| at.borrow_mut().take()) else { return };
     let history = History::new(&project, path);
@@ -139,9 +139,9 @@ pub(crate) fn ended_by(why: &str) {
 mod tests {
     use super::*;
 
-    /// A step's last met result of the wanted kinds, and whether a key is an approval, come from the file.
+    /// An atom's last met result of the wanted kinds, and whether a key is an approval, come from the file.
     #[test]
-    fn the_history_finds_a_steps_latest_result_and_its_approvals() {
+    fn the_history_finds_an_atoms_latest_result_and_its_approvals() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("rlt/private")).unwrap();
         std::fs::write(dir.path().join(DEFAULT), [
@@ -158,10 +158,10 @@ mod tests {
         assert!(h.is_approval("4.5") && !h.is_approval("4.1"));
     }
 
-    /// A step named by a key keeps its history when its label changes (a number moved); an entry written
+    /// An atom named by a key keeps its history when its label changes (a number moved); an entry written
     /// before ids is matched by its first word.
     #[test]
-    fn a_steps_history_follows_its_key_not_its_label() {
+    fn an_atoms_history_follows_its_key_not_its_label() {
         let dir = tempfile::tempdir().unwrap();
         let h = History::new(dir.path(), "steps.jsonl");
         h.name_key("3.4 As-is architecture", "as-is-architecture");
@@ -171,7 +171,7 @@ mod tests {
         h.flush().unwrap();
         assert_eq!(h.entries()[0]["id"], "as-is-architecture");
         assert!(h.is_approval("cp-assessment") && !h.is_approval("as-is-architecture"));
-        // the same steps, one phase later in a rearranged process: the history is found by key
+        // the same atoms, one phase later in a rearranged process: the history is found by key
         let moved = History::new(dir.path(), "steps.jsonl");
         moved.name_key("4.4 As-is architecture", "as-is-architecture");
         assert_eq!(moved.key_of("4.4 As-is architecture"), "as-is-architecture");
@@ -181,9 +181,9 @@ mod tests {
         assert_eq!(entry_key(&old), "2.5", "an entry without an id is matched by its first word");
     }
 
-    /// The error that ends a run lands on the step running then, once; with no step running, nowhere.
+    /// The error that ends a run lands on the atom running then, once; with no atom running, nowhere.
     #[test]
-    fn the_error_that_ends_a_run_is_recorded_against_its_step() {
+    fn the_error_that_ends_a_run_is_recorded_against_its_atom() {
         let dir = tempfile::tempdir().unwrap();
         let h = History::new(dir.path(), "steps.jsonl");
         ended_by("before any step");

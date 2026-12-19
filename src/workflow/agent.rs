@@ -1,6 +1,6 @@
-//! An agent step's run (A-26, A-29): refresh or not, a script first, the brief, the session, then the checks and
+//! An agent atom's run (A-26, A-29): refresh or not, a script first, the brief, the session, then the checks and
 //! the critic, and repair rounds until they are met, the worker can't fix it, or the critic's round is spent.
-//! Every session starts fresh: what a step knows is in its brief and the project's files, never in an earlier
+//! Every session starts fresh: what an atom knows is in its brief and the project's files, never in an earlier
 //! session.
 
 use super::brief::{stopped_section, with_lead, with_section};
@@ -14,12 +14,12 @@ use crate::driver::{Fatal, AttemptOutcome, Landing, Atom};
 
 /// Repair rounds a critic's points get: what it still sees after that is for the humans at the next approval.
 const CRITIC_ROUNDS: usize = 1;
-/// How much of the changes since its result a refreshing step gets in its brief.
+/// How much of the changes since its result a refreshing atom gets in its brief.
 const DIFF_LIMIT: usize = 12_000;
-/// The kinds of an agent step's met result a refresh stands on.
+/// The kinds of an agent atom's met result a refresh stands on.
 const RESULTS: &[&str] = &["done", "unchanged"];
 
-/// The evaluators of one step: the after-hooks and checks in order, then the critic.
+/// The evaluators of one atom: the after-hooks and checks in order, then the critic.
 struct Evaluators<'a> {
     flow: &'a Flow,
     name: &'a str,
@@ -28,7 +28,7 @@ struct Evaluators<'a> {
 }
 
 impl Evaluators<'_> {
-    /// The step's evaluation, and whether it is the critic's; `earlier` narrows the critic to its last points.
+    /// The atom's evaluation, and whether it is the critic's; `earlier` narrows the critic to its last points.
     fn review(&self, earlier: Option<&Earlier>) -> Result<(Evaluation, bool), Fatal> {
         if let Err(why) = self.flow.check(self.name, When::After) {
             return Ok((Evaluation::binary(false).with_rationale(why), false));
@@ -56,13 +56,13 @@ impl Evaluators<'_> {
     }
 }
 
-/// Why an evaluation grades nothing, if it doesn't: its evaluator failed to run (rlt asked it twice). Never met: a step
+/// Why an evaluation grades nothing, if it doesn't: its evaluator failed to run (rlt asked it twice). Never met: an atom
 /// nobody graded goes to the repair, not on.
 fn not_graded(evaluation: &Evaluation) -> Option<String> {
     evaluation.error().map(|e| format!("not graded, its evaluator failed to run: {e}"))
 }
 
-/// Whether a step that may refresh runs again.
+/// Whether an atom that may refresh runs again.
 enum Rerun {
     /// refreshed: it doesn't run
     Not,
@@ -70,7 +70,7 @@ enum Rerun {
     On(Option<String>),
 }
 
-/// What a step's `first` script left for its worker.
+/// What an atom's `first` script left for its worker.
 enum First {
     None,
     Done,
@@ -78,8 +78,8 @@ enum First {
 }
 
 impl Flow {
-    /// Runs an agent step (A-26) and says what it came to; a failed step goes to the repair or ends the run.
-    /// A result it gives keeps what the step was told, so a later call can say how its instructions changed.
+    /// Runs an agent atom (A-26) and says what it came to; a failed atom goes to the repair or ends the run.
+    /// A result it gives keeps what the atom was told, so a later call can say how its instructions changed.
     pub fn task(&self, t: &Task) -> Result<Outcome, Fatal> {
         let told = super::brief::task(&self.absolute(&t.step)).ok();
         let changed = told.as_deref().filter(|_| !self.run.reset)
@@ -91,13 +91,13 @@ impl Flow {
         Ok(outcome)
     }
 
-    /// [`Flow::task`] with `changed`, how the step's instructions changed since its result in place.
+    /// [`Flow::task`] with `changed`, how the atom's instructions changed since its result in place.
     fn carried(&self, t: &Task, changed: Option<&str>) -> Result<Outcome, Fatal> {
         let name = t.name();
         if !self.runs(&name)? {
             return Ok(Outcome::NotReached);
         }
-        // only a step that names what it reads can tell a refresh from a new task: one without inputs runs it whole
+        // only an atom that names what it reads can tell a refresh from a new task: one without inputs runs it whole
         let since = match t.inputs.as_ref().and_then(|_| self.refreshing(&name, RESULTS)) {
             Some(commit) => match self.refresh_or_rerun(t, &name, commit, changed.is_some()) {
                 Rerun::Not => return Ok(Outcome::Refreshed),
@@ -105,7 +105,7 @@ impl Flow {
             },
             None => None,
         };
-        // re-entered here with a decision: the step adjusts its result to it like a refresh, unchanged where it doesn't concern it
+        // re-entered here with a decision: the atom adjusts its result to it like a refresh, unchanged where it doesn't concern it
         let adjusts = since.is_some() || self.decided_here(&name);
         if let Err(why) = self.check(&name, When::Before) {
             self.recover(&name, &why, &|| Ok(self.check(&name, When::Before).err()))?;
@@ -135,24 +135,24 @@ impl Flow {
             self.record(&name, "unchanged", true, "ran again over its result and changed nothing: what changed didn't concern it");
             return Ok(Outcome::Unchanged);
         }
-        // a fault a later step found must change the result; a decision may not concern it (then it refreshes)
+        // a fault a later atom found must change the result; a decision may not concern it (then it refreshes)
         if landed == Landing::Nothing && self.run.from.as_deref() == Some(self.key_of(&name).as_str()) && self.run.note.is_some()
             && !self.run.decided {
-            return self.unmet(&name, t.climbs, "the re-entered step changed nothing, so its note wasn't carried out (a note that only \
+            return self.unmet(&name, t.climbs, "the re-entered atom changed nothing, so its note wasn't carried out (a note that only \
                               informs, asking for no change, goes with `--decided`)",
                               Some(&evaluators));
         }
         self.repaired(&name, &step, (t.repairs, t.climbs), &evaluators, &cannot)
     }
 
-    /// The refresh check of step `name`, which may refresh over its result at `commit` ([`Flow::refreshing`]). A step
+    /// The refresh check of atom `name`, which may refresh over its result at `commit` ([`Flow::refreshing`]). An atom
     /// whose instructions `changed` runs again on its result.
     fn refresh_or_rerun(&self, t: &Task, name: &str, commit: String, changed: bool) -> Rerun {
         if changed {
             self.record(name, "stale", false, "its instructions changed since its result: it runs again");
             return Rerun::On(Some(commit));
         }
-        // a resume replays the session the step ran then, on the files of then
+        // a resume replays the session the atom ran then, on the files of then
         if self.replays_run(t.step.name.as_deref().unwrap_or(name)) {
             return Rerun::On(Some(commit));
         }
@@ -163,18 +163,18 @@ impl Flow {
         }
     }
 
-    /// Whether the run re-entered at step `name` with a decision (`--decided`), and this is its first call.
+    /// Whether the run re-entered at atom `name` with a decision (`--decided`), and this is its first call.
     fn decided_here(&self, name: &str) -> bool {
         self.run.decided && self.run.from.as_deref() == Some(self.key_of(name).as_str()) && !self.again(name)
     }
 
-    /// Whether this run already gave a result of step `name`: a call after it is for something new, unlike a
-    /// ladder's next tier, which continues an attempt that ended unmet.
+    /// Whether this run already gave a result of atom `name`: a call after it is for something new, unlike a
+    /// choice's next try, which continues an attempt that ended unmet.
     fn again(&self, name: &str) -> bool {
-        self.steps().gave(name)
+        self.log().gave(name)
     }
 
-    /// The step with what is new leading its brief: how its instructions changed since its result (`changed`),
+    /// The atom with what is new leading its brief: how its instructions changed since its result (`changed`),
     /// then the changes to what it reads and writes (`inputs`) since its result, or the note at `--from`.
     fn lead(&self, name: &str, step: &Atom, since: Option<&str>, inputs: &[String], changed: Option<&str>)
             -> Result<Atom, Fatal> {
@@ -183,7 +183,7 @@ impl Flow {
         if news.is_empty() { Ok(step.clone()) } else { with_lead(step, &news.join("\n\n")) }
     }
 
-    /// What is new for step `name` besides its instructions: the changes to its `inputs` since its result, or the
+    /// What is new for atom `name` besides its instructions: the changes to its `inputs` since its result, or the
     /// note at `--from`.
     fn news(&self, name: &str, since: Option<&str>, inputs: &[String]) -> Option<String> {
         if let Some(commit) = since {
@@ -203,20 +203,20 @@ impl Flow {
                  humans decided what follows. Adjust your result only where it requires, and change nothing else. \
                  If it doesn't concern your result, change nothing at all and finish.\n\n{note}")),
             Some(note) if at => Some(format!(
-                "## Note from a later step\n\nYou already did this task; a later step found the problem below in \
+                "## Note from a later atom\n\nYou already did this task; a later atom found the problem below in \
                  your result. Fix it, and change nothing else.\n\n{note}")),
             _ => None,
         }
     }
 
-    /// Runs the step's `first` script: what it wrote is committed; when it leaves nothing and the evaluators are
-    /// met, the step is done without a session; otherwise the worker gets what is left.
+    /// Runs the atom's `first` script: what it wrote is committed; when it leaves nothing and the evaluators are
+    /// met, the atom is done without a session; otherwise the worker gets what is left.
     fn first(&self, name: &str, t: &Task, evaluators: &Evaluators) -> Result<First, Fatal> {
         let Some(script) = &t.first else { return Ok(First::None) };
         let evaluation = self.evaluate(script);
         super::git::commit(self.project(), &["."], &format!("{name}: its script"))?;
         let rest = |said: &str| First::Rest(format!(
-            "## What a script did\n\nA script did what it could and wrote it into this step's results: keep it, \
+            "## What a script did\n\nA script did what it could and wrote it into this atom's results: keep it, \
              and do only what is left. It says: {said}"));
         if let Some(error) = evaluation.error() {
             return Ok(rest(&format!("it failed, so all of it is yours: {error}")));
@@ -264,7 +264,7 @@ impl Flow {
             if let Some(why) = not_graded(&evaluation) {
                 return self.unmet(name, climbs, &why, Some(evaluators));
             }
-            // what blocks the check lies in another step's result: no repair round of this worker's can move it
+            // what blocks the check lies in another atom's result: no repair round of this worker's can move it
             if let Some(blocker) = &evaluation.blocked_by {
                 return self.unmet(name, climbs, &format!("blocked by {blocker}: {}", evaluation.rationale()),
                                   Some(evaluators));
@@ -276,7 +276,7 @@ impl Flow {
             previous = Some(evaluation.rationale().to_string());
             (evaluation, by_critic) = self.repair(name, step, round, (&evaluation, by_critic), evaluators)?;
         }
-        // a worker given no repair round can't answer the critic: its point lies in an earlier step's result,
+        // a worker given no repair round can't answer the critic: its point lies in an earlier atom's result,
         // which the repair finds; after a worker tried, what the critic still sees is for the next approval
         if !evaluation.met() && by_critic && repairs > 0 {
             return self.accepted(name, evaluation.rationale());
@@ -314,7 +314,7 @@ impl Flow {
         Ok(Outcome::Accepted(point.to_string()))
     }
 
-    /// Lands the step's work on the base branch.
+    /// Lands the atom's work on the base branch.
     fn keep(&self, name: &str) -> Result<(), Fatal> {
         match self.attempt()? {
             AttemptOutcome::Kept | AttemptOutcome::Nothing => Ok(()),
@@ -333,8 +333,8 @@ impl Flow {
         Ok(Outcome::Unmet(why.to_string()))
     }
 
-    /// Fails the step (the repair, or the run's end); repaired in place and met when `evaluators` evaluator it again, the
-    /// step is done.
+    /// Fails the atom (the repair, or the run's end); repaired in place and met when `evaluators` evaluator it again, the
+    /// atom is done.
     fn failed(&self, name: &str, why: &str, evaluators: Option<&Evaluators>) -> Result<Outcome, Fatal> {
         let Some(evaluators) = evaluators else {
             self.fail(name, why)?;

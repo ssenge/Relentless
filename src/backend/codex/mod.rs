@@ -8,7 +8,7 @@
 //!
 //! ```text
 //!   thread.started    thread_id                    the RESUME HANDLE — first event, not the last
-//!   item.started      item.type/…                  a step beginning
+//!   item.started      item.type/…                  an atom beginning
 //!   item.completed    item.type = agent_message    data in `text`
 //!                                = reasoning       the model thinking
 //!                                = command_execution / file_change / mcp_tool_call
@@ -105,7 +105,7 @@ impl AgentBackend for Codex {
     ///
     /// ⛔ It does **not** buy Codex an exemption from rlt's wrapper: under `isolation: sandbox`
     /// [`crate::backend::worker::run_session`] wraps every agent, Codex included. It used to skip
-    /// Codex here, which meant `.readonly()` on a Codex step was inert (workspace-write is
+    /// Codex here, which meant `.readonly()` on a Codex atom was inert (workspace-write is
     /// workspace-granular, with no per-path deny list) and, more to the point, that rlt's jail was
     /// whatever Codex said it was. See `internal/BUILD.md` §2.4.
     fn self_sandboxes(&self) -> bool {

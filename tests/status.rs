@@ -129,7 +129,7 @@ fn answer(dir: &Path, path: &str, id: &str, value: &str) -> (Option<i32>, Value)
 }
 
 /// While a run is in progress, `status --json` from another process validates and shows the session
-/// advancing, the step, the open ask with its options and the usage so far; an invalid choice is
+/// advancing, the atom, the open ask with its options and the usage so far; an invalid choice is
 /// refused with a non-zero exit; a valid one reaches the worker's next brief.
 #[test]
 fn status_follows_a_live_run_and_an_answer_reaches_the_next_brief() {

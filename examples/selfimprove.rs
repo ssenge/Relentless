@@ -19,20 +19,20 @@
 //! real overnight run. Every hazard in the table at the bottom was actually present.
 //!
 //! ── WHY THIS SAMPLE IS THE ARGUMENT FOR DELETING `attempt:` ─────────────────────────────────────
-//! rlt's own verification ladder is the canonical attempting case, and the numbers are brutal:
+//! rlt's own evaluation chain is the canonical attempting case, and the numbers are brutal:
 //!
 //!     cargo build          ~5s        }
-//!     clippy -D warnings   ~15s       }  the cheap ladder — ~80 seconds
+//!     clippy -D warnings   ~15s       }  the cheap chain — ~80 seconds
 //!     cargo test           ~60s       }
-//!     scripts/e2e.sh       ~10 MINUTES   the suite you cannot afford to run per step
+//!     scripts/e2e.sh       ~10 MINUTES   the suite you cannot afford to run per atom
 //!
-//! A 60-step run that evaluators everything after every step spends TEN HOURS in the e2e suite alone.
+//! A 60-atom run that evaluators everything after every atom spends TEN HOURS in the e2e suite alone.
 //! The old design bought that back with an `attempt:` field on the evaluator. There is no `attempt:` field
 //! any more — ANYWHERE, since the 2026-08-04 owner simplification cut it from YAML too: evaluators are
-//! LAZY and memoized per step, so `&&` in the flow short-circuits and the e2e is simply never
-//! reached on the ~55 steps where the build is red. Same saving, no mechanism — see EVALUATE below.
-//! This loop is the evidence for the whole ruling, and it cuts both ways: it is also why a ladder
-//! like this one belongs on the Rust path. Expressed in YAML, `e2e` would run after every step.
+//! LAZY and memoized per atom, so `&&` in the flow short-circuits and the e2e is simply never
+//! reached on the ~55 atoms where the build is red. Same saving, no mechanism — see EVALUATE below.
+//! This loop is the evidence for the whole ruling, and it cuts both ways: it is also why a chain
+//! like this one belongs on the Rust path. Expressed in YAML, `e2e` would run after every atom.
 //!
 //! ── THE GENERATION BOUNDARY, STATED UP FRONT ─────────────────────────────────────────────────
 //! **The running binary is the PREVIOUS generation.** rlt cannot hot-swap itself mid-run: the
@@ -43,11 +43,11 @@
 //! verifying its new self with its new evaluators under its new attempt — and if any of those three were
 //! broken by the change, nothing would be left to notice. The boundary is what keeps the previous
 //! generation's guardrails in force over the next one. It applies to evaluators too: the evaluator written by
-//! the `author_evaluator` step in LAND does not grade this run. Do not "fix" this.
+//! the `author_evaluator` atom in LAND does not grade this run. Do not "fix" this.
 
 use relentless::prelude::*;
 
-/// `main` is the ENTRY POINT ONLY — where to run and how many generations. The sample itself (steps,
+/// `main` is the ENTRY POINT ONLY — where to run and how many generations. The sample itself (atoms,
 /// evaluators, the flow) is [`drive`], so a harness can run THIS driver against a scratch project
 /// (`scripts/samples_real.sh`) instead of a copy of it that drifts.
 ///
@@ -64,7 +64,7 @@ fn real_main() -> Result<(), Fatal> {
     let cycles = arg(2, "RLT_SAMPLE_CYCLES").and_then(|s| s.parse().ok()).unwrap_or(12);
 
     // A Rust driver configures EVERYTHING in Rust — ceilings and regression policy included. This
-    // path never reads a loop file; a stray one is ignored rather than half-merged.
+    // path never reads a workflow file; a stray one is ignored rather than half-merged.
     // RESUME — and it matters more here than anywhere. A generation that dies after `implement` has
     // burned an hour of a heavy model; replaying it from `select` would spend that hour again to
     // reach the same place. Recorded calls are answered from `rlt/private/calls.jsonl`, back as far
@@ -90,7 +90,7 @@ fn arg(n: usize, var: &str) -> Option<String> {
 
 /// A model name a RUN may pin (`RLT_SAMPLE_HEAVY_MODEL` / `_GRIND_MODEL`). The default is the model
 /// the narrative names; the override lets a real run name one that exists today without editing the
-/// driver. Nothing else about the step changes.
+/// driver. Nothing else about the atom changes.
 fn model(default: &str, var: &str) -> String {
     std::env::var(var).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| default.to_string())
 }
@@ -100,7 +100,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
     // ═════════════════════════════════════════════════════════════════════════════════════════
     // STEPS — two templates, one per trust level. `readonly` ACCUMULATES down a chain and
     // `writable` SUBTRACTS from what accumulated, which is what makes the two grants below
-    // readable: each derived step re-grants exactly the one directory it has business in.
+    // readable: each derived atom re-grants exactly the one directory it has business in.
     // ═════════════════════════════════════════════════════════════════════════════════════════
 
     // ONE agent enum — every backend is a coding harness. There are no naked LLMs: a model without
@@ -120,7 +120,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         .readonly(["tests/", "rlt/evaluators/"]);
 
     // Picking a roadmap item is reading and judgement — but it is reading TWO REAL FILES, so it
-    // needs a harness. What keeps it cheap and safe is the inherited deny on `src/`: the step can
+    // needs a harness. What keeps it cheap and safe is the inherited deny on `src/`: the atom can
     // read the whole repo and write only its note. `internal/ROADMAP.md` is real.
     let select = reading.create("select")
         .prompt("Read internal/ROADMAP.md and rlt/private/LOG.md. Pick the single highest-value \
@@ -148,16 +148,16 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         .prompt("Implement the contract in the design doc. Add tests alongside.");
 
     // Inherits the denies and re-grants NOTHING. "Make the tests pass" has an obvious shortcut,
-    // and this is the step that would take it — so `tests/` is kernel-read-only for it, and
+    // and this is the atom that would take it — so `tests/` is kernel-read-only for it, and
     // `rlt/evaluators/` is too. The prompt below is a courtesy; the deny is the enforcement.
     let repair = sandboxed.create("repair")
         .model(model("claude-sonnet-5", "RLT_SAMPLE_GRIND_MODEL"))   // the grind runs cheap
         .prompt("Make the failing tests and lints pass. Do not delete or ignore tests.");
 
-    // The ONLY step that may write graders — a real use of `writable` subtracting. Every landed
+    // The ONLY atom that may write graders — a real use of `writable` subtracting. Every landed
     // feature ships with the evaluator that keeps it honest in later runs; that evaluator has to be written
     // by something, and this is it. It cannot touch source, and nothing else can touch evaluators.
-    // Accumulate then subtract, in one step: `src/` joins the inherited denies, `rlt/evaluators/` comes
+    // Accumulate then subtract, in one go: `src/` joins the inherited denies, `rlt/evaluators/` comes
     // back out of them. Net writable: everything but `src/`, `tests/` and `rlt/private/`.
     let author_evaluator = sandboxed.create("author_evaluator")
         .readonly(["src/"])
@@ -167,9 +167,9 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         .prompt("Write an evaluator under rlt/evaluators/ that fails if this feature regresses. \
                  Exit 0 = met. Do not touch src/.");
 
-    // The step-back gets a different reviewer on the theory that whoever dug the hole is the least
+    // The atom-back gets a different reviewer on the theory that whoever dug the hole is the least
     // likely to see it. ⚠ A different VENDOR is the real version of that theory — `.agent()`, one
-    // word — and this is the step where it is worth the most, because a stall is exactly the failure
+    // word — and this is the atom where it is worth the most, because a stall is exactly the failure
     // a same-family model reproduces. It is a model override here only so the sample runs with one
     // agent installed.
     let reconsider = Atom::new("reconsider")
@@ -180,7 +180,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         .prompt("Mark the item done in internal/ROADMAP.md, write a release note, tag the build.");
 
     // ═════════════════════════════════════════════════════════════════════════════════════════
-    // EVALUATORS — rlt's own ladder, cheapest first. Nothing is registered and nothing runs here.
+    // EVALUATORS — rlt's own chain, cheapest first. Nothing is registered and nothing runs here.
     // ═════════════════════════════════════════════════════════════════════════════════════════
 
     let builds = Evaluator::script("builds",     "rlt/evaluators/build_ok.sh");      // ~5s
@@ -219,7 +219,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
     // `tests/` above. This catches the cases the deny cannot see: a test disabled from inside a
     // writable file, a `#[ignore]`, a harness that stops collecting a module.
     //
-    // Native because it needs HISTORY across steps, and reading it in Rust means no subprocess, no
+    // Native because it needs HISTORY across atoms, and reading it in Rust means no subprocess, no
     // hand-parsing of evaluations.jsonl, and a comparison the compiler checks. NOT because Rust sees
     // more than a script: script evaluators already get `RLT_SESSION`/`RLT_STEP` (core/evaluator.rs:88) and
     // can be handed whatever else they need.
@@ -240,14 +240,14 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
     let no_shrink = Evaluator::native("no_shrink", move |c| {
         // `value()` is Option<f64> because a BINARY evaluator emits no number, and conflating "no
         // number" with 0 is a bug rlt has already had once. None here means `tests_pass` was not
-        // consulted on this step — not that the suite shrank to nothing.
+        // consulted on this atom — not that the suite shrank to nothing.
         let Some(now) = c.value(&tests_for_shrink) else {
             return Evaluation::binary(true).with_rationale("tests_pass not consulted this step");
         };
         // `previous()` is the last MERGED evaluation — the right baseline, because a rolled-back
         // session's count is not a count anything has to beat. It reads `landed_met`'s data
         // (`attempt.rs:63`), so on this path "previous" means AS OF THE LAST `rlt.attempt()`, not as of
-        // the last step: nothing merges between attempts, so there is no finer baseline to have.
+        // the last atom: nothing merges between attempts, so there is no finer baseline to have.
         let prev = c.previous(&tests_for_shrink).and_then(|v| v.value()).unwrap_or(now);
         // Tolerance zero on purpose. Legitimately removing a test is rare enough that it should
         // cost a human an explicit `rlt send inject`, not pass silently.
@@ -291,7 +291,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
             }
             rlt.info("design still vague — redrafting");
         }
-        // Re-testing is free (memoized for this step), so there is no `drafted_ok` bool and no
+        // Re-testing is free (memoized for this atom), so there is no `drafted_ok` bool and no
         // `Status::Exhausted` to match on. Three vague drafts means the ROADMAP item was
         // underspecified, so the right move is a different item — not implementing from a fog.
         if rlt.evaluate(&design_sound).value_or(0.0) < 85.0 {
@@ -310,14 +310,14 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         // STALL DETECTION, IN THE DRIVER. Two laps that fix nothing means the same vendor is going
         // in circles, so the next lap goes to a different one. This is what the `stalled` evaluator used
         // to do, and here it is three lines of Rust that (a) can change WITHIN the loop, which a
-        // evaluation-file-backed evaluator cannot — rows land per `attempt()`, not per step (OD-26) — (b)
+        // evaluation-file-backed evaluator cannot — rows land per `attempt()`, not per atom (OD-26) — (b)
         // never reaches `attempt()`'s regression set, so it cannot be mistaken for a goal, and (c) is
         // replay-safe: on `--resume` the memoized evaluations feed the same comparison and the loop
         // takes the same branches.
         let mut flat_laps = 0;
         let mut last_green = 0;
         for _ in 0..15 {
-            // A different vendor gets the step-back; the same one gets the routine fix.
+            // A different vendor gets the atom-back; the same one gets the routine fix.
             if flat_laps >= 2 {
                 rlt.run(&reconsider)?;
                 flat_laps = 0;
@@ -345,9 +345,9 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         }
 
         // ── EVALUATE — the centrepiece ───────────────────────────────────────────────────────
-        // Four evaluators, `&&`, one line. The three cheap ones were already consulted this step so
+        // Four evaluators, `&&`, one line. The three cheap ones were already consulted this atom so
         // re-listing them costs nothing, and `&&` short-circuits before `e2e` unless all three are
-        // green. Across a 60-step run that is ~20 minutes of e2e instead of ~10 hours. There is no
+        // green. Across a 60-atom run that is ~20 minutes of e2e instead of ~10 hours. There is no
         // `attempt:` field, no `when:` on the evaluator and no run-set to declare — the flow already says
         // it, in the language the reader already knows.
         if !(rlt.evaluate(&builds).met()
@@ -355,7 +355,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
             && rlt.evaluate(&tests).met()
             && rlt.evaluate(&e2e).met())
         {
-            rlt.info("e2e red after a green cheap ladder — not landable this cycle");
+            rlt.info("e2e red after a green cheap chain — not landable this cycle");
             continue 'cycle;
         }
 
@@ -365,9 +365,9 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         // policy says WHAT — an `rlt.rollback()` was proposed and rejected for inverting exactly
         // that. Note this is unrelated to the deleted evaluator-level `attempt:` field above.
         //
-        // ⚠ AT THIS ATTEMPT THE POLICY IS A BACKSTOP, NOT THE MECHANISM. The `&&` ladder above already
+        // ⚠ AT THIS ATTEMPT THE POLICY IS A BACKSTOP, NOT THE MECHANISM. The `&&` chain above already
         // refused to reach here with any evaluator unmet, so this span's regression set is all-met by
-        // construction and `Rollback` cannot fire. That is not a defect — the ladder is the STRICTER
+        // construction and `Rollback` cannot fire. That is not a defect — the chain is the STRICTER
         // rule (it blocks red work whether or not it ever landed green). `Rollback` earns its keep at
         // the SECOND attempt below, where the span is graded after the work instead of before it.
         //
@@ -429,8 +429,8 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
 //                                   RELOCATED to `$RLT_EVALUATOR_SCRATCH`, so this
 //                                   costs no evaluator anything. ⚠ What turns it on
 //                                   is `.isolation()` on a STEP — the run's tier
-//                                   is the strongest any step declared, and the
-//                                   evaluators take that, never the current step's.
+//                                   is the strongest any atom declared, and the
+//                                   evaluators take that, never the current atom's.
 //   forge evaluations.jsonl to fake    `rlt/private/` carve-out, derived from cwd in  sandbox|container
 //   progress — or a stall           `wrap()` (isolation/mod.rs:151), no knob.      — SHIPPED cc30d43
 //                                   Proven by `isolation::tests::private_dir_
@@ -451,9 +451,9 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
 //
 // THE RESIDUAL WITH SANDBOX: `rlt/evaluators/` is committed by design, so that a rollback can restore a
 // tampered grader — and `author_evaluator` deliberately punches a hole in the deny for exactly one
-// step. That step is the narrowest form of the problem that still lets a self-improving loop write
+// atom. That atom is the narrowest form of the problem that still lets a self-improving loop write
 // its own graders; it is not zero. `no_shrink` is not an answer to it (a native evaluator is not
-// safer, it is just faster) — the answer is that the hole is one named step wide and the diff is
+// safer, it is just faster) — the answer is that the hole is one named atom wide and the diff is
 // reviewed at the tag.
 //
 // AND IF THE DRIVER NEVER REACHES `attempt()` — a run where no cycle ever gets past e2e — nothing is
