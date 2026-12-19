@@ -69,6 +69,11 @@ impl<'a> Walk<'a> {
                 self.term(&format!("{at}.attempt"), body, avail)
             }
             Workflow::Par { items, .. } => self.par(at, items, avail),
+            // an import is checked as the term it stands for: what its atoms read and write counts here
+            Workflow::Import(imp) => match imp.resolved.as_deref() {
+                Some(t) => self.term(&format!("{at}.import"), t, avail),
+                None => avail,
+            },
             Workflow::Each { lanes, body, .. } => {
                 if lanes.is_some() {
                     self.lanes(at, body);
@@ -214,6 +219,7 @@ impl<'a> Walk<'a> {
             Workflow::Seq { items, .. } | Workflow::Choice { items, .. } | Workflow::Par { items, .. } => items.iter().collect(),
             Workflow::When { body, otherwise, .. } => std::iter::once(body.as_ref()).chain(otherwise.as_deref()).collect(),
             Workflow::Until { body, .. } | Workflow::Each { body, .. } | Workflow::Attempt { body, .. } => vec![body.as_ref()],
+            Workflow::Import(imp) => vec![imp.resolved.as_deref()?],
             _ => vec![],
         };
         let mut all = vec![];

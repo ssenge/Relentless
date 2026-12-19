@@ -1,0 +1,10 @@
+# Stamp the greeting (greet's export), then sign it.
+workflow:
+  seq:
+  - import: greet.stamp
+  - script:
+      id: sign
+      name: Sign the greeting
+      run: scripts/sign.sh
+      reads: [hello.txt, stamp.txt]
+      writes: [signed.txt]

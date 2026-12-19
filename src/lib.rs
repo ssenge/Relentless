@@ -93,6 +93,6 @@ pub mod prelude {
     pub use crate::isolation::Isolation;
     pub use crate::metrics::{Combine, MetricEvaluator, Scope, ScoreEvaluator, Stat};
     pub use crate::plugin::RunOutcome;
-    pub use crate::algebra::{agent, attempt, attempt_keep_if, choice, choice_until, condition, each, func, gate, named, par, script,
-                             seq, skip, until, when, when_else, Contract, Func, Invariant, Workflow};
+    pub use crate::algebra::{agent, attempt, attempt_keep_if, choice, choice_until, condition, each, func, gate, import, named, par,
+                             script, seq, skip, until, when, when_else, Contract, Func, Import, Invariant, Module, Workflow};
 }

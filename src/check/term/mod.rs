@@ -75,19 +75,26 @@ pub struct Scope {
     /// the `reads` and `writes` an atom without its own inherits (a file's `defaults:`)
     pub default_reads: Option<Vec<String>>,
     pub default_writes: Option<Vec<String>>,
+    /// the modules an `import` not yet resolved is resolved against
+    pub modules: crate::workflow::modules::Modules,
 }
 
-/// Every finding of the term `w` (rooted at `workflow`) in `scope`.
+/// Every finding of the term `w` (rooted at `workflow`) in `scope`: its imports resolved against `scope.modules` first
+/// (one that can't be is an error), so the imported atoms are checked where they run.
 pub fn workflow(w: &Workflow, scope: &Scope) -> Vec<Finding> {
+    let mut w = w.clone();
+    let unresolved = scope.modules.resolve(&mut w, "workflow");
     let mut walk = walk::Walk::new(scope);
-    walk.term("workflow", w, scope.inputs.clone());
+    walk.out.extend(unresolved.into_iter().map(|problem| Finding { severity: Severity::Error, problem }));
+    walk.term("workflow", &w, scope.inputs.clone());
     walk.out
 }
 
-/// Every finding of the workflow file at `path` checked for `project`: its term and its run-level invariant. A file
-/// that can't be read or parsed has none here (its parse problems are the other stages').
+/// Every finding of the workflow file at `path` checked for `project`: its term, its imports resolved (so what an
+/// imported atom reads and writes counts), and its run-level invariant. A file that can't be read, parsed or have its
+/// imports resolved has none here (its problems are the other stages').
 pub fn file(path: &Path, project: &Path) -> Vec<Finding> {
-    let Some(f) = std::fs::read_to_string(path).ok().and_then(|t| crate::workflow::term::parse(&t).ok()) else { return vec![] };
+    let Ok(f) = crate::workflow::term::load(path) else { return vec![] };
     let scope = scope_of(&f, project);
     let mut walk = walk::Walk::new(&scope);
     if scope.engine == Engine::Process {
@@ -107,7 +114,7 @@ fn scope_of(f: &WorkflowFile, project: &Path) -> Scope {
     };
     let atoms = f.atoms.iter().map(|(n, a)| (n.clone(), Workflow::Agent(Box::new(a.clone())))).collect();
     Scope { inputs: f.inputs.clone(), atoms, evaluators: f.evaluators.keys().cloned().collect(), project: project.to_path_buf(),
-            engine, default_reads: f.defaults.reads.clone(), default_writes: f.defaults.writes.clone() }
+            engine, default_reads: f.defaults.reads.clone(), default_writes: f.defaults.writes.clone(), ..Scope::default() }
 }
 
 /// The findings split into errors and warnings, as `rlt check` lists them.

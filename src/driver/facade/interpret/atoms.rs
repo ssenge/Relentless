@@ -148,7 +148,7 @@ impl Relentless {
     }
 
     /// Whether every check of `post` is met, asked in order (the first unmet decides, so cheap checks go first).
-    fn term_postcondition(&self, post: &[Check]) -> Result<bool, Fatal> {
+    pub(super) fn term_postcondition(&self, post: &[Check]) -> Result<bool, Fatal> {
         for c in post {
             let evaluator = match (c.evaluator(), c.command(), c.name()) {
                 (Some(n), _, _) => self.named_evaluator(n)?,

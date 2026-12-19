@@ -573,6 +573,7 @@ rlt.run_workflow(&term)?;
 | `condition(id, contract)` | the contract's postcondition, read now |
 | `func(name, contract, \|rlt\| …)` | **any Rust function as an atom**: `Fn(&Relentless) -> Result<bool, Fatal>` (met or not), its contract checked around it |
 | `skip(id)`, `named(name)` | a place not run (met); the term given with `.atoms([(name, term)])` |
+| `import("m.e")`, `import(Import::new("m.e").with(k, v).post(check))` | the export `e` of the module `m` given with `.modules([..])`, its variables bound, its postcondition strengthened ([Modules](#modules)) |
 
 A **condition** is the condition language of a workflow file (`tests AND lint`, `coverage.value >= 80`) over evaluator names:
 the evaluators given with `.evaluators([..])`, else `rlt/evaluators/<name>.{sh,md}`; each is asked afresh where the term
@@ -620,6 +621,42 @@ call `check::term::workflow(&term, &scope)`.
 A term parsed from a workflow file runs here too (`relentless::workflow::term::parse`): an agent atom's YAML keys map onto
 an `Atom`; a key only the process runner has (a role by name, a critic, a review, a gate's `owner`) is an `Err` naming it.
 `rlt run` still lowers a file onto the loop engine and the process runner; this interpreter is the general case.
+
+### Modules
+
+A module names, versions and ships workflows; its exports are terms other workflows import (`docs/WORKFLOW_FILES.md`,
+"Modules"). In Rust a `Module` is built in code or loaded from its folder (`module.yaml`), given to the instance with
+`.modules([..])` (the workflow's direct dependencies), and an export is imported by its name `<module>.<export>`:
+
+```rust
+use relentless::prelude::*;
+
+let greet = Module::new("greet", "0.1.0", "modules/greet")         // its files (prompts, scripts) resolve in this folder
+    .export("hello", func("hello", Contract::default().post("greeted"), |rlt| {
+        Ok(rlt.var("who").is_some())                                   // `with:` variables, bound while it runs
+    }))
+    .export_file("stamp", "stamp.yaml");                               // a workflow file of the module (`#atom`: one of its atoms)
+let app = Module::load(Path::new("modules/app"))?;                     // module.yaml: name, version, dependencies, exports
+
+let mut rlt = Relentless::open(".")?.modules([greet, app]).evaluators([polite]);
+let hello = Import::new("greet.hello").with("who", "the team").post("polite");   // the `postcondition` slot: the caller's
+rlt.run_workflow(&(import(hello) >> import("app.sign")))?;
+let stamp = rlt.import("greet.stamp")?;                                // the resolved term, to run, keep or check
+```
+
+- **`with(name, value)`** binds a variable for the imported workflow while it runs (`rlt.var(name)` reads it; prompt
+  files render it); the instance's own variables are back after it.
+- **Slots** are the export's parameters, filled by its caller (any caller: a test harness too). `post(check)` fills the
+  one kind built, the `postcondition` slot: the check is added to the export's postcondition, resolved in the caller's
+  scope (`.evaluators([..])`, the project's `rlt/evaluators/`). On an export that is an atom it joins the atom's own (its
+  rounds go on until it holds); on a combinator it is asked after the combinator, which is unmet when it is.
+- The export's term is resolved when it runs (or by `rlt.import`): its module's named atoms inlined, its paths rebased to
+  the module's folder (an evaluator a module names bare is its `evaluators/<name>.sh`), its own imports resolved in its
+  module's scope. **Rule 1**: the instance imports only from the modules given to it, a module only from its
+  `dependencies` (a dependency none of them is named after is loaded from its path). **Rule 2**: no cycle. Breaking one,
+  or naming an unknown module or export, is an `Err` of the run and of `rlt.import`, and an error of
+  [`rlt.check`](#checking-a-term), which checks the imported atoms' `reads` and `writes` where the import stands.
+- The lookup is an exact name among the declared modules (`Modules::lookup`).
 
 ## Two rules that are easy to get wrong
 

@@ -1,0 +1,6 @@
+# A module: a folder with this manifest. Its atoms' prompts, scripts and evaluators resolve in this folder.
+name: greet
+version: 0.1.0
+exports:
+  hello: hello.yaml#hello      # the named atom `hello` of hello.yaml
+  stamp: stamp.yaml            # the term under `workflow:` of stamp.yaml

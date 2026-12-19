@@ -42,7 +42,8 @@ fn process_keys(f: &WorkflowFile) -> Vec<(&'static str, bool)> {
     vec![("vars", !f.vars.is_empty()), ("vars_file", f.vars_file.is_some()), ("dirs", f.dirs.is_some()),
          ("settings", f.settings.is_some()), ("user_settings", f.user_settings), ("user_env", f.user_env.is_some()),
          ("preflight", f.preflight.is_some()), ("run", f.run.is_some()), ("deny", !f.deny.is_empty()),
-         ("tools", f.tools.is_some()), ("ui", f.ui.is_some()), ("repair", f.repair.is_some())]
+         ("tools", f.tools.is_some()), ("ui", f.ui.is_some()), ("repair", f.repair.is_some()),
+         ("modules", !f.modules.is_empty())]
 }
 
 /// The run settings the loop engine takes beside its flow: each one given replaces the engine's default.

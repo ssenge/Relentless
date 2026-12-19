@@ -75,8 +75,7 @@ fn list_after(args: &[String], name: &str) -> Result<Vec<String>> {
 
 /// `rlt show <file> --overview …`: prints the tables.
 pub fn command(file: &std::path::Path, args: &[String]) -> Result<()> {
-    let text = std::fs::read_to_string(file).map_err(|e| anyhow!("{}: {e}", file.display()))?;
-    let process = Process::parse(&text).map_err(|e| anyhow!("{}: {e}", file.display()))?;
+    let process = Process::load(file).map_err(|e| anyhow!("{}: {e}", file.display()))?;
     let only = list_after(args, "--only-with")?;
     if only.len() > 1 {
         bail!("--only-with takes one key");

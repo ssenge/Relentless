@@ -173,7 +173,7 @@ fn handle_file(site: &Site, dir: &Path, url: &str, origin: &str) -> Response<std
 /// `GET /api/brand/logo` — the image of the process's `ui.brand.logo`; 404 when it has none.
 fn handle_logo(site: &Site, dir: &Path, origin: &str) -> Response<std::io::Cursor<Vec<u8>>> {
     let found = site.process_of(dir).and_then(|f| {
-        let brand = crate::workflow::process::format::Process::parse(&std::fs::read_to_string(&f).ok()?).ok()?.ui?.brand?;
+        let brand = crate::workflow::process::format::Process::load(&f).ok()?.ui?.brand?;
         crate::ui::brand::logo(f.parent()?, &brand)
     });
     let Some((bytes, kind)) = found else { return json_resp(404, &err_json("the process has no brand logo"), origin) };

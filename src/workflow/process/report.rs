@@ -50,8 +50,7 @@ struct Place {
 impl Run {
     /// The run of `project` under the process in `file`: its record, state and settings.
     pub fn open(file: &Path, project: &Path) -> Result<Run> {
-        let text = std::fs::read_to_string(file).map_err(|e| anyhow!("{}: {e}", file.display()))?;
-        let spec = Process::parse(&text).map_err(|e| anyhow!("{}: {e}", file.display()))?;
+        let spec = Process::load(file).map_err(|e| anyhow!("{}: {e}", file.display()))?;
         let list = number(&spec);
         let project = std::fs::canonicalize(project).map_err(|e| anyhow!("{}: {e}", project.display()))?;
         let home = file.parent().map(Path::to_path_buf).unwrap_or_default();

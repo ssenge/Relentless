@@ -13,11 +13,10 @@ use super::template;
 /// Every problem of the process file at `file`, none when it is sound.
 pub fn check(file: &Path) -> Vec<String> {
     let home = file.parent().map(Path::to_path_buf).unwrap_or_default();
-    let text = match std::fs::read_to_string(file) {
-        Ok(t) => t,
-        Err(e) => return vec![format!("{}: {e}", file.display())],
-    };
-    let process = match Process::parse(&text) {
+    if let Err(e) = std::fs::read_to_string(file) {
+        return vec![format!("{}: {e}", file.display())];
+    }
+    let process = match Process::load(file) {
         Ok(p) => p,
         Err(e) => return vec![format!("{}: {e}", file.display())],
     };

@@ -17,7 +17,8 @@ use crate::core::model::Evaluator;
 use crate::driver::AttemptOutcome;
 use crate::workflow::process::format::{Items, Parallel, TargetKind};
 use crate::workflow::term::node::SeqHead;
-use crate::workflow::term::{Condition, Conditions, Workflow};
+use crate::workflow::modules::{Module, Modules};
+use crate::workflow::term::{Condition, Conditions, Import, Workflow};
 
 /// What the names of a term resolve to beside the project's files: atoms by name ([`Workflow::Ref`]) and evaluators by
 /// name (in a condition or a postcondition). An evaluator not here is looked up in `rlt/evaluators/` (`<name>.sh`, `.md`).
@@ -25,6 +26,9 @@ use crate::workflow::term::{Condition, Conditions, Workflow};
 pub(in crate::driver) struct Named {
     evaluators: BTreeMap<String, Evaluator>,
     atoms: BTreeMap<String, Workflow>,
+    /// the modules an [`Workflow::Import`] names, and what was wrong with them when they were given
+    modules: Modules,
+    module_problems: Vec<crate::problem::Problem>,
 }
 
 /// How a condition's evaluators are asked: as the work's evaluators (held at the next attempt) or as conditions that only
@@ -54,6 +58,27 @@ impl Relentless {
         self
     }
 
+    /// The modules the workflow imports from (a workflow file's `modules:`): their exports are what an import names
+    /// (`<module>.<export>`); a dependency none of them is named after is loaded from its path.
+    pub fn modules(mut self, modules: impl IntoIterator<Item = Module>) -> Relentless {
+        (self.named.modules, self.named.module_problems) = Modules::of(modules);
+        self
+    }
+
+    /// The export `name` (`"greet.hello"`, or an [`Import`] with its variables and slots) of one of [`Self::modules`]: the
+    /// import with the term it stands for, to run with [`Self::run_workflow`]; the `Err` says why there is none.
+    pub fn import(&self, name: impl Into<Import>) -> Result<Workflow, Fatal> {
+        let problems = if self.named.module_problems.is_empty() {
+            match self.named.modules.import(&name.into()) {
+                Ok(w) => return Ok(w),
+                Err(p) => p,
+            }
+        } else {
+            self.named.module_problems.clone()
+        };
+        Err(Fatal::from_message(problems.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")))
+    }
+
     /// The static check of `w` before running it ([`crate::check::term::workflow`]): its names resolved as
     /// [`Self::run_workflow`] resolves them (the atoms and evaluators given here, then the project's evaluator files), and
     /// `inputs` as the globs the workflow takes from outside. Nothing runs.
@@ -63,9 +88,13 @@ impl Relentless {
             atoms: self.named.atoms.clone(),
             evaluators: self.named.evaluators.keys().cloned().collect(),
             project: self.dir.clone(),
+            modules: self.named.modules.clone(),
             ..Default::default()
         };
-        crate::check::term::workflow(w, &scope)
+        let given = self.named.module_problems.iter().cloned();
+        let mut findings: Vec<_> = given.map(|problem| crate::check::term::Finding { severity: crate::check::term::Severity::Error, problem }).collect();
+        findings.extend(crate::check::term::workflow(w, &scope));
+        findings
     }
 
     /// Run the term `w` on this instance: whether it is met, or the `Err` that ended it. Every shape runs; a key of an
@@ -84,6 +113,7 @@ impl Relentless {
             Workflow::Attempt { body, keep_if } => self.term_attempt(body, keep_if.as_ref()),
             Workflow::Par { lanes, items, .. } => self.term_par(lanes.as_ref(), items.iter().map(|i| (BTreeMap::new(), i)).collect()),
             Workflow::Each { lanes, items_source, body, .. } => self.term_each(lanes.as_ref(), items_source, body),
+            Workflow::Import(imp) => self.term_import(imp),
             atom => self.term_atom(atom),
         }
     }
@@ -221,6 +251,28 @@ impl Relentless {
         Ok(met)
     }
 
+    /// The term an import stands for (resolved now if it was not), with its `with:` variables set for it; then the slots'
+    /// postcondition its export left for after it (an export that is an atom took them into its own).
+    fn term_import(&mut self, imp: &Import) -> Result<bool, Fatal> {
+        let now;
+        let imp = if imp.resolved.is_some() {
+            imp
+        } else {
+            now = self.import(imp.clone())?;
+            let Workflow::Import(i) = &now else { unreachable!("an import resolves to an import") };
+            i.as_ref()
+        };
+        let term = imp.resolved.as_deref().expect("resolved");
+        let saved = self.vars.clone();
+        for (k, v) in &imp.with {
+            let v = crate::core::vars::render(v, &saved).map_err(Fatal::from_message)?;
+            self.vars.insert(k.clone(), v);
+        }
+        let met = self.run_workflow(term);
+        self.vars = saved;
+        Ok(met? && self.term_postcondition(&imp.slots.postcondition)?)
+    }
+
     /// Attempt what this instance staged, so the next work starts a span of its own (a choice's try, an attempt, a fork).
     fn settle(&self) -> Result<(), Fatal> {
         if self.unattempted_span().is_some() {
@@ -257,6 +309,15 @@ impl Relentless {
     fn named_evaluator(&self, name: &str) -> Result<Evaluator, Fatal> {
         if let Some(e) = self.named.evaluators.get(name) {
             return Ok(e.clone());
+        }
+        // an evaluator file named by its absolute path (a module's, rebased to its folder), named after its stem
+        let path = std::path::Path::new(name);
+        if path.is_absolute() && path.is_file() {
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(name);
+            return Ok(match crate::core::evaluators::kind_for(path) {
+                crate::core::model::EvaluatorKind::Llm { path, .. } => Evaluator::rubric(stem, path),
+                _ => Evaluator::script(stem, path),
+            });
         }
         let base = crate::paths::config_base(&self.dir);
         match crate::core::evaluators::resolve(name, &base, &self.dir).map_err(Fatal::Other)? {

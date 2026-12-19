@@ -64,6 +64,9 @@ pub struct WorkflowFile {
     /// before any atom writes it (`rlt check` holds every declared `reads` to these and to the `writes` before it)
     #[serde(default)]
     pub inputs: Vec<String>,
+    /// the modules the workflow imports from (folders with a `module.yaml`, relative to the file): its direct dependencies
+    #[serde(default)]
+    pub modules: Vec<String>,
     /// THE term: what the run does
     #[serde(default)]
     pub workflow: Option<Workflow>,

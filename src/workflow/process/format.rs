@@ -759,6 +759,11 @@ impl Process {
     pub fn parse(text: &str) -> anyhow::Result<Process> {
         crate::workflow::term::process(text)
     }
+
+    /// The process of the workflow file at `path`, its imports resolved from the modules it names.
+    pub fn load(path: &std::path::Path) -> anyhow::Result<Process> {
+        crate::workflow::term::process_file(path)
+    }
 }
 
 #[cfg(test)]

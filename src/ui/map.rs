@@ -43,8 +43,7 @@ pub struct Resolved {
 
 /// The process file's `ui.map`, or `None` where it declares none.
 pub fn resolve(file: &Path, project: &Path) -> Result<Option<Resolved>, String> {
-    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let process = Process::parse(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+    let process = Process::load(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let Some(map) = process.ui.as_ref().and_then(|u| u.map.clone()) else { return Ok(None) };
     let home = file.parent().unwrap_or(Path::new(".")).to_path_buf();
     let vars = template::variables(&process, &number(&process), &home, &project.display().to_string())?;

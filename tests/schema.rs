@@ -54,6 +54,11 @@ fn the_shipped_examples_validate() {
         "examples/parallel-steps/process.yaml",
         "examples/process/process.yaml",
         "examples/remote-session/process.yaml",
+        "examples/refresh/process.yaml",
+        "examples/modules/process.yaml",
+        "examples/modules/greet/hello.yaml",
+        "examples/modules/greet/stamp.yaml",
+        "examples/modules/app/sign.yaml",
     ] {
         let text = std::fs::read_to_string(root.join(rel)).unwrap();
         let errs = errors(&v, &text);

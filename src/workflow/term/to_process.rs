@@ -2,8 +2,11 @@
 //! each a `seq` of atoms, `when`s around atoms, `each`es, `par`s and `choice`s of tries — becomes the runner's phases
 //! of steps. Anything else of the file the runner can't run is a located "not interpretable yet" problem.
 
+use std::collections::BTreeMap;
+
 use super::atoms::{AgentAtom, ConditionAtom, Contract, ExamAtom, GateAtom, Invariant, ScriptAtom, SkipAtom};
 use super::file::{AtomDefaults, WorkflowFile};
+use super::import::Import;
 use super::node::{SeqHead, Workflow};
 use super::{foreign, not_yet, ENGINE_PROCESS};
 use crate::problem::Problem;
@@ -17,12 +20,13 @@ pub fn lower(f: &WorkflowFile) -> Result<Process, Vec<Problem>> {
     let mut p = vec![];
     foreign(&mut p, ENGINE_PROCESS, &loop_keys(f));
     undirected(&mut p, "invariant", &f.invariant);
-    let mut l = Lower { f, p: vec![] };
+    let mut l = Lower { f, p: vec![], vars: f.vars.clone() };
     let phases = l.phases();
     p.append(&mut l.p);
+    let vars = l.vars;
     let s = f.settings.clone().unwrap_or_default();
     let process = Process {
-        vars: f.vars.clone(),
+        vars,
         vars_file: f.vars_file.clone(),
         roles: f.roles.clone(),
         dirs: f.dirs.clone().unwrap_or_default(),
@@ -82,10 +86,11 @@ fn defaults(d: &AtomDefaults, p: &mut Vec<Problem>) -> StepSettings {
                    timeout: d.timeout }
 }
 
-/// The walk over the term, with the problems it finds.
+/// The walk over the term, with the problems it finds and the run's variables (the file's, and what imports bind).
 struct Lower<'a> {
     f: &'a WorkflowFile,
     p: Vec<Problem>,
+    vars: BTreeMap<String, String>,
 }
 
 impl Lower<'_> {
@@ -99,6 +104,13 @@ impl Lower<'_> {
         let mut out = vec![];
         for (i, item) in items.iter().enumerate() {
             let at = format!("workflow.seq[{i}]");
+            let (at, item) = match item {
+                Workflow::Import(imp) => match self.imported(&at, imp) {
+                    Some(t) => (format!("{at}.import"), t),
+                    None => continue,
+                },
+                _ => (at, item),
+            };
             match item {
                 Workflow::Seq { head, items } if head.id.is_some() => out.push(self.phase(&at, head, items)),
                 _ => self.p.push(not_yet(&at, "a phase is a `seq` with an `id` and a `name`")),
@@ -113,9 +125,41 @@ impl Lower<'_> {
                 meta: head.meta.clone(), steps: self.steps(at, "seq", items) }
     }
 
-    /// The steps of a list of terms at `at.<key>[i]`.
+    /// The steps of a list of terms at `at.<key>[i]`; an import of a `seq` (not a phase) gives its steps in its place.
     fn steps(&mut self, at: &str, key: &str, items: &[Workflow]) -> Vec<Step> {
-        items.iter().enumerate().filter_map(|(i, t)| self.step(&format!("{at}.{key}[{i}]"), t)).collect()
+        let mut out = vec![];
+        for (i, t) in items.iter().enumerate() {
+            let here = format!("{at}.{key}[{i}]");
+            match t {
+                Workflow::Import(imp) if matches!(imp.resolved.as_deref(), Some(Workflow::Seq { head, .. }) if head.id.is_none()) => {
+                    if let Some(Workflow::Seq { items, .. }) = self.imported(&here, imp) {
+                        out.extend(self.steps(&format!("{here}.import"), "seq", items));
+                    }
+                }
+                _ => out.extend(self.step(&here, t)),
+            }
+        }
+        out
+    }
+
+    /// The term `imp` at `at` stands for, its `with:` added to the run's variables; none (a problem) when it was not
+    /// resolved. A slot left on it (its export is no atom) and a variable bound to two values are not interpretable yet.
+    fn imported<'w>(&mut self, at: &str, imp: &'w Import) -> Option<&'w Workflow> {
+        let Some(t) = imp.resolved.as_deref() else {
+            self.p.push(not_yet(&format!("{at}.import"), "an unresolved `import` (its modules are read from the workflow file's folder)"));
+            return None;
+        };
+        if !imp.slots.is_empty() {
+            self.p.push(not_yet(&format!("{at}.slots.postcondition"), "a `postcondition` slot of an export that is no atom on the process runner"));
+        }
+        for (k, v) in &imp.with {
+            match self.vars.get(k) {
+                Some(old) if old != v => self.p.push(not_yet(&format!("{at}.with.{k}"),
+                    &format!("`{k}` is `{v}` here and `{old}` elsewhere: the process runner has one value per variable for the whole run"))),
+                _ => drop(self.vars.insert(k.clone(), v.clone())),
+            }
+        }
+        Some(t)
     }
 
     /// One term in a step's place.
@@ -149,6 +193,10 @@ impl Lower<'_> {
             Workflow::Until { .. } => self.none(at, "`until` on the process runner (an atom's `max` repeats it until its postcondition holds)"),
             Workflow::Attempt { .. } => self.none(at, "`attempt` on the process runner"),
             Workflow::Func(f) => self.none(at, &format!("the Rust function `{}` (it runs on `Relentless::run_workflow`)", f.name)),
+            Workflow::Import(imp) => {
+                let t = self.imported(at, imp)?;
+                self.step(&format!("{at}.import"), t)
+            }
         }
     }
 

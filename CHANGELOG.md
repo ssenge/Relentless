@@ -113,6 +113,33 @@ Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; t
   - `rlt show --report map` and the web process page show the state `refreshed`; the timeline and profile list the
     `refreshed` and `stale` lines. `git::unchanged_since` is replaced by `workflow::changed_since` (the working tree, the
     changed files). The interpreter has no re-entry: it reruns.
+- **Modules (rework stage 7)** (`src/workflow/modules/`; `docs/WORKFLOW_FILES.md`, "Modules"; `docs/RUST_API.md`,
+  "Modules"; `examples/modules` with its scenario):
+  - A **module** is a folder with a `module.yaml`: `name`, `version`, `dependencies: [{name, path}]` (local folders,
+    relative to the module's) and `exports: { <export>: <file>[#<atom>] }` (a workflow file of the module: its
+    `workflow:` term, or one of its named atoms). Rust: `Module::load(dir)`, or `Module::new(name, version, dir)` with
+    `.depends_on(name, path)`, `.export(name, term)`, `.export_file(name, "<file>#<atom>")`.
+  - A workflow file lists its direct dependencies under **`modules: [<path>]`** (Rust: `rlt.modules([module, …])`).
+  - The term node **`import: <module>.<export>`** (one word in both: Rust `import("greet.hello")` in
+    `relentless::algebra`, `rlt.import("greet.hello")` for the resolved term, `Workflow::Import`, `Import`), with
+    **`with:`** (variables bound for the imported workflow) and **`slots:`** (the export's parameters, filled by its
+    caller; the one kind built: `postcondition:`, conditions ADDED to the export's postcondition, their evaluators
+    resolved in the caller's scope; Rust `Import::post`). Every export offers the `postcondition` slot; any other slot
+    name is refused.
+  - The imported term is the export's with its named atoms inlined and its paths rebased to its module's folder: prompt,
+    rubric and section files, every command's script, and an evaluator named bare (`greeted`) that the module holds in
+    `evaluators/`. Project paths (`reads`, `writes`, a gate's `doc`) stay the project's.
+  - Both interpreters run it: `Relentless::run_workflow` (`with:` bound while it runs, readable with the new
+    `rlt.var(name)`; on an atom export the slot joins its postcondition, on a combinator it is checked after it) and the
+    YAML path (the lowering places the imported term where the import stands; a `seq` export's atoms are spliced into the
+    phase; `with:` joins the run's variables, and the same variable bound to two values, a slot on a combinator export
+    or an import of a loop-shaped file are located "not interpretable yet"). `Process::load(path)` reads a file with its
+    imports resolved (every command that reads a process file uses it).
+  - Checked by `rlt check` and `Relentless::check`: rule 1 (a module's workflows import only from its declared
+    dependencies, the top-level workflow only from its `modules:`), rule 2 (no cycle; the cycle's path is named), an
+    unknown module or export, a module whose folder holds another name; stage 5's wiring and parallel checks see the
+    imported atoms' `reads` and `writes`. A problem inside a module sits at `<module>.<export>.<path>`.
+  - The lookup is an exact name among the declared modules (`Modules::lookup`), to be replaced by the resolver.
 
 ## 0.8.3 (2026-12-14)
 

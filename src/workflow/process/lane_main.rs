@@ -117,7 +117,7 @@ fn lane(spec_file: &Path) -> anyhow::Result<LaneResult> {
     let spec: LaneSpec = serde_json::from_str(&std::fs::read_to_string(spec_file).map_err(|e| anyhow!("{}: {e}", spec_file.display()))?)?;
     let dir = std::env::current_dir()?.canonicalize()?;
     let home = dir.join(&spec.home);
-    let process = Process::parse(&std::fs::read_to_string(home.join(&spec.process)).map_err(|e| anyhow!("{}: {e}", spec.process))?)?;
+    let process = Process::load(&home.join(&spec.process)).map_err(|e| anyhow!("{}: {e}", spec.process))?;
     let list = number(&process);
     for (name, command) in &process.agents {
         crate::backend::register_command(name, command.clone())?;

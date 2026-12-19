@@ -1,12 +1,15 @@
 //! The term of a workflow file: [`Workflow`], its atoms and combinators, and how a YAML node reads into one. A node is
 //! an atom's name (a string), or a mapping with exactly one head key (`agent`, `script`, `gate`, `condition`, `exam`,
-//! `skip`, `seq`, `until`, `when`, `choice`, `par`, `each`, `attempt`) and the keys that go with that head. Every
+//! `skip`, `seq`, `until`, `when`, `choice`, `par`, `each`, `attempt`, `import`) and the keys that go with that head. Every
 //! refusal names the key, and `serde_path_to_error` names the node, so `rlt check` points at the place.
 
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use std::collections::BTreeMap;
+
 use super::atoms::{AgentAtom, ConditionAtom, ExamAtom, GateAtom, ScriptAtom, SkipAtom};
+use super::import::{Import, Slots};
 use crate::workflow::process::format::{Items, Parallel};
 
 /// A condition: an expression in the condition language of `abort_if` (`tests_pass AND lint_clean`,
@@ -77,6 +80,8 @@ pub enum Workflow {
     Attempt { body: Box<Workflow>, keep_if: Option<Condition> },
     /// a Rust function with its contract (built in Rust only: a workflow file cannot name one)
     Func(Box<super::func::Func>),
+    /// an export of a module (`<module>.<export>`), with its variables and slots
+    Import(Box<Import>),
 }
 
 /// A term node as a mapping: every key any head takes; [`Workflow::from_map`] checks which go together.
@@ -109,6 +114,13 @@ pub struct NodeMap {
     pub each: Option<Items>,
     /// one attempt of a workflow
     pub attempt: Option<Box<Workflow>>,
+    /// an export of a module the workflow declares: `<module>.<export>`
+    pub import: Option<String>,
+    /// the variables an `import` binds for the imported workflow
+    #[serde(default)]
+    pub with: BTreeMap<String, String>,
+    /// an `import`'s slots: the export's parameters, filled here (`postcondition:` adds to its postcondition)
+    pub slots: Option<Slots>,
     /// the body of `until`, `when` and `each`
     #[serde(rename = "do")]
     pub body: Option<Box<Workflow>>,
@@ -138,14 +150,16 @@ pub struct NodeMap {
 }
 
 /// The head keys, in the order a message lists them.
-const HEADS: [&str; 13] = ["agent", "script", "gate", "condition", "exam", "skip", "seq", "until", "when", "choice", "par", "each", "attempt"];
+const HEADS: [&str; 14] = ["agent", "script", "gate", "condition", "exam", "skip", "seq", "until", "when", "choice", "par", "each", "attempt",
+                           "import"];
 
 impl NodeMap {
     /// The head keys present: `until` is a head only without `choice` (where it is the choice's condition).
     fn heads(&self) -> Vec<&'static str> {
         let on = [self.agent.is_some(), self.script.is_some(), self.gate.is_some(), self.condition.is_some(),
                   self.exam.is_some(), self.skip.is_some(), self.seq.is_some(), self.until.is_some() && self.choice.is_none(),
-                  self.when.is_some(), self.choice.is_some(), self.par.is_some(), self.each.is_some(), self.attempt.is_some()];
+                  self.when.is_some(), self.choice.is_some(), self.par.is_some(), self.each.is_some(), self.attempt.is_some(),
+                  self.import.is_some()];
         HEADS.iter().zip(on).filter(|(_, on)| *on).map(|(h, _)| *h).collect()
     }
 
@@ -154,7 +168,8 @@ impl NodeMap {
         let on = [("do", self.body.is_some()), ("else", self.otherwise.is_some()), ("max", self.max.is_some()),
                   ("keep_if", self.keep_if.is_some()), ("id", self.id.is_some()), ("name", self.name.is_some()),
                   ("pre", !self.pre.is_empty()), ("post", !self.post.is_empty()), ("meta", self.meta.is_some()),
-                  ("lanes", self.lanes.is_some()), ("until", self.until.is_some() && self.choice.is_some())];
+                  ("lanes", self.lanes.is_some()), ("until", self.until.is_some() && self.choice.is_some()),
+                  ("with", !self.with.is_empty()), ("slots", self.slots.is_some())];
         on.iter().filter(|(_, on)| *on).map(|(k, _)| *k).collect()
     }
 }
@@ -169,6 +184,7 @@ fn takes(head: &str) -> (&'static [&'static str], &'static [&'static str]) {
         "par" => (&["id", "name", "lanes"], &[]),
         "each" => (&["do", "id", "name", "lanes"], &["do"]),
         "attempt" => (&["keep_if"], &[]),
+        "import" => (&["with", "slots"], &[]),
         _ => (&[], &[]),
     }
 }
@@ -199,8 +215,8 @@ impl Workflow {
 
     /// The term of a mapping already checked by [`Self::from_map`].
     fn build(head: &str, m: NodeMap) -> Workflow {
-        let NodeMap { agent, script, gate, condition, exam, skip, seq, until, when, choice, par, each, attempt, body, otherwise, max,
-                      keep_if, id, name, pre, post, meta, lanes } = m;
+        let NodeMap { agent, script, gate, condition, exam, skip, seq, until, when, choice, par, each, attempt, import, with, slots,
+                      body, otherwise, max, keep_if, id, name, pre, post, meta, lanes } = m;
         let body = || body.expect("checked: the head needs `do`");
         match head {
             "agent" => Workflow::Agent(Box::new(agent.unwrap_or_default())),
@@ -215,7 +231,32 @@ impl Workflow {
             "choice" => Workflow::Choice { items: choice.unwrap_or_default(), until },
             "par" => Workflow::Par { id, name, lanes, items: par.unwrap_or_default() },
             "each" => Workflow::Each { body: body(), id, name, lanes, items_source: each.expect("the head") },
+            "import" => Workflow::Import(Box::new(Import { name: import.expect("the head"), with, slots: slots.unwrap_or_default(),
+                                                           resolved: None })),
             _ => Workflow::Attempt { body: attempt.expect("the head"), keep_if },
+        }
+    }
+}
+
+impl Workflow {
+    /// The terms right inside this one, each with its key as a path segment (`seq[0]`, `do`, `else`); an import's resolved
+    /// term is not among them (it is its module's).
+    pub fn children_mut(&mut self) -> Vec<(String, &mut Workflow)> {
+        fn list<'a>(key: &str, items: &'a mut [Workflow]) -> Vec<(String, &'a mut Workflow)> {
+            items.iter_mut().enumerate().map(|(i, t)| (format!("{key}[{i}]"), t)).collect()
+        }
+        match self {
+            Workflow::Seq { items, .. } => list("seq", items),
+            Workflow::Choice { items, .. } => list("choice", items),
+            Workflow::Par { items, .. } => list("par", items),
+            Workflow::Until { body, .. } | Workflow::Each { body, .. } => vec![("do".into(), body.as_mut())],
+            Workflow::Attempt { body, .. } => vec![("attempt".into(), body.as_mut())],
+            Workflow::When { body, otherwise, .. } => {
+                let mut v = vec![("do".to_string(), body.as_mut())];
+                v.extend(otherwise.as_mut().map(|o| ("else".to_string(), o.as_mut())));
+                v
+            }
+            _ => vec![],
         }
     }
 }
@@ -257,7 +298,7 @@ impl JsonSchema for Workflow {
         schemars::json_schema!({
             "description": "A term: an atom's name under `atoms:`, or a mapping with exactly one of `agent`, `script`, `gate`, \
                             `condition`, `exam`, `skip`, `seq`, `until` (+ `do`, `max`), `when` (+ `do`, `else`), `choice` (+ `until`), \
-                            `par`, `each` (+ `do`), `attempt` (+ `keep_if`).",
+                            `par`, `each` (+ `do`), `attempt` (+ `keep_if`), `import` (+ `with`, `slots`).",
             "anyOf": [{ "type": "string" }, map]
         })
     }

@@ -96,7 +96,7 @@ fn section(home: &Path, s: &super::format::Section, vars: &BTreeMap<String, Stri
 
 /// The headed parts of the brief of `target` (a step's id, number or instance key, or `repair`).
 pub fn shown(file: &Path, project: &Path, target: &str) -> Result<Vec<(String, String)>> {
-    let spec = Process::parse(&std::fs::read_to_string(file).map_err(|e| anyhow!("{}: {e}", file.display()))?).map_err(|e| anyhow!("{}: {e}", file.display()))?;
+    let spec = Process::load(file).map_err(|e| anyhow!("{}: {e}", file.display()))?;
     let list = number(&spec);
     let home = file.parent().map(Path::to_path_buf).unwrap_or_default();
     let vars = template::variables(&spec, &list, &home, &project.display().to_string()).map_err(|e| anyhow!("{e}"))?;

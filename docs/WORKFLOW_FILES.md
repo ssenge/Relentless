@@ -89,6 +89,7 @@ workflow:                                      # THE term
 | `vars`, `vars_file`, `dirs`, `settings`, `run`, `deny`, `tools`, `ui`, `user_settings`, `user_env`, `preflight` | process | [the process runner's settings](#the-file-1) |
 | `agents`, `min_free_disk`, `memory` | both | [Run settings](#run-settings) |
 | `heartbeat_secs`, `watchdog`, `ratelimit_backoff_secs`, `ratelimit_min_gap_secs`, `hooks`, `prompt_includes`, `summary`, `session_isolation`, `instructions`, `context`, `isolation_policy` | loop | [the rest of the top level](#the-loop-shape) |
+| `modules` | process | the folders of the modules the term imports from (its direct dependencies), relative to the file ([Modules](#modules)) |
 | `inputs` | both | globs the workflow takes from outside it (a human's files, the project as it is): what an atom may read before any atom writes it ([What `rlt check` verifies on the term](#what-rlt-check-verifies-on-the-term)) |
 | `workflow` | both | THE term ([The term](#the-term)); a file without one declares evaluators and atoms only (what `rlt evaluate` and `rlt plan` need) |
 
@@ -115,6 +116,7 @@ go with it.
 | `par: [terms]` | `id`, `name`, `lanes` | the terms at once, as lanes |
 | `each: { file, list, items, key }` | `do` (required), `id`, `name`, `lanes` | `do` once per item of a list |
 | `attempt: <term>` | `keep_if` | one attempt of the term: kept when `keep_if` holds, else rolled back |
+| `import: <module>.<export>` | `with`, `slots` | an export of a module the file declares, where the node stands ([Modules](#modules)) |
 
 A node with no head or two heads, a key that does not go with its head and a missing `do` are each refused at the node's
 path (`workflow.do.seq[1]: `max` doesn't go with `seq` (it takes `id`, `name`, `pre`, `post`, `meta`)`).
@@ -144,6 +146,64 @@ of them must all hold.
 `retry:` is the policy for re-running a session that failed for an infrastructure reason ([Retries and
 timeouts](#retries-and-timeouts)); `max:` bounds the **rounds** of work until the postcondition holds. The run record
 calls one such round `round` (`rounds`, `why_rounds` in the reports).
+
+## Modules
+
+A **module** is a folder with a `module.yaml`; it names, versions and ships workflows. Its exports are what other
+workflows import.
+
+```yaml
+# greet/module.yaml
+name: greet                       # a word without dots
+version: 0.1.0
+dependencies:                     # the modules its workflows import from: local folders, relative to this one
+  - { name: base, path: ../base }
+exports:
+  hello: hello.yaml#hello         # the named atom `hello` of the module's workflow file hello.yaml
+  stamp: stamp.yaml               # the term under `workflow:` of stamp.yaml
+```
+
+A module's workflow files are ordinary workflow files (they are read, not run on their own); their atoms' prompts,
+rubrics, sections, scripts and evaluators resolve in the **module's folder**: a relative path, a command's script, and an
+evaluator named bare (`postcondition: [greeted]` is `evaluators/greeted.sh` of the module). Project paths (`reads`,
+`writes`, a gate's `doc`, an `each`'s list) stay the project's.
+
+A workflow file declares the modules it imports from under `modules:`, and imports an export with `import:`:
+
+```yaml
+modules: [greet, app]             # folders with a module.yaml, relative to this file
+workflow:
+  seq:
+  - id: greet
+    name: Greet
+    seq:
+    - import: greet.hello         # <module>.<export>
+      with: { who: "the team" }   # variables bound for the imported workflow (its prompt names {{ who }})
+      slots:                      # the export's parameters, filled by its caller
+        postcondition: [evaluators/polite.sh]   # ADDED to greet.hello's postcondition; resolved here, in the caller's folder
+    - import: app.sign            # a `seq` of app's: its atoms take the import's place in the phase
+```
+
+- **`with:`** binds variables (like `vars:`) for the imported workflow. On the process runner they join the run's
+  variables, which hold one value per name: the same name bound to two values is not interpretable yet.
+- **`slots:`** are the export's parameters, filled by whoever calls it. The one kind built is **`postcondition:`**:
+  conditions added to the export's postcondition (it only gets stronger); the evaluators they name resolve in the
+  caller's scope. On an export that is an atom they join its own postcondition (an agent atom works further rounds until
+  they hold); on a combinator the Rust interpreter checks them after it as a whole, the process runner can't place them
+  yet. Every export offers this slot; another slot name is refused.
+- **Rule 1**: a workflow imports only from the modules it declares: the top-level file from its `modules:`, a module's
+  workflows from its `dependencies` (and its own atoms by name).
+- **Rule 2**: the module dependencies form no cycle; `rlt check` names the cycle (`app → greet → app`).
+- An import naming an unknown module or export, `<module>.<export>` without a dot, or a dependency whose folder holds a
+  module of another name is an error at the import's path; a problem inside a module's export sits at
+  `<module>.<export>.<path>` (`app.sign.seq[0].import`).
+- The lookup is an exact name among the declared modules: one version of a module per run, no registry, no version
+  ranges.
+
+`rlt check` checks the term with its imports in place: what an imported atom reads and writes counts for the
+[wiring and the parallel safety](#what-rlt-check-verifies-on-the-term) (`workflow.seq[0].seq[0].import.script.reads[0]`).
+The lowering places the imported term where the import stands (a phase, an atom, or a `seq` whose atoms are spliced
+into the phase); the loop shape takes no `modules:`. `examples/modules` is a runnable example with a scenario.
 
 ## Which engine runs a term
 

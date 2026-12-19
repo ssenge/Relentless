@@ -1,0 +1,7 @@
+workflow:
+  script:
+    id: stamp
+    name: Stamp the greeting
+    run: scripts/stamp.sh                  # in this module's folder
+    reads: [hello.txt]
+    writes: [stamp.txt]

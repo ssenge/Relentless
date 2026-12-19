@@ -17,7 +17,8 @@ use crate::driver::{Atom, Fatal, Relentless};
 use crate::workflow::process::format::Items;
 use crate::workflow::term::atoms::{ConditionAtom, GateAtom, ScriptAtom, SkipAtom};
 use crate::workflow::term::node::SeqHead;
-pub use crate::workflow::term::{Condition, Conditions, Contract, Func, Invariant, Workflow};
+pub use crate::workflow::modules::Module;
+pub use crate::workflow::term::{Condition, Conditions, Contract, Func, Import, Invariant, Workflow};
 
 /// The items in order: the first that is not met ends it.
 pub fn seq(items: impl IntoIterator<Item = Workflow>) -> Workflow {
@@ -105,6 +106,12 @@ pub fn skip(id: &str) -> Workflow {
 /// The atom named `name` (given with [`Relentless::atoms`]).
 pub fn named(name: &str) -> Workflow {
     Workflow::Ref(name.into())
+}
+
+/// An export of a module given with [`Relentless::modules`]: `import("greet.hello")`, or an [`Import`] with its variables
+/// and slots (`import(Import::new("greet.hello").with("who", "world").post("loud"))`).
+pub fn import(i: impl Into<Import>) -> Workflow {
+    Workflow::Import(Box::new(i.into()))
 }
 
 fn cond(text: &str) -> Condition {

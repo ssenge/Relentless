@@ -10,6 +10,7 @@
 pub mod atoms;
 pub mod file;
 pub mod func;
+pub mod import;
 pub mod node;
 mod to_loop;
 mod to_process;
@@ -20,6 +21,7 @@ mod tests;
 pub use atoms::{AgentAtom, ConditionAtom, Contract, ExamAtom, GateAtom, Invariant, ScriptAtom, SkipAtom};
 pub use file::WorkflowFile;
 pub use func::{Func, FuncBody};
+pub use import::{Import, Slots};
 pub use node::{Condition, Conditions, Workflow};
 
 use crate::core::config::RelentlessConfig;
@@ -59,6 +61,28 @@ pub fn parse(text: &str) -> Result<WorkflowFile, Vec<Problem>> {
     Err(vec![Problem::new(dotted(first.path()), first.inner().to_string())])
 }
 
+/// The workflow file at `path`: parsed, then each `import` of its term resolved against the modules its `modules:` names
+/// (folders relative to the file's), or every problem of either.
+pub fn load(path: &std::path::Path) -> Result<WorkflowFile, Vec<Problem>> {
+    let text = std::fs::read_to_string(path).map_err(|e| vec![Problem::new("", format!("reading it: {e}"))])?;
+    let mut f = parse(&text)?;
+    let p = resolve_imports(&mut f, path.parent().unwrap_or(std::path::Path::new(".")));
+    if p.is_empty() {
+        Ok(f)
+    } else {
+        Err(p)
+    }
+}
+
+/// Each `import` of `f`'s term resolved against the modules of its `modules:` (relative to `base`): the problems.
+pub fn resolve_imports(f: &mut WorkflowFile, base: &std::path::Path) -> Vec<Problem> {
+    let (set, mut p) = crate::workflow::modules::Modules::load(base, &f.modules);
+    if let Some(w) = &mut f.workflow {
+        p.extend(set.resolve(w, "workflow"));
+    }
+    p
+}
+
 /// `serde_path_to_error`'s path in our spelling: the root (`.`) is the empty string.
 pub fn dotted(p: &serde_path_to_error::Path) -> String {
     match p.to_string().as_str() {
@@ -96,9 +120,19 @@ pub fn to_process(f: &WorkflowFile) -> Result<Process, Vec<Problem>> {
     to_process::lower(f)
 }
 
-/// The process of a workflow file's text, every problem rendered into one error.
+/// The process of a workflow file's text, every problem rendered into one error. Its imports, if it has any, stay
+/// unresolved (a problem): [`process_file`] reads them from the file's folder.
 pub fn process(text: &str) -> anyhow::Result<Process> {
-    let f = parse(text).map_err(render)?;
+    lowered(parse(text).map_err(render)?)
+}
+
+/// The process of the workflow file at `path`, its imports resolved ([`load`]), every problem rendered into one error.
+pub fn process_file(path: &std::path::Path) -> anyhow::Result<Process> {
+    lowered(load(path).map_err(render)?)
+}
+
+/// The process of a parsed file, every problem rendered into one error.
+fn lowered(f: WorkflowFile) -> anyhow::Result<Process> {
     if shape(&f) == Type::Loop {
         anyhow::bail!("this workflow has a top-level `until`: it runs on the loop engine, not as a process");
     }

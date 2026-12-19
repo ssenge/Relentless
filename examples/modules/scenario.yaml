@@ -1,0 +1,15 @@
+# Plays examples/modules/process.yaml with a scripted agent, no tokens:
+#   rlt run examples/modules/process.yaml --scenario examples/modules/scenario.yaml --projects examples/modules/projects
+# The first greeting lacks the "please" the caller's slot adds to greet.hello's postcondition, so the atom works a
+# second round; then greet.stamp (imported by app.sign) and app's own sign run.
+project: demo
+setup:   # the scratch copy becomes a git repo: a run needs one
+  - git init -q -b main && git add -A && git -c user.name=demo -c user.email=demo@example.com commit -qm start
+agents:
+  - { when: 'does not say please', write: { hello.txt: "Hello, the team, please.\n" } }
+  - { when: 'says hello to the team', write: { hello.txt: "Hello, the team.\n" } }
+expect:
+  record: ['^hello done met', '^stamp tool met', '^sign tool met']
+  sessions: ['^claude worker', '^claude worker']
+  files: { signed.txt: 'Hello, the team, please\.', stamp.txt: '^1' }
+  exit: 0

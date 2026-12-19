@@ -1,0 +1,7 @@
+# A module that depends on greet: its workflows import only from greet (rule 1), and greet never from it (rule 2).
+name: app
+version: 0.1.0
+dependencies:
+  - { name: greet, path: ../greet }        # relative to this folder
+exports:
+  sign: sign.yaml

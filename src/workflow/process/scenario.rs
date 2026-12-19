@@ -106,8 +106,7 @@ impl Scenario {
 pub fn play(file: &Path, scenarios: &[PathBuf], projects: Option<&Path>, keep: bool) -> Result<ExitCode> {
     // the runs start elsewhere than the caller's folder, and a process's scripts are found from its file's own path
     let file = &std::fs::canonicalize(file).map_err(|e| anyhow!("{}: {e}", file.display()))?;
-    let text = std::fs::read_to_string(file).map_err(|e| anyhow!("{}: {e}", file.display()))?;
-    let spec = Process::parse(&text).map_err(|e| anyhow!("{}: {e}", file.display()))?;
+    let spec = Process::load(file).map_err(|e| anyhow!("{}: {e}", file.display()))?;
     let list = number(&spec);
     let projects = projects.map(Path::to_path_buf).unwrap_or_else(|| scenarios.first().and_then(|s| s.parent()).unwrap_or(Path::new(".")).to_path_buf());
     let mut wrong = vec![];

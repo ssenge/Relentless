@@ -1,0 +1,19 @@
+# Modules: this workflow imports two exports of the modules it declares. `greet.hello` is an agent atom of the greet
+# module; `with:` binds the variable its prompt names, and the `postcondition` slot ADDS the caller's own evaluator to
+# its postcondition (it only gets stronger; `evaluators/polite.sh` resolves here, in the caller's folder). `app.sign`
+# is a `seq` of the app module, which itself imports `greet.stamp` (app declares greet as its dependency).
+# Run it:   rlt run examples/modules/process.yaml <project>            (the project is a git repo)
+# Try it without tokens: rlt run examples/modules/process.yaml --scenario examples/modules/scenario.yaml --projects examples/modules/projects
+roles: { file: tools.yaml }
+run: { history: reports/steps.jsonl }     # the record of what ran, kept in git
+modules: [greet, app]                      # folders with a module.yaml, relative to this file
+workflow:
+  seq:
+  - id: greet
+    name: Greet
+    seq:
+    - import: greet.hello
+      with: { who: "the team" }
+      slots:
+        postcondition: [evaluators/polite.sh]
+    - import: app.sign

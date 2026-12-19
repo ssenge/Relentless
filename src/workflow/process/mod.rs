@@ -67,8 +67,7 @@ pub fn show(args: &[String]) -> Result<ExitCode> {
     crate::workflow_file::require(&file, crate::workflow_file::Type::Process, "rlt show")?;
     let has = |flag: &str| args.iter().any(|a| a == flag);
     if has("--list") {
-        let text = std::fs::read_to_string(&file).map_err(|e| anyhow!("{}: {e}", file.display()))?;
-        let process = format::Process::parse(&text).map_err(|e| anyhow!("{}: {e}", file.display()))?;
+        let process = format::Process::load(&file).map_err(|e| anyhow!("{}: {e}", file.display()))?;
         let list: Vec<serde_json::Value> = number::number(&process).iter().map(number::Numbered::json).collect();
         println!("{}", serde_json::to_string_pretty(&list)?);
         return Ok(ExitCode::SUCCESS);

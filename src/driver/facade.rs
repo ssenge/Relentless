@@ -430,6 +430,12 @@ impl Relentless {
         self
     }
 
+    /// The value of the workflow's variable `name` here: the instance's [`Self::vars`], with an `each`'s item and an
+    /// import's `with:` bound over them while that part runs (a Rust function atom reads its variables this way).
+    pub fn var(&self, name: &str) -> Option<&str> {
+        self.vars.get(name).map(String::as_str)
+    }
+
     /// EVERY evaluator's timeout in seconds, script and LLM alike — YAML's `evaluator.timeout` (default
     /// 300). A single evaluator overrides it with [`Evaluator::timeout`].
     pub fn evaluator_timeout(mut self, secs: u64) -> Relentless {

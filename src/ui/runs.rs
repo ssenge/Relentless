@@ -127,7 +127,7 @@ fn summary(project: &Path) -> Value {
 
 /// The process file, parsed.
 fn spec(file: &Path) -> anyhow::Result<Process> {
-    Process::parse(&std::fs::read_to_string(file).map_err(|e| anyhow::anyhow!("{}: {e}", file.display()))?)
+    Process::load(file).map_err(|e| anyhow::anyhow!("{}: {e}", file.display()))
 }
 
 /// `start` (a fresh run), `resume` or `stop` the run of `project` under `process`.

@@ -1,0 +1,7 @@
+# The greet module's atoms. A module's workflow file is not run on its own: its exports are imported.
+atoms:
+  hello:
+    name: Say hello
+    prompt_file: prompts/hello.md          # in this module's folder
+    postcondition: [greeted]               # this module's evaluators/greeted.sh
+    writes: [hello.txt]
