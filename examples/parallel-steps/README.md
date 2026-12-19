@@ -1,7 +1,7 @@
-# Different steps at once
+# Different atoms at once
 
 A `par` runs its items at once, each as a lane in a worktree of its own, and joins them in the order they
-are listed. Here the guide and the slides are written by two agents at the same time; a script step then collects both.
+are listed. Here the guide and the slides are written by two agents at the same time; a script atom then collects both.
 
 Run it on a project (a git repository holding `tools.yaml` and `agents/`; copy `projects/demo`):
 

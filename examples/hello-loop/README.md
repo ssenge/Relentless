@@ -1,4 +1,4 @@
-# hello — the smallest possible loop
+# hello — the smallest possible workflow
 
 The whole idea in four files: a worker does a task, an **evaluator** (any script that prints one line
 of JSON `{"met": …}`) checks it, and the loop repeats until the evaluator says met. **The evaluator IS your
@@ -19,7 +19,7 @@ hello-loop/
     loop.yaml               # roles / defaults / evaluator / atoms / workflow — the whole loop
     RLT.md                # the stable goal + rules the worker reads for orientation
     evaluators/
-      prints_two.sh         # the evaluator — resolved by the NAME `prints_two` in `done_if`
+      prints_two.sh         # the evaluator — resolved by the NAME `prints_two` in the term's `until`
     state/                  # runtime, gitignored — THE WORKER writes this half:
                             #   STATE.md (forward advice), wiki/, sessions/,
                             #   NOTIFY.log (written by this config's notify.cmd)
@@ -39,14 +39,14 @@ split always work; only writes are denied. See
 ## Run it
 ```bash
 rlt plan rlt/loop.yaml   # dry run: evaluate the evaluator once, print the scoreboard. No agent launched.
-rlt run rlt/loop.yaml    # drive the loop until done_if (`prints_two`) is met
+rlt run rlt/loop.yaml    # run the worker atom until the term's `until` (`prints_two`) holds
 ```
 
 `rlt plan rlt/loop.yaml` prints:
 
 ```
 rlt: evaluating 2 evaluator(s) once (dry run)…
-Goals: 0/1   done_if: prints_two
+Goals: 0/1   until: prints_two
   · prints_two         script     no   — add.py did not print 2
   · stalled            script     no   — no evaluations.jsonl yet — nothing to stall on
 
@@ -58,19 +58,19 @@ below. A detector is machinery, not a goal, so it never counts toward your Defin
 can never block it.
 
 The evaluator rejects `3` → the worker edits `add.py` to `print(1 + 1)` → the evaluator sees `2` →
-`met:true` → `done_if` fires → the loop stops. That's the entire model.
+`met:true` → the `until` holds → the run stops. That's the entire model.
 
-## How `done_if` works
+## How `until` works
 
-`done_if` is your Definition of Done, written as a boolean over evaluator names. Here it is a single
+The term's `until` is your Definition of Done, written as a boolean over evaluator names. Here it is a single
 evaluator, `prints_two`. A real project composes several — `until: "outputs_two AND tests_pass"` — so
-the loop only stops when every clause holds. The evaluator NAME in `done_if` resolves to
+the run only stops when every clause holds. The evaluator NAME in the `until` resolves to
 `rlt/evaluators/<name>.sh` (a script evaluator) or `rlt/evaluators/<name>.md` (an LLM rubric evaluator); the file
 extension decides.
 
 ## Getting told when it's stuck — without stopping it
 
-`done_if` ends the run in success, `abort_if` ends it in failure. **`notify_if` ends nothing** — when
+The `until` ends the run in success, `abort_if` ends it in failure. **`notify_if` ends nothing** — when
 it's true, rlt runs `notify.cmd` and the loop *keeps running*. That's the point: an autonomous loop
 that halts to ask a human is just the babysitting you were trying to escape, so the human is a
 side-channel, never an attempt. This config wires it up:
@@ -84,21 +84,21 @@ notify:
 
 Detectors are just evaluators, so there's no new machinery to learn: `stalled` is a library evaluator that
 reads `rlt/private/evaluations.jsonl` and reports `met` when no evaluator has moved across the last 3 merged
-steps. Swap in a `curl` to a push service and you get the ping on your phone instead of in a file —
+sessions. Swap in a `curl` to a push service and you get the ping on your phone instead of in a file —
 bound it (`curl --max-time 10`), because delivery is foreground and rlt imposes no timeout.
 
 `stalled` is the right detector here because this workflow has no `until: "NOT stalled"` recovery repeat.
 Put the same detector in both and the ping lands a cycle *before* the recovery runs; see
-[the escalation ladder](../../docs/WORKFLOW_FILES.md#the-escalation-ladder-is-composition-not-a-config-object).
+[Escalation is composition](../../docs/WORKFLOW_FILES.md#escalation-is-composition-not-a-config-object).
 
 `{{reason}}` becomes the firing evaluator's rationale — *"STALLED — no evaluator moved across the last 3
-merged steps"* — and rlt substitutes it **shell-quoted**, so a reason full of spaces, quotes or `;`
+steps"* — and rlt substitutes it **shell-quoted**, so a reason full of spaces, quotes or `;`
 can never break out of the command. Don't add quotes of your own around a placeholder; you'd get
-literal quote characters. `{{project}}`, `{{session}}` and `{{step}}` work the same way.
+literal quote characters. `{{project}}`, `{{session}}` and `{{step}}` (the atom that just ran) work the same way.
 
 This toy usually finishes in one session, so you won't see a ping — it's here to show the shape. Try
 it by watching `rlt/state/NOTIFY.log` on a run that actually grinds. Note the *`state/`* half of the
-split: `notify.cmd` runs confined with the step under `isolation: sandbox`, and `rlt/private/` is
+split: `notify.cmd` runs confined with the atom under `isolation: sandbox`, and `rlt/private/` is
 carved out of that writable set, so anything your own hooks write belongs on the `state/` side. Full reference (the three human
 policies, authoring a `stuck` detector, the sandbox caveat) → [`docs/WORKFLOW_FILES.md`](../../docs/WORKFLOW_FILES.md).
 
@@ -124,9 +124,9 @@ roles:
   worker: { agent: "copilot", model: "auto" }
 ```
 
-Then `rlt doctor rlt/loop.yaml` (checks the agent is installed and can do what this loop asks) and
+Then `rlt doctor rlt/loop.yaml` (checks the agent is installed and can do what this workflow file asks) and
 `rlt run rlt/loop.yaml`.
-The loop, the evaluator and the attempt behave identically on all three.
+The workflow, the evaluator and the attempt behave identically on all three.
 
 ## Files
 - `add.py` — the (broken) target the worker fixes
@@ -217,8 +217,8 @@ rlt dashboard   # (optional, second terminal) live colored TUI
 ```
 
 What happens: a fresh agent reads its `rlt/private/INSTRUCTIONS.md`, runs pytest, implements the functions,
-re-runs pytest → green, exits. `EVALUATE` flips the evaluator `0/3 → 3/3`; `ATTEMPT` sees `done_if` met →
-the loop exits after one session. A one-line summary records what it did.
+re-runs pytest → green, exits. `EVALUATE` flips the evaluator `0/3 → 3/3`; `ATTEMPT` sees the `until` hold →
+the run ends after one session. A one-line summary records what it did.
 
 ### Or let `/rlt:new` write it for you
 
@@ -239,6 +239,6 @@ $rlt-new                                  # OpenAI Codex — it uses $, not /
 
 Or just **ask** on any of them: "set up Relentless for this project".
 
-It **translates** whatever plan exists into a `done_if` plus an evaluator per clause (it doesn't replicate
+It **translates** whatever plan exists into the term's `until` plus an evaluator per clause (it doesn't replicate
 your spec tooling), asks only about genuine gaps, and writes an `rlt/loop.yaml` shaped for **your** agent —
 no cost guard on Codex or Copilot, which cannot report one. Then exit the agent and `rlt run rlt/loop.yaml`.

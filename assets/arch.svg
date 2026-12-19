@@ -4,7 +4,7 @@
 <rect x="24" y="22" width="812" height="150" rx="10" fill="#0d1117" stroke="#39c5cf" stroke-width="1.6"/>
 <text x="46" y="52" fill="#39c5cf" font-size="17" font-weight="bold">rlt</text>
 <text x="86" y="52" fill="#c9d1d9" font-size="15">— the deterministic outer loop</text>
-<text x="46" y="88" fill="#8b949e" font-size="13">INJECT  →  RUN  →  VERIFY  →  GATE</text>
+<text x="46" y="88" fill="#8b949e" font-size="13">INJECT  →  RUN  →  EVALUATE  →  ATTEMPT</text>
 <text x="46" y="116" fill="#8b949e" font-size="12">single writer of all state · the worker never grades itself</text>
 <rect x="556" y="46" width="256" height="102" rx="8" fill="#10203c" stroke="#1f6feb" stroke-width="1.4"/>
 <g fill="none" stroke="#f7b79a" stroke-width="1.7" stroke-linecap="round"><line x1="588.2" y1="84.0" x2="597.0" y2="84.0"/><line x1="587.9" y1="85.1" x2="592.2" y2="87.6"/><line x1="587.1" y1="85.9" x2="591.5" y2="93.5"/><line x1="586.0" y1="86.2" x2="586.0" y2="91.2"/><line x1="584.9" y1="85.9" x2="580.5" y2="93.5"/><line x1="584.1" y1="85.1" x2="579.8" y2="87.6"/><line x1="583.8" y1="84.0" x2="575.0" y2="84.0"/><line x1="584.1" y1="82.9" x2="579.8" y2="80.4"/><line x1="584.9" y1="82.1" x2="580.5" y2="74.5"/><line x1="586.0" y1="81.8" x2="586.0" y2="76.8"/><line x1="587.1" y1="82.1" x2="591.5" y2="74.5"/><line x1="587.9" y1="82.9" x2="592.2" y2="80.4"/></g>

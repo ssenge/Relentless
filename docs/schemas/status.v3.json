@@ -215,7 +215,7 @@
         },
         "in_dod": {
           "type": "boolean",
-          "description": "counted toward done_if, as opposed to a control evaluator like stalled"
+          "description": "counted toward the term's until, as opposed to a control evaluator like stalled"
         },
         "ratchet": {
           "oneOf": [

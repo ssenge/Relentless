@@ -1,7 +1,12 @@
-//! The old names do not come back: the product was AgenticGoGo (`agg`, `AGG_*`), its checks were "judges" and then
-//! "verifiers" with "verdicts", a failed step went to a "task force", and a human answered through `hil_*` calls.
-//! This scans what ships (sources, plugin, examples, scripts, the top-level texts); the docs folder keeps its own
-//! history notes and is checked by hand, and the CHANGELOG and the recorded streams say what they said.
+//! The old names do not come back. Two generations of them:
+//! - the product was AgenticGoGo (`agg`, `AGG_*`), its checks were "judges" and then "verifiers" with "verdicts", a
+//!   failed atom went to a "task force", and a human answered through `hil_*` calls;
+//! - before the algebra (the rework), a workflow was a loop file or a process file, a run ended on `done_if`, a human's
+//!   decision was a checkpoint (`CP<k>`), an agent's escalation was a ladder of tiers, and the inline evaluators were a
+//!   stop guard. The interpreters' modules were `loop_` and `workflow::process`, and the lowered types carried "step".
+//!
+//! This scans what ships: sources (the web UI's included), tests, plugin, examples, scripts, the docs and the top-level
+//! texts. The CHANGELOG is history and says what was said; the recorded streams under `tests/fixtures/` likewise.
 
 use regex::Regex;
 use std::path::{Path, PathBuf};
@@ -21,35 +26,66 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// No file that ships names the product or its checks the old way.
-#[test]
-fn the_old_names_are_gone_from_what_ships() {
+/// The files scanned: `dirs` walked, plus the top-level texts; never this file or the recorded streams.
+fn shipped(dirs: &[&str]) -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    // `\bagg\b` misses an old name glued behind an escape sequence ("\nagg/private/"), so that is its own alternative
-    let old = Regex::new(r"(?i)\bagg\b|AGG_|agenticgogo|judg(e|ing|ed)|\\[ntr]agg|verifier|verdict|task.force|hil_(bool|choose|input)").unwrap();
     let mut all = Vec::new();
-    for d in ["src", "tests", "plugin", "examples", "scripts", ".github", "docker"] {
+    for d in dirs {
         files(&root.join(d), &mut all);
     }
     for f in ["README.md", "AGENTS.md", "Cargo.toml"] {
         all.push(root.join(f));
     }
-    let mut hits = Vec::new();
-    // this file names what it forbids, and the recorded streams say what they said
     all.retain(|f| !f.ends_with("tests/names.rs") && !f.to_string_lossy().contains("tests/fixtures/"));
-    for f in all {
-        let Ok(text) = std::fs::read_to_string(&f) else { continue };
+    all
+}
+
+/// Every line of `files` that `old` matches once `clean` had its say, as `path:line: text`.
+fn hits(files: &[PathBuf], old: &Regex, clean: impl Fn(&Path, &str) -> String) -> Vec<String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut out = Vec::new();
+    for f in files {
+        let Ok(text) = std::fs::read_to_string(f) else { continue };
         for (i, line) in text.lines().enumerate() {
-            // `judgement` is the English word, not the old name
-            let mut line_ = line.replace("judgement", "").replace("judgment", "");
-            // the installer (and its test) name the old binary on purpose: it tells the user to remove it
-            if f.ends_with("scripts/install.sh") || f.ends_with("tests/install.rs") {
-                line_ = line_.replace("agg", "");
-            }
-            if old.is_match(&line_) {
-                hits.push(format!("{}:{}: {}", f.strip_prefix(root).unwrap().display(), i + 1, line.trim()));
+            if old.is_match(&clean(f, line)) {
+                out.push(format!("{}:{}: {}", f.strip_prefix(root).unwrap().display(), i + 1, line.trim()));
             }
         }
     }
-    assert!(hits.is_empty(), "old names are back:\n{}", hits.join("\n"));
+    out
+}
+
+/// No file that ships names the product or its checks the old way.
+#[test]
+fn the_old_names_are_gone_from_what_ships() {
+    // `\bagg\b` misses an old name glued behind an escape sequence ("\nagg/private/"), so that is its own alternative
+    let old = Regex::new(r"(?i)\bagg\b|AGG_|agenticgogo|judg(e|ing|ed)|\\[ntr]agg|verifier|verdict|task.force|hil_(bool|choose|input)").unwrap();
+    let files = shipped(&["src", "tests", "plugin", "examples", "scripts", ".github", "docker", "docs"]);
+    let found = hits(&files, &old, |f, line| {
+        // `judgement` is the English word, not the old name
+        let line = line.replace("judgement", "").replace("judgment", "");
+        // the installer (and its test) name the old binary on purpose: it tells the user to remove it
+        if f.ends_with("scripts/install.sh") || f.ends_with("tests/install.rs") { line.replace("agg", "") } else { line }
+    });
+    assert!(found.is_empty(), "old names are back:\n{}", found.join("\n"));
+}
+
+/// No file that ships speaks of the workflow the way it was spoken of before the algebra.
+///
+/// Words that stay on purpose, and are not matched: a *step* as a position or one move of a run (`--from <step>`,
+/// `{{ step.<id> }}`, the records' `step` fields, `steps.jsonl`; AGENTS.md lists them), the *isolation tiers*
+/// (none, sandbox, container), and *guard* in its plain sense (a cost guard, an RAII guard).
+#[test]
+fn the_words_before_the_algebra_are_gone_from_what_ships() {
+    let old = Regex::new(concat!(
+        r"(?i)checkpoint|\bCP<|\b(loop|process) files?\b|done_if|\bladders?\b|\b(tool|agent) tiers?\b|process runner",
+        r"|ROLLBACK GATE|stop guard\b|rlt guard\b|(^\s*|[{,]\s*)guard:|(^|[{,\s])use:\s*[a-z_]+\.[a-z_]+",
+        r"|\bloop_\b|workflow::process\b|\bto_process\b|Kind::(Outside|Planned|Parallel)\b",
+        r"|\b(SeqStep|StepBody|ResolvedStep|StepContract|StepSettings|StepEnd|StepStaging|PickStep|LadderSpec|TierSpec|AgentTier)\b",
+    ))
+    .unwrap();
+    let files = shipped(&["src", "tests", "plugin", "examples", "scripts", ".github", "docker", "docs"]);
+    // `CHECKPOINT_DISABLE` is a third-party tool's switch (docker/swe-metrics), not the old human decision
+    let found = hits(&files, &old, |_, line| line.replace("CHECKPOINT_DISABLE", ""));
+    assert!(found.is_empty(), "words from before the algebra are back:\n{}", found.join("\n"));
 }

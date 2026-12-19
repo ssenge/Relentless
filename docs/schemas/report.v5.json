@@ -51,7 +51,7 @@
         "stopped",
         "error"
       ],
-      "description": "done: done_if held. aborted: abort_if fired or a session cap was reached. stopped: rlt stop / SIGTERM / SIGINT. error: a fault in rlt or its environment. Precedence when several hold at one session end: error > stopped > done > aborted."
+      "description": "done: the term's until held. aborted: abort_if fired or a session cap was reached. stopped: rlt stop / SIGTERM / SIGINT. error: a fault in rlt or its environment. Precedence when several hold at one session end: error > stopped > done > aborted."
     },
     "exit_code": {
       "enum": [

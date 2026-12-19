@@ -3,7 +3,7 @@
 Relentless is Rust. A workflow is a Rust program on the engine's calls — `rlt.run(&atom)` (an agent's session),
 `rlt.evaluate(&evaluator)` (an `Evaluation`), `rlt.attempt()` (keep or roll back), `rlt.gate_bool/gate_choose/gate_input`
 (a human's decision), [forks](#forks-parallel-work) — and the [`relentless::workflow`](#workflow-building-blocks-relentlessworkflow)
-blocks, with any control flow: a branch that depends on an evaluator's number, the best of several tries, a retry ladder whose
+blocks, with any control flow: a branch that depends on an evaluator's number, the best of several tries, an escalation of tries whose
 bound changes with what it learned, cycles, a loop that asks an expensive evaluator only when three cheap ones already passed.
 That is the general case, and this page is its reference: written in **direct style** (`a()?; b()?;`, `if`, `while`, `?`).
 
@@ -119,7 +119,7 @@ fn main() -> Result<(), relentless::driver::Fatal> {
 | `rlt.block(q)` | the old doorbell: waits for `rlt send resume`, returns nothing. Prefer `gate_bool` |
 | `rlt.finish(outcome)` `rlt.finish_with(outcome, reason)` | end the run explicitly (else dropping `Relentless` records `GoalsMet`). `finish_with(RunOutcome::Halt, "rollbacks >= 2")` names the stop condition the driver saw fire, worded as `rlt run` words a fired `abort_if` term: report `stop_reason` `ABORT: rollbacks >= 2`, run-ledger end reason `abort:rollbacks >= 2` |
 
-An atom's task can live in a file: `Atom::new("implement").prompt_file("steps/implement.md")` (relative
+An atom's task can live in a file: `Atom::new("implement").prompt_file("prompts/implement.md")` (relative
 to `rlt/`, or absolute) is read at every session start and hashed into `rlt/private/prompts.jsonl`,
 exactly like a loop's `prompt_file:`. `.prompt()` and `.prompt_file()` replace each other — a derived
 atom overrides its template's choice — and `rlt.run()` refuses an atom carrying both, or naming a
@@ -366,9 +366,9 @@ report; a consumer reads a missing report as `error`.
 
 ## Workflow building blocks (`relentless::workflow`)
 
-A process of named steps — a script, an agent's work verified and repaired, a condition, a human's approval —
+A process of named atoms — a script, an agent's work verified and repaired, a condition, a human's approval —
 needs the same few blocks in every driver. `relentless::workflow` has them, built on the calls above (no second
-execution model). A step's **key** is the first word of its name (`"2.5"` of `"2.5 Resolve bindings"`).
+execution model). An atom's **key** (its step in the run) is the first word of its name (`"2.5"` of `"2.5 Resolve bindings"`).
 
 ```rust
 use relentless::prelude::*;
@@ -384,9 +384,9 @@ fn drive() -> Result<(), Fatal> {
     let flow = Flow::new(Relentless::open(".")?, Run::from_args(&args)?)
         .history("reports/steps.jsonl")        // default rlt/private/steps.jsonl; a tracked path is committed
         .own(["task.md"])                      // what --reset never takes back
-        .on_failure(roles.step("worker", "repair", "/abs/repair.md"), 3);
-    flow.script_step("1 Fetch", &Evaluator::script("fetch", "scripts/fetch.sh"))?;
-    let design = Task::new(roles.step("worker", "2 Design", "/abs/design.md"))
+        .on_failure(roles.atom("worker", "repair", "/abs/repair.md"), 3);
+    flow.script_atom("1 Fetch", &Evaluator::script("fetch", "scripts/fetch.sh"))?;
+    let design = Task::new(roles.atom("worker", "2 Design", "/abs/design.md"))
         .check(Evaluator::script("design-ok", "evaluators/design.py"))
         .critic(roles.evaluator("critic", "design-review", "/abs/design-review.md"))
         .repairs(2);
@@ -400,36 +400,36 @@ fn drive() -> Result<(), Fatal> {
 
 | block | what it does |
 |---|---|
-| `Flow::new(rlt, Run)` | the run: `Run::from_args` reads `--from <key> [--note t | --note-file f [--decided]] [--reset] [--until <key>] [--reentries n]`; a step before `from` doesn't run, the `from` step always runs, the note leading its brief (`--decided`: the note is the humans' decision, and the `from` step adjusts its result to it, unchanged when it doesn't concern it), every later step is refreshed by its read set ([Re-entry and refresh](WORKFLOW_FILES.md#re-entry-and-refresh)); `--until` ends the run after that step |
-| `.history(path)` `.own(paths)` `.hooks(f)` `.on_start(f)` `.on_failure(step, max)` `.trust(rule)` | the step history; files `--reset` keeps; checks before and after every step (recorded as `hook`); what the driver does as a step starts; the repair (at most `max` re-entries and repairs in place per failed step of a run, kept in `rlt/private/repair.json` across the driver's processes, a restart `--from` a step included; a run from the start begins the count anew; past it the run exits 6); which of the repair's proposals go ahead without a human's yes (`rule(failed step, re-enter at)`) |
-| `.order(keys)` `.constraints(f)` | every step key of the driver in order, built or not, so `--until` ends the run before the first step after it even when the steps up to it never run; what a failed step must keep to (`f(flow, step) -> Option<String>`: its scope, its rubric), in the repair's brief |
-| `flow.script_step(name, &evaluator, ReadSet { reads, writes })` | a script does the step; met: its changes are committed, recorded `tool`; unmet: the step fails, and after the repair in place the script runs again. After a re-entry, `reads` (`Some`) and `writes` unchanged since its result: `refreshed`, the script doesn't run (`ReadSet::default()`: it reads everything, always runs) |
-| `flow.recover(name, why, &again)` | the driver's own failure that `again` can verify again (`Ok(None)`: met now): the repair may repair it in place, and when `again` is met the call returns and the step goes on; `flow.fail(name, why)` for one it can't verify again |
-| `flow.applies(name, &when)` | the step applies when `when` is met; otherwise recorded `skipped` with the reason, no session; a condition that errs fails the step |
-| `flow.task(&Task)` | an agent step: `Task::new(step)` `.check(j)` (several, in order) `.critic(j)` `.critic_context(t)` `.repairs(n)` `.first(script)` `.inputs(paths)` `.outputs(paths)` `.section(text)` `.voices(roles)`; returns `Outcome::{Done, Refreshed, Unchanged, Accepted(point), Unmet(why), NotReached}` |
+| `Flow::new(rlt, Run)` | the run: `Run::from_args` reads `--from <key> [--note t | --note-file f [--decided]] [--reset] [--until <key>] [--reentries n]`; an atom before `from` doesn't run, the `from` atom always runs, the note leading its brief (`--decided`: the note is the humans' decision, and the `from` atom adjusts its result to it, unchanged when it doesn't concern it), every later atom is refreshed by its read set ([Re-entry and refresh](WORKFLOW_FILES.md#re-entry-and-refresh)); `--until` ends the run after that atom |
+| `.history(path)` `.own(paths)` `.hooks(f)` `.on_start(f)` `.on_failure(atom, max)` `.trust(rule)` | the step history (one entry per atom result); files `--reset` keeps; checks before and after every atom (recorded as `hook`); what the driver does as an atom starts; the repair (at most `max` re-entries and repairs in place per failed atom of a run, kept in `rlt/private/repair.json` across the driver's processes, a restart `--from` an atom included; a run from the start begins the count anew; past it the run exits 6); which of the repair's proposals go ahead without a human's yes (`rule(failed atom, re-enter at)`) |
+| `.order(keys)` `.constraints(f)` | every atom key of the driver in order, built or not, so `--until` ends the run before the first atom after it even when the atoms up to it never run; what a failed atom must keep to (`f(flow, atom) -> Option<String>`: its scope, its rubric), in the repair's brief |
+| `flow.script_atom(name, &evaluator, ReadSet { reads, writes })` | a script atom: the script does the work; met: its changes are committed, recorded `tool`; unmet: the atom fails, and after the repair in place the script runs again. After a re-entry, `reads` (`Some`) and `writes` unchanged since its result: `refreshed`, the script doesn't run (`ReadSet::default()`: it reads everything, always runs) |
+| `flow.recover(name, why, &again)` | the driver's own failure that `again` can verify again (`Ok(None)`: met now): the repair may repair it in place, and when `again` is met the call returns and the atom goes on; `flow.fail(name, why)` for one it can't verify again |
+| `flow.applies(name, &when)` | the atom applies when `when` is met; otherwise recorded `skipped` with the reason, no session; a condition that errs fails the atom |
+| `flow.task(&Task)` | an agent atom: `Task::new(atom)` `.check(j)` (several, in order) `.critic(j)` `.critic_context(t)` `.repairs(n)` `.first(script)` `.inputs(paths)` `.outputs(paths)` `.section(text)` `.voices(roles)`; returns `Outcome::{Done, Refreshed, Unchanged, Accepted(point), Unmet(why), NotReached}` |
 | `flow.approval(name, doc, question, decisions, inputs)` | a human approves `doc`, writing their decisions first; after a re-entry before it, unchanged inputs (else the document): `refreshed`, the approval stands without asking |
-| `flow.reenter(key, note)` | the driver itself sends the run back with a decision: it ends this run and starts it again at a step the run has seen, with `note` and `--decided`, as after a proposal a human said yes to (counts as a re-entry, recorded `reentry`); e.g. a decision taken at an approval that an earlier step's result doesn't carry yet |
-| `workflow::run(drive)` | `driver::run`, then starts the run again at the step the repair or `reenter` chose, with its note |
+| `flow.reenter(key, note)` | the driver itself sends the run back with a decision: it ends this run and starts it again at an atom the run has seen, with `note` and `--decided`, as after a proposal a human said yes to (counts as a re-entry, recorded `reentry`); e.g. a decision taken at an approval that an earlier atom's result doesn't carry yet |
+| `workflow::run(drive)` | `driver::run`, then starts the run again at the atom the repair or `reenter` chose, with its note |
 | `Roles::load(file, names)` | named roles (`agent`, `model`, `effort`) from a YAML file; an agent that isn't installed is an error at load |
 
-An agent step, in order: after a re-entry before it, the refresh check (its `inputs` and `outputs` unchanged since its
+An agent atom, in order: after a re-entry before it, the refresh check (its `inputs` and `outputs` unchanged since its
 result, its checks met: `Refreshed` without a session; else recorded `stale` and run); the `first`
 script does what it can (nothing left and the evaluators met: done without a session); the worker's brief gets
 what is new first (the note, the changes since its result, the review to address), then its task, the
 driver's sections, the critic's rubric, the checks to run before finishing and a file for "I can't fix this";
-every session starts fresh, its repairs' too: what a step knows is in its brief and the project's files; then
-the checks in order, then the critic with the worker's task below its rubric. Only a step with `inputs` may be
+every session starts fresh, its repairs' too: what an atom knows is in its brief and the project's files; then
+the checks in order, then the critic with the worker's task below its rubric. Only an atom with `inputs` may be
 refreshed after a re-entry (one without them runs its task whole); one whose inputs or outputs changed adjusts its result
 to those changes (`Unchanged` when it changes nothing and its checks are met), one whose checks no longer hold runs its
 task whole. A
 repair is a fresh session with the review leading the brief and a file for disputes; the critic re-reviews only its earlier points and gets one repair
 round, after which its open point is accepted and returned. No further round when the worker can't fix it, a
-check fails exactly as before, or a check's evaluation is `blocked_by` another step's result. A failed step goes
+check fails exactly as before, or a check's evaluation is `blocked_by` another atom's result. A failed atom goes
 to the repair: its agent writes `outcome`, `reenter`, `cause` and `note` to the file its brief names. `fixed`: it
-repaired the cause in place, and the step's evaluators (a script step: its script) verify it again; met, the step
+repaired the cause in place, and the atom's evaluators (a script atom: its script) verify it again; met, the atom
 is done and the run goes on, recorded `repair` with the files it changed; still unmet, the run ends.
 `reenter`: an approval is never a re-entry point; a yes ends the run, and `workflow::run` starts it again.
-`escalate` (or no step): the run ends for a human. Repairs in place and re-entries share the repair's limit.
+`escalate` (or no atom): the run ends for a human. Repairs in place and re-entries share the repair's limit.
 
 A task with `voices` (roles: agent, model, effort) is discussed before the worker's session (A-36): each voice
 writes a position on the task on its own, then in turn each reads the others' latest, agrees or disagrees with
@@ -438,7 +438,7 @@ evidence, keeps, changes or drops its own points (for evidence, not to meet the 
 three rounds. The voices read the task with its sections but not how it is reviewed, and change nothing in the
 project (their positions are in the flow's scratch folder); the worker then gets their last positions, carries
 out what they agree on and names each point it decided where they don't. Recorded `discussion` (met when they
-agreed); a refresh doesn't discuss again; a voice that writes no position fails the step. Worth its sessions
+agreed); a refresh doesn't discuss again; a voice that writes no position fails the atom. Worth its sessions
 where one agent's blind spots cost most, with voices of comparable strength: a weaker voice tends to defer.
 
 The files a brief names (`flow.scratch(file)`, `flow.wrapper(file, command)`) live in the flow's own folder
@@ -619,8 +619,8 @@ Without a `Relentless` at hand, build a `relentless::check::term::Scope` (inputs
 call `check::term::workflow(&term, &scope)`.
 
 A term parsed from a workflow file runs here too (`relentless::workflow::term::parse`): an agent atom's YAML keys map onto
-an `Atom`; a key only the process runner has (a role by name, a critic, a review, a gate's `owner`) is an `Err` naming it.
-`rlt run` still lowers a file onto the loop engine and the process runner; this interpreter is the general case.
+an `Atom`; a key only the runner has (a role by name, a critic, a review, a gate's `owner`) is an `Err` naming it.
+`rlt run` still lowers a file onto the loop engine and the runner; this interpreter is the general case.
 
 ### Modules
 

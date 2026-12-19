@@ -4,142 +4,59 @@ Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; t
 
 ## Unreleased
 
-### Changed
-- **The vocabulary of the rework (stage 1), everywhere and without aliases.** Old names are removed, not deprecated:
-  - verifier → **evaluator** (every kind: script, rubric, declared, metric, score, template, command): `Evaluator`,
-    `EvaluatorCtx`, `MetricEvaluator`, `ScoreEvaluator`, YAML `evaluators:` (declared) and `evaluator:` (run settings,
-    `evaluator_agent`/`_model`/`_timeout`/`_image`), `evaluator_cache`, `any_evaluator_error`, the `rlt/evaluators/` and
-    `~/.rlt/evaluators/` folders, `rlt evaluate <file> <name>` (was `rlt verify`), the loop stage `evaluate`.
-  - verdict → **evaluation**: `Evaluation`, `EvaluationRecord`, `rlt/private/evaluations.jsonl`; `met` and `value` stay.
-  - `skip_verifiers` → **`stage_only`**.
-  - stop guard → **inline evaluator**: `evaluators.<n>.inline`, `Atom::inline`, `Evaluator::inline`, the hidden
-    `rlt inline-hook --spec` (was `rlt guard`), `src/inline/`, `rlt/private/inline/`.
-  - keep-or-roll-back gate → **attempt**: `rlt.attempt()`, `AttemptOutcome`, `AttemptFailure`, `AttemptState`,
-    `rlt/private/attempt.json`, the call record and loop stage `attempt`.
-  - checkpoint → **gate**: process step `kind: gate`, gate labels `G<k>` (were `CP<k>`), template names `{{ gate.<id> }}`,
-    `rlt.gate_bool`/`gate_choose`/`gate_input` (were `hil_*`), the worker's `rlt gate bool|choose|input` (was `rlt hil`),
-    `GET /api/gate` (was `/api/checkpoint`).
-  - task force → **repair**: `repair:` in a process file, `RepairSpec`, the `repair` history kind, `defaults/repair.md`.
-    A step's own fix round, which shared the word, is a **round** (stage 2; stage 1 called it a retry, which is the policy
-    for re-running a session that failed for an infrastructure reason): history kind `round`, `rounds`, `why_rounds`,
-    `round_at` and the state `after_rounds` in the process report, the `round` category and part of the profile.
-  - the driver's `Step` → **`Atom`**, `StepOutcome` → **`AtomOutcome`**.
-  - Schemas: `docs/schemas/report.v5.json` and `status.v3.json`; the older report and status schemas are deleted.
-- **One workflow-file form (rework stage 2): `workflow:` is a TERM of the algebra.** The loop file (`steps:` + `sequence:`)
-  and the process file (`phases:` of `kind:` steps) are gone, not aliased; a file in either old form is refused.
-  - The term (`src/workflow/term/`): an atom's name, the atoms `agent`, `script`, `gate`, `condition` (was `kind: outside`),
-    `exam`, `skip` (was `kind: planned`), and the combinators `seq` (with `id`/`name`: a phase), `until` + `do` + `max`,
-    `when` + `do` + `else`, `choice` (+ `until`; a ladder's tiers), `par` (was `kind: parallel`), `each` + `do` (was
-    `kind: each` + `items`/`steps`), `attempt` + `keep_if`. Each atom carries its contract: `precondition`,
-    `postcondition` (was a process step's `evaluators`), `invariant`, `reads`/`writes` (were `settings.inputs`/`outputs`);
-    an agent atom's own bound `max` (was `repairs`). A step's `settings:` keys are the atom's own keys now; `prompt:` of a
-    process step is `prompt_file:`; `parallel:` (lane settings) is `lanes:`; a process's `settings.defaults` is the
-    top-level `defaults:`; `ladder: { tool_run, tool_commits, tools }` is `tools: { run, commits, available }`.
-  - Top level: `atoms:` (was the loop's `steps:`), one `invariant:` block — `conditions` (was `invariants`), `ratchet`,
-    `no_regression` (was `gate_regressions`, and a process's `on_regression`), `protected` (was `write_deny`, also per
-    atom) — and `limits`, `abort_if`, `notify_if`, `notify`, `groups`, `oscillation_window`,
-    `merge_requires_improvement` at the top level. `done_if` is the top-level `until` of the term. A loop entry's
-    `times:` is gone (name the atom n times).
-  - The interpreter is a lowering onto the existing machinery: a top-level `until` over atom names runs on the loop
-    engine, a `seq` of phases on the process runner; any other shape, and a key the chosen engine does not take, is a
-    `rlt check` problem at its dotted path: `not interpretable yet: …`.
-  - `rlt schema workflow` (was `rlt schema loop|process`); `rlt check` paths are the new keys (`atoms.w.isolation`,
-    `workflow.do.seq[1].until`, `invariant.ratchet.cc`); `rlt init` writes the new form.
-- **The Rust API speaks the algebra (rework stage 3).** Direct style stays the general case; old names are removed:
-  - `rlt.step(&atom)` → **`rlt.run(&atom)`**, `rlt.evaluator(&e)` → **`rlt.evaluate(&e)`** (an `Evaluation`),
-    `AtomOutcome.step` → `atom`, `rlt.replays_step` → `replays_run`, the ledger record `kind: step` → **`kind: run`**
-    (`CallRecord::Run`; a `calls.jsonl` written before is not replayed). The process runner's `Proc::run(ctx, cmd)` is
-    `run_command`.
-  - **`rlt.rollback()`**: closes the span by discarding it whatever the evaluators say (counts as a rollback).
-  - **`rlt.run_workflow(&term)`**: a direct interpreter of a `Workflow` term on the facade's calls, every shape: `seq`,
-    `until`, `when`/`else`, `choice` (each try an attempt, an unmet one rolled back), `attempt` + `keep_if`, `par` (forks,
-    merged in order), `each`, and the atoms (an agent atom's YAML keys mapped onto an `Atom`; a key only the process runner
-    has is an error naming it). Names resolve through `.evaluators([..])` (else `rlt/evaluators/<name>.{sh,md}`) and
-    `.atoms([(name, term)])`. A workflow file is still lowered onto the loop engine and the process runner.
-  - **`relentless::algebra`** (in the prelude): `seq`, `until`, `when`, `when_else`, `choice`, `choice_until`, `par`,
-    `each`, `attempt`, `attempt_keep_if`, `agent`, `script`, `gate`, `condition`, `skip`, `named`, `func`; `>>` is `seq`,
-    `|` is `choice`; `Contract::default().pre(c).post(check)`.
-  - **A Rust function as an atom**: `Workflow::Func` (`Func`: a name, a `Contract`, `Fn(&Relentless) -> Result<bool, Fatal>`).
-  - `examples/algebra.rs`: `examples/graph.rs`'s flow as a term. `docs/RUST_API.md` covers terms.
-- **Contracts at run time (rework stage 4)**, the same rules on the loop engine, the process runner and the interpreter
-  (`src/core/contract.rs`; `docs/WORKFLOW_FILES.md`, "Contracts at run time"):
-  - `precondition` is read before an atom runs; one that does not hold keeps it from running and ends the run with the
-    reason (loop engine: abort, exit 3; process runner: halt, exit 3; interpreter: `Err`). No longer "not interpretable
-    yet" on the process runner.
-  - **The write check**: an atom that declares `writes` (globs; a pattern covers what is under a directory it matches) may
-    change nothing else since it started — new, changed and deleted files count; what git ignores, `rlt/` and `.gitignore`
-    don't (on the process runner neither do the run's records). A violation fails the atom like an unmet postcondition:
-    the loop engine rolls the session back, the process runner and the interpreter send it to its next round (the
-    process runner then to the repair). No `writes`, no check.
-  - **One invariant, per run and per atom**: an atom's own `invariant` (`conditions`, `ratchet`, `no_regression`,
-    `protected`) is added to the run's. Conditions met at an atom's start must stay met; a ratcheted number may not get
-    worse than at its start. The process runner takes the run's `invariant.conditions`, `ratchet` and `protected` too (its
-    regression rule stays the run's `no_regression`; an atom's own is refused there and in the interpreter).
-  - The loop engine runs an atom's `postcondition` (conditions, beside the workflow's `until`; unmet: the session is
-    rolled back), `writes`, `reads` (recorded) and its whole `invariant`; the evaluators they name join the run-set.
-    `postcondition` and `writes` on a `stage_only` atom are refused.
-  - `reads` are recorded, not enforced. `Invariant` is in the prelude; `Verified.rejected` carries why a span is rolled back.
-- **`rlt check` on the term (rework stage 5)**: one static analysis of a `Workflow` (`relentless::check::term::workflow`,
-  `Relentless::check(&term, inputs)`; `docs/WORKFLOW_FILES.md`, "What `rlt check` verifies on the term"), each finding an
-  error or a warning at its dotted path:
-  - **wiring**: an atom's declared `reads` must be covered by the new top-level **`inputs:`** (globs the workflow takes
-    from outside) or by the `writes` of an atom that runs before it on every path (`when`/`choice`: what every branch
-    writes; a `par` branch never sees a sibling's); not covered: an error, undecidable: a warning.
-  - **parallel safety**: `par` branches (and the lanes of an `each` with `lanes`) whose `writes` may overlap: an error; a
-    branch without `writes`: a warning.
-  - **conditions**: every condition parses and names evaluators that resolve (the interpreter: every position; the process
-    runner: `precondition` and `invariant`; the loop engine's stay the assembly's).
-  - Globs are compared by `protect::overlap::relate` (subset / disjoint / overlap-or-undecidable).
-  - The process check reads `{{ item }}` in an atom's `reads`/`writes` inside an `each` (they are rendered per item).
-  - Examples: `mixed-agents` lists its `inputs:`; `parallel`, `parallel-steps` and `remote-session` declare their lanes'
-    `writes`. The process shape's `rlt check` evaluation gains `warnings`.
-- **Refresh by read set (rework stage 6)**, the algebra's `refresh(s) = u_s + ¬u_s·s`: after a re-entry (`--from`, a repair's,
-  a gate's decision), every atom after the re-entry point that declares `reads`, has a last met result in the record, and
-  whose `reads` and declared `writes` are unchanged since that result's commit (committed or not, new and deleted files
-  too; rendered per `each` item) is not run: its postcondition is asked instead (an agent's and an exam's checks, as
-  conditions; a script's is its run, a gate's the humans' yes), and met, it is recorded **`refreshed`** and counts as met.
-  Otherwise it is recorded **`stale`** with why and runs as usual (reads changed: an agent adjusts its result to the diff;
-  postcondition unmet: its task whole). One rule for agents, scripts, exams and gates (`src/workflow/refresh.rs`,
-  `Flow::refreshing`/`refresh_check`; `docs/WORKFLOW_FILES.md`, "Re-entry and refresh"; `examples/refresh` with its
-  scenario). It replaces the old rules, not aliased:
-  - an agent with unchanged `inputs` was `unchanged` without asking its checks: now `refreshed` only when they hold
-    (`Outcome::Refreshed`; `Outcome::Unchanged` is now only a run again that changed nothing, its checks met);
-  - script steps always ran: now refreshed like any atom (`Flow::script_step(name, &script, ReadSet { reads, writes })`);
-  - an approval with unchanged inputs was recorded `approval` "unchanged since its approval": now `refreshed`;
-  - the re-entry atom itself always runs: re-entered with a decision (`--decided`) and its reads unchanged, it gets a
-    session with the decision leading its brief (it was skipped); the decision reaches it as the note, so `rlt check` no
-    longer requires a gate's owner to read the decisions file;
-  - a changed declared `writes` (someone else changed the result) reruns the atom; `Task::outputs` declares them.
-  - `rlt show --report map` and the web process page show the state `refreshed`; the timeline and profile list the
-    `refreshed` and `stale` lines. `git::unchanged_since` is replaced by `workflow::changed_since` (the working tree, the
-    changed files). The interpreter has no re-entry: it reruns.
-- **Modules (rework stage 7)** (`src/workflow/modules/`; `docs/WORKFLOW_FILES.md`, "Modules"; `docs/RUST_API.md`,
-  "Modules"; `examples/modules` with its scenario):
-  - A **module** is a folder with a `module.yaml`: `name`, `version`, `dependencies: [{name, path}]` (local folders,
-    relative to the module's) and `exports: { <export>: <file>[#<atom>] }` (a workflow file of the module: its
-    `workflow:` term, or one of its named atoms). Rust: `Module::load(dir)`, or `Module::new(name, version, dir)` with
-    `.depends_on(name, path)`, `.export(name, term)`, `.export_file(name, "<file>#<atom>")`.
-  - A workflow file lists its direct dependencies under **`modules: [<path>]`** (Rust: `rlt.modules([module, …])`).
-  - The term node **`import: <module>.<export>`** (one word in both: Rust `import("greet.hello")` in
-    `relentless::algebra`, `rlt.import("greet.hello")` for the resolved term, `Workflow::Import`, `Import`), with
-    **`with:`** (variables bound for the imported workflow) and **`slots:`** (the export's parameters, filled by its
-    caller; the one kind built: `postcondition:`, conditions ADDED to the export's postcondition, their evaluators
-    resolved in the caller's scope; Rust `Import::post`). Every export offers the `postcondition` slot; any other slot
-    name is refused.
-  - The imported term is the export's with its named atoms inlined and its paths rebased to its module's folder: prompt,
-    rubric and section files, every command's script, and an evaluator named bare (`greeted`) that the module holds in
-    `evaluators/`. Project paths (`reads`, `writes`, a gate's `doc`) stay the project's.
-  - Both interpreters run it: `Relentless::run_workflow` (`with:` bound while it runs, readable with the new
-    `rlt.var(name)`; on an atom export the slot joins its postcondition, on a combinator it is checked after it) and the
-    YAML path (the lowering places the imported term where the import stands; a `seq` export's atoms are spliced into the
-    phase; `with:` joins the run's variables, and the same variable bound to two values, a slot on a combinator export
-    or an import of a loop-shaped file are located "not interpretable yet"). `Process::load(path)` reads a file with its
-    imports resolved (every command that reads a process file uses it).
-  - Checked by `rlt check` and `Relentless::check`: rule 1 (a module's workflows import only from its declared
-    dependencies, the top-level workflow only from its `modules:`), rule 2 (no cycle; the cycle's path is named), an
-    unknown module or export, a module whose folder holds another name; stage 5's wiring and parallel checks see the
-    imported atoms' `reads` and `writes`. A problem inside a module sits at `<module>.<export>.<path>`.
-  - The lookup is an exact name among the declared modules (`Modules::lookup`), to be replaced by the resolver.
+### Changed: the rework, the algebra as the foundation
+Every workflow is now a **term** of one algebra, in Rust (the general case) or in YAML (a special case of it). Old names,
+forms and keys are removed, not aliased; a file in an old form is refused.
+
+- **Vocabulary.** verifier → **evaluator** (`Evaluator`, `evaluators:`/`evaluator:`, `rlt/evaluators/`, `rlt evaluate`),
+  verdict → **evaluation** (`Evaluation`, `evaluations.jsonl`), `skip_verifiers` → `stage_only`, the stop guard →
+  **inline** evaluators (`inline:`, `Atom::inline`, hidden `rlt inline-hook`), the keep-or-roll-back gate → **attempt**
+  (`rlt.attempt()`, `AttemptOutcome`/`AttemptFailure`/`AttemptState`, `attempt.json`), checkpoint → **gate** (`gate:`,
+  labels `G<k>`, `{{ gate.<id> }}`, `rlt.gate_bool`/`gate_choose`/`gate_input`, `rlt gate`, `/api/gate`), task force →
+  **repair** (`repair:`), an atom's own fix round → **round** (`rounds`, `why_rounds`; `retry` is only the policy for a
+  session that failed for an infrastructure reason), the driver's `Step` → **`Atom`**. Schemas `report.v5`, `status.v3`.
+- **One workflow-file form.** Run-level settings and `workflow:`, a term: atoms `agent`, `script`, `gate`, `condition`,
+  `exam`, `skip` (or an atom's name under `atoms:`), combined by `seq` (with `id`/`name`: a phase), `until` + `max`,
+  `when` + `else`, `choice` (ordered tries, each an attempt), `par`, `each`, `attempt` + `keep_if`, `import`. Each atom
+  carries its contract: `precondition`, `postcondition`, `invariant`, `reads`, `writes`; an agent atom its `max` rounds.
+  The top level: `atoms:`, one `invariant:` block (`conditions`, `ratchet`, `no_regression`, `protected`), `repair:`,
+  `inputs:`, `modules:`, `limits`, `abort_if`, `notify_if`. The loop file's `done_if` is the term's `until`; the process
+  file's `kind:` steps, `ladder`, `parallel:`, `settings.inputs/outputs` are atoms, `choice`, `lanes:`, `reads`/`writes`.
+  `rlt schema workflow`; `rlt check` paths in the new keys; `rlt init` writes the new form. `rlt run <file>` lowers the
+  term onto two interpreters: the loop shape (a top-level `until` over atom names) onto the loop engine, every other
+  shape onto the runner; a shape neither runs is a located "not interpretable yet".
+- **The Rust API speaks the algebra.** `rlt.run(&atom)` (was `step`), `rlt.evaluate(&e)`, `rlt.rollback()`, the ledger
+  record `kind: run`. `rlt.run_workflow(&term)` interprets every shape on the facade's calls. `relentless::algebra` (in
+  the prelude): `seq`, `until`, `when`, `choice`, `par`, `each`, `attempt`, `agent`, `script`, `gate`, `condition`,
+  `skip`, `named`, `func`, `import`; `>>` is `seq`, `|` is `choice`. `Workflow::Func`: a Rust function as an atom with a
+  contract. Direct style (`a(); b();`) stays the general case (`examples/fix_add.rs`; a term: `examples/algebra.rs`).
+- **Contracts at run time**, by one set of rules on the loop engine, the runner and the interpreter
+  (`src/core/contract.rs`): an unmet precondition keeps the atom from running and ends the run (exit 3); the **write
+  check** fails an atom that changed a file outside its `writes`; one invariant per run and per atom (conditions stay
+  met, ratcheted numbers get no worse, protected paths do not change).
+- **`rlt check` on the term** (`Relentless::check(&term, inputs)` in Rust): **wiring** (every `reads` is covered by
+  `inputs:` or by the `writes` of atoms that run before it on every path), **parallel safety** (overlapping `writes` of
+  `par` branches or `each` lanes), conditions that parse and resolve; each finding an error or a warning at its path.
+- **Refresh by read set.** After a re-entry (`--from`, a repair's or a gate's decision), an atom after the re-entry point
+  whose `reads` and `writes` are unchanged since its last met result is not run: its postcondition is asked instead and,
+  met, it is recorded **`refreshed`**; otherwise **`stale`** with why, and it runs. One rule for agents, scripts, exams
+  and gates (`src/workflow/refresh.rs`); the map, timeline, profile and web process page show both states.
+- **Modules.** A folder with `module.yaml` (`name`, `version`, `dependencies`, `exports: { <export>: <file>[#<atom>] }`);
+  a workflow lists `modules: [<path>]` and imports `import: <module>.<export>` with `with:` (variables) and `slots:`
+  (the export's parameters, filled by the caller: `postcondition:` adds conditions). Rust: `Module`, `rlt.modules([..])`,
+  `import(..)`, `rlt.var(name)`. `rlt check` enforces rule 1 (imports only from declared dependencies) and rule 2 (no
+  cycles). The lookup is an exact name (`examples/modules`).
+- **Names everywhere.** The internal modules and types follow the vocabulary: `crate::loop_engine` (was `loop_`),
+  `crate::workflow::runner` (was `workflow::process`) with `runner::choice` and `runner::tries` (were `ladder`, `tiers`),
+  `runner::format::Node` (was `Step`) with `Kind::{Par, Condition, Skip}` (were `Parallel`, `Outside`, `Planned`),
+  `runner::format::Program` (the lowered program, `term::to_runner`), `WalkEntry`, `AtomBody`, `ResolvedAtom`, `AtomContract`,
+  `AtomSettings`; in the Rust API `Roles::atom(..)` (was `step`), `Flow::log()` (was `steps`), `Flow::script_atom`,
+  `EvaluatorCtx::atom()`. A choice's tries are tries: the project settings' `choice:` (was `ladder:`), the history kind
+  `try` (was `tier`), the decider's answer `try:`; `rlt/private/workflow.json` notes the type `runner` (was `process`);
+  `rlt run --help` groups its flags under "Loop engine" and "Runner". The run log, the TUI, `rlt status` and the web UI
+  say `until` where they said `done_if`, and atom where they meant one. "step" stays only for a position of a run: the step
+  key (`--from`/`--until`), `{{ step.<id> }}`, `RLT_STEP` and the records' `step` fields. README, AGENTS.md and the docs
+  are rewritten around the algebra, Rust first; `tests/names.rs` fails the build when an old word comes back.
 
 ## 0.8.3 (2026-12-14)
 

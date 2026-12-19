@@ -38,7 +38,7 @@ read* what comes back; rlt owns process management, git, isolation and verifying
 
 It is used in two roles, possibly by two different backends in one run:
 
-- **the worker** (the role `worker`, or the role a step names): one fresh agentic session per loop step,
+- **the worker** (the role `worker`, or the role an atom names): one fresh agentic session per run of an agent atom,
   `session_command` + the per-line parsers;
 - **the ruler** (the role `ruler`): non-agentic, read-only `one_shot` calls for `.md` (LLM) evaluators and the
   summarizer.
@@ -81,7 +81,7 @@ Three traps, each of which shipped once (`src/backend/mod.rs`, "Three traps"):
 And one more that is not a trap but a rule: **stdin is `/dev/null`**. `codex exec` blocks forever on
 stdin EOF as a non-TTY child; Copilot ignores piped stdin when `-p` is given. The prompt goes on argv.
 (rlt keeps the argv short: the worker's prompt is a fixed pointer at `rlt/private/INSTRUCTIONS.md`,
-`loop_::INSTRUCTIONS_POINTER`, and the backend does not need to care how long the brief is.)
+`loop_engine::instructions_pointer`, and the backend does not need to care how long the brief is.)
 
 ## The capability flags: refuse rather than degrade
 
@@ -94,7 +94,7 @@ serialized as-is into `rlt doctor --json`, so their names are a stable interface
 
 | flag | true means | a config that needs it | when `false` | Claude / Codex / Copilot |
 |---|---|---|---|---|
-| `reports_output_tokens` | `parse_usage` yields output tokens | `limits.tokens`, `over_budget` in `done_if`/`abort_if` | refused at startup | ✅ / ✅ / ✅ |
+| `reports_output_tokens` | `parse_usage` yields output tokens | `limits.tokens`, `over_budget` in `until`/`abort_if` | refused at startup | ✅ / ✅ / ✅ |
 | `reports_cost_usd` | `parse_result` yields `cost_usd` in **dollars** (a credit multiplier is not dollars) | `limits.cost`, `over_cost` | **warning** if `spend_ceiling_hint()` names a self-cap (the guard is inert, the run is still bounded), else refused | ✅ / ❌ / ❌ (hint: `--max-ai-credits`) |
 | `supports_effort` | `session_command` passes `spec.effort` | a non-empty `effort:` | refused at startup | ✅ / ✅ (`-c model_reasoning_effort=`, `max` clamps to `high`) / ✅ |
 | `supports_one_shot` | `one_shot` is a read-only call: tools that write are denied, MCP off, **worker-writable repo config ignored** | an rubric evaluator, or `summary.enabled`, on the **ruler** | refused at startup (your `one_shot` may then be `unreachable!()`) | ✅ / ✅ / ✅ |
@@ -265,7 +265,7 @@ and the unknown-agent error listing. `src/doctor/json.rs` asserts doctor reports
 `src/driver/types.rs` asserts the driver's `Agent` enum names exactly `KNOWN`.
 
 End to end: the suites shim a fake CLI on `PATH` (`tests/cli.rs` `project_with_fake_claude`,
-`scripts/e2e.sh` §9k shims a fake `codex` for a per-step agent override). Add a fake for the new
+`scripts/e2e.sh` §9k shims a fake `codex` for a per-atom agent override). Add a fake for the new
 binary where a test exercises agent selection. `scripts/e2e_real.sh` runs the real Claude CLI against
 a real model; a real run of the new CLI through `rlt run` is the final check before shipping, and it
 is what caught Copilot's `auto` + `effort` conflict, which no unit test could.
@@ -299,7 +299,7 @@ is what caught Copilot's `auto` + `effort` conflict, which no unit test could.
 ## Command agents and the experimental presets
 
 A CLI that needs no parser of its own is described in YAML and driven by the **command harness**
-(`src/backend/command.rs`): `agents: { <name>: { command, output, fields, capabilities, ... } }` at the top level of a loop or a workflow file of the process shape; a role's
+(`src/backend/command.rs`): `agents: { <name>: { command, output, fields, capabilities, ... } }` at the top level of a workflow file; a role's
 `agent: <name>` then picks it like a shipped one. It is honest by construction: it sets only
 the capability flags it is told, shows each output line, and the exit code decides success. `fields` says where
 `json_lines` output holds the text, tokens, cost and session (JSON pointers, `type=/pointer` to look only at lines of that
@@ -329,7 +329,7 @@ replace the synthetic file, and clear the flag.
 
 - **Tokens, model and cost, each only if the stream says it.** `fields` has `tokens` (output), `input` (uncached),
   `cache_write`, `cache_read`, `model` and `cost`; a kind with no field, or a line that lacks it, stays **unknown** in the
-  report, never zero. `cost_adds: true` says each line's cost is that step's own and they add up (OpenCode prices each step;
+  report, never zero. `cost_adds: true` says each line's cost is its own and they add up (OpenCode prices each of its turns;
   the default is a session total whose last value wins). The token ceiling (`limits.tokens`) counts **output** tokens only:
   OpenCode reports `reasoning` tokens separately and they are not counted. OpenCode's recorded stream names no model, so its
   model is unknown; and it reports `cost: 0` for a model it has no price for, which reads as a free session: until a
@@ -337,17 +337,17 @@ replace the synthetic file, and clear the flag.
 - **`check_flags: true`** makes the preflight (and `rlt doctor`) run the CLI's own `--help` (of the subcommand the command
   names, `opencode run --help`) and refuse, before the loop starts, a command that passes a `--flag` the help does not list,
   naming the flag and the CLI's version. The OpenCode preset has it.
-- **`unconfinable: "<why>"`** refuses `isolation: sandbox` and `isolation: container` for a step of that agent. The
+- **`unconfinable: "<why>"`** refuses `isolation: sandbox` and `isolation: container` for an atom of that agent. The
   wrapper confines the process rlt starts; a CLI that hands the session to a **shared background server** (OpenCode may)
   does its work outside it. The OpenCode preset sets it until its confinement is verified; `isolation: none`, or an `agents:`
   entry of the same name without the key (after you verified a private server stays inside the tier), runs it.
 - **A command agent is only the worker.** It is no ruler (`supports_one_shot` is false), so the summarizer and the rubric
   evaluators (`.md` files) still run on `claude`, `codex` or `copilot`: choosing OpenCode as the worker does not make the
   workflow OpenCode-only. For a run with no other agent, use script evaluators and `summary: { enabled: false }`.
-- **A small task through a big agent.** The brief is exactly the step's prompt (plus the news and the reason of the last
+- **A small task through a big agent.** The brief is exactly the atom's prompt (plus the news and the reason of the last
   unmet evaluation), written to `rlt/private/harness-brief.md`; rlt adds no instructions of its own. What an agent does beyond it
   (a wiki, long exploration) comes from the CLI's own agent configuration and the project's instruction files: pass its flags
-  for a lighter agent in `worker_args`, or keep the step prompt narrow ("change only add.py").
+  for a lighter agent in `worker_args`, or keep the atom's prompt narrow ("change only add.py").
 
 ## Investigated, not implemented
 

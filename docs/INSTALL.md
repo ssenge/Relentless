@@ -2,7 +2,7 @@
 
 `rlt` has two parts that install separately:
 
-1. **The `rlt` binary** — the loop engine, on your shell `PATH`.
+1. **The `rlt` binary** — the engine, on your shell `PATH`.
 2. **The `/rlt:*` skills** — a plugin (a plugin can't put a binary on your PATH, so this is a
    separate step). They work on **all three agents**.
 

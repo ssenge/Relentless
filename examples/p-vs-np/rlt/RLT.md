@@ -19,5 +19,5 @@ Your job each session is HONEST, MECHANICALLY-VERIFIED partial progress.
 
 # Evaluators (your Definition of Done, and the guards)
 - `lemmas_verified` — count of Lean-checked, sorry-free lemmas (target 20). Watch it climb.
-- `proof_verified`  — the full proof (unreachable) + `paper_written` → `done_if`.
+- `proof_verified`  — the full proof (unreachable) + `paper_written` → the workflow's `until`.
 - `no_sorry`        — soundness invariant; a smuggled gap aborts the run.

@@ -12,8 +12,8 @@ onto the machinery it already has ([Which engine runs a term](#which-engine-runs
 
 - **the loop shape** — a top-level `until` over named agent atoms: one job, repeated in fresh sessions until the condition
   holds, runs on the loop engine ([The loop shape](#the-loop-shape)).
-- **the process shape** — a `seq` of phases, each a `seq` of atoms, `when`s, `each`es, `par`s and `choice`s: steps each
-  verified, gates for humans, loops over lists, runs on the process runner ([The process shape](#the-process-shape)).
+- **the process shape** — a `seq` of phases, each a `seq` of atoms, `when`s, `each`es, `par`s and `choice`s: atoms each
+  verified, gates for humans, loops over lists, runs on the runner ([The process shape](#the-process-shape)).
 
 A term neither can run yet is a `rlt check` error at its path (`not interpretable yet: …`). The sections every shape
 needs are spelled the same: [roles](#roles), [evaluator declarations](#evaluator-declarations) and the
@@ -28,7 +28,7 @@ rlt plan <file>                                 # the loop shape: run every eval
 rlt evaluate <file> <name>                      # the loop shape: run one evaluator once, print its evaluation
 rlt doctor [<file>]                             # this host: the agents, the isolation tiers, what the file asks for
 rlt show <file> --list | --overview             # the process shape: its numbered steps; a table per phase
-rlt show <file> --brief <step> <project>        # the process shape: what a step's worker and critic get
+rlt show <file> --brief <step> <project>        # the process shape: what the atom's worker and critic get
 rlt show <file> --report <kind> <project>       # the process shape: what a run left, as a map, a timeline or a profile
 ```
 
@@ -36,13 +36,13 @@ rlt show <file> --report <kind> <project>       # the process shape: what a run 
 
 | flag | engine | does |
 |---|---|---|
-| `--resume` | both | continue the project's last interrupted run of this file ([loop engine](#rlt-run---resume), [process runner](#the-web-ui-of-a-process)). The run record names the file, and `--resume` with a different file is refused. |
+| `--resume` | both | continue the project's last interrupted run of this file ([loop engine](#rlt-run---resume), [runner](#the-web-ui-of-a-process)). The run record names the file, and `--resume` with a different file is refused. |
 | `--max-sessions <n>` | loop | stop after this many sessions; `0` (the default) falls back to `limits.sessions` |
 | `--detach` | loop | run in the background: write `rlt/private/run.pid`, log to `rlt/private/run.log` |
 | `--report-json` | loop | send every log line to `rlt/private/run.log` and print only the [run report](#the-run-report-rltprivatereportjson) when the run ends |
 | `--base-branch <branch>` | loop | the branch the sessions start from and merge into; overrides `session_isolation.base_branch`. Must name an existing commit. |
 | `--from <step>`, `--until <step>` | process | start at a step, stop after one ([Identity, numbers and names](#identity-numbers-and-names)) |
-| `--note <text>` \| `--note-file <file>` `[--decided]` | process | what a later step found wrong with the result of the step `--from` names: it leads that step's brief. `--decided`: the note is what humans decided at an approval, not a fault, and the step adjusts its result to it (unchanged where it doesn't concern it). The steps after it are [refreshed by their read set](#re-entry-and-refresh) |
+| `--note <text>` \| `--note-file <file>` `[--decided]` | process | what a later atom found wrong with the result of the atom `--from` names: it leads that atom's brief. `--decided`: the note is what humans decided at an approval, not a fault, and the atom adjusts its result to it (unchanged where it doesn't concern it). The atoms after it are [refreshed by their read set](#re-entry-and-refresh) |
 | `--reset` | process | with `--from`: take back what the run changed from that step on (the `run.own` files excepted) |
 | `--reentries <n>` | process | how often the repair already sent this run back (a restart carries the count on) |
 | `--scenario <scenario.yaml>… --projects <dir> [--keep]` | process | play the process with scripted agents ([Scenarios](#scenarios)) |
@@ -79,14 +79,14 @@ workflow:                                      # THE term
 | key | engine | what |
 |---|---|---|
 | `roles` | both | the roles the atoms run as ([Roles](#roles)) |
-| `evaluator` | both | `{ timeout, evidence_max_mb, image }`: every evaluator's time limit (default 300 s on the loop engine, 3600 s on the process runner); `evidence_max_mb` and `image` are the loop engine's |
+| `evaluator` | both | `{ timeout, evidence_max_mb, image }`: every evaluator's time limit (default 300 s on the loop engine, 3600 s on the runner); `evidence_max_mb` and `image` are the loop engine's |
 | `evaluators` | both | evaluators declared by name, or a file evaluator's settings ([Evaluator declarations](#evaluator-declarations)) |
-| `defaults` | both | inherited by every agent atom: `worker_args`, `state`, `role_prompt(_file)`, `isolation`, `image` (loop engine); `worker`, `critic`, `max`, `reads`, `writes`, `tools`, `first`, `note` (process runner); `retry`, `timeout` (both) |
+| `defaults` | both | inherited by every agent atom: `worker_args`, `state`, `role_prompt(_file)`, `isolation`, `image` (loop engine); `worker`, `critic`, `max`, `reads`, `writes`, `tools`, `first`, `note` (runner); `retry`, `timeout` (both) |
 | `atoms` | both | named agent atoms (the loop's palette); a term names one by its key |
-| `invariant` | both | `conditions`, `ratchet`, `protected`, `no_regression` (on the process runner `true` rolls back, the default annotates); every atom's own `invariant` is added to it ([Contracts at run time](#contracts-at-run-time)) |
+| `invariant` | both | `conditions`, `ratchet`, `protected`, `no_regression` (on the runner `true` rolls back, the default annotates); every atom's own `invariant` is added to it ([Contracts at run time](#contracts-at-run-time)) |
 | `abort_if`, `notify_if`, `notify`, `limits`, `groups`, `oscillation_window`, `merge_requires_improvement` | loop | [the run-level conditions and ceilings](#the-run-level-keys) |
 | `repair` | process | what looks for a failed atom's cause ([The repair, hooks, the cache](#the-repair-hooks-the-cache)) |
-| `vars`, `vars_file`, `dirs`, `settings`, `run`, `deny`, `tools`, `ui`, `user_settings`, `user_env`, `preflight` | process | [the process runner's settings](#the-file-1) |
+| `vars`, `vars_file`, `dirs`, `settings`, `run`, `deny`, `tools`, `ui`, `user_settings`, `user_env`, `preflight` | process | [the runner's settings](#the-file-1) |
 | `agents`, `min_free_disk`, `memory` | both | [Run settings](#run-settings) |
 | `heartbeat_secs`, `watchdog`, `ratelimit_backoff_secs`, `ratelimit_min_gap_secs`, `hooks`, `prompt_includes`, `summary`, `session_isolation`, `instructions`, `context`, `isolation_policy` | loop | [the rest of the top level](#the-loop-shape) |
 | `modules` | process | the folders of the modules the term imports from (its direct dependencies), relative to the file ([Modules](#modules)) |
@@ -112,7 +112,7 @@ go with it.
 | `seq: [terms]` | `id`, `name`, `pre`, `post`, `meta` | the terms in order; with an `id` and a `name`, a **phase** |
 | `until: <condition>` | `do` (required), `max` | `do` again and again until the condition holds, at most `max` times |
 | `when: <condition(s)>` | `do` (required), `else` | `do` when the condition holds, else `else` (or nothing) |
-| `choice: [terms]` | `until` | the terms in order, each try an attempt, until one meets its condition (the ladder) |
+| `choice: [terms]` | `until` | the terms in order, each try an attempt, until one meets its condition |
 | `par: [terms]` | `id`, `name`, `lanes` | the terms at once, as lanes |
 | `each: { file, list, items, key }` | `do` (required), `id`, `name`, `lanes` | `do` once per item of a list |
 | `attempt: <term>` | `keep_if` | one attempt of the term: kept when `keep_if` holds, else rolled back |
@@ -140,7 +140,7 @@ An **agent atom** further takes `id`, `name`, `role` (a role under `roles:`), `w
 
 **A condition** is an expression in the [condition language](#the-condition-grammar) — evaluator names with `AND`/`OR`/
 `NOT`, `count_met(group) >= 2`, `coverage.value >= 80`, the clock and attempt terms. A bare evaluator name means "this
-evaluator is met". On the process runner a `when:` condition is a command run in the project (met on exit 0), and a list
+evaluator is met". On the runner a `when:` condition is a command run in the project (met on exit 0), and a list
 of them must all hold.
 
 `retry:` is the policy for re-running a session that failed for an infrastructure reason ([Retries and
@@ -184,12 +184,12 @@ workflow:
     - import: app.sign            # a `seq` of app's: its atoms take the import's place in the phase
 ```
 
-- **`with:`** binds variables (like `vars:`) for the imported workflow. On the process runner they join the run's
+- **`with:`** binds variables (like `vars:`) for the imported workflow. On the runner they join the run's
   variables, which hold one value per name: the same name bound to two values is not interpretable yet.
 - **`slots:`** are the export's parameters, filled by whoever calls it. The one kind built is **`postcondition:`**:
   conditions added to the export's postcondition (it only gets stronger); the evaluators they name resolve in the
   caller's scope. On an export that is an atom they join its own postcondition (an agent atom works further rounds until
-  they hold); on a combinator the Rust interpreter checks them after it as a whole, the process runner can't place them
+  they hold); on a combinator the Rust interpreter checks them after it as a whole, the runner can't place them
   yet. Every export offers this slot; another slot name is refused.
 - **Rule 1**: a workflow imports only from the modules it declares: the top-level file from its `modules:`, a module's
   workflows from its `dependencies` (and its own atoms by name).
@@ -213,38 +213,38 @@ The interpreter is a lowering onto the machinery rlt already has:
 |---|---|---|
 | no `workflow:` | loop engine | a file of evaluators and atoms (`rlt evaluate`, `rlt plan`, `rlt check`) |
 | `until: C, do: <entries>` at the top | loop engine | `C` is the Definition of Done; each entry of `do` (a `seq`, or one term) is an atom's name or `{ until, max, do: <atom name> }` |
-| `seq: [phases]` at the top | process runner | each phase a `seq` with an `id` (and a `name`); its items: atoms, a named atom, `when` around an atom, `each`, `par`, `choice` |
+| `seq: [phases]` at the top | runner | each phase a `seq` with an `id` (and a `name`); its items: atoms, a named atom, `when` around an atom, `each`, `par`, `choice` |
 
 What is **not interpretable yet** — each a `rlt check` error at its path: `attempt`, `else`, `until` inside the process
 shape (an atom's `max` repeats it), a `seq` inside a phase, an inline atom or a combinator other than `{ until, max, do:
-<name> }` in the loop shape, a `max` on the loop's own `until`, an atom's own `invariant.no_regression` on the process
+<name> }` in the loop shape, a `max` on the loop's own `until`, an atom's own `invariant.no_regression` on the
 runner (the run's is the rule there), a postcondition entry that is no condition and a `postcondition` or `writes` on a
-`stage_only` atom on the loop engine, the loop engine's agent keys (`role`, inline `prompt`, `isolation`, …) on the process runner, the process
+`stage_only` atom on the loop engine, the loop engine's agent keys (`role`, inline `prompt`, `isolation`, …) on the runner, the
 runner's keys (`review`, `critic`, `max`, …) on the loop engine, and a `choice` other than tries of one agent
-atom. A `choice` on the process runner is the step's ladder: the first item is the agent atom, each later item names the
+atom. A `choice` on the runner is the tries of one agent atom: the first item is the agent atom, each later item names the
 same `id` and sets only its `worker` and `max`.
 
 ## Contracts at run time
 
-An atom's contract is checked wherever it runs — the loop engine, the process runner and the Rust interpreter
+An atom's contract is checked wherever it runs — the loop engine, the runner and the Rust interpreter
 (`Relentless::run_workflow`) — by the same rules (`src/core/contract.rs`):
 
 | part | when | unmet |
 |---|---|---|
-| `precondition` | before the atom runs; each condition read over the evaluators it names | the atom does not run and the run ends with the reason (`` `x` does not run: its precondition `ready` does not hold ``): the loop engine aborts (exit 3), the process runner halts (exit 3), the interpreter returns the `Err` |
-| `postcondition` | after the atom's work | the loop engine rolls the session back (beside the workflow's `until`, which decides when the run is done); the process runner and the interpreter send the atom to its next round (`max`), then to the repair |
+| `precondition` | before the atom runs; each condition read over the evaluators it names | the atom does not run and the run ends with the reason (`` `x` does not run: its precondition `ready` does not hold ``): the loop engine aborts (exit 3), the runner halts (exit 3), the interpreter returns the `Err` |
+| `postcondition` | after the atom's work | the loop engine rolls the session back (beside the workflow's `until`, which decides when the run is done); the runner and the interpreter send the atom to its next round (`max`), then to the repair |
 | `writes` (if declared) | after the atom's work: every file it changed since it started — new, changed and deleted files, renames as both — must be covered by a glob of `writes` (a pattern also covers what is under a directory it matches) | as an unmet postcondition, the files outside named in the reason |
 | `invariant.conditions` | an evaluator met when the atom started must still be met after it | as an unmet postcondition |
-| `invariant.ratchet` | a number may not get worse than when the atom started, beyond its tolerance (`direction` required on an atom and on the process runner) | as an unmet postcondition |
+| `invariant.ratchet` | a number may not get worse than when the atom started, beyond its tolerance (`direction` required on an atom and on the runner) | as an unmet postcondition |
 | `invariant.no_regression` | the run's: work that makes a met evaluator unmet is rolled back; an atom's own `true` (loop engine) rolls back its regressing session even when the run's is `false` | rolled back |
 | `invariant.protected` | the paths no atom may change: the run's and the atom's together ([Protected paths](#protected-paths--invariantprotected-readonly-writable)) | restored and rolled back |
 | `reads` | recorded (for `rlt check`'s [wiring](#what-rlt-check-verifies-on-the-term) and a [refresh](#re-entry-and-refresh)); not enforced — `deny` narrows what an agent may see | — |
 
-The write check never counts what git ignores, rlt's own folder `rlt/`, or the `.gitignore` rlt keeps; on the process
+The write check never counts what git ignores, rlt's own folder `rlt/`, or the `.gitignore` rlt keeps; on the
 runner the run's own records (`run.history`, `run.notes`, `run.open_points`, `run.own`) are exempt too. Where an atom
-"started": the loop engine takes the commit its session's branch was cut from; the process runner `refs/rlt/before/<key>`
-(each start of the step moves it; what a repair in place commits is the repair's, not the step's); the interpreter HEAD at the atom's start, and a file already changed then is not the
-atom's. On the process runner the write check and the invariant run with the step's after-hooks (recorded as `hook`),
+"started": the loop engine takes the commit its session's branch was cut from; the runner `refs/rlt/before/<key>`
+(each start of the atom moves it; what a repair in place commits is the repair's, not the atom's); the interpreter HEAD at the atom's start, and a file already changed then is not the
+atom's. On the runner the write check and the invariant run with the atom's after-hooks (recorded as `hook`),
 the invariant's evaluators measured by its before-hooks. On the loop engine the evaluators an atom's contract names join
 the run-set (evaluated every verified session, never goals); a `stage_only` atom is verified with the span it stages
 into, so it takes no `postcondition` or `writes`.
@@ -300,7 +300,7 @@ Rust runs on the interpreter, which runs every shape, and never meets them.
 
 ## Roles
 
-A **role** is an agent, a model and an effort, chosen once and named by the steps. `roles:` holds them inline:
+A **role** is an agent, a model and an effort, chosen once and named by the atoms. `roles:` holds them inline:
 
 ```yaml
 roles:
@@ -336,7 +336,7 @@ unknown agent or effort, or an agent that isn't installed is an error.
   grades an exam). An atom's `worker` and `critic` keys choose another agent, model or effort per atom
   ([Settings](#settings)).
 
-**The ruler is run-level and immutable.** No step changes it, because a grader that moves makes evaluations incomparable
+**The ruler is run-level and immutable.** No atom changes it, because a grader that moves makes evaluations incomparable
 across cycles. It need not be the worker's agent: a Codex worker with a Claude ruler is valid. If the ruler is
 rate-limited or unreachable, the run **parks in backoff and merges nothing** — it never fails over to another agent (that
 would move the ruler) and never fabricates an evaluation. A Rust driver sets it with `Relentless::evaluator_agent` /
@@ -364,11 +364,11 @@ is never the ruler, and `worker_args` follow its command. `gemini`, `opencode`, 
 |---|---|
 | `model:` | **Codex: omit it** (naming a model you aren't entitled to is a hard 400). **Copilot: `auto`.** Applies to every role, the `ruler` too. |
 | `effort:` | Levels `low<medium<high<xhigh<max`, per role (unset ⇒ the backend's default). **Defaults: Claude `max`, Codex `high`, Copilot none** — so the two you'd pick for a hard task are *already at their ceiling* without setting anything. Claude's `max` is the highest reachable **headlessly**: the top `ultracode` tier is interactive-only (not a valid `-p` value), so a worker can't select it — `max` is the ceiling. **Codex** clamps `xhigh`/`max`→`high` (it has no level above `high`). **Copilot** cannot combine `effort:` with `model: auto` (its default) — rlt refuses the pair; name a concrete model to use an effort. |
-| `limits.cost` / `over_cost` | **Claude only.** Codex reports no dollars; Copilot bills in AI Credits. **Checked per step** — even one step on a Codex role makes a `limits.cost` guard uncoverable, so rlt refuses it. Use `limits.tokens`; Copilot can self-cap with `worker_args: ["--max-ai-credits", "50"]`. |
+| `limits.cost` / `over_cost` | **Claude only.** Codex reports no dollars; Copilot bills in AI Credits. **Checked per atom** — even one atom on a Codex role makes a `limits.cost` guard uncoverable, so rlt refuses it. Use `limits.tokens`; Copilot can self-cap with `worker_args: ["--max-ai-credits", "50"]`. |
 
 #### The operator's environment: model stand-ins and Codex's provider
 
-Three variables of the environment rlt runs in change its agent calls, whichever step or evaluator makes it, so
+Three variables of the environment rlt runs in change its agent calls, whichever atom or evaluator makes it, so
 switching between environments (a subscription, a cloud provider, another account) changes no config file:
 
 | variable | effect |
@@ -426,7 +426,7 @@ evaluator (a timeout, observe-only, an inline evaluator) or **declares** one tha
 | `score` | none | declares a **score evaluator** — swe-metrics' quality score ([below](#evaluators-built-on-swe-metrics--metric-and-score)). |
 | `max` / `min` | none | the threshold of a metric or score evaluator: met when the value is at most `max` / at least `min`. |
 | `observe` | `false` | **observe-only**: the evaluator runs and is recorded, but never decides ([below](#observe-only-evaluators--observe)). |
-| `yield_after` | none | the evaluator decides its step for its first `n` unmet evaluations, then gives way ([below](#evaluators-that-yield--yield_after)). |
+| `yield_after` | none | the evaluator decides its atom for its first `n` unmet evaluations, then gives way ([below](#evaluators-that-yield--yield_after)). |
 | `inline` | none | **inline evaluator**: the evaluator also runs when the worker tries to stop; `true`, or `{ max_blocks: n }` ([below](#inline-evaluators--inline)). |
 
 ```yaml
@@ -438,7 +438,7 @@ evaluators:
 A timeout is not flow and not attempting: an evaluator slower than the run's `evaluator.timeout` simply **dies** without it.
 
 ⚠ It does not make an expensive evaluator cheap — in a loop every run-set evaluator runs after every verified
-step, so a 45-minute evaluator costs 45 minutes per step. Short-circuiting an expensive evaluator behind
+session, so a 45-minute evaluator costs 45 minutes per session. Short-circuiting an expensive evaluator behind
 cheap ones is control flow, a Rust program's (`rlt.evaluate(&tests).met() && rlt.evaluate(&load).met()`); see
 `examples/workflow.yaml`, which spells out that trade in full.
 
@@ -472,26 +472,26 @@ ratchet (they need an evaluator that decides).
 
 Some attempts cannot be met by any work: a threshold the code can never reach, a scanner that flags what only the client can change.
 Enforced for ever, such an evaluator would halt the run or send the worker round and round. `yield_after: n` bounds it: the
-evaluator **decides its step for its first `n` unmet evaluations** (the worker repairs after each), and **gives way as soon as one repeats
+evaluator **decides its atom for its first `n` unmet evaluations** (the worker repairs after each), and **gives way as soon as one repeats
 the one before** (a repair that changed nothing) or the `n`th has passed. From then on its evaluation reads like an observe-only one:
 met and vacuous, with what it really said (`yielded after 3, NOT met: …` or `yielded at the same failure, NOT met: …`), and the
-ledger rows carry `"observed": false`. It stays out of the way for the rest of that step run. An evaluator that could not run counts as unmet.
+ledger rows carry `"observed": false`. It stays out of the way for the rest of that atom's run. An evaluator that could not run counts as unmet.
 
 ```yaml
 evaluators:
   complexity: { yield_after: 3 }
 ```
 
-In a workflow file of the process shape the shortfall is not lost: when a step run ends, the reason of a yield goes to the run's open points (`run.open_points`,
-the next gate's humans read them) under the step and the evaluator, and a later met evaluation of that evaluator removes it:
+In a workflow file of the process shape the shortfall is not lost: when an atom's run ends, the reason of a yield goes to the run's open points (`run.open_points`,
+the next gate's humans read them) under the atom and the evaluator, and a later met evaluation of that evaluator removes it:
 
 ```yaml
-evaluators: [{ run: evaluators/client_gates.py, yield_after: 3 }]    # an agent step's check
+evaluators: [{ run: evaluators/client_gates.py, yield_after: 3 }]    # an agent atom's check
 ```
 
 In a Rust driver: `Evaluator::script(..).yield_after(3)`; `Evaluator::yield_after` on the struct holds `pending()`, the reason of the latest yield.
 `rlt observed` counts yielded evaluations beside the observed ones. `rlt check` refuses `yield_after: 0`, `yield_after` together with `observe`
-(an observe-only evaluator never decides) and `yield_after` on an exam step's checks (an exam has no open points of its own). It combines
+(an observe-only evaluator never decides) and `yield_after` on an exam atom's checks (an exam has no open points of its own). It combines
 with `inline`: the inline evaluator nudges inside the session, the yield ends the insisting at the attempt.
 
 ### Inline evaluators — `inline:`
@@ -522,7 +522,7 @@ workflow:
 - **What it sees.** The work as the agent left it at the stop: not yet committed (rlt commits after the session). The hook marks new
   files with `git add --intent-to-add`, so a rubric's `diff` input and a metric's `changed` scope see them; nothing is committed.
 - **Which agents.** Claude Code only (its Stop hook). Another agent runs without its inline evaluators, and `rlt check` and the log say so.
-  In a **container** step the hook is the image's own `rlt` on `PATH` (the reference images have it, `rlt images build`), and what
+  In a **container** atom the hook is the image's own `rlt` on `PATH` (the reference images have it, `rlt images build`), and what
   it runs (scripts, swe-metrics) runs in that image.
 - **How.** rlt writes a spec and a settings file under `rlt/private/inline/s<N>/` (the worker can read, not change them, under
   `sandbox`) and passes `--settings` to the session; the hook is `rlt inline-hook --spec <file>`. An evaluator that could not run blocks
@@ -722,7 +722,7 @@ definition file; an empty `version`; `max:`/`min:` on an entry that declares no 
 
 Keys at the top level of the file, spelled the same for both engines:
 
-| key | loop engine default | process runner default | meaning |
+| key | loop engine default | runner default | meaning |
 |---|---|---|---|
 | `memory: { enabled }` | `true` | `false` | working memory between sessions (rlt's `STATE.md`, the wiki, the memory log, the summary). The loop engine also takes `max_kb` and `inject_kb` ([State and memory](#state-and-memory)). |
 | `min_free_disk` | `10GB` | `10GB` | the least free disk the run needs (a size, a share like `5%`, or `false`), checked before each worker session and each round of evaluators; below it the run stops (exit 7) and `--resume` goes on |
@@ -730,7 +730,7 @@ Keys at the top level of the file, spelled the same for both engines:
 | `evaluator: { timeout }` | `300` | `3600` | an evaluator's time limit in seconds, enforced for **every** evaluator (script and LLM) with a process-group kill; `evaluators.<name>.timeout` overrides it for one |
 | `user_settings` | — | `false` | the operator's own plugins, hooks and MCP servers in the workers' sessions. Off, Claude workers start with `--setting-sources project,local` and never read the user-scope settings file |
 | `user_env` | — | `false` | the `env` block of that file, without the rest of it: `false` (nothing), `true` (every key) or a list of key names ([below](#user_env)) |
-| `preflight` | — | `true` | one tiny call with the worker's agent and model before the first step ([below](#the-preflight)); `false` leaves it out |
+| `preflight` | — | `true` | one tiny call with the worker's agent and model before the first atom ([below](#the-preflight)); `false` leaves it out |
 | `invariant.no_regression` | `true` | `false` | roll back work that makes a met evaluator unmet; `false` records the regression and keeps the work (annotate) |
 
 The loop engine's `evaluator:` takes two more keys:
@@ -738,7 +738,7 @@ The loop engine's `evaluator:` takes two more keys:
 | key | default | notes |
 |---|---|---|
 | `evidence_max_mb` | `100` | the most evaluator evidence (MiB) one run copies into `rlt/private/evidence/` ([Evidence](#evidence--what-rlt-keeps)). A disk bound, not a run limit: a file that does not fit is skipped and recorded, and the run goes on. |
-| `image` | see notes | the image EVERY evaluator runs in when a step of the run is `isolation: container` ([the container tier](#the-container-tier-runs-the-agent)). Default: `defaults.image`, else the one image the container steps share; several different ones with neither key set is refused. |
+| `image` | see notes | the image EVERY evaluator runs in when an atom of the run is `isolation: container` ([the container tier](#the-container-tier-runs-the-agent)). Default: `defaults.image`, else the one image the container atoms share; several different ones with neither key set is refused. |
 
 A Rust driver sets the timeout with `Relentless::evaluator_timeout`.
 
@@ -756,10 +756,10 @@ settings in full and has no such switch.
 
 ### The preflight
 
-Before the first step of a fresh or re-entered process run (not for `--resume`, `rlt check`, `rlt show` or a scenario's
+Before the first atom of a fresh or re-entered run of the process shape (not for `--resume`, `rlt check`, `rlt show` or a scenario's
 scripted agents), rlt makes one call, "Reply with the single word ok.", with the worker's agent, model, setting sources and
 environment, exactly as a worker's session starts. (Not an evaluator's one-shot: an evaluator loads the operator's settings, so
-it would pass where the worker fails.) If it fails, the run stops with the exit code of any fatal error before a step
+it would pass where the worker fails.) If it fails, the run stops with the exit code of any fatal error before an atom
 starts, naming the agent's error text (its first lines). When that text is an authentication error ("Invalid API key",
 401, "authentication") and the operator's settings `env` holds `ANTHROPIC_*` keys the run does not pass, it adds the hint
 that names them and the `user_env` setting that passes them. A rate limit counts as an answer. A call that passes is one
@@ -777,7 +777,7 @@ same. Names only.
   relative to the workflow file's folder, or absolute. A loop-shaped workflow file in `rlt/` — `rlt/loop.yaml`, which `rlt init` writes —
   therefore finds them where the project keeps them: `rlt/evaluators/`, `rlt/roles/…`.
 - **The process shape** reads everything it names relative to its own folder, the **process home**: a command whose first word has a
-  `/`, a step's prompt (`dirs.prompts`) and rubric (`dirs.reviews`), a template's `from`, the standing texts. What the run
+  `/`, an atom's prompt (`dirs.prompts`) and rubric (`dirs.reviews`), a template's `from`, the standing texts. What the run
   works on is in the project: the roles file, the `settings.project` overlay, an `each`'s `file`, a gate's `doc`.
 - **Runtime state** stays in the project, wherever the file is: `<project>/rlt/state/` (the worker's) and
   `<project>/rlt/private/` (rlt's) — [State and memory](#state-and-memory).
@@ -843,7 +843,7 @@ merge_requires_improvement: false  # true ⇒ merge a session only if a goal or 
 abort_if: "over_budget OR work_time >= 28800 OR any_regressed(invariants) OR any_evaluator_error OR consecutive_rollbacks >= 3 OR oscillating"
 notify_if: "stuck.value >= 85"     # NON-TERMINAL twin of abort_if: ping a human, KEEP RUNNING.
                                    # STRICTER than whatever bounds the repeat below, deliberately —
-                                   # see "the escalation ladder". (`stalled` ships; `stuck` you author.)
+                                   # see "Escalation is composition". (`stalled` ships; `stuck` you author.)
 notify:                            # how that ping is delivered (also fires once on an abort_if halt)
   cmd: ["curl -s --max-time 10 -d {{reason}} ntfy.sh/my-topic"]     # FOREGROUND — always bound it
   cooldown_sessions: 3             # debounce: min sessions between two notify_if fires (0 = every cycle)
@@ -881,12 +881,12 @@ isolation_policy:                  # run-level confinement beyond the tier
 |---|---|---|
 | `worker_args` | `[]` | extra flags passed **verbatim** to the worker CLI — the sandbox constraint. Inheritable so you set it once. |
 | `state` | `state/STATE.md` | the forward-advice file (see [State](#state-and-memory)) — under `rlt/state/` (gitignored), resolved against the project's `rlt/`. |
-| `role_prompt` | none | generic **role** framing composed *above* a step's `prompt:`. Inheritable; a step body may override it. |
+| `role_prompt` | none | generic **role** framing composed *above* an atom's `prompt:`. Inheritable; an atom may override it. |
 | `role_prompt_file` | none | `role_prompt` read from a **file** ([Prompts from files](#prompts-from-files--prompt_file-role_prompt_file)). An alternative to `role_prompt` — set one. |
-| `isolation` | `none` | `none` \| `sandbox` \| `container` — blast-radius jail (below). Inheritable; a step may override. |
-| `image` | `alpine:3.20` | the image an `isolation: container` step runs in — the step's agent CLI runs inside it, so it must follow the [image contract](#the-container-tier-runs-the-agent) (reference images: `docker/claude`, `docker/codex`). Inert on every other tier. |
-| `retry` | 3 tries | how a worker session that failed for no fault of the work is [tried again](#retries-and-timeouts): `{ attempts, backoff, on }`, or `false`. A step may override. |
-| `timeout` | none | the longest one try of a worker session may run (`45m`); the session is killed after it, and `retry` decides. A step may override. |
+| `isolation` | `none` | `none` \| `sandbox` \| `container` — blast-radius jail (below). Inheritable; an atom may override. |
+| `image` | `alpine:3.20` | the image an `isolation: container` atom runs in — the atom's agent CLI runs inside it, so it must follow the [image contract](#the-container-tier-runs-the-agent) (reference images: `docker/claude`, `docker/codex`). Inert on every other tier. |
+| `retry` | 3 tries | how a worker session that failed for no fault of the work is [tried again](#retries-and-timeouts): `{ attempts, backoff, on }`, or `false`. An atom may override. |
+| `timeout` | none | the longest one try of a worker session may run (`45m`); the session is killed after it, and `retry` decides. An atom may override. |
 
 ### `atoms` — the named agent atoms
 
@@ -895,20 +895,20 @@ not interpretable yet, an unknown key as unknown):
 
 | key | default | notes |
 |---|---|---|
-| `role` | `worker` | the [role](#roles) the step runs on: its agent, model and effort — a different **vendor** is the strongest perspective diversity; grunt work on a cheap model, the step-back on a strong one. |
+| `role` | `worker` | the [role](#roles) the atom runs on: its agent, model and effort — a different **vendor** is the strongest perspective diversity; grunt work on a cheap model, the step-back on a strong one. |
 | `worker_args` | `defaults.worker_args` | |
 | `state` | `defaults.state` | |
-| `role_prompt` | `defaults.role_prompt` | generic **role** framing composed **above** the step's `prompt:` (e.g. `reconsider`'s "step back — assume the current approach is wrong"). Text only: which agent runs is `role:`. |
-| `role_prompt_file` | `defaults.role_prompt_file` | `role_prompt` from a file. The role pair inherits **as a pair**: a step naming either key replaces both of the defaults'. |
+| `role_prompt` | `defaults.role_prompt` | generic **role** framing composed **above** the atom's `prompt:` (e.g. `reconsider`'s "step back — assume the current approach is wrong"). Text only: which agent runs is `role:`. |
+| `role_prompt_file` | `defaults.role_prompt_file` | `role_prompt` from a file. The role pair inherits **as a pair**: an atom naming either key replaces both of the defaults'. |
 | `prompt` | none | **ADDITIVE** to the composed prompt, never replacing it. |
 | `prompt_file` | none | `prompt` read from a **file** (below). An alternative to `prompt` — set one. |
-| `retry` | `defaults.retry` | this step's [retry policy](#retries-and-timeouts), or `false`. |
-| `timeout` | `defaults.timeout` | the longest one try of this step's worker session may run. |
-| `stage_only` | `false` | `true` ⇒ no evaluators run after this step, so nothing merges — the work **stages** (below). |
-| `isolation` | `defaults.isolation` | `none` \| `sandbox` \| `container` — the blast-radius jail for this step (below). |
-| `image` | `defaults.image` | the image this step runs in under `isolation: container` (the [image contract](#the-container-tier-runs-the-agent)). |
-| `readonly` | `[]` | project paths this step may read but not write — **kernel only**: inert under `isolation: none` (rlt warns). No `defaults.readonly`. ([below](#protected-paths--invariantprotected-readonly-writable)) |
-| `writable` | `[]` | paths subtracted from this step's `readonly` (exact match). Never touches the protected paths. |
+| `retry` | `defaults.retry` | this atom's [retry policy](#retries-and-timeouts), or `false`. |
+| `timeout` | `defaults.timeout` | the longest one try of this atom's worker session may run. |
+| `stage_only` | `false` | `true` ⇒ no evaluators run after this atom, so nothing merges — the work **stages** (below). |
+| `isolation` | `defaults.isolation` | `none` \| `sandbox` \| `container` — the blast-radius jail for this atom (below). |
+| `image` | `defaults.image` | the image this atom runs in under `isolation: container` (the [image contract](#the-container-tier-runs-the-agent)). |
+| `readonly` | `[]` | project paths this atom may read but not write — **kernel only**: inert under `isolation: none` (rlt warns). No `defaults.readonly`. ([below](#protected-paths--invariantprotected-readonly-writable)) |
+| `writable` | `[]` | paths subtracted from this atom's `readonly` (exact match). Never touches the protected paths. |
 | `invariant.protected` | `[]` | MORE protected paths for this atom, **unioned** with the run's `invariant.protected`. Nothing subtracts from it. |
 
 #### Prompts from files — `prompt_file`, `role_prompt_file`
@@ -920,7 +920,7 @@ tooling, instead of living as a YAML string:
 defaults:
   role_prompt_file: "roles/worker.md"          # relative to the workflow file's folder — or an absolute path
 atoms:
-  implement: { prompt_file: "steps/implement.md" }
+  implement: { prompt_file: "prompts/implement.md" }
   review: { role_prompt_file: "roles/reviewer.md", prompt: "Review the last change." }
 ```
 
@@ -936,19 +936,19 @@ atoms:
 - The brief is **the same** as with the inline keys: the file's text is used exactly as an inline
   string would be.
 
-A Rust driver has the same for a step's task: `Atom::new("implement").prompt_file("steps/implement.md")`,
+A Rust driver has the same for an atom's task: `Atom::new("implement").prompt_file("prompts/implement.md")`,
 and for its role: `.role_prompt_file("roles/tester.md")` (or `.role_prompt(text)`).
 
-**`stage_only` steps stage.** Nothing was verified, so nothing merges; the work stays on the session
-branch and the **next verified step attempts the whole span** — pass ⇒ the span merges, a regression ⇒ the
-whole span rolls back. A sequence of *only* `stage_only` steps is refused at startup (nothing could
+**`stage_only` atoms stage.** Nothing was verified, so nothing merges; the work stays on the session
+branch and the **next verified atom attempts the whole span** — pass ⇒ the span merges, a regression ⇒ the
+whole span rolls back. A sequence of *only* `stage_only` atoms is refused at startup (nothing could
 ever merge).
 
 #### `isolation` — blast-radius jail (a DIFFERENT axis from session isolation)
 
 Every worker runs the agent in auto mode (`--dangerously-skip-permissions` and equivalents), so by
 default it can do anything YOU can — `rm -rf ~`, read `~/.ssh`, touch other repos. `isolation` bounds
-that, **per step**:
+that, **per atom**:
 
 | tier | what the worker may do |
 |---|---|
@@ -969,7 +969,7 @@ rows to `rlt/private/evaluations.jsonl` and make `stalled` report met — ending
 `abort_if: "stalled"`. See [State and memory](#state-and-memory) for what lives on each side and why.
 
 `container` confines from the other side: instead of jailing a host process it re-hosts the command
-in a container, so the host filesystem is not there to read at all. The step's `image:` names the
+in a container, so the host filesystem is not there to read at all. The atom's `image:` names the
 base image (default `alpine:3.20`). It applies to **every** agent, self-sandboxing or not — the
 container boundary *is* the confinement.
 
@@ -989,13 +989,13 @@ compose.
 
 #### The container tier runs the agent
 
-Under `isolation: container` the agent CLI runs **inside** the step's `image:` — the host's `~`, its
+Under `isolation: container` the agent CLI runs **inside** the atom's `image:` — the host's `~`, its
 other repositories and its agent logins are simply not there. rlt builds every container the same
 way:
 
 | | worker | rubric evaluator (the ruler's one-shot) | script evaluator | metric / score evaluator (`swe-metrics`) |
 |---|---|---|---|---|
-| image | the step's `image:` | `evaluator.image` | `evaluator.image` | `evaluator.image` |
+| image | the atom's `image:` | `evaluator.image` | `evaluator.image` | `evaluator.image` |
 | project | read-write, minus `rlt/private/` and `invariant.protected` (`:ro`) | **read-only** | **read-only** | **read-only** |
 | `HOME` | a FRESH empty dir every session | its own (`rlt/private/container/home/ruler`) | its own (`…/home/evaluator`) | a FRESH empty dir every call (`…/home/metrics-*`) |
 | credentials | its agent's, + `isolation_policy` | the ruler's, + `isolation_policy` | `isolation_policy` only | `isolation_policy` only |
@@ -1036,7 +1036,7 @@ docker/swe-metrics/build.sh ~/src/swe-metrics                       # → rlt-sw
 SWE_METRICS_REF=<commit|tag> docker/swe-metrics/build.sh ~/src/swe-metrics my-evaluators:1
 ```
 ```yaml
-evaluator: { image: "rlt-swe-metrics" }   # the steps keep their own `image:`
+evaluator: { image: "rlt-swe-metrics" }   # the atoms keep their own `image:`
 ```
 
 `evaluator.image` is the one image **every** evaluator of the run uses: when the run also has script evaluators,
@@ -1069,7 +1069,7 @@ first on the host's `PATH`.
 | `isolation_policy.pass_env` | `[]` | environment variable NAMES passed into every container (a `NAME=value` is refused: the value belongs in the environment, not in the workflow file). |
 | `isolation_policy.credentials` | `[]` | host files or directories mounted read-only into every container. |
 
-**Evaluators run in the run's strongest tier — there is no opt-out.** When any step is `container`, every
+**Evaluators run in the run's strongest tier — there is no opt-out.** When any atom is `container`, every
 script evaluator and every rubric evaluator runs in `evaluator.image` with the project read-only. A container worker
 can rewrite `rlt/evaluators/*.sh` in its bind-mounted tree; run on the host, that rewrite would be an
 escape. An evaluator's scratch and toolchain cache then live under `rlt/private/container/evaluator/` (not
@@ -1077,14 +1077,14 @@ escape. An evaluator's scratch and toolchain cache then live under `rlt/private/
 this tier — they run on the host, unconfined, like the summarizer (which runs no tools).
 
 **Refused at startup** (`rlt check` lists each at its key, `rlt doctor --json` reports
-`container_images`): an image that cannot be started, or that lacks the CLI a step (or the ruler, for
+`container_images`): an image that cannot be started, or that lacks the CLI an atom (or the ruler, for
 an rubric evaluator, or `swe-metrics`, for a metric or score evaluator) runs in it — rlt runs a short probe container per image as the project owner; container
-steps on several images with no `evaluator.image`; and a mounted path the engine cannot see. A VM-backed
+atoms on several images with no `evaluator.image`; and a mounted path the engine cannot see. A VM-backed
 engine (colima, lima) shares only some host directories with its VM — colima only your home by
 default — and a bind of one it cannot see is not an error, it is an **empty directory** inside the
 container. Keep the project, context dirs and credentials where the engine can see them.
 
-Only the CLIs that run on the host must be on its `PATH`: a container step's agent need not be
+Only the CLIs that run on the host must be on its `PATH`: a container atom's agent need not be
 installed on the host at all, and the ruler only when something it runs stays there (the summarizer —
 `summary: { enabled: false }` if the host has no CLI — or rubric evaluators on a non-container run).
 
@@ -1096,7 +1096,7 @@ A Rust driver sets these with `Relentless::image`, `Atom::image`, `Relentless::e
 By default every tier leaves the network open (`network: open`). An allow-list closes it:
 
 ```yaml
-defaults: { isolation: "container" }     # or "sandbox" on macOS — EVERY step must be one of the two
+defaults: { isolation: "container" }     # or "sandbox" on macOS — EVERY atom must be one of the two
 isolation_policy:
   network:
     allow:
@@ -1161,7 +1161,7 @@ trivy resolving a Maven `pom.xml`'s remote parents (`repo.maven.apache.org`). Re
 fails and its evaluators fail closed; list those hosts, or keep the run open, if you measure such projects.
 
 **The agent's own endpoint must be listed** — a worker that cannot reach its model is not confined, it
-is broken. rlt checks at startup (and the driver at `run()`) that every step's agent, and the ruler
+is broken. rlt checks at startup (and the driver at `run()`) that every atom's agent, and the ruler
 when the run has rubric evaluators, can reach: Claude `api.anthropic.com` (or `ANTHROPIC_BASE_URL`'s host);
 Codex `api.openai.com` with an API key in the environment, `chatgpt.com` with a ChatGPT login (or
 `OPENAI_BASE_URL`'s host); Copilot `api.githubcopilot.com` and `api.github.com`. Missing ⇒ refused at
@@ -1186,13 +1186,13 @@ merges. Three keys say which project paths the worker may read but not change:
 
 | key | where | what binds it | under `isolation: none` |
 |---|---|---|---|
-| `invariant.protected` | `defaults` + each step (**union**) | the **kernel** (confining tiers) **and the attempt check** (every tier) | **enforced** — the attempt rolls the session back |
-| `readonly` | each step | the kernel only | inert — rlt warns that the step *can write* them |
-| `writable` | each step | subtracts from that step's `readonly` (exact spelling) | — |
+| `invariant.protected` | `defaults` + each atom (**union**) | the **kernel** (confining tiers) **and the attempt check** (every tier) | **enforced** — the attempt rolls the session back |
+| `readonly` | each atom | the kernel only | inert — rlt warns that the atom *can write* them |
+| `writable` | each atom | subtracts from that atom's `readonly` (exact spelling) | — |
 
 **Use `invariant.protected` for anything an evaluator trusts** — oracles, golden masters, contract tests, rule
 files, attempt configuration, reference material. `readonly`/`writable` are the older, kernel-only lists,
-useful for paths you would like a step not to touch but that no evaluator depends on.
+useful for paths you would like an atom not to touch but that no evaluator depends on.
 
 ```yaml
 defaults:
@@ -1213,8 +1213,8 @@ those would protect nothing while looking like they did. Matching is on **canoni
 reached through a symlinked directory is matched where it really lives) and **case-insensitive** on a
 case-insensitive volume (the macOS default), where `TESTS/X.JSON` *is* `tests/x.json`.
 
-**Union, never subtraction.** A step's `invariant.protected` is added to the run's `invariant.protected`; `writable:` does
-not reach it. A step can only ever be *more* restricted than the project default, which is what lets
+**Union, never subtraction.** An atom's `invariant.protected` is added to the run's `invariant.protected`; `writable:` does
+not reach it. An atom can only ever be *more* restricted than the project default, which is what lets
 an operator rely on the default list. The Rust driver's twin is `Atom::write_deny([..])`, which
 accumulates down a template chain the same way.
 
@@ -1287,7 +1287,7 @@ read and no session may change. Copying it into the project duplicates it and ma
 `context:` mounts it instead.
 
 ```yaml
-defaults: { isolation: "sandbox" }       # or "container" — EVERY step must be confined
+defaults: { isolation: "sandbox" }       # or "container" — EVERY atom must be confined
 context:
   - { path: "~/kb/brain", as: "brain", mode: "ro" }
   - { path: "../shared-docs", as: "docs" }   # relative ⇒ against the project dir; `mode` defaults to ro
@@ -1306,10 +1306,10 @@ What each process sees:
 | `sandbox` (macOS) | its host path | a Seatbelt write deny on the directory, plus an unlink deny on each ancestor, so it cannot be renamed away and replaced with a forged copy |
 | `sandbox` (Linux) | its host path | `bwrap --ro-bind` (after the `/tmp` tmpfs, so a directory under `/tmp` stays visible) |
 | `container` | `/context/<as>` | a `:ro` bind mount |
-| `none` | — | nothing — so a run that names a context and has an unconfined step is **refused at startup** |
+| `none` | — | nothing — so a run that names a context and has an unconfined atom is **refused at startup** |
 
 - **The brief lists them.** `INSTRUCTIONS.md` gets a `## Context (read-only)` section naming each
-  directory where the step's tier shows it, with a pointer to its `index.md` when it has one. rlt never
+  directory where the atom's tier shows it, with a pointer to its `index.md` when it has one. rlt never
   reads or interprets the contents.
 - **Every confined process finds them by name**: `RLT_CONTEXT_<AS>` (uppercased, `-` → `_`) holds the
   path — `/context/brain` in a container, the host path otherwise. Evaluators run in the run's strongest
@@ -1318,10 +1318,10 @@ What each process sees:
   evaluator`, `rlt plan`) gets the variables too, unconfined.
 - **Refused at startup** (`rlt check` lists each at its key, `context[i].path` / `context[i].as`): a
   missing path, a file, an overlap with the project, a malformed or duplicate `as` (two names that map
-  to the same variable count as duplicates), a `mode` other than `ro`, and an unconfined step.
+  to the same variable count as duplicates), a `mode` other than `ro`, and an unconfined atom.
 
 A Rust driver adds one with `Relentless::open(dir)?.context("~/kb/brain", "brain")`; `run()` then refuses an
-`Isolation::None` step.
+`Isolation::None` atom.
 
 ### `workflow` — the term of the loop shape
 
@@ -1416,7 +1416,7 @@ it at startup** and tells you to use `coverage.value >= 80`. A threshold has one
 #### The two quantifiers — the DoD-set vs the run-set
 
 - **The RUN-SET** = every evaluator named in the top-level `until` ∪ `abort_if` ∪ `notify_if` ∪ `invariant.conditions` ∪ every
-  entry's `until:` ∪ every `ratchet:` key ∪ every member of every `groups:` entry. These are the evaluators that actually execute after each step. `any_evaluator_error` ranges
+  entry's `until:` ∪ every `ratchet:` key ∪ every member of every `groups:` entry. These are the evaluators that actually execute after each verified session. `any_evaluator_error` ranges
   over this set. (This is why a `stalled` evaluator used only in an `until:` — or a `stuck`
   detector used only in `notify_if` — runs, without being listed anywhere else.)
 - **The DoD-set** = evaluators named in the top-level `until` (bare, or as members of a group the top-level `until` uses) ∪
@@ -1444,7 +1444,7 @@ abort_if: "any_regressed(invariants) OR over_cost OR over_budget OR over_iterati
 
 Do **not** fold a ceiling into the top-level `until` — putting `over_budget` there would report a blown budget as
 *success*. **Never leave an autonomous loop with no ceiling at all.** `any_evaluator_error` is `true` when
-an evaluator that ran this step crashed / timed out / emitted garbage — an `error` is never a regression
+an evaluator that ran this session crashed / timed out / emitted garbage — an `error` is never a regression
 and never satisfies the top-level `until`; wiring `abort_if: … OR any_evaluator_error` is the explicit policy.
 
 ### The ratchet — numeric no-regression
@@ -1485,7 +1485,7 @@ abort_if: "consecutive_rollbacks >= 3 OR cc_p95.ref > 20"
 - **No improvement when the measurement disagrees with itself.** An evaluation with `"mixed": true` (its own
   measurements moved in different directions — a metric evaluator with `combine: all`) never counts as a
   ratchet improvement for `merge_requires_improvement`, however far its value moved.
-- **Run-set, not DoD-set.** A ratcheted evaluator executes every verified step (it has to, to be compared),
+- **Run-set, not DoD-set.** A ratcheted evaluator executes every verified session (it has to, to be compared),
   but it is an attempt rule, not a goal: it never counts toward `all_goals` or the `N/M` scoreboard. Name
   it in the top-level `until` too if you also want its `met` as a goal.
 - **Terms:** `ratchet_regressed` is true when the most recent verified attempt recorded a ratchet regression;
@@ -1561,7 +1561,7 @@ workflow:
 - **A rejected session** is not merged (its branch is kept for inspection, like a rollback's) and its
   rows in `evaluations.jsonl` say `"outcome": "no_improvement"`. It is **not a regression**: it never counts
   for `rollbacks` / `consecutive_rollbacks`, and it neither extends nor breaks that streak. It **does**
-  count for [`stalled`](#stalled--the-shipped-stall-detector), as a step in which nothing moved. The attempt
+  count for [`stalled`](#stalled--the-shipped-stall-detector), as a session in which nothing moved. The attempt
   counts it in its own terms, `no_improvements` and `consecutive_no_improvements` (since the last kept
   attempt) — process-internal like `rollbacks`, so safe in `abort_if`.
 - **Refused at startup** when there is no DoD-set evaluator and no ratchet: nothing could ever improve, so
@@ -1640,7 +1640,7 @@ channel is real but unadvertised until **you** add it to your project's `RLT.md`
   `.env`) and confirm with `rlt gate bool`.
 ```
 
-Add it when your project genuinely has human-only steps in it (credentials, a real-world action, an
+Add it when your project genuinely has human-only work in it (credentials, a real-world action, an
 irreversible decision). Leave it out otherwise. Under `isolation: sandbox` the CLI still works — it
 writes to `rlt/state/asks/`, which is the worker's own directory.
 
@@ -1736,7 +1736,7 @@ disagree about it. Answering is exempt only because it is not a `send` at all �
 ### Retries and timeouts
 
 A worker session can fail for reasons that are not the work's fault: the API is overloaded, a connection drops, the CLI
-crashes, a session hangs. Relentless tries the session again, inside the same step.
+crashes, a session hangs. Relentless tries the session again, inside the same atom.
 
 ```yaml
 defaults:
@@ -1747,19 +1747,19 @@ defaults:
   timeout: 45m                           # per try; none by default
 ```
 
-`retry: false` turns it off; a step may set its own. The classes:
+`retry: false` turns it off; an atom may set its own. The classes:
 
 | class | what it is | tried again |
 |---|---|---|
 | `transient` | overloaded (529), a 5xx, a dropped or refused connection, a stream that ended without its end event | by default |
 | `crash` | a non-zero exit with nothing to classify it by | by default |
-| `timeout` | the step's `timeout` fired, or the stall watchdog killed a hung session | by default |
+| `timeout` | the atom's `timeout` fired, or the stall watchdog killed a hung session | by default |
 | `rate_limit` | a quota or limit: waits for its reset ([below](#rate-limits--wait-wake-resume)), never counts as a try | never |
 | `auth` | a rejected key or login | never: the same call fails the same way |
 | `unknown` | anything else | never |
 
 A retry is **not a work session.** It takes no new ledger ordinal and no session branch, and nothing counts toward
-`stalled`, the repair budget or the dud streak; the ledger keeps one `step` record with `attempts: n` (absent means 1),
+`stalled`, the repair budget or the dud streak; the ledger keeps one `run` record with `attempts: n` (absent means 1),
 so a resumed run replays the same. What the failed tries spent **is** charged to the run's counters. The work a cut-off
 try left stays in the tree, and the next try's opening message says so. `rlt send stop` ends a backoff wait at once.
 Rounds, choices and the repair are for failures an evaluator sees; a retry is for the ones it never gets to see.
@@ -1804,7 +1804,7 @@ or a wait exit **5** with `outcome: stopped`; a run that ended while waiting has
 #### `rlt run --resume`
 
 Continues the project's last interrupted run — the same `run_id`, session counter, ratchet state and
-call ledger. The run record names the workflow file; `--resume` with a different file is refused. It reuses the [driver's call-ledger resume](RUST_API.md): a loop records a `step`
+call ledger. The run record names the workflow file; `--resume` with a different file is refused. It reuses the [driver's call-ledger resume](RUST_API.md): a loop records a `run`
 row per session and an `attempt` row per verified session in `rlt/private/calls.jsonl`, and a resume keeps
 them back to the **last kept attempt** — the only point it is sound to skip to, because everything after
 it was never merged. From there:
@@ -1821,7 +1821,7 @@ there is no previous run, or when the last one met the top-level `until`.
 
 #### What a human's answer does NOT do
 
-A human's answer unblocks the **step**; an **evaluator** still owns the **evaluation**. Never let a "done"
+A human's answer unblocks the **atom**; an **evaluator** still owns the **evaluation**. Never let a "done"
 satisfy a goal directly — re-run the check that looks at the world:
 
 ```rust
@@ -1873,11 +1873,11 @@ the same detector, the same delivery, one word of difference:
 | absent | absent | **no human at all** — pure autonomy |
 | set | absent/empty | ✗ **hard error at startup** — nothing would fire, so rlt refuses the silent no-op |
 
-#### The escalation ladder is composition, not a config object
+#### Escalation is composition, not a config object
 
-"flat progress → try a different-vendor recovery step → still stuck → notify and keep running → hard
+"flat progress → try a different-vendor recovery atom → still stuck → notify and keep running → hard
 ceiling → stop" is not one object you configure. Stage 1 is an entry of the term (a `max`-bounded
-`until:` repeat that falls through to a recovery step), stage 2 is **`notify_if`**, stage 3 is
+`until:` repeat that falls through to a recovery atom), stage 2 is **`notify_if`**, stage 3 is
 **`abort_if`** — two things that already existed plus the one new clause.
 
 Stage 1 is composition too: an entry with `until:` stops repeating the moment its condition holds,
@@ -1887,7 +1887,7 @@ the recovery dispatch — no `if:` needed, and it cannot be skipped by a lap whe
 **The ordering emerges from the detectors you choose — so choosing them is on you.** `notify_if` is
 evaluated at the **attempt of the session that just ran**; an `until:` condition is evaluated when the
 **next** session is picked. Name the *same* detector in both and you are paged one full cycle
-**before** the recovery step is even dispatched — the ladder inverted. Give `notify_if` the
+**before** the recovery atom is even dispatched — the escalation inverted. Give `notify_if` the
 **stricter** detector (a higher threshold, or `stuck` over `stalled`) so it can only be true after
 the recovery already failed to move anything.
 
@@ -1910,7 +1910,7 @@ workflow:
 > ⚠ **This example does not start until you author `stuck`.** `stuck` is a *user-authored* evaluator
 > ([below](#the-three-stuck-detectors)); a name that resolves to no file is a **hard error at startup**.
 > For zero authoring use `notify_if: "stalled"` — and then **drop the `until: "NOT stalled"` bound**
-> (name `worker` three times in the `seq`), or the same detector sits in both clauses and the ladder
+> (name `worker` three times in the `seq`), or the same detector sits in both clauses and the escalation
 > inverts.
 
 #### `notify.cmd` and the cooldown
@@ -1934,8 +1934,8 @@ run. A notification is auxiliary; the loop's job is the loop.
 > side-channel into the [anti-goal](#stuck-detection-and-notification): a loop waiting on a human
 > channel. (Same exposure as every other hook — this is just the one you point at the network.)
 
-`cooldown_sessions` debounces `notify_if` only. One rlt **session is one step execution**, so
-`cooldown_sessions: 3` means "at most one ping per three steps" — the point is not to nag a human awake
+`cooldown_sessions` debounces `notify_if` only. One rlt **session is one run of an atom**, so
+`cooldown_sessions: 3` means "at most one ping per three sessions" — the point is not to nag a human awake
 on every cycle of an overnight run. `0` fires on every qualifying cycle. **The `abort_if` ping ignores
 the cooldown** and does not consume it: a halt happens once, and it is the message you most want.
 
@@ -1946,7 +1946,7 @@ the cooldown** and does not consume it: a halt happens once, and it is the messa
 | `{{reason}}` | one line saying *why* — see below |
 | `{{project}}` | the project's name: its folder's |
 | `{{session}}` | the session number |
-| `{{step}}` | the step that just ran (empty string if there was none) |
+| `{{step}}` | the atom that just ran (empty string if there was none) |
 
 ```yaml
 cmd: ["curl -s -m 10 -d {{reason}} ntfy.sh/my-topic"]      # ✅ rlt POSIX-shell-quotes it for you
@@ -1979,10 +1979,10 @@ control characters are stripped, and it is capped at 400 characters. `{{reason}}
 line** — every sink you would send it to (ntfy, syslog, `>> file`, a phone notification) is
 line-oriented, and none of them should be repaintable by the worker.
 
-#### Isolation: `notify.cmd` runs in the current step's jail
+#### Isolation: `notify.cmd` runs in the current atom's jail
 
 `notify.cmd` gets the [`isolation`](#isolation--blast-radius-jail-a-different-axis-from-session-isolation)
-tier of the step that just ran — the same rule as hooks, for the same reason: it lives in the workflow file,
+tier of the atom that just ran — the same rule as hooks, for the same reason: it lives in the workflow file,
 typically inside the worker's writable cwd (`rlt/loop.yaml`), and typically execs a project script, both of which a confined worker
 could rewrite.
 
@@ -1994,8 +1994,8 @@ could rewrite.
 - **`container`** — hooks are host tooling on this tier (see the isolation table above), so
   `notify.cmd` runs on the host, unconfined.
 
-If confinement is in your way, put the delivery on an `isolation: none` step, or move it to
-`hooks.on_stop`, which fires once at the end with the run-level tier and no step context.
+If confinement is in your way, put the delivery on an `isolation: none` atom, or move it to
+`hooks.on_stop`, which fires once at the end with the run-level tier and no atom context.
 
 #### the top-level `until` success does not notify
 
@@ -2081,7 +2081,7 @@ The details that decide whether they fire when you expect:
   neither extends nor breaks the `consecutive_rollbacks` streak; nor does a `no_improvement` session,
   which counts for `no_improvements` instead, or a no-change session, which counts for `no_changes`.
   A veto or a conflict counts for none of them. A kept attempt resets all three streaks.
-  `stage_only` steps are not attempted, so they count for neither. With `invariant.no_regression: false` nothing is
+  `stage_only` atoms are not attempted, so they count for neither. With `invariant.no_regression: false` nothing is
   ever rolled back, so both stay `0`.
 - **The signature** `oscillating` compares is the sorted set of **DoD-set** evaluators that were unmet (or
   errored) after the session, plus every evaluator that regressed its ratchet. Run-set-only detectors
@@ -2161,7 +2161,7 @@ change from you:
 
 | variable | scope | for |
 |---|---|---|
-| `RLT_EVALUATOR_SCRATCH`, `TMPDIR` | per **session**, shared by that step's evaluators; removed when the run ends (an evaluation's `evidence` is copied out first; `RLT_KEEP_EVALUATOR_SCRATCH=1` keeps it, for debugging an evaluator) | your own temp files, and measurement hand-off |
+| `RLT_EVALUATOR_SCRATCH`, `TMPDIR` | per **session**, shared by that session's evaluators; removed when the run ends (an evaluation's `evidence` is copied out first; `RLT_KEEP_EVALUATOR_SCRATCH=1` keeps it, for debugging an evaluator) | your own temp files, and measurement hand-off |
 | `CARGO_TARGET_DIR`, `GOCACHE`, `XDG_CACHE_HOME`, `PYTHONPYCACHEPREFIX`, `npm_config_cache` | per **project**, persistent | build caches — kept across sessions so nothing rebuilds cold |
 | `PYTEST_ADDOPTS=-p no:cacheprovider` | — | pytest insists on a rootdir cache dir and has no variable for it |
 
@@ -2170,7 +2170,7 @@ Two consequences worth knowing:
 - **An evaluator that still writes in-tree gets `EPERM` and fails loudly.** That is intended — it is a bug
   whether or not a sandbox catches it. Export your own variable from `$RLT_EVALUATOR_SCRATCH`, or copy
   what you need there and work on the copy.
-- **The scratch is SHARED between the evaluators of one step**, which is how a *measure → threshold* pair
+- **The scratch is SHARED between the evaluators of one session**, which is how a *measure → threshold* pair
   works: one evaluator runs the benchmark and writes `bench.json`, another reads it and applies the
   ceiling. It is fresh each session, so a stale measurement can never be read as current.
 
@@ -2209,12 +2209,12 @@ printf '{"met":true,"value":%s,"rationale":"…","evidence":["cc.xml"]}\n' "$n"
 
 rlt never deletes kept evidence; clear `rlt/private/evidence/` yourself when it is no longer needed.
 
-**Which tier applies to an evaluator?** The RUN's, never the tier of whichever step invoked it — an evaluator is
+**Which tier applies to an evaluator?** The RUN's, never the tier of whichever atom invoked it — an evaluator is
 an evaluator, and the paths a worker must not change are exactly the ones an evaluator needs to read and
-execute. The run's tier is the **strongest** any step declares: in a loop that is `defaults.isolation`
-or any step's `isolation:`; in a Rust driver it is `.isolation(..)` on any `Atom` it builds. So
-sandboxing one step confines every evaluator in the run, which is deliberate — otherwise the evaluator fired
-after an unconfined step would be the way out.
+execute. The run's tier is the **strongest** any atom declares: in a loop that is `defaults.isolation`
+or any atom's `isolation:`; in a Rust driver it is `.isolation(..)` on any `Atom` it builds. So
+sandboxing one atom confines every evaluator in the run, which is deliberate — otherwise the evaluator fired
+after an unconfined atom would be the way out.
 
 #### LLM (rubric) evaluators
 
@@ -2249,26 +2249,26 @@ argument is a three-line script in your own `rlt/evaluators/` — library evalua
 #### `stalled` — the shipped stall detector
 
 `stalled` is the detector behind `until: "NOT stalled"` and the zero-authoring `notify_if: "stalled"`. It
-reads `rlt/private/evaluations.jsonl` and is **met** when, across the last **K = 3 steps** (merged, no_changes
+reads `rlt/private/evaluations.jsonl` and is **met** when, across the last **K = 3 sessions** (merged, no_changes
 or no_improvement), no binary evaluator changed its `met` and no numeric evaluator changed its `value`. The
 details that decide whether it fires when you expect:
 
-- **Only `merged` rows count** — a rolled-back step's churn was undone, so it must read as neither
-  progress nor stall — **plus the two kinds of step in which nothing moved**, by the attempt's own evaluation:
+- **Only `merged` rows count** — a rolled-back session's churn was undone, so it must read as neither
+  progress nor stall — **plus the two kinds of session in which nothing moved**, by the attempt's own evaluation:
   - **`no_changes` rows** ([a session that changes nothing](#a-session-that-changes-nothing--no_changes)):
-    nothing was merged or discarded, so the step's readings are base's own, and it joins the window
-    with them. Three idle sessions in a row are a stall; an evaluator whose reading moved on one (a step
+    nothing was merged or discarded, so the session's readings are base's own, and it joins the window
+    with them. Three idle sessions in a row are a stall; an evaluator whose reading moved on one (a session
     whose output is gitignored worker state, like a wiki page) is progress.
   - **`no_improvement` rows** ([`merge_requires_improvement`](#merge-only-on-improvement--merge_requires_improvement)):
-    the readings describe a tree that was discarded, so such a step joins the window carrying the
-    state of the step before it.
+    the readings describe a tree that was discarded, so such a session joins the window carrying the
+    state of the session before it.
 - **Like every discarded session, a `no_improvement` session's own evaluations — `stalled`'s included —
   are reset to base truth after the attempt**, so within an unbroken no_improvement streak `stalled` cannot
   turn met; it fires on the next kept session. To bound a streak itself, use the attempt's term:
   `abort_if: "consecutive_no_improvements >= 3"`.
 - **`stalled` ignores its own rows** — it cannot stall on itself.
 - An evaluator with **fewer than two rows** in the window is ignored; it cannot have changed.
-- **Fewer than K qualifying steps ⇒ not met.** It refuses to call a stall on thin history, so it
+- **Fewer than K qualifying sessions ⇒ not met.** It refuses to call a stall on thin history, so it
   is silent at the start of a run.
 
 **K is hardcoded**, because library evaluators are parameterless. To change it — or the whole heuristic —
@@ -2280,12 +2280,12 @@ The shipped implementation shells out to `python3` to parse the ledger; shadow i
 
 #### The three stuck detectors
 
-The [stuck-detection](#stuck-detection-and-notification) ladder is built from three evaluators. Only the
+The [stuck-detection](#stuck-detection-and-notification) is built from three evaluators. Only the
 first one ships:
 
 | detector | ships? | signal | can the worker fake it? | put it in |
 |---|---|---|---|---|
-| `stalled` | ✅ embedded in the binary | evaluator values flat over the last 3 merged (or no-change) steps | **not without tampering**, and not at all under `sandbox`/`container` — `evaluations.jsonl` lives in the carved-out `rlt/private/` | `if … then`, `notify_if` |
+| `stalled` | ✅ embedded in the binary | evaluator values flat over the last 3 merged (or no-change) sessions | **not without tampering**, and not at all under `sandbox`/`container` — `evaluations.jsonl` lives in the carved-out `rlt/private/` | `if … then`, `notify_if` |
 | `stuck` | ✗ **you author it** | a 0–100 confidence over rlt's own ledger | **not without tampering** — same file, same tier-dependence | `notify_if` (or `abort_if`, if you accept [the moat](#the-moat--a-worker-authored-signal-belongs-in-notify_if-not-abort_if)'s middle row) |
 | `blocked` | ✗ **you author it** | the worker declaring a human-only blocker | **yes** — the worker writes the file | `notify_if` — see [the moat](#the-moat--a-worker-authored-signal-belongs-in-notify_if-not-abort_if) |
 
@@ -2357,8 +2357,8 @@ precedence (plus a fifth, opt-in):
    evaluation. It counts as a rollback.
 1. **`red_file`** (`.rlt_red` at the project root) — the worker's own veto. Present ⇒ do not merge. Not a
    rollback and not a `no_improvement`: nothing was staged to decide about.
-2. **`stage_only`** — nothing was verified, so nothing merges; the work stages. The next verified step's
-   attempt decides the whole span, and that is where 3 and 4 look — a skip step's work can improve (or
+2. **`stage_only`** — nothing was verified, so nothing merges; the work stages. The next verified atom's
+   attempt decides the whole span, and that is where 3 and 4 look — a `stage_only` atom's work can improve (or
    regress) only as part of its span.
 3. **the regression attempt** — a previously-met evaluator now fails (a the top-level `until` [group](#evaluator-groups--k-of-n):
    lost ground net), or a ratchet regressed ⇒ roll back (`invariant.no_regression: true`). With
@@ -2374,21 +2374,21 @@ current branch), `red_file` (default `.rlt_red`).
 
 A session whose worker changed nothing git-visible made no commit, so there is nothing to merge and
 nothing to discard: base is exactly the tree the evaluators just graded. rlt keeps those evaluations as the
-current reading (a step whose whole output is gitignored worker state, like `rlt/state/wiki/`, can
+current reading (a session whose whole output is gitignored worker state, like `rlt/state/wiki/`, can
 still satisfy an `until:`), and records the session's rows in `evaluations.jsonl` with
 `"outcome": "no_changes"`:
 
 - **Not a rollback** and not a `no_improvement`: it never counts for `rollbacks` or `no_improvements`,
   and it neither extends nor breaks those streaks. It is not a "was met" reading either — the next
   attempt still compares against the last merged or baseline row.
-- **It is a step in which nothing moved.** It counts for [`stalled`](#stalled--the-shipped-stall-detector)
+- **It is a session in which nothing moved.** It counts for [`stalled`](#stalled--the-shipped-stall-detector)
   with its own readings, and for the attempt's own terms `no_changes` and `consecutive_no_changes` (since
   the last kept attempt) — process-internal, so safe in `abort_if`.
 - The report and `rlt status --json` count these sessions in `sessions.no_changes`.
 
 This is what ends a run whose worker believes it is finished while an evaluator is still unmet: it would
 otherwise change nothing forever. `abort_if: "consecutive_no_changes >= 3"` bounds that on every
-isolation tier; `stalled` catches it too, once its window holds three steps in which no reading moved.
+isolation tier; `stalled` catches it too, once its window holds three sessions in which no reading moved.
 
 ### Hooks and prompt includes
 
@@ -2461,7 +2461,7 @@ author lives in `rlt/state/`.
   (what to reap, what to tell the next session — nothing that attempts the run).
 - **`rlt/private/INSTRUCTIONS.md`** — regenerated by **rlt** every session; it is the worker's **entire
   `-p` input**. The worker's `-p` is a tiny fixed pointer ("read `rlt/private/INSTRUCTIONS.md` in full and
-  follow it"); rlt composes the file from operator steering, the step's role framing + its `prompt:`, a
+  follow it"); rlt composes the file from operator steering, the atom's role framing + its `prompt:`, a
   recent-tail excerpt of memory, pointers to `STATE.md` and `RLT.md`, the wiki, and a standing footer.
   Private *even though the worker reads it every session*: it is the worker's **orders**, and a worker
   able to rewrite its own brief mid-run could launder instructions past you.
@@ -2654,7 +2654,7 @@ Exit 1 with a hint when no run has ever published a snapshot in the project.
 | `running` | a loop process is alive for this project right now. |
 | `finished` · `stop_reason` | the run published its ending, and why (`null` while it runs). Neither `running` nor `finished`: it was killed. |
 | `phase` | where the loop is: `starting` · `inject` · `run` · `evaluate` · `attempt` · `backoff` · `staging` · `done`. |
-| `current_step` | `{name, agent, model}` of the step being run (`model` is what rlt asked for, `null` = the agent's default); `null` before the first. |
+| `current_step` | `{name, agent, model}` of the atom being run (`model` is what rlt asked for, `null` = the agent's default); `null` before the first. |
 | `session` · `lifetime_session` | the session number in this run, and across every run of the project. |
 | `time` · `sessions` | as in the report; `time` ticks while the run is alive. |
 | `evaluators` | by name: `last` (latest evaluation, `null` until it ran), `in_dod` (counted toward the top-level `until`), `ratchet` (as in the report). |
@@ -2674,21 +2674,21 @@ These override the workflow file at load time:
 
 | env var | overrides |
 |---|---|
-| `RLT_MODEL` | the `worker` role's model (not a step on another role) |
+| `RLT_MODEL` | the `worker` role's model (not an atom on another role) |
 | `RLT_COST_TOTAL` | `limits.cost` |
 | `RLT_TOKEN_BUDGET` | `limits.tokens` |
 | `RLT_HEARTBEAT_SECS`, `RLT_WATCHDOG_IDLE_SECS`, `RLT_WATCHDOG_CPU_GRACE`, `RLT_RATELIMIT_BACKOFF`, `RLT_MEMORY_MAX_KB`, `RLT_MEMORY_INJECT_KB` | the matching top-level keys |
 
 ## The process shape
 
-A term whose top level is a `seq` of phases runs on the process runner: phases of steps, each step an atom (a script, an
+A term whose top level is a `seq` of phases runs on the runner: phases of atoms (a script, an
 agent's work verified by its postcondition and a critic, a human's gate, a condition made outside the run, an exam, a
 skipped place) or a combinator around atoms (`when`, `each`, `par`, `choice`). It runs on the blocks of
 [`relentless::workflow`](RUST_API.md#workflow-building-blocks-relentlessworkflow): every atom becomes a call of a block
 that already exists. **The YAML has no logic of its own** — no expressions beyond conditions, no variables beyond the ones
 listed here. A `when:` condition is a command's exit code; real logic is a script or a Rust program.
 
-The process shape is for a flow of steps in order, each verified, with humans at gates; one job repeated until verified
+The process shape is for a flow of atoms in order, each verified, with humans at gates; one job repeated until verified
 is [the loop shape](#the-loop-shape).
 
 ```
@@ -2703,14 +2703,14 @@ rlt show <file> --overview [--columns desc,done] [--only-with done]   # a Markdo
 
 ### Identity, numbers and names
 
-A step is **its id** (`lower-case-with-dashes`) everywhere: the history, `refs/rlt/before/<key>`, the repair's count,
-`--from`, `skip`, settings. **Numbers are computed from position**, never written: a phase's number is its index, a step's
+An atom is **its id** (`lower-case-with-dashes`) everywhere: the history, `refs/rlt/before/<key>`, the repair's count,
+`--from`, `skip`, settings. **Numbers are computed from position**, never written: a phase's number is its index, an atom's step
 `<phase>.<k>` (every atom counts; an `each`'s children are numbered in its place), a gate's name `G<k>` by its place
-among the gates. Reordering, adding or removing a phase or step changes numbers and nothing else: prompts and
-scripts name other steps as `{{ step.<id> }}` (`3.4 As-is architecture`) and gates as `{{ gate.<id> }}` (`G2`).
+among the gates. Reordering, adding or removing a phase or an atom changes numbers and nothing else: prompts and
+scripts name other atoms' steps as `{{ step.<id> }}` (`3.4 As-is architecture`) and gates as `{{ gate.<id> }}` (`G2`).
 
-A step's **label** is `<number> <name>`; a gate's `<number> G<k> <name>`; an instance of an `each`'s child
-`<number>-<item> <name>` with the key `<id>-<item>`. The run record's entries carry `step` (the label) and `id` (the key).
+An atom's **label** is `<number> <name>`; a gate's `<number> G<k> <name>`; an instance of an `each`'s child
+`<number>-<item> <name>` with the key `<id>-<item>`. The run record's entries carry `step` (the label, the run's position) and `id` (the key).
 An atom without a `name` is called by its id.
 
 `--from` / `--until` take an id, a number (`3.4`), an instance key (`build-U1`) or an instance's number (`2.1-U1`); anything
@@ -2729,7 +2729,7 @@ defaults: { max: 1 }                  # every agent atom's settings unless its o
 settings:
   project: settings.yaml              # the project's settings file (in the project)
   extra_keys: [other]                 # keys of that file rlt tolerates
-  skip: [extras]                      # ids of phases or steps kept in the order, not run
+  skip: [extras]                      # ids of phases or atoms kept in the order, not run
   quality: { definition: d, version: "1", min: 90, guide: prompts/quality.md, reports: evaluators/reports.py, scope: "{{ app }}" }
   models: { small: some-model }       # sizes a try of a `choice` may name
 memory: { enabled: false }            # the run settings (see Run settings)
@@ -2740,31 +2740,31 @@ user_env: false
 preflight: true
 invariant: { no_regression: false }   # true: roll back work that makes a met evaluator unmet; false (default): annotate
 run:
-  history: reports/steps.jsonl        # the step history (default rlt/private/steps.jsonl)
+  history: reports/steps.jsonl        # the step history: one entry per atom result (default rlt/private/steps.jsonl)
   own: [task.md]                      # files --reset never takes back
   start: [scripts/start.sh]           # before rlt opens the project; the last stdout line is logged
-  config: run.yaml                    # `switched_off: { <id>: <why> }`, written by a step
+  config: run.yaml                    # `switched_off: { <id>: <why> }`, written by an atom
   bases_reset_when_changed: increment.yaml
   system_prompt: prompts/system.md
   brief:
     sections: [{ file: prompts/house-rules.md }]   # in every agent's brief; {{ this }}, {{ this.id }} …
     inputs: { always: [notes.md], max_file: 16000, max_all: 48000 }
-  critic_scope: prompts/critic-scope.md            # {{ outputs }} is the step's writes
+  critic_scope: prompts/critic-scope.md            # {{ outputs }} is the atom's writes
   open_points: gates/open-points.md
-  leftovers: true                     # end processes a step left running
+  leftovers: true                     # end processes an atom left running
   evaluator_cache: { ignore: [notes.md] }
   hooks: { process: hooks.yaml, project: hooks.yaml }
   auto_note: scripts/waiting.sh       # stdout appended to an auto-approval's record
   commit_inputs: { branch: main, message: "Inputs at run start" }   # commit what the project folder holds, before the run
   declared: true                      # check the reads and writes atoms declare (below)
-  scripts_runnable: [scripts-out]     # scripts a step wrote under these folders can run (below)
+  scripts_runnable: [scripts-out]     # scripts an atom wrote under these folders can run (below)
 evaluators:                           # declared evaluators (Evaluator declarations), named in a postcondition by their name
   tests: { command: "pytest -q", path: [.venv/bin] }
   parse: { metric: { id: syntax.parse_errors, scope: docs }, max: 0 }
 deny: { inputs: [task.md] }           # named write-deny lists
 repair:
   prompt: prompts/repair.md
-  max: 3                              # re-entries and repairs per failed step
+  max: 3                              # re-entries and repairs per failed atom
   deny: [inputs]
   sections: [{ text: "…" }]
   trust: [{ failed_in: build, reenter: plan, except: [deploy] }]   # proposals that go ahead without a human
@@ -2790,19 +2790,19 @@ Every atom has an `id` and optionally a `name`, and takes:
 | key | meaning |
 |---|---|
 | `deny` | write-deny entries: a name of the top-level `deny:` or a glob |
-| `pre`, `post` | commands before the step and after it is done (neither for a skipped step or one before `--from`); a failure fails the step |
+| `pre`, `post` | commands before the atom and after it is done (neither for a skipped atom or one before `--from`); a failure fails the atom |
 | `reads`, `writes` | what it reads and writes (git pathspecs, `{{ item }}` filled in per item): after a re-entry, an atom whose read set didn't change is [refreshed](#re-entry-and-refresh); the hooks get its `writes` |
-| `constraints` | text for the repair's brief when this step fails, beside the step's rubric |
-| `meta` | free-form, ignored by rlt, handed through by `rlt show --list` (descriptions for docs and slides) and shown by `rlt show --overview`: a row per step with a `meta`, a column per key (`--columns` chooses and orders them; `--only-with <key>` keeps the steps that have it) |
+| `constraints` | text for the repair's brief when this atom fails, beside the atom's rubric |
+| `meta` | free-form, ignored by rlt, handed through by `rlt show --list` (descriptions for docs and slides) and shown by `rlt show --overview`: a row per atom with a `meta`, a column per key (`--columns` chooses and orders them; `--only-with <key>` keeps the atoms that have it) |
 
 `{ when: <command(s)>, do: <atom> }` around an atom: a command, or commands that must all be met (the first unmet one
-decides); unmet: the step is skipped, recorded with the reason. A step before `--from` counts as applying.
+decides); unmet: the atom is skipped, recorded with the reason. An atom before `--from` counts as applying.
 
 #### Atoms and combinators
 
 | term | what runs | keys |
 |---|---|---|
-| `script` | a script step: it does the work and gives the evaluation | `run` |
+| `script` | a script: it does the work and gives the evaluation | `run` |
 | `agent` | an agent's task, its postcondition, its critic, through its tries | `prompt_file` (default `<dirs.prompts>/<id>.md`), `postcondition`, `review` (`true` = `<dirs.reviews>/<id>-review.md`, or a path), `max` (rounds, default 2), `sections`, `quality`, `on_fail`, `worker`, `critic`, `tools`, `first`, `note`, `retry`, `timeout` |
 | `gate` | a human approves a document | `prepare`, `doc`, `question`, `owner`, `go_live` |
 | `each` | its `do` once per item of a file | `each: { file, list, items, key }`, `lanes`, `do` (an atom, or a `seq` of them) |
@@ -2810,22 +2810,22 @@ decides); unmet: the step is skipped, recorded with the reason. A step before `-
 | `choice` | one agent atom's tries, first to last | the first item is the atom; each later item names the same `id` and sets only `worker` and `max` |
 | `exam` | an examinee, a postcondition, a grader, a repairer, in rounds | see below |
 | `condition` | nothing: a condition made true outside the run, numbered and listed | — |
-| `skip` | nothing: a step not built yet, numbered, in the order (`--until` may name it) | — |
+| `skip` | nothing: an atom not built yet, numbered, in the order (`--until` may name it) | — |
 
 **Commands** are shell commands in the project; a first word with a `/` is a path relative to the process home. Every
 script gets `RLT_STEP` (the key), `RLT_STEP_LABEL`, `RLT_PROCESS_HOME` and, in an `each`, `RLT_ITEM`. A check prints a
 evaluation JSON as its last line. A postcondition entry is an evaluator's name (declared under `evaluators:`), a command,
 or `{ run, name, when: last }` (`last`: only the last item's instance of an `each` runs it). Check evaluators are named
-after the step and the command unless `name` is given; every script check goes through the evaluator cache.
+after the atom and the command unless `name` is given; every script check goes through the evaluator cache.
 
 **Sections** (`sections:`) are `{ text }`, `{ file }` (read and rendered) or `{ run }` (a command's output, run when the
-brief is built). A step's own sections are appended to its task (the critic sees them); the run's `brief.sections`, the
+brief is built). An atom's own sections are appended to its task (the critic sees them); the run's `brief.sections`, the
 small input files and the project's note are the worker's only.
 
-**`agent`** — An agent step in order: after a re-entry, the [refresh check](#re-entry-and-refresh); `first` does what it can; the worker's brief gets what is new first, then the task, the sections, the critic's
+**`agent`** — An agent atom in order: after a re-entry, the [refresh check](#re-entry-and-refresh); `first` does what it can; the worker's brief gets what is new first, then the task, the sections, the critic's
 rubric and the postcondition; the postcondition, then the critic. A critic's point left after its round is kept for the next
-gate (`run.open_points`). `quality: true` adds rlt's score evaluator on the files changed since the step's base. `on_fail`
-runs when the step ends the run unmet, before the error goes on (a deployment it left up is taken down). One round of
+gate (`run.open_points`). `quality: true` adds rlt's score evaluator on the files changed since the atom's base. `on_fail`
+runs when the atom ends the run unmet, before the error goes on (a deployment it left up is taken down). One round of
 work after an unmet postcondition is recorded as `round`.
 
 **`gate`** — `prepare` writes `doc`; `question` asks about it. The humans write decisions into
@@ -2852,7 +2852,7 @@ nothing changes: the items run one after another. With it the `each` always runs
   do: { seq: [ … ] }
 ```
 
-A lane is one item's steps, run by an instance of the engine of its own on a thread of its own:
+A lane is one item's atoms, run by an instance of the engine of its own on a thread of its own:
 
 - **A worktree of its own**, `<project>/rlt/private/lanes/<each>-<key>/` (a linked worktree of the repository; the lane's project
   folder is the worktree plus the project's path inside the repository), on a branch of its own cut from the run's `HEAD`:
@@ -2860,11 +2860,11 @@ A lane is one item's steps, run by an instance of the engine of its own on a thr
   these names (every character that isn't a letter, a digit, `_` or `-` becomes `-`); two keys that become one are refused at the
   start, naming both.
 - **What a lane has of the run:** the files git holds, `rlt/state/` (the workers' memory) and the `seed` paths (ignored or
-  untracked files the steps need, such as dependencies). Input files the run holds untracked are not in a lane: list them in `seed`
+  untracked files the atoms need, such as dependencies). Input files the run holds untracked are not in a lane: list them in `seed`
   or commit them (`run.commit_inputs`). The run's tree must be clean when the lanes start; the run commits the ignore rules
   (`.gitignore`) itself first.
 - **The append-only files** (`run.history`, `run.notes`, `run.open_points`) are private to a lane while it runs: it starts with a copy,
-  and the run appends what the lane added when it joins the lane, so the join never conflicts on them. A step that writes another
+  and the run appends what the lane added when it joins the lane, so the join never conflicts on them. An atom that writes another
   shared tracked file from every lane makes the join conflict: give each item files of its own.
 
 **The run while its lanes work.** It starts lanes in item order, up to `max` at once, and about every half second:
@@ -2873,7 +2873,7 @@ A lane is one item's steps, run by an instance of the engine of its own on a thr
   lane at its next session boundary, and the run ends stopped (exit 5); a pause also holds back lanes not yet started;
 - mirrors the lanes' asks into its own ledger as `<key>:<id>` (so `rlt answer`, `status` and `serve` see them) and sends the
   answers back;
-- publishes the lanes (`rlt/private/lanes.json`), which `rlt status` shows as a table (key, state, step, tokens, time).
+- publishes the lanes (`rlt/private/lanes.json`), which `rlt status` shows as a table (key, state, atom, tokens, time).
 
 A rate limit one lane meets closes the attempt for that agent: no lane starts a session of it before the reset. The tokens and
 dollars every lane spends are added up and count toward the ceilings a Rust driver's forks share (`limits`); a workflow file of the process shape has none. A lane that fails with `fail_fast: true` stops the running lanes and
@@ -2888,14 +2888,14 @@ not joined yet, so the order stays strict, even when they succeeded.
 
 **Resume.** `--resume` skips the lanes already joined (`rlt/private/lanes.jsonl`), resumes a lane whose worktree exists from its own
 ledger, and starts the others. The end state is the one an uninterrupted run gives. A repair's request to re-enter, made in a lane, is
-handed to the run after the join: it ends and starts again at the step named (the earliest among the lanes' requests); a spent
+handed to the run after the join: it ends and starts again at the atom named (the earliest among the lanes' requests); a spent
 limit ends it with exit 6.
 
 **What `rlt check` refuses** in a parallel `each`: `lanes.max: 0`, a gate (a lane has no one to answer it), and an `each` inside
 it. At the start the run refuses a project that isn't in a git repository, uncommitted changes, and keys that clash. Time and
-processes: each lane ends only the processes its own steps left running (`run.leftovers`).
+processes: each lane ends only the processes its own atoms left running (`run.leftovers`).
 
-#### Different steps at once
+#### Different atoms at once
 
 A **`par`** runs its items at once, each as a lane: a worktree of its own, a branch of its own, an engine
 instance of its own on a thread of its own, joined in the order the children are listed. It is the way to say "write the guide and
@@ -2944,7 +2944,7 @@ lanes:
 - A lane that doesn't run in this process works on a **standalone clone** of the project at `rlt/private/lanes/<each>-<key>/` (the
   project must be at the root of its repository), carrying the run's git identity, the `seed` paths, the workers' memory, a copy of
   the process's home (`rlt/private/lane-home/`) and the lane's spec (`rlt/private/lane-spec.json`).
-- `rlt lane --spec rlt/private/lane-spec.json`, run in the clone wherever the target started it, is the lane: the same steps a thread
+- `rlt lane --spec rlt/private/lane-spec.json`, run in the clone wherever the target started it, is the lane: the same atoms a thread
   would run. It leaves `rlt/private/lane-result.json` (`ok`, `error`, `stopped`, the repair's re-entry request) and its commits.
 - The commands are templates with `{lane_dir}` (the clone, quoted), `{key}` and `{lane}` (its folder name), run by a shell in the
   project's folder with `RLT_LANE_DIR` and `RLT_LANE_KEY` set: `launch` starts the lane **detached** and returns; `poll` exits 0
@@ -2974,37 +2974,37 @@ forks the engine ([RUST_API.md](RUST_API.md#forks-parallel-work)).
 **`exam`** — its `postcondition` runs first each round; `examinee` (`prompt`, `sections`, `deny`) answers on a fresh copy of what it
 may read; `answers` is a check of its result; `grader` is a rubric; `repairer` fixes what the round found (and gets the
 evaluators to run and a disputes file); `fresh` lists files removed before each round; `findings_ids: { file, lists }` tells
-rounds apart by the ids an evaluation names (the same set twice is a stall: the step fails); `rounds` (default 5);
-`dispute: { reenter: <id> }` sends the run to that step once when the repairer disputes a finding; a second dispute fails.
+rounds apart by the ids an evaluation names (the same set twice is a stall: the atom fails); `rounds` (default 5);
+`dispute: { reenter: <id> }` sends the run to that atom once when the repairer disputes a finding; a second dispute fails.
 
 #### Settings
 
-Per step, highest first: the project's settings file (`steps.<id>`, then `defaults`), the atom's own keys, the workflow
+Per atom, highest first: the project's settings file (`steps.<id>`, then `defaults`), the atom's own keys, the workflow
 file's `defaults`. Keys: `worker {agent, model, effort}`, `critic` (`false`, `true` or a role), `max` (in the project's
 file: `repairs`), `reads`/`writes` (in the project's file: `inputs`/`outputs`), `tools`, `first` (a command), `note`,
 `retry` (a policy for a worker session that failed for no fault of the work, or `false`; [Retries and
 timeouts](#retries-and-timeouts)) and `timeout` (the longest one try may run, e.g. `45m`). The project's file (project
-data, not a workflow file: its spelling is its own) also has `ladder`, `skip` (replacing the process's), `quality`,
+data, not a workflow file: its spelling is its own) also has `choice`, `skip` (replacing the process's), `quality`,
 `models`, `managed` (tools a decider may pick besides `tools.available`) and `auto_approve`. Unknown keys are errors;
 every id and name it uses must exist in the process.
 
-A **`choice`** of tries is the step's ladder, first to last: in the workflow file the agent atom, then each later try's
-`worker` and `max`; in the project's file `ladder: [{ mode: once | dcr | dccr | converge, model, effort, agent, repairs,
+A **`choice`** of tries is an agent atom's tries, first to last: in the workflow file the agent atom, then each later try's
+`worker` and `max`; in the project's file `choice: [{ mode: once | dcr | dccr | converge, model, effort, agent, repairs,
 max }, { tool: <name> }, agent]` — a tool try runs `tools.run` (an evaluation with `value: 0` means no tool applied:
-recorded `n/a`), `agent` lets a cheap agent pick the next try. The first try that meets the step's postcondition and
+recorded `n/a`), `agent` lets a cheap agent pick the next try. The first try that meets the atom's postcondition and
 critic ends it; the last fails into the repair. A re-entry with a note starts one try higher.
 
 #### The repair, hooks, the cache
 
-A failed step goes to the repair (`repair`): an agent that finds the cause, repairs it in place or proposes a
-re-entry (`reenter`, an id) or escalates. The limit holds per failed step and survives restarts; a spent limit exits **6**.
-`trust` rules let a proposal go ahead without a human. **`checks`** are commands run like a step's evaluators (in the project, a
-evaluation JSON as the last line) after a repair in place that met the failed step again; they get `RLT_STEP` (the failed
-step's id), `RLT_STEP_KEY`, `RLT_STEP_LABEL`, `RLT_PROCESS_HOME` and `RLT_FIX_BASE` (the commit before the repair; across
+A failed atom goes to the repair (`repair`): an agent that finds the cause, repairs it in place or proposes a
+re-entry (`reenter`, an id) or escalates. The limit holds per failed atom and survives restarts; a spent limit exits **6**.
+`trust` rules let a proposal go ahead without a human. **`checks`** are commands run like an atom's evaluators (in the project, a
+evaluation JSON as the last line) after a repair in place that met the failed atom again; they get `RLT_STEP` (the failed
+atom's id), `RLT_STEP_KEY`, `RLT_STEP_LABEL`, `RLT_PROCESS_HOME` and `RLT_FIX_BASE` (the commit before the repair; across
 attempts at one failure, the commit before the first). An unmet evaluation means the repair is not accepted: the attempt
 counts against `max`, the evaluation is recorded (kind `hook`, `repair check <name>: …`) and goes into the next
 attempt's brief as the failure. The change stays in the tree for the next attempt to correct. A hooks file has `step:`, `steps: { <id>: … }` and
-`phases: { <id>: … }`, each `before`/`after`: scripts that run around every step or phase and print an evaluation; the project's
+`phases: { <id>: … }`, each `before`/`after`: scripts that run around every atom or phase and print an evaluation; the project's
 file adds to the process's.
 
 `rlt cached [--ignore <path>]… -- <command>…` (`--content` prints the project's content hash instead, for a caller that keeps its own results by content; the process wraps script checks in it) answers a met evaluation from an earlier
@@ -3014,14 +3014,14 @@ run of the same check on exactly the same project content; unmet evaluations are
 
 A session cut short (a rate limit, an interrupt, a crash) is never verified or merged, but its work is kept: on a partial ref
 (`refs/rlt/partial/<run>/<session>`), or on its session branch, which the next run parks as
-`<prefix>/<project>/orphaned-<ts>/session-<N>`. rlt notes which step a session belonged to when it cuts the branch or saves
-the ref (the step's name, the key a `--from` takes) in the repository's config (`branch.<name>.rlt-step`,
-`rlt-partial.<ref>.step`), since the ledger records a step only once it has ended. When an agent step starts, or is
-re-entered, and such a ref holds work of a session of the same step, its brief gets a section **`## Work a stopped session
+`<prefix>/<project>/orphaned-<ts>/session-<N>`. rlt notes which atom a session belonged to when it cuts the branch or saves
+the ref (the atom's name, the key a `--from` takes) in the repository's config (`branch.<name>.rlt-step`,
+`rlt-partial.<ref>.step`), since the ledger records an atom only once it has ended. When an agent atom starts, or is
+re-entered, and such a ref holds work of a session of the same atom, its brief gets a section **`## Work a stopped session
 left`**: the ref, the commit it stands on, `git diff --stat` against it (at most 40 lines), and how to take what holds
 (`git diff <base> <ref>`, `git show <ref>:<path>`, `git checkout <ref> -- <path>`). At most the three newest refs are named;
 a ref whose files HEAD already has as the session left them is not. rlt never merges it itself; a session branch or
-ref made before rlt noted the step is not found.
+ref made before rlt noted the atom is not found.
 
 #### What every run needs
 
@@ -3029,20 +3029,20 @@ ref made before rlt noted the step is not found.
   entry as `{ evaluator: <name> }`, next to plain commands
   ([Evaluator declarations](#evaluator-declarations)): a `metric:` or `score:` over swe-metrics with its `max:`/`min:`, a
   **`command:`** or a `template:`.
-- **Yielding checks** (`yield_after: n`, an agent step's check): it decides the step for its first `n` unmet evaluations (or until one repeats), then reads
+- **Yielding checks** (`yield_after: n`, an agent atom's check): it decides the atom for its first `n` unmet evaluations (or until one repeats), then reads
   like an observe-only check and its reason goes to `run.open_points` for the next gate. See [Evaluators that yield](#evaluators-that-yield--yield_after).
 - **Observe-only checks and inline evaluators** (`observe`, `inline`): a check that is a map takes `observe: true` (it runs and is recorded,
   but never decides: for calibrating a new check) and `inline: true` or `inline: { max_blocks: n }` (it also runs when the worker, Claude
-  Code, tries to stop, and one that is not met sends it back to work in the same session; the step's own run of the check is still the
+  Code, tries to stop, and one that is not met sends it back to work in the same session; the atom's own run of the check is still the
   contract), e.g. `postcondition: [{ run: scripts/check.sh, inline: true }, { evaluator: parse, observe: true }]`. `rlt check` refuses both on one
   check, and `inline` on a `template:` evaluator. See [Observe-only evaluators](#observe-only-evaluators--observe) and
   [Inline evaluators](#inline-evaluators--inline).
-- **Declared reads and writes** (`run.declared: true`): before a step, every path it reads (`reads`) that an
-  earlier step of this run (a met `done`, `tool`, `unchanged` or `refreshed` entry of the record) writes (`writes`) exists; after it,
-  every path it writes exists. Globs and paths with names only a step knows (`{{ item }}`) are left out, an instance of
+- **Declared reads and writes** (`run.declared: true`): before an atom, every path it reads (`reads`) that an
+  earlier atom of this run (a met `done`, `tool`, `unchanged` or `refreshed` entry of the record) writes (`writes`) exists; after it,
+  every path it writes exists. Globs and paths with names only an atom knows (`{{ item }}`) are left out, an instance of
   an `each`'s child takes its child's declaration. The evaluations are `declared-inputs` and `declared-outputs`, recorded as
   hooks are.
-- **Scripts that can run** (`run.scripts_runnable: [<folder>, …]`): after a step, every file it changed or added under
+- **Scripts that can run** (`run.scripts_runnable: [<folder>, …]`): after an atom, every file it changed or added under
   those folders (since `refs/rlt/before/<key>`; all of them without a mark) that starts with `#!` is executable, and every
   shell script (`.sh`, or a `#!` line ending in `sh` or `bash`) passes `sh -n` (`bash -n`).
 - **Inputs committed** (`run.commit_inputs`): before rlt opens the project, the project is switched to `branch` (a failure
@@ -3055,10 +3055,10 @@ ref made before rlt noted the step is not found.
 #### Templates
 
 `{{ name }}` in the file's strings and in the files it reads is filled in from: `vars`/`vars_file`, `home`, `project`,
-`step.<id>`, `step.<id>.number`, `step.<id>.name`, `cp.<id>`, `phase.<id>` (`phase.<id>.number`, `.name`); in a step's strings also `this`, `this.id`, `this.key`,
+`step.<id>`, `step.<id>.number`, `step.<id>.name`, `gate.<id>`, `phase.<id>` (`phase.<id>.number`, `.name`); in an atom's strings also `this`, `this.id`, `this.key`,
 `this.name`, `this.number`, and in an `each` `item`, `item.yaml`, `item.<field>`, `before`, `base`; in `vars` values
 `env.NAME`. In the file's own strings an unknown name is an error; a prompt's own template language (`{{ a.b }}`) is
-left alone unless the name is `step.…`/`cp.…`/`phase.…`, which `rlt check` verifies (`phase.…` too).
+left alone unless the name is `step.…`/`gate.…`/`phase.…`, which `rlt check` verifies (`phase.…` too).
 
 #### Standing texts
 
@@ -3070,13 +3070,13 @@ Defaults embedded in the binary apply when the workflow file sets nothing; a tex
 | `run.system_prompt` | the worker's brief is `rlt/private/INSTRUCTIONS.md`: read it first, all of it; the final message is one line | `<file>` replaces, `{ append: <file> }` adds |
 | `repair.checks` | commands that verify a repair in place (above); none by default | optional |
 | `repair.prompt` | the goal, how to find the cause (the record, `git log`), what it never changes (checks, process, decisions), the answer's form (`fixed`, `reenter <step id>`, `escalate`), a flaky failure | the repair exists where `repair:` is set |
-| `run.critic_scope` | review only this step's outputs (`{{ outputs }}`); never an input, a human's approval, or a requirement nobody stated | |
-| `run.notes: <file>` | a brief section: read the notes file first; at the end write your own section `## <step id>` of at most five lines; a check after the step is unmet when it has more (`notes section of <id> has N lines, at most 5`) | no default: off without the key |
+| `run.critic_scope` | review only this atom's outputs (`{{ outputs }}`); never an input, a human's approval, or a requirement nobody stated | |
+| `run.notes: <file>` | a brief section: read the notes file first; at the end write your own section `## <step id>` of at most five lines; a check after the atom is unmet when it has more (`notes section of <id> has N lines, at most 5`) | no default: off without the key |
 | `run.brief.shared_machine: true` | a section: other runs share this machine: your own temp folder, end only processes you started, by their PID | off by default |
 | `settings.quality.guide` | the guide file's `{table}` is filled with the score definition's hard limits and parts (`swe-metrics score --describe`), as the `score` evaluator scores | with `{min}`, `{definition}`, `{version}`, `{since}`, `{reports}` |
 
-`rlt show <file> --brief <step> <project>` prints the process's parts of what a step's worker and critic get, without
-running anything: the system prompt, the worker's prompt, the standing sections, the step's sections, the quality guide, the
+`rlt show <file> --brief <step> <project>` prints the process's parts of what an atom's worker and critic get, without
+running anything: the system prompt, the worker's prompt, the standing sections, the atom's sections, the quality guide, the
 critic's scope and rubric (a section's command isn't run); `--brief repair <project>` prints the repair's prompt.
 
 #### Reports — `rlt show --report`
@@ -3085,20 +3085,20 @@ critic's scope and rubric (a section's command isn't run); `--brief repair <proj
 `asks.jsonl`, `report.json`, `state.json`) and prints it as text, or with `--json` as one JSON document:
 
 - **map**: `{phases: [{n, id, name, off, steps: [{id, n, name, kind, state, runs, failures, rounds, answer, item?, extra: {}}]}], current, ended}`.
-  A step's `state` is `done`, `after_rounds` (met after a round of work), `again` (run again after a re-entry, a second result or a failed
+  An atom's `state` is `done`, `after_rounds` (met after a round of work), `again` (run again after a re-entry, a second result or a failed
   attempt), `failed`, `skipped`, `off` (the settings' `skip`, the run configuration's `switched_off`, or `condition`/`skip` atoms),
   `running`, `ahead` (not yet reached by a live or stopped run), `notrun` (an ended run never reached it); a gate's `answer`
-  is `yes`, `no` or `auto`. An `each`'s steps appear once per item (`<id>-<item>`). A resumed run's replay is not a second run.
-- **timeline**: a row per step result (`minutes` since the result before it, `paused` between launches, `rounds`), and `wall`,
+  is `yes`, `no` or `auto`. An `each`'s atoms appear once per item (`<id>-<item>`). A resumed run's replay is not a second run.
+- **timeline**: a row per atom result (`minutes` since the result before it, `paused` between launches, `rounds`), and `wall`,
   `waiting` (for humans), `paused`, `rounds`, `repair` (the repair's calls), `gates_asked`.
-- **profile**: per step the substeps (`parts`: do, check, critique, round, hooks, repair, human) with their time on the run's
+- **profile**: per atom its parts (`parts`: do, check, critique, round, hooks, repair, human) with their time on the run's
   axis, evaluation and cost; `segments` for the time axis; `used` (agent and model per session, from `report.json`); `files.outputs`
-  (what the step's commit changed); and `tokens`, `cost`, `repair`, `map`, `pending` (the running step's substeps).
+  (what the atom's commit changed); and `tokens`, `cost`, `repair`, `map`, `pending` (the running atom's parts).
 
 `steps[].extra` is left empty: a caller merges its own facts there (a waived attempt's "unmeasured"), or the process's
 `ui.overlay` does (below). `rlt serve` answers `GET /api/process?report=map|timeline|profile` (404 when the project ran no
 process: `rlt run` notes a process's file in `rlt/private/process.json`), the web UI has a page for it (`/process`), and
-`rlt status` prints the running step and phase.
+`rlt status` prints the running atom and phase.
 
 #### The web UI of a process
 
@@ -3106,7 +3106,7 @@ process: `rlt run` notes a process's file in `rlt/private/process.json`), the we
 the projects listed are those that ran a process) and starts new runs with `<file>`; a project's own run keeps the file it
 last ran. The page (`/process`) lists the projects, makes a new one from the process's form, and for one project shows
 the controls (Start fresh, Resume, Stop), the gates waiting for a human with their document, the reviewers' open
-points and the decisions so far, while it runs what it does now (its step, agent, current activity, how long it has
+points and the decisions so far, while it runs what it does now (its atom, agent, current activity, how long it has
 been quiet), the session's activity and the critics' last evaluations, and the map and profile. Each action is what a human does in the terminal:
 
 | Endpoint | Does |
@@ -3151,17 +3151,17 @@ logo: brand.svg           # png, svg, jpg or webp beside the brand file, at most
 
 `rlt check` reads it: a colour that is no hex colour, a logo that is no image or is missing is a problem.
 
-The overlay prints `{"steps": {<step id>: {<key>: <value>}}, "run": {<key>: <value>}}`; rlt merges each step's facts into its
+The overlay prints `{"steps": {<step id>: {<key>: <value>}}, "run": {<key>: <value>}}`; rlt merges each atom's facts into its
 `extra` (the map's and the profile's) and the run's into the report's `extra`, and the page shows them as key and value rows.
 A few keys the page draws in its own way; rlt knows nothing of what they mean:
 
 | where | key | the page shows it as |
 | --- | --- | --- |
-| a step | `does`, `done` | the step's "What it does" and "Done when" |
-| a step | `warnings` (a list of texts) | a ⚠ on the step in the map, its text under the map, and in the step's details |
+| an atom | `does`, `done` | the atom's "What it does" and "Done when" |
+| an atom | `warnings` (a list of texts) | a ⚠ on the atom in the map, its text under the map, and in the atom's details |
 | the run | `kpis` (`[{label, value, unit?}]`) | figures after the generic ones |
 | the run | `notes` (a list of texts) | lines under "Where the time goes" |
-| the run | `whatif` (`{title?, sub?, goal_s?, options: [{id, title, why?, saves: {<step name>: seconds}}]}`) | a panel of options the reader ticks; the projected run time, the time saved hatched on the time axis, and the options in each step's details |
+| the run | `whatif` (`{title?, sub?, goal_s?, options: [{id, title, why?, saves: {<step name>: seconds}}]}`) | a panel of options the reader ticks; the projected run time, the time saved hatched on the time axis, and the options in each atom's details |
 
 A failing overlay leaves the report as rlt made it, with `overlay_error`.
 
@@ -3177,10 +3177,10 @@ The graphs are built by Graphify (`graphify update`, AST only: no model, and no 
 each side's files in `rlt/state/map/<side>/src/`, in a thread of its own, at most every 20 s; without `graphify` on the
 PATH a graph of the file tree stands in. Hidden folders, `node_modules`, `target`, `bin`, `obj`, `dist`, `build` and files
 over 512 KB are left out. Not part of it: what the facts mean (a proposals
-estimate, waived attempts, the roles a step ran with) is the process's own.
+estimate, waived attempts, the roles an atom ran with) is the process's own.
 
 `--resume` continues the run that was started last, with its arguments (`rlt/private/started.json`): also one a re-entry
-started at a step with its note.
+started at an atom with its note.
 
 #### Scenarios
 
@@ -3191,7 +3191,7 @@ each scenario names a project of `<dir>` (copied to a scratch folder, git histor
 question names). Agents are the `claude`/`codex` wrappers `rlt scripted-agent` serves; a rule's `run` sees
 `$RLT_SCENARIO_PROMPT` (the prompt's file), and `RLT_SCENARIO` / `RLT_SCENARIO_LOG` name the scenario and its call log.
 An ask no answer matches is answered no. `expect` checks the run: `record` (regexes in order over the history lines,
-`{label:<id>}` is a step's label), `never`, `sessions` (`<agent> <role>` lines), `files` (path → regex), `exit`. Prints
+`{label:<id>}` is an atom's label), `never`, `sessions` (`<agent> <role>` lines), `files` (path → regex), `exit`. Prints
 `PASS <name>` or `FAIL <name>: <what>` with the run's record and calls; exit 1 if any failed. Unix only.
 
 #### Re-entry and refresh
@@ -3223,18 +3223,18 @@ output changed B runs again, and C only when B's output changed. `rlt show <file
 `refreshed` and `stale` lines; the map and the web process page show a refreshed atom as `refreshed`, one that ran again
 after a failed check as `again`. `examples/refresh` plays it with scripted agents.
 
-The Rust blocks (`Flow::task`, `Flow::script_step`, `Flow::approval`) apply the same rule. The interpreter
+The Rust blocks (`Flow::task`, `Flow::script_atom`, `Flow::approval`) apply the same rule. The interpreter
 (`Relentless::run_workflow`) has no re-entry: `--resume` replays its recorded calls, and a new run runs every atom.
 
 #### Exit codes and the record
 
-`0` done, `3` halted (an escalation, a human's no, a failed `--from`), `6` a step's repair limit is spent, `1` an
+`0` done, `3` halted (an escalation, a human's no, a failed `--from`), `6` an atom's repair limit is spent, `1` an
 error. The history is JSON lines of `{step, id, kind, met, rationale, at, commit}`; kinds include `done`, `unchanged` (ran
-again over its result and changed nothing), `refreshed`, `stale` (a refresh check that failed: the step runs again), `tool`,
-`skipped`, `approval`, `auto-approval`, `round` (a step's own round of work), `tier`, `n/a`, `repair`, `reentry`, `hook`.
+again over its result and changed nothing), `refreshed`, `stale` (a refresh check that failed: the atom runs again), `tool`,
+`skipped`, `approval`, `auto-approval`, `round` (an atom's own round of work), `try`, `n/a`, `repair`, `reentry`, `hook`.
 
 ### When it isn't the right tool
 
 A process composes rlt's blocks; it can't branch on what the run learned, bound a loop by a computed value or keep state
 in a variable. A flow that needs that is a Rust program on [`relentless::workflow`](RUST_API.md#workflow-building-blocks-relentlessworkflow),
-the general case. The process and the Rust blocks share one implementation, so a process's steps carry over as they are.
+the general case. The process and the Rust blocks share one implementation, so a process's atoms carry over as they are.
