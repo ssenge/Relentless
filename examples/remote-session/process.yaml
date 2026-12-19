@@ -21,4 +21,5 @@ workflow:
           id: make
           name: Make the unit
           sections: [{ text: "ITEM={{ item }}" }]
+          writes: ["out/{{ item }}.txt"]
           postcondition: [evaluators/made.sh]

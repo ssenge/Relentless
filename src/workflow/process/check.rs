@@ -113,7 +113,7 @@ impl Ctx<'_> {
             self.text(&at, t, in_each);
         }
         if let Some(settings) = &s.settings {
-            self.settings(&at, settings);
+            self.settings(&at, settings, in_each);
         }
         match s.kind {
             Kind::Script => self.opt_command(&at, s.run.as_deref(), in_each),
@@ -358,9 +358,9 @@ impl Ctx<'_> {
         self.opt_command(at, s.run.as_deref(), in_each);
     }
 
-    fn settings(&mut self, at: &str, s: &super::settings::StepSettings) {
+    fn settings(&mut self, at: &str, s: &super::settings::StepSettings, in_each: bool) {
         for t in s.inputs.iter().chain(&s.outputs).flatten() {
-            self.text(at, t, false);
+            self.text(at, t, in_each);
         }
         if let Some(f) = &s.first {
             self.command(at, f, false);

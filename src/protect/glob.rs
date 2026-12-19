@@ -22,7 +22,7 @@ use anyhow::{bail, Result};
 
 /// One component of a parsed pattern.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Comp {
+pub(super) enum Comp {
     /// a component that may contain `*` / `?` (or none, i.e. a literal name).
     Name(String),
     /// `**` — zero or more whole components.
@@ -46,7 +46,7 @@ pub enum Shape {
 pub struct Glob {
     /// the normalised spelling — what rlt prints and what two spellings dedupe on.
     pub text: String,
-    comps: Vec<Comp>,
+    pub(super) comps: Vec<Comp>,
 }
 
 impl Glob {
@@ -228,7 +228,7 @@ fn prefix_match(pat: &[Comp], path: &[&str], ci: bool) -> bool {
 }
 
 /// One component against a name that may hold `*` and `?`.
-fn match_name(pat: &str, name: &str, ci: bool) -> bool {
+pub(super) fn match_name(pat: &str, name: &str, ci: bool) -> bool {
     let fold = |s: &str| if ci { s.to_lowercase() } else { s.to_string() };
     let (p, n): (Vec<char>, Vec<char>) = (fold(pat).chars().collect(), fold(name).chars().collect());
     wild(&p, &n)

@@ -79,6 +79,20 @@ Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; t
     rolled back), `writes`, `reads` (recorded) and its whole `invariant`; the evaluators they name join the run-set.
     `postcondition` and `writes` on a `stage_only` atom are refused.
   - `reads` are recorded, not enforced. `Invariant` is in the prelude; `Verified.rejected` carries why a span is rolled back.
+- **`rlt check` on the term (rework stage 5)**: one static analysis of a `Workflow` (`relentless::check::term::workflow`,
+  `Relentless::check(&term, inputs)`; `docs/WORKFLOW_FILES.md`, "What `rlt check` verifies on the term"), each finding an
+  error or a warning at its dotted path:
+  - **wiring**: an atom's declared `reads` must be covered by the new top-level **`inputs:`** (globs the workflow takes
+    from outside) or by the `writes` of an atom that runs before it on every path (`when`/`choice`: what every branch
+    writes; a `par` branch never sees a sibling's); not covered: an error, undecidable: a warning.
+  - **parallel safety**: `par` branches (and the lanes of an `each` with `lanes`) whose `writes` may overlap: an error; a
+    branch without `writes`: a warning.
+  - **conditions**: every condition parses and names evaluators that resolve (the interpreter: every position; the process
+    runner: `precondition` and `invariant`; the loop engine's stay the assembly's).
+  - Globs are compared by `protect::overlap::relate` (subset / disjoint / overlap-or-undecidable).
+  - The process check reads `{{ item }}` in an atom's `reads`/`writes` inside an `each` (they are rendered per item).
+  - Examples: `mixed-agents` lists its `inputs:`; `parallel`, `parallel-steps` and `remote-session` declare their lanes'
+    `writes`. The process shape's `rlt check` evaluation gains `warnings`.
 
 ## 0.8.3 (2026-12-14)
 

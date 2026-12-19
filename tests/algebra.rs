@@ -194,3 +194,19 @@ fn each_runs_its_body_per_item() {
     assert!(rlt.run_workflow(&each("units.yaml", mark(&log, "item", true))).unwrap());
     assert_eq!(log.lock().unwrap().len(), 2);
 }
+
+/// `rlt.check` reads a term without running it, its names resolved as `run_workflow` resolves them: a read nothing
+/// before writes is an error, a condition naming no evaluator too; the evaluators and atoms given here resolve.
+#[test]
+fn check_reads_a_term_with_the_instances_names() {
+    let d = project();
+    let made = Contract { writes: Some(vec!["made.txt".into()]), ..Contract::default() };
+    let rlt = open(d.path()).atoms([("make", func("make", made, |_| Ok(true)))]);
+    let reads = |r: &str| Contract { reads: Some(vec![r.into()]), writes: Some(vec![]), ..Contract::default() };
+    let plan = func("plan", Contract { writes: Some(vec!["plan.md".into()]), ..Contract::default() }, |_| Ok(true));
+    let term = plan >> func("build", reads("plan.md"), |_| Ok(true)) >> until("yes AND ghost", 2, named("make"))
+        >> func("ship", reads("task.md"), |_| Ok(true));
+    let found: Vec<(bool, String)> = rlt.check(&term, ["README"]).into_iter().map(|f| (f.is_error(), f.problem.path)).collect();
+    assert_eq!(found, [(true, "workflow.seq[2].until".to_string()), (true, "workflow.seq[3].reads[0]".to_string())]);
+    assert!(rlt.check(&func("ship", reads("task.md"), |_| Ok(true)), ["task.md"]).is_empty());
+}

@@ -1,0 +1,117 @@
+//! Static analysis of a workflow term (rework stage 5): what can be told of a [`Workflow`] without running it, each
+//! finding at its dotted path with its [`Severity`]. One function, [`workflow`], for a term built in Rust or read from a
+//! file ([`file`]):
+//!
+//! - WIRING: every declared `reads` of an atom is covered by the workflow's `inputs` or by the `writes` of an atom that
+//!   runs before it on every path (`when`, `choice`: only what every branch writes; `until`, `each`, `attempt`: the
+//!   body's; `par`: a branch never relies on a sibling's). Not covered: an error; covered or not, undecidable: a warning.
+//!   An atom without `writes` may write anything; one without `reads` has nothing to check.
+//! - PARALLEL SAFETY: the branches of a `par` (and the lanes of an `each` with `lanes`) write disjoint paths: overlapping
+//!   or undecidable `writes` are an error, a branch without `writes` a warning.
+//! - CONDITIONS: each condition parses and every evaluator it names resolves, where the engine reads conditions (the
+//!   loop engine's are the assembly's, a process's `when` is a command its own check reads).
+//!
+//! The "not interpretable yet" problems of a workflow file are the lowering's ([`crate::workflow::term`]): a term built in
+//! Rust runs on the interpreter, which runs every shape, so they never apply to it.
+
+mod conditions;
+mod walk;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use crate::problem::Problem;
+use crate::workflow::term::{Workflow, WorkflowFile};
+use crate::workflow_file::Type;
+
+/// How bad a finding is: an error fails `rlt check`, a warning is reported only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+/// One finding of the check: how bad, where and what.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finding {
+    pub severity: Severity,
+    pub problem: Problem,
+}
+
+impl Finding {
+    /// Whether it fails the check.
+    pub fn is_error(&self) -> bool {
+        self.severity == Severity::Error
+    }
+}
+
+/// What runs the term, which decides where its conditions are conditions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Engine {
+    /// the Rust interpreter (`Relentless::run_workflow`): every condition of every shape
+    #[default]
+    Interpreter,
+    /// the loop engine: its conditions are checked by the assembly
+    Loop,
+    /// the process runner: preconditions and invariants (a `when` is a command, a postcondition its own check's)
+    Process,
+}
+
+/// What a term's names resolve to and what it may read from the start.
+#[derive(Debug, Clone, Default)]
+pub struct Scope {
+    /// globs the workflow takes from outside: readable before any atom writes them
+    pub inputs: Vec<String>,
+    /// the atoms a [`Workflow::Ref`] names
+    pub atoms: BTreeMap<String, Workflow>,
+    /// the evaluators given by name; any other name is looked up as a file (`rlt/evaluators/<name>.sh|.md`)
+    pub evaluators: BTreeSet<String>,
+    /// the project the evaluator files are looked up in
+    pub project: PathBuf,
+    pub engine: Engine,
+    /// the `reads` and `writes` an atom without its own inherits (a file's `defaults:`)
+    pub default_reads: Option<Vec<String>>,
+    pub default_writes: Option<Vec<String>>,
+}
+
+/// Every finding of the term `w` (rooted at `workflow`) in `scope`.
+pub fn workflow(w: &Workflow, scope: &Scope) -> Vec<Finding> {
+    let mut walk = walk::Walk::new(scope);
+    walk.term("workflow", w, scope.inputs.clone());
+    walk.out
+}
+
+/// Every finding of the workflow file at `path` checked for `project`: its term and its run-level invariant. A file
+/// that can't be read or parsed has none here (its parse problems are the other stages').
+pub fn file(path: &Path, project: &Path) -> Vec<Finding> {
+    let Some(f) = std::fs::read_to_string(path).ok().and_then(|t| crate::workflow::term::parse(&t).ok()) else { return vec![] };
+    let scope = scope_of(&f, project);
+    let mut walk = walk::Walk::new(&scope);
+    if scope.engine == Engine::Process {
+        walk.invariant("invariant", &f.invariant);
+    }
+    if let Some(w) = &f.workflow {
+        walk.term("workflow", w, scope.inputs.clone());
+    }
+    walk.out
+}
+
+/// The scope of a workflow file: its inputs, named atoms, declared evaluators, defaults and engine.
+fn scope_of(f: &WorkflowFile, project: &Path) -> Scope {
+    let engine = match crate::workflow::term::shape(f) {
+        Type::Loop => Engine::Loop,
+        Type::Process => Engine::Process,
+    };
+    let atoms = f.atoms.iter().map(|(n, a)| (n.clone(), Workflow::Agent(Box::new(a.clone())))).collect();
+    Scope { inputs: f.inputs.clone(), atoms, evaluators: f.evaluators.keys().cloned().collect(), project: project.to_path_buf(),
+            engine, default_reads: f.defaults.reads.clone(), default_writes: f.defaults.writes.clone() }
+}
+
+/// The findings split into errors and warnings, as `rlt check` lists them.
+pub fn split(findings: Vec<Finding>) -> (Vec<Problem>, Vec<Problem>) {
+    let (errors, warnings): (Vec<Finding>, Vec<Finding>) = findings.into_iter().partition(Finding::is_error);
+    (errors.into_iter().map(|f| f.problem).collect(), warnings.into_iter().map(|f| f.problem).collect())
+}

@@ -99,15 +99,22 @@ fn positionals(args: &[String]) -> Vec<String> {
         .map(|(_, a)| a.clone()).collect()
 }
 
-/// `rlt check <process file>`: prints the problems one per line and an evaluation JSON last; exit 1 when there are any.
-pub fn check_command(file: &Path) -> ExitCode {
-    let problems = check::check(file);
+/// `rlt check <process file>`: prints the warnings (`⚠`) and problems one per line and an evaluation JSON last; exit 1
+/// when there are problems. The term's evaluator files are looked up in `project`.
+pub fn check_command(file: &Path, project: &Path) -> ExitCode {
+    let mut problems = check::check(file);
+    let (errors, warnings) = crate::check::term::split(crate::check::term::file(file, project));
+    problems.extend(errors.iter().map(ToString::to_string));
+    let warnings: Vec<String> = warnings.iter().map(ToString::to_string).collect();
+    for w in &warnings {
+        eprintln!("⚠ {w}");
+    }
     for p in &problems {
         eprintln!("{p}");
     }
     let evaluation = serde_json::json!({"met": problems.is_empty(),
         "rationale": if problems.is_empty() { "the workflow file is sound".to_string() } else { problems.join("; ") },
-        "problems": problems});
+        "problems": problems, "warnings": warnings});
     println!("{evaluation}");
     if problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }

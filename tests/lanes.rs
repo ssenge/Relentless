@@ -130,7 +130,8 @@ fn max_bounds_how_many_lanes_run_at_once() {
 /// and the second's worktree stays for the hand merge.
 #[test]
 fn a_conflict_fails_the_each_and_names_the_lane_and_the_files() {
-    let f = fixture(&[], &[("sleep 2", "sleep 1; echo \"$item\" > shared.txt; git add shared.txt")], Some("units:\n  - { id: a }\n  - { id: b }\n"));
+    let f = fixture(&[("writes: [\"out/{{ item }}.txt\"]", "writes: [\"out/{{ item }}.txt\", shared.txt]")],
+                    &[("sleep 2", "sleep 1; echo \"$item\" > shared.txt; git add shared.txt")], Some("units:\n  - { id: a }\n  - { id: b }\n"));
     let (code, said) = rlt(&f, &[]);
     assert_eq!(code, 3, "{said}");
     assert!(said.contains("lane `b` conflicts with the lanes joined before it in shared.txt"), "{said}");
@@ -148,7 +149,8 @@ fn a_parallel_each_refuses_a_gate_and_no_room() {
            "      do:\n        seq:\n        - { gate: { id: cp-unit, name: Approve, doc: summary.txt, question: \"ok?\" } }\n        \
             - agent:\n            id: make\n            name: Make one unit\n"),
            ("          sections: [{ text: \"ITEM={{ item }}\" }]", "            sections: [{ text: \"ITEM={{ item }}\" }]"),
-           ("          postcondition: [evaluators/made.sh]", "            postcondition: [evaluators/made.sh]")],
+           ("          postcondition: [evaluators/made.sh]", "            postcondition: [evaluators/made.sh]"),
+           ("          writes: [\"out/", "            writes: [\"out/")],
         &[], None);
     let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("check").arg(&with_cp.process).output_bounded().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);

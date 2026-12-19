@@ -19,6 +19,7 @@
 //! project default. That is what lets an operator rely on the default list.
 
 pub mod glob;
+pub mod overlap;
 pub mod sha256;
 pub mod snapshot;
 

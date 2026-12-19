@@ -89,6 +89,7 @@ workflow:                                      # THE term
 | `vars`, `vars_file`, `dirs`, `settings`, `run`, `deny`, `tools`, `ui`, `user_settings`, `user_env`, `preflight` | process | [the process runner's settings](#the-file-1) |
 | `agents`, `min_free_disk`, `memory` | both | [Run settings](#run-settings) |
 | `heartbeat_secs`, `watchdog`, `ratelimit_backoff_secs`, `ratelimit_min_gap_secs`, `hooks`, `prompt_includes`, `summary`, `session_isolation`, `instructions`, `context`, `isolation_policy` | loop | [the rest of the top level](#the-loop-shape) |
+| `inputs` | both | globs the workflow takes from outside it (a human's files, the project as it is): what an atom may read before any atom writes it ([What `rlt check` verifies on the term](#what-rlt-check-verifies-on-the-term)) |
 | `workflow` | both | THE term ([The term](#the-term)); a file without one declares evaluators and atoms only (what `rlt evaluate` and `rlt plan` need) |
 
 A key of the other engine is refused, located: `run: not interpretable yet: the loop engine (a top-level `until`) takes no
@@ -177,7 +178,7 @@ An atom's contract is checked wherever it runs — the loop engine, the process 
 | `invariant.ratchet` | a number may not get worse than when the atom started, beyond its tolerance (`direction` required on an atom and on the process runner) | as an unmet postcondition |
 | `invariant.no_regression` | the run's: work that makes a met evaluator unmet is rolled back; an atom's own `true` (loop engine) rolls back its regressing session even when the run's is `false` | rolled back |
 | `invariant.protected` | the paths no atom may change: the run's and the atom's together ([Protected paths](#protected-paths--invariantprotected-readonly-writable)) | restored and rolled back |
-| `reads` | recorded (for `rlt check`'s wiring and a refresh); not enforced — `deny` narrows what an agent may see | — |
+| `reads` | recorded (for `rlt check`'s [wiring](#what-rlt-check-verifies-on-the-term) and a refresh); not enforced — `deny` narrows what an agent may see | — |
 
 The write check never counts what git ignores, rlt's own folder `rlt/`, or the `.gitignore` rlt keeps; on the process
 runner the run's own records (`run.history`, `run.notes`, `run.open_points`, `run.own`) are exempt too. Where an atom
@@ -204,7 +205,33 @@ into, so it takes no `postcondition` or `writes`.
                 {"path": "workflow.until", "message": "no evaluator named `ghost` …"}],
    "warnings": []}
   ```
-  `warnings` are non-fatal (a dollar guard inert on an agent that caps itself).
+  `warnings` are non-fatal (a dollar guard inert on an agent that caps itself, a check of the term that can't decide).
+  On the process shape a warning is a `⚠` line and the evaluation's `warnings` list.
+### What `rlt check` verifies on the term
+
+Beside the startup checks, `rlt check` reads the term in the order it runs (`src/check/term/`; the same function a Rust
+program calls, [`docs/RUST_API.md`](RUST_API.md#checking-a-term)). Each finding is an error (exit 1) or a warning, at its
+path (`workflow.seq[0].seq[2].agent.reads[1]`, `atoms.worker.reads[0]`):
+
+| check | error | warning |
+|---|---|---|
+| **wiring**: each declared `reads` glob is covered by `inputs:` or by the `writes` of an atom that runs before it on every path | nothing before it covers the read (no input, no earlier write overlaps it) | it overlaps an input or an earlier write without lying inside one: the check can't decide |
+| **parallel safety**: the branches of a `par` write apart; so do the lanes of an `each` with `lanes` | two branches' `writes` may share a path (overlapping or undecidable); a write of an `each`'s lanes that doesn't name `{{ item }}` | a branch (or the lanes' body) has an atom without `writes` |
+| **conditions**: each condition parses (the grammar and its type rules) and every evaluator it names resolves: declared under `evaluators:`, else `rlt/evaluators/<name>.{sh,md}` of the project (then `~/.rlt/evaluators/`) | it doesn't parse, or a name resolves to nothing | — |
+
+What is available where: the `inputs`, then what each atom writes (an atom without `writes` may write anything, so after
+it everything is; `defaults.reads`/`writes` stand in for an atom's own). After a `when` only what both branches write (no
+`else`: nothing), after a `choice` what every try writes; the body of an `until`, an `each` or an `attempt` counts as run;
+inside a `par` a branch sees only what was there before the `par`, after it what every branch wrote. An atom without
+`reads` has nothing to check. Globs compare as path sets (`src` covers `src/a.rs`; `*`, `?`, `**`; a `{{ name }}` is a
+`*`), conservatively: "inside" and "apart" only when certain, a glob with `[…]` or `{…}` never. A gate's decisions file
+is written by a human, so an atom that reads it lists it under `inputs:` (`examples/mixed-agents/process.yaml`).
+
+Where the conditions are checked here: on the process shape an atom's `precondition` and `invariant` (`conditions`,
+`ratchet`) and the run's `invariant` (a `when` there is a command, a postcondition is the process check's); on the loop
+shape the assembly checks every condition already. The "not interpretable yet" problems are the lowering's: a term built in
+Rust runs on the interpreter, which runs every shape, and never meets them.
+
 - **`rlt schema workflow`** prints the JSON Schema (draft 2020-12) of a workflow file. It is generated from
   the very types rlt parses into, so it cannot drift: every `deny_unknown_fields` struct is `additionalProperties: false`,
   and `$comment` names the rlt version that produced it. Point an editor's YAML language server at it, or validate a

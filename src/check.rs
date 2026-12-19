@@ -9,6 +9,8 @@
 //! (steps, evaluators, expressions), the capability check, and the agent preflight. A stage still
 //! runs when an earlier one found problems, as long as there is a config to run it on.
 
+pub mod term;
+
 use crate::assembly::{self, Assembly};
 use crate::core::config::RelentlessConfig;
 use crate::core::model::Evaluator;
@@ -232,7 +234,11 @@ fn remove_at(doc: &mut Yaml, path: &str) -> bool {
 /// `rlt check <workflow file> [--json]`: print the result and return whether the file is valid.
 pub fn run(config_base: &Path, config: &Path, project: &Path, json: bool) -> anyhow::Result<bool> {
     let v = validate(config_base, config, project);
-    let r = v.report(config);
+    let mut r = v.report(config);
+    let (errors, warnings) = term::split(term::file(config, project));
+    r.problems.extend(errors);
+    r.warnings.extend(warnings);
+    r.ok = r.problems.is_empty();
     if json {
         println!("{}", serde_json::to_string_pretty(&r)?);
         return Ok(r.ok);

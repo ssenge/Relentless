@@ -60,6 +60,10 @@ pub struct WorkflowFile {
     /// merge work only when something improved
     #[serde(default)]
     pub merge_requires_improvement: bool,
+    /// what the workflow takes from outside it (globs: a human's files, the project as it is): what an atom may read
+    /// before any atom writes it (`rlt check` holds every declared `reads` to these and to the `writes` before it)
+    #[serde(default)]
+    pub inputs: Vec<String>,
     /// THE term: what the run does
     #[serde(default)]
     pub workflow: Option<Workflow>,

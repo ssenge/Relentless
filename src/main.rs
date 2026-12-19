@@ -500,7 +500,7 @@ fn run_cli() -> Result<ExitCode> {
         Cmd::Check { file, json } => {
             // a file that can't be read goes the loop's way, whose report names the one root problem
             if workflow_file::type_of(file).ok() == Some(workflow_file::Type::Process) {
-                return Ok(relentless::workflow::process::check_command(file));
+                return Ok(relentless::workflow::process::check_command(file, &dir));
             }
             let p = Paths::of(&dir, file);
             let ok = relentless::check::run(&p.config_base, &p.config, &p.dir, *json)?;

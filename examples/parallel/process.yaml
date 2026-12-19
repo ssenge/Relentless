@@ -22,6 +22,7 @@ workflow:
           id: make
           name: Make one unit
           sections: [{ text: "ITEM={{ item }}" }]   # the brief names the unit this lane makes
+          writes: ["out/{{ item }}.txt"]           # each lane writes its own file (`rlt check`: lanes write apart)
           postcondition: [evaluators/made.sh]   # runs in the lane, with RLT_ITEM set
     - script:
         id: collect

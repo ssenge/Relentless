@@ -54,6 +54,20 @@ impl Relentless {
         self
     }
 
+    /// The static check of `w` before running it ([`crate::check::term::workflow`]): its names resolved as
+    /// [`Self::run_workflow`] resolves them (the atoms and evaluators given here, then the project's evaluator files), and
+    /// `inputs` as the globs the workflow takes from outside. Nothing runs.
+    pub fn check<S: Into<String>>(&self, w: &Workflow, inputs: impl IntoIterator<Item = S>) -> Vec<crate::check::term::Finding> {
+        let scope = crate::check::term::Scope {
+            inputs: inputs.into_iter().map(Into::into).collect(),
+            atoms: self.named.atoms.clone(),
+            evaluators: self.named.evaluators.keys().cloned().collect(),
+            project: self.dir.clone(),
+            ..Default::default()
+        };
+        crate::check::term::workflow(w, &scope)
+    }
+
     /// Run the term `w` on this instance: whether it is met, or the `Err` that ended it. Every shape runs; a key of an
     /// atom this interpreter has no meaning for (a critic, a role by name, a gate's owner) is an `Err` naming it.
     pub fn run_workflow(&mut self, w: &Workflow) -> Result<bool, Fatal> {

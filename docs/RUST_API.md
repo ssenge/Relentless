@@ -592,7 +592,27 @@ rlt.run_workflow(&agent(Atom::new("fix").prompt("Make the tests pass."), contrac
 `writes` needs the project in git; a file git ignores, rlt's `rlt/`, and a file already changed when the atom started are
 not its writes. `invariant.ratchet` holds a number to its value at the atom's start; `invariant.protected` is the atom's
 `write_deny`; an atom's own `invariant.no_regression` is an `Err` (the instance's rule is `Relentless::on_regression`).
-`reads` is recorded, not enforced.
+`reads` is recorded, not enforced at run time; [`rlt.check`](#checking-a-term) holds it to what runs before.
+
+### Checking a term
+
+`rlt.check(&term, inputs)` reads a term without running it — the same function `rlt check` runs on a file
+(`relentless::check::term::workflow`, [`docs/WORKFLOW_FILES.md`](WORKFLOW_FILES.md#what-rlt-check-verifies-on-the-term)):
+the wiring of `reads` to `inputs` and earlier `writes`, the `writes` of `par` branches (and an `each`'s lanes) held apart,
+every condition parsed and each evaluator name resolved as `run_workflow` resolves it (`.evaluators([..])`, then the
+project's `rlt/evaluators/`), and every `named(..)` given with `.atoms([..])`. Each `Finding` has a `severity` (`Error`,
+`Warning`) and a `problem` with its dotted path (`workflow.seq[1].reads[0]`):
+
+```rust
+let read = Contract { reads: Some(vec!["plan.md".into()]), writes: Some(vec!["src/**".into()]), ..Contract::default() };
+let term = func("plan", Contract { writes: Some(vec!["plan.md".into()]), ..Contract::default() }, |_| Ok(true))
+    >> func("build", read, |_| Ok(true));
+let errors: Vec<_> = rlt.check(&term, ["task.md"]).into_iter().filter(|f| f.is_error()).collect();
+assert!(errors.is_empty(), "{errors:?}");
+```
+
+Without a `Relentless` at hand, build a `relentless::check::term::Scope` (inputs, atoms, evaluator names, the project) and
+call `check::term::workflow(&term, &scope)`.
 
 A term parsed from a workflow file runs here too (`relentless::workflow::term::parse`): an agent atom's YAML keys map onto
 an `Atom`; a key only the process runner has (a role by name, a critic, a review, a gate's `owner`) is an `Err` naming it.
