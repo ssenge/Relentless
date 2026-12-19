@@ -157,7 +157,7 @@ fn a_child_that_is_skipped_by_its_when_merges_nothing() {
 fn a_parallel_atom_refuses_what_a_lane_cannot_do() {
     let cp = fixture(&[("process.yaml", "      - agent:\n          id: slides\n", "      - { gate: { id: cp-docs, name: Approve, doc: guide.md, question: \"ok?\" } }\n      - agent:\n          id: slides\n")]);
     let (ok, said) = check(&cp);
-    assert!(!ok && said.contains("a gate inside a parallel step"), "{said}");
+    assert!(!ok && said.contains("a gate inside a parallel `par`"), "{said}");
     let nested = fixture(&[("process.yaml", "      par:\n      - agent:\n          id: guide\n",
                             "      par:\n      - { id: inner, name: Inner, par: [{ script: { id: deep, name: Deep, run: scripts/collect.sh } }] }\n      - agent:\n          id: guide\n")]);
     let (ok, said) = check(&nested);
