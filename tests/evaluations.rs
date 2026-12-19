@@ -76,8 +76,9 @@ fn read_rows(dir: &Path) -> Vec<serde_json::Value> {
 
 /// A single-worker config whose Definition of Done is the evaluator named `feature`.
 fn base_config() -> &'static str {
-    "roles: { worker: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n\
-     sequence:\n  steps: [worker]\n  done_if: \"feature\"\n\
+    "roles: { worker: { agent: claude, model: fake } }\n\
+     atoms: { worker: {} }\n\
+     workflow: { until: feature, do: { seq: [worker] } }\n\
      summary: { enabled: false }\n\
      memory: { enabled: false }\n"
 }
@@ -219,9 +220,12 @@ exit 0
     write(
         dir,
         "rlt/loop.yaml",
-        "roles: { worker: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n\
-         sequence:\n  steps: [worker]\n  done_if: \"feature\"\n  invariants: [build_ok]\n\
-         summary: { enabled: false }\nmemory: { enabled: false }\n",
+        "roles: { worker: { agent: claude, model: fake } }\n\
+         atoms: { worker: {} }\n\
+         invariant: { conditions: [build_ok] }\n\
+         workflow: { until: feature, do: { seq: [worker] } }\n\
+         summary: { enabled: false }\n\
+         memory: { enabled: false }\n",
     );
     write(dir, "rlt/state/STATE.md", "do work\n");
     git(dir, &["add", "-A"]);

@@ -1,14 +1,17 @@
 # SAMPLE — the YAML path.
 #
 # ✅ THIS LOADS. `tests/samples.rs::the_yaml_sample_loads` parses this exact file through
-# `RelentlessConfig::load` — the same call `rlt run` makes — and asserts the steps, evaluators, limits, walk
-# and regression policy below. Every struct in `core::config` is `deny_unknown_fields`, so a key
-# that stopped existing fails that test rather than being silently ignored. It is not meant to be
+# `RelentlessConfig::load` — the same call `rlt run` makes: the one workflow-file form, its term lowered onto the
+# loop engine — and asserts the atoms, evaluators, limits, walk and regression policy below. Every struct of the
+# file is `deny_unknown_fields`, so a key that stopped existing fails that test rather than being silently ignored. It is not meant to be
 # RUN as-is (the evaluator files it names are illustrative); it is meant to be COPIED from.
 #
-# REVISION 6 (2026-08-05): loaded for the first time against the shipped schema. Two changes, both
-# annotated where they happen — the regression policy is `sequence.gate_regressions: <bool>`, not a
-# top-level `on_regression:`, and the stale Rust snippet in the header below was corrected.
+# REVISION 7 (2026-12-19): the ONE workflow-file form (rework stage 2): `steps:` became `atoms:`, the
+# `sequence:` became the term under `workflow:` (its `done_if` the top-level `until`), and `invariants`,
+# `ratchet`, `gate_regressions` and `write_deny` moved into one `invariant:` block.
+#
+# REVISION 6 (2026-08-05): loaded for the first time against the shipped schema, and the stale Rust snippet in
+# the header below was corrected.
 #
 # REVISION 5 (2026-08-04). Same workflow as examples/workflow.rs, and the honest gap between
 # them. Read the two side by side; where they differ, the difference is the point.
@@ -16,7 +19,7 @@
 # ⛔ REV 5 = THE OWNER SIMPLIFICATION (2026-08-04, RUST_API §14.14): per-entry `if:` and per-evaluator
 # `attempt:`/`when:` are CUT from YAML. "Only simple loops, all evaluators run after every step, then
 # attempting — everything more complex is the Rust API." The walk is a plain dispatch loop; `until:` +
-# `max:`/`times:` and per-evaluator `timeout:` survive; the word "attempt" now means ONLY `rlt.attempt()`.
+# `max:` and per-evaluator `timeout:` survive; the word "attempt" now means ONLY `rlt.attempt()`.
 #
 # ═══ WHAT THIS FILE IS, EXACTLY (HANDOFF §4c, D1) ═════════════════════════════════════════════
 # THIS FILE IS THE YAML PATH'S CONFIGURATION, AND NOTHING ELSE. **A RUST DRIVER NEVER READS IT.**
@@ -59,22 +62,22 @@
 # rejected. YAML gets a SHAPE, not a language.
 #
 # ═══ THE PAYOFF ═══════════════════════════════════════════════════════════════════════════════
-# `step` / `times` / `until` + `max` / `if` are SERDE FIELDS, NOT A GRAMMAR. So
+# The term's nodes (an atom's name, `until` + `max` + `do`) are SERDE FIELDS, NOT A GRAMMAR. So
 # `src/core/sequence.rs` — ~14K of hand-written lexer + parser for `worker x3` and
 # `if stalled then reconsider` — is DELETED, not rewritten. What replaces it is serde derives over
 # a Vec of small structs, plus a ~30-line linear walk that calls the SAME `rlt.step()` primitive
 # the Rust driver calls.  ONE EXECUTION PRIMITIVE, TWO DRIVERS OVER IT.
 #
-# And the steps below deserialize into the SAME shape the Rust builder produces —
+# And the atoms below deserialize into the SAME shape the Rust builder produces —
 # `Atom::template().create("fix").model(..)` and `fix: { model: .. }` land on identical values.
 # (The constructor is `create`, not `named`: a template is INSTANTIATED, not renamed, and it
 # survives being created from. Rev 6 corrected the spelling.) That is why the two paths cannot
 # drift: there is no second definition of what a step is.
 # ══════════════════════════════════════════════════════════════════════════════════════════════
 #
-# `stop::` (the whitelisted condition evaluator, `src/core/stop/mod.rs`) STAYS — `done_if`,
-# `abort_if` and `notify_if` need it regardless, so `until:` costs nothing extra. Since rev 5 those
-# four are the ONLY expression sites in YAML: `if:` and per-evaluator `attempt:`/`when:` are gone.
+# `stop::` (the whitelisted condition evaluator, `src/core/stop/mod.rs`) STAYS — the top-level `until`,
+# `abort_if` and `notify_if` need it regardless, so an entry's `until:` costs nothing extra. Those are the
+# ONLY expression sites of a loop-shaped term: `if:` and per-evaluator `attempt:`/`when:` are gone.
 
 # ─────────────────────────────────────────────────────────────────────────────────────────────
 # roles — who does the work: an agent, a model, an effort each. The worker runs every step that names
@@ -92,8 +95,8 @@ roles:
                                    # coding harness now, so the prefix distinguishes nothing.
     model: claude-opus-4-8[1m]     # a String, not an enum: new models arrive weekly
     effort: high
-  reviewer: { agent: claude, model: "claude-sonnet-5" }   # the `spec` step's second opinion
-  grinder: { agent: claude, model: claude-sonnet-5 }      # a cheaper model for the grind
+  reviewer: { agent: claude, model: "claude-sonnet-5" }     # the `spec` step's second opinion
+  grinder: { agent: claude, model: claude-sonnet-5 }        # a cheaper model for the grind
 
 # ─────────────────────────────────────────────────────────────────────────────────────────────
 # defaults — YAML has exactly ONE of these. Rust has as many templates as the workflow has kinds
@@ -112,7 +115,7 @@ defaults:
 # ─────────────────────────────────────────────────────────────────────────────────────────────
 # steps — a bag of overrides per name, keyed by name. Same `Atom` struct as the Rust builder.
 # ─────────────────────────────────────────────────────────────────────────────────────────────
-steps:
+atoms:
   survey:                          # nothing to override: the worker role (claude, effort high) is
                                    # already right. Revision 3 set `agent: llm/claude` here on the
                                    # argument that ideation needs no tools — D6 retired that whole
@@ -185,7 +188,7 @@ steps:
 # (`.sh` = script, `.md` = rubric). Only evaluators needing NON-DEFAULT config appear here; the other
 # five (survey_good, spec_sound, builds, lint_clean, tests_pass) need none and are never listed.
 # ⚠ "Not listed here" does NOT mean "does not run", and it does not mean "runs" either — what makes a
-# evaluator run is being named in an expression (see the run-set note above `sequence:`).
+# evaluator run is being named in an expression (see the run-set note above `workflow:`).
 #
 # ⛔ REV 5: THE EVALUATOR-LEVEL `attempt:` IS CUT (owner, 2026-08-04 — RUST_API §14.14), and with it the
 # old "two meanings of attempt" hazard: **"attempt" now means ONLY `rlt.attempt()`** (the Rust git control).
@@ -207,12 +210,9 @@ evaluators:
     timeout: 60                      # a Rust closure in the Rust sample; here a script. See gap (1).
 
 # ─────────────────────────────────────────────────────────────────────────────────────────────
-# sequence — a plain LIST walked top to bottom, wrapping forever until `done_if` or a ceiling.
-# No grammar: `step`, `times`, `until` + `max` are serde fields on one small struct.
-#   step:   the name to dispatch
-#   until:  repeat until the condition holds …
-#   max:    … but never more than this many times
-#   times:  fixed-count repetition, the sibling of until+max — unused in this workflow
+# workflow — THE TERM: a top-level `until` over a `seq` of atoms, walked top to bottom and wrapping forever
+# until the `until` holds or a ceiling. An entry is an atom's name, or
+#   { until: <condition>, max: <n>, do: <atom name> }   repeat it until the condition holds, at most max times
 #
 # CONDITIONS ARE UNQUOTED. YAML indicator characters only matter as the FIRST character of a plain
 # scalar, and no expression in this grammar can start with one — `(` is not an indicator, and there
@@ -227,8 +227,8 @@ evaluators:
 # deleted the condition that made it reachable.)
 #
 # ⛔ REV 5: per-entry `if:` is CUT. A lap now runs EVERY entry in order — survey converges (until:),
-# then spec, implement, fix-until-green, harden, document — then the list wraps, until `done_if`
-# or a ceiling ends the run. What `if:` used to
+# then spec, implement, fix-until-green, harden, document — then the list wraps, until the top-level
+# `until` holds or a ceiling ends the run. What `if:` used to
 # buy here (skip `spec` while the survey is thin, skip `document` until perf is proven) is exactly
 # the conditional dispatch that now belongs to the Rust path. The cost is a wasted-ish step early
 # on (documenting before perf is green); the win is a grammar with no conditionals, no fall-through
@@ -237,7 +237,7 @@ evaluators:
 # ⚠ TWO THINGS ABOUT `until:` THAT ARE EASY TO READ PAST:
 #
 # (a) `until:` IS ALSO WHAT PUTS A EVALUATOR IN THE RUN-SET. The run-set is
-#     `done_if ∪ abort_if ∪ invariants ∪ every until:` — nothing else. An evaluator file can sit in
+#     `until ∪ abort_if ∪ invariant.conditions ∪ every entry's until:` — nothing else. An evaluator file can sit in
 #     `rlt/evaluators/` forever, parse, resolve, and never run, because no expression names it. That is
 #     not a bug (an evaluator library is allowed to be larger than one workflow) but it IS a trap: until
 #     rev 6 `spec_sound` was described above as one of this workflow's evaluators and was named in no
@@ -254,43 +254,40 @@ evaluators:
 # `continue 'cycle` and starts the cycle over with a different approach. YAML has no conditional
 # dispatch (rev 5 cut `if:`), so it cannot express "go back and try differently". The honest YAML
 # translation is a bounded retry that stops the run: two attempts, then a human looks at it.
-sequence:
-  steps:
-    - { step: survey,    until: survey_good.value >= 85, max: 3 }
-    - { step: spec,      until: spec_sound, max: 2 }
-    - { step: implement }
-    - { step: fix,       until: tests_pass AND lint_clean, max: 8 }
-    - { step: harden }
-    - { step: document }
+# What must keep holding. `conditions` scopes `any_regressed(invariants)` to the DoD-set subset.
+#
+# WHAT A REGRESSION MEANS. `no_regression: false` = annotate: always merge, and tell the next session
+# what regressed plus the commit SHA to revert to; the AGENT decides what to do about it. `true` (the
+# loop engine's default) discards the session. The RUST path spells the same knob
+# `.on_regression(OnRegression::Annotate)`.
+invariant:
+  conditions: [builds]
+  no_regression: false
 
-  # A DEFINITION OF DONE. YAML-ONLY: on the Rust path the driver decides it is done by RETURNING,
-  # so there is nothing to declare. Here the walk would otherwise never stop.
-  done_if:  tests_pass AND lint_clean AND load_ok AND p99_ok
+limits: { tokens: 40000000, sessions: 400 }
 
-  # Also YAML-only in spelling, though the effect is shared: on the Rust path these surface as
-  # `Err(Fatal::Ended)` and unwind through every `?`.
-  abort_if: over_budget OR work_time >= 43200 OR any_regressed(invariants)
+# Also YAML-only in spelling, though the effect is shared: on the Rust path these surface as
+# `Err(Fatal::Ended)` and unwind through every `?`.
+abort_if: over_budget OR work_time >= 43200 OR any_regressed(invariants)
 
-  limits:     { tokens: 40000000, sessions: 400 }
-  invariants: [builds]              # scopes `any_regressed(invariants)` to the DoD-set subset
+notify_if: stalled                  # non-terminal: the loop KEEPS RUNNING. See gap (6).
+notify:
+  cooldown_sessions: 5              # debounce; defaults to 3, and an explicit 0 means every cycle
+  cmd: ["curl -s --max-time 10 -d {{reason}} ntfy.sh/my-topic"]   # ALWAYS bound it: delivery is
+                                                                  # foreground and untimed
 
-  notify_if: stalled                # non-terminal: the loop KEEPS RUNNING. See gap (6).
-  notify:
-    cooldown_sessions: 5            # debounce; defaults to 3, and an explicit 0 means every cycle
-    cmd: ["curl -s --max-time 10 -d {{reason}} ntfy.sh/my-topic"]   # ALWAYS bound it: delivery is
-                                                                    # foreground and untimed
-
-  # WHAT A REGRESSION MEANS. `false` = annotate: always merge, and tell the next session what
-  # regressed plus the commit SHA to revert to; the AGENT decides what to do about it. `true` (the
-  # YAML default) discards the session.
-  #
-  # ⚠ THE KEY IS `sequence.gate_regressions`, A BOOL — not a top-level `on_regression: annotate`.
-  # Revisions 1-5 of this file wrote the latter. The `on_regression: annotate|rollback` SPELLING is
-  # a decided rename that is NOT shipped (BUILD.md §6 item 4), and adding it as a second spelling
-  # of one knob would be exactly the split-brain this file's header argues against. The RUST path
-  # already has the nice name — `.on_regression(OnRegression::Annotate)` — because it is a new
-  # surface with no existing key to collide with.
-  gate_regressions: false
+# THE TERM. The top-level `until` is the DEFINITION OF DONE — YAML-only: on the Rust path the driver
+# decides it is done by RETURNING, so there is nothing to declare. Here the walk would otherwise never stop.
+workflow:
+  until: tests_pass AND lint_clean AND load_ok AND p99_ok
+  do:
+    seq:
+      - { until: survey_good.value >= 85, max: 3, do: survey }
+      - { until: spec_sound, max: 2, do: spec }
+      - implement
+      - { until: tests_pass AND lint_clean, max: 8, do: fix }
+      - harden
+      - document
 
 # ═════════════════════════════════════════════════════════════════════════════════════════════
 # THE HONEST GAP vs examples/workflow.rs — read this before choosing YAML

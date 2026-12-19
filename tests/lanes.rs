@@ -144,8 +144,11 @@ fn a_conflict_fails_the_each_and_names_the_lane_and_the_files() {
 #[test]
 fn a_parallel_each_refuses_a_gate_and_no_room() {
     let with_cp = fixture(
-        &[("      evaluators: [evaluators/made.sh]    # runs in the lane, with RLT_ITEM set\n",
-           "      evaluators: [evaluators/made.sh]\n    - { id: cp-unit, name: Approve, kind: gate, doc: summary.txt, question: \"ok?\" }\n")],
+        &[("      do:\n        agent:\n          id: make\n          name: Make one unit\n",
+           "      do:\n        seq:\n        - { gate: { id: cp-unit, name: Approve, doc: summary.txt, question: \"ok?\" } }\n        \
+            - agent:\n            id: make\n            name: Make one unit\n"),
+           ("          sections: [{ text: \"ITEM={{ item }}\" }]", "            sections: [{ text: \"ITEM={{ item }}\" }]"),
+           ("          postcondition: [evaluators/made.sh]", "            postcondition: [evaluators/made.sh]")],
         &[], None);
     let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("check").arg(&with_cp.process).output_bounded().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
@@ -153,7 +156,7 @@ fn a_parallel_each_refuses_a_gate_and_no_room() {
     let none = fixture(&[("max: 4", "max: 0")], &[], None);
     let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("check").arg(&none.process).output_bounded().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success() && said.contains("`parallel.max` must be at least 1"), "{said}");
+    assert!(!out.status.success() && said.contains("`lanes.max` must be at least 1"), "{said}");
 }
 
 /// Item keys that become one name are refused at the start, naming both.
@@ -267,9 +270,9 @@ fn fake_ssh(dir: &Path) -> String {
 }
 
 fn ssh_fixture(remote: &Path, worker: &[(&str, &str)], plan: &str) -> Fixture {
-    let target = format!("parallel:\n      max: 3\n      target: {{ kind: ssh, host: fake-host, user: deploy, dir: \"{}\", rlt: \"{}\", pass_env: [LANE_SECRET] }}\n    #",
+    let target = format!("lanes:\n        max: 3\n        target: {{ kind: ssh, host: fake-host, user: deploy, dir: \"{}\", rlt: \"{}\", pass_env: [LANE_SECRET] }}\n    #",
                          remote.display(), env!("CARGO_BIN_EXE_rlt"));
-    fixture(&[("parallel: { max: 4 }", &target)], worker, Some(plan))
+    fixture(&[("lanes: { max: 4 }", &target)], worker, Some(plan))
 }
 
 /// The ssh target: each lane is a clone sent over a (fake) ssh, run there by `rlt lane`, polled and fetched back; the variables
@@ -363,8 +366,8 @@ fn executable(path: &Path, text: &str) {
 /// nothing to fetch), and the lanes join as any lane does.
 #[test]
 fn a_command_target_runs_the_users_own_launcher() {
-    let target = "parallel:\n      max: 3\n      target:\n        kind: command\n        launch: \"cd {lane_dir} && (nohup $RLT_BIN lane --spec rlt/private/lane-spec.json > rlt/private/lane.log 2>&1 &)\"\n        poll: \"test -f {lane_dir}/rlt/private/lane-result.json\"\n        fetch: \"true\"\n    #";
-    let f = fixture(&[("parallel: { max: 4 }", target)], &[("sleep 2", "sleep 1")], Some("units:\n  - { id: a }\n  - { id: b }\n"));
+    let target = "lanes:\n        max: 3\n        target:\n          kind: command\n          launch: \"cd {lane_dir} && (nohup $RLT_BIN lane --spec rlt/private/lane-spec.json > rlt/private/lane.log 2>&1 &)\"\n          poll: \"test -f {lane_dir}/rlt/private/lane-result.json\"\n          fetch: \"true\"\n      #";
+    let f = fixture(&[("lanes: { max: 4 }", target)], &[("sleep 2", "sleep 1")], Some("units:\n  - { id: a }\n  - { id: b }\n"));
     let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("run").arg(&f.process).arg(&f.project)
         .env("HOME", f.project.join(".home")).env("RLT_BIN", env!("CARGO_BIN_EXE_rlt")).env("RLT_LANE_POLL_MS", "300")
         .output_for(600).unwrap();
@@ -396,8 +399,8 @@ case $cmd in
   kill) kill "$(cat "$STATE/$1.pid")" ;;
 esac
 "#);
-    let target = "parallel:\n      max: 2\n      target: { kind: container, image: fake-image, network: none, pass_env: [LANE_SECRET] }\n    #";
-    let f = fixture(&[("parallel: { max: 4 }", target)], &[("sleep 2", "sleep 1")], Some("units:\n  - { id: a }\n  - { id: b }\n"));
+    let target = "lanes:\n        max: 2\n        target: { kind: container, image: fake-image, network: none, pass_env: [LANE_SECRET] }\n      #";
+    let f = fixture(&[("lanes: { max: 4 }", target)], &[("sleep 2", "sleep 1")], Some("units:\n  - { id: a }\n  - { id: b }\n"));
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
     let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("run").arg(&f.process).arg(&f.project)
         .env("HOME", f.project.join(".home")).env("PATH", path).env("STATE", &state).env("RLT_BIN", env!("CARGO_BIN_EXE_rlt"))
@@ -423,11 +426,11 @@ fn the_remote_session_example_checks() {
 /// What `--check` refuses of a target: a kind without what it needs, a setting of another kind.
 #[test]
 fn a_target_without_what_its_kind_needs_is_refused() {
-    let f = fixture(&[("parallel: { max: 4 }", "parallel: { max: 2, target: { kind: ssh, user: deploy } }\n    #"),], &[], None);
+    let f = fixture(&[("lanes: { max: 4 }", "lanes: { max: 2, target: { kind: ssh, user: deploy } }\n      #"),], &[], None);
     let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("check").arg(&f.process).output_bounded().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && said.contains("`ssh` target needs `host`") && said.contains("needs `dir`"), "{said}");
-    let g = fixture(&[("parallel: { max: 4 }", "parallel: { max: 2, target: { kind: container, host: x } }\n    #"),], &[], None);
+    let g = fixture(&[("lanes: { max: 4 }", "lanes: { max: 2, target: { kind: container, host: x } }\n      #"),], &[], None);
     let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("check").arg(&g.process).output_bounded().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && said.contains("`target.host` doesn't belong to a `container` target"), "{said}");

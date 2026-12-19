@@ -20,7 +20,7 @@
 # it is the same number `sequence.limits.cost` / `over_cost` attempt on. See README "usage (API-eq)".
 #
 # Config is the CURRENT evaluator/step model: an evaluator IS a goal (rlt/evaluators/<name>.{sh,md}), the DoD
-# is `done_if`, ceilings live in `sequence.limits`, and continuity across sessions is carried by
+# is the workflow's `until`, ceilings live in `limits`, and continuity across sessions is carried by
 # COMMITTED git state + LOG.md — there is no `--resume` (every worker session is fresh). The worker's
 # whole `-p` is a tiny pointer at rlt/private/INSTRUCTIONS.md (rlt regenerates it each session); this
 # test proves a REAL agent reads that brief AND the STATE.md it points at, then does the work.
@@ -89,18 +89,16 @@ EOF
     printf 'evaluator: { timeout: 120 }\n'
     if [ -n "${5:-}" ]; then
       # a persistent ask → the step `prompt:` (a YAML block scalar), inlined into every brief.
-      printf 'steps:\n  worker:\n    prompt: |\n'
+      printf 'atoms:\n  worker:\n    prompt: |\n'
       printf '%s\n' "$5" | sed 's/^/      /'
     else
-      printf 'steps: { worker: {} }\n'
+      printf 'atoms: { worker: {} }\n'
     fi
     printf 'summary: { enabled: false }\n'
     printf 'hooks:\n  on_session_start: ["sh ./rec INJECT"]\n  on_session_end: ["sh ./rec ATTEMPT"]\n'
-    printf 'sequence:\n'
-    printf '  steps: [ worker ]\n'
-    printf '  limits: { cost: 1.0 }\n'
-    printf '  done_if: "%s"\n' "$3"
-    printf '  abort_if: "over_cost OR over_iterations"\n'
+    printf 'limits: { cost: 1.0 }\n'
+    printf 'workflow: { until: "%s", do: worker }\n' "$3"
+    printf 'abort_if: "over_cost OR over_iterations"\n'
   } > "$d/rlt/loop.yaml"
   printf '%s' "$4" > "$d/rlt/state/STATE.md"
   # GIT_REDESIGN: rlt now `git add -A`s the worker's WORK, so anything untracked in the tree gets

@@ -13,7 +13,7 @@ impl Proc {
         let mut names = vec![ctx.id().to_string(), ctx.num.phase_id.clone()];
         names.extend(ctx.num.parent.clone());
         let why = if names.iter().any(|n| self.settings.skipped(n)) {
-            "switched off (`skip` in the process file; `skip: []` in the project's settings runs it)".to_string()
+            "switched off (`skip` in the workflow file; `skip: []` in the project's settings runs it)".to_string()
         } else if let Some((file, why)) = self.switched_off(&names) {
             format!("switched off by the run's configuration ({file}): {why}")
         } else {

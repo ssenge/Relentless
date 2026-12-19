@@ -1,13 +1,14 @@
-//! A workflow file — any name, any place — is a LOOP or a PROCESS, told apart by its keys: a top-level `phases:` is a
-//! process, anything else a loop. One command runs either (`rlt run <file> [<project>]`); a flag of the other type is
-//! an error that says which type the file is. A fresh run notes its file in `rlt/private/workflow.json`, so a
+//! A workflow file — any name, any place — runs on the LOOP engine or the PROCESS runner, told apart by its term's shape
+//! (`crate::workflow::term`): a top-level `until` (or no term) is the loop engine's, anything else the process runner's.
+//! One command runs either (`rlt run <file> [<project>]`); a flag of the other engine is an error that says which
+//! engine runs the file. A fresh run notes its file in `rlt/private/workflow.json`, so a
 //! `--resume` continues the run of that file and no other.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context as _, Result};
 
-/// What a workflow file holds.
+/// Which engine runs a workflow file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Type {
     Loop,
@@ -15,43 +16,47 @@ pub enum Type {
 }
 
 impl Type {
-    /// `loop` or `process`, as messages say it.
+    /// `loop` or `process`, as the run record notes it.
     pub fn name(self) -> &'static str {
         match self {
             Type::Loop => "loop",
             Type::Process => "process",
         }
     }
+
+    /// The engine, as messages say it.
+    pub fn engine(self) -> &'static str {
+        match self {
+            Type::Loop => "loop engine",
+            Type::Process => "process runner",
+        }
+    }
 }
 
-/// The type of the workflow file at `file`: a process when its top level has `phases:`, else a loop.
+/// The engine that runs the workflow file at `file`.
 pub fn type_of(file: &Path) -> Result<Type> {
     let text = std::fs::read_to_string(file).with_context(|| format!("reading the workflow file {}", file.display()))?;
     Ok(type_of_text(&text))
 }
 
-/// [`type_of`] on a file's text; text that is no YAML map is a loop (whose parser then says what is wrong).
+/// [`type_of`] on a file's text; text that is no YAML map runs on the loop engine (whose parser then says what is wrong).
 pub fn type_of_text(text: &str) -> Type {
-    let doc: Option<serde_yaml::Value> = serde_yaml::from_str(text).ok();
-    match doc.as_ref().and_then(|d| d.get("phases")) {
-        Some(_) => Type::Process,
-        None => Type::Loop,
-    }
+    crate::workflow::term::shape_of_text(text)
 }
 
-/// Refuses a flag of the other type: `given` holds each flag with its type and whether it was given.
+/// Refuses a flag of the other engine: `given` holds each flag with its engine and whether it was given.
 pub fn refuse_foreign_flags(file: &Path, ty: Type, given: &[(&str, Type, bool)]) -> Result<()> {
     match given.iter().find(|(_, of, set)| *set && *of != ty) {
-        Some((flag, of, _)) => bail!("`{flag}` is a flag of a {}; {} is a {}", of.name(), file.display(), ty.name()),
+        Some((flag, of, _)) => bail!("`{flag}` is a flag of the {}; {} runs on the {}", of.engine(), file.display(), ty.engine()),
         None => Ok(()),
     }
 }
 
-/// Refuses a file of `want`'s type for a command that takes only that type (`rlt plan`, `rlt evaluate`, `rlt show`).
+/// Refuses a file of the other engine for a command that takes only `want`'s (`rlt plan`, `rlt evaluate`, `rlt show`).
 pub fn require(file: &Path, want: Type, command: &str) -> Result<()> {
     let ty = type_of(file)?;
     if ty != want {
-        bail!("{command} takes a {} file; {} is a {}", want.name(), file.display(), ty.name());
+        bail!("{command} takes a workflow of the {}; {} runs on the {}", want.engine(), file.display(), ty.engine());
     }
     Ok(())
 }
@@ -100,40 +105,45 @@ pub fn resume_check(project: &Path, file: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
-    /// A top-level `phases:` makes a process; anything else (also text that is no map) a loop.
+    const LOOP: &str = "workflow: { until: done, do: w }\n";
+    const PROCESS: &str = "workflow: { seq: [] }\n";
+
+    /// A top-level `until` (or no term) runs on the loop engine; any other term on the process runner.
     #[test]
-    fn phases_make_a_process_and_anything_else_a_loop() {
-        assert_eq!(type_of_text("phases: []\n"), Type::Process);
-        assert_eq!(type_of_text("roles: { worker: { agent: claude } }\nphases:\n- id: a\n"), Type::Process);
-        assert_eq!(type_of_text("sequence: { steps: [w] }\nsteps: { w: { phases: 1 } }\n"), Type::Loop, "only the top level counts");
+    fn the_terms_shape_picks_the_engine() {
+        assert_eq!(type_of_text(PROCESS), Type::Process);
+        assert_eq!(type_of_text("workflow: { choice: [a], until: x }\n"), Type::Process, "a choice's `until` is no loop");
+        assert_eq!(type_of_text("workflow: w\n"), Type::Process);
+        assert_eq!(type_of_text(LOOP), Type::Loop);
+        assert_eq!(type_of_text("atoms: { w: {} }\n"), Type::Loop, "a file of evaluators and atoms");
         assert_eq!(type_of_text(""), Type::Loop);
         assert_eq!(type_of_text("- a list\n"), Type::Loop);
         assert!(type_of(Path::new("/no/such/file.yaml")).unwrap_err().to_string().contains("/no/such/file.yaml"));
     }
 
-    /// A flag of the other type is refused, naming the flag and the file's type; the file's own flags pass.
+    /// A flag of the other engine is refused, naming the flag and the file's engine; the file's own flags pass.
     #[test]
-    fn a_flag_of_the_other_type_is_refused() {
+    fn a_flag_of_the_other_engine_is_refused() {
         let given = |from: bool, max: bool| [("--from", Type::Process, from), ("--max-sessions", Type::Loop, max), ("--resume", Type::Loop, true)];
         let f = Path::new("x.yaml");
         let err = refuse_foreign_flags(f, Type::Loop, &given(true, false)).unwrap_err().to_string();
-        assert_eq!(err, "`--from` is a flag of a process; x.yaml is a loop");
+        assert_eq!(err, "`--from` is a flag of the process runner; x.yaml runs on the loop engine");
         let err = refuse_foreign_flags(f, Type::Process, &given(false, true)).unwrap_err().to_string();
-        assert_eq!(err, "`--max-sessions` is a flag of a loop; x.yaml is a process");
+        assert_eq!(err, "`--max-sessions` is a flag of the loop engine; x.yaml runs on the process runner");
         assert!(refuse_foreign_flags(f, Type::Loop, &given(false, true)).is_ok());
         assert!(refuse_foreign_flags(f, Type::Process, &[("--from", Type::Process, true)]).is_ok());
     }
 
-    /// A command of one type refuses a file of the other.
+    /// A command of one engine refuses a file of the other.
     #[test]
-    fn a_command_of_one_type_refuses_the_other() {
+    fn a_command_of_one_engine_refuses_the_other() {
         let dir = tempfile::tempdir().unwrap();
         let (l, p) = (dir.path().join("l.yaml"), dir.path().join("p.yaml"));
-        std::fs::write(&l, "sequence: {}\n").unwrap();
-        std::fs::write(&p, "phases: []\n").unwrap();
+        std::fs::write(&l, LOOP).unwrap();
+        std::fs::write(&p, PROCESS).unwrap();
         assert!(require(&l, Type::Loop, "rlt plan").is_ok());
         let err = require(&p, Type::Loop, "rlt plan").unwrap_err().to_string();
-        assert!(err.starts_with("rlt plan takes a loop file;") && err.ends_with("p.yaml is a process"), "{err}");
+        assert!(err.starts_with("rlt plan takes a workflow of the loop engine;") && err.ends_with("p.yaml runs on the process runner"), "{err}");
     }
 
     /// A fresh start notes its file; a resume with it passes, with another file it is refused naming both; a project
@@ -143,8 +153,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (project, a, b) = (dir.path().join("proj"), dir.path().join("a.yaml"), dir.path().join("b.yaml"));
         std::fs::create_dir_all(&project).unwrap();
-        std::fs::write(&a, "sequence: {}\n").unwrap();
-        std::fs::write(&b, "sequence: {}\n").unwrap();
+        std::fs::write(&a, LOOP).unwrap();
+        std::fs::write(&b, LOOP).unwrap();
         assert!(resume_check(&project, &b).is_ok(), "nothing noted");
         record(&project, &a, Type::Loop).unwrap();
         assert_eq!(recorded(&project), Some(std::fs::canonicalize(&a).unwrap()));

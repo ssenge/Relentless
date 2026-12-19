@@ -15,7 +15,7 @@ pub fn render(dir: &Path) -> String {
         Some(s) => render_state(&s) + &process_line(dir) + &lanes_table(dir),
         None => "no run snapshot yet (rlt/private/state.json not found).\n  \
                  • `rlt run <loop file>` to start the loop (it publishes state as it goes), or\n  \
-                 • `rlt plan <loop file>` to evaluate the evaluators once now (a dry run — this re-verifys)."
+                 • `rlt plan <file>` to evaluate the evaluators once now (a dry run — this re-verifys)."
             .to_string(),
     }
 }

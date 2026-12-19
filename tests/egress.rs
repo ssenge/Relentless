@@ -202,8 +202,11 @@ fn check_problems(yaml: &str) -> Vec<(String, String)> {
 
 fn yaml(tier: &str, allow: &str) -> String {
     format!(
-        "defaults: {{ isolation: \"{tier}\" }}\nsteps: {{ w: {{}} }}\nsequence: {{ steps: [\"w\"], done_if: \"ok\" }}\n\
-         summary: {{ enabled: false }}\nisolation_policy: {{ network: {{ allow: [{allow}] }} }}\n"
+        "defaults: {{ isolation: \"{tier}\" }}\n\
+         atoms: {{ w: {{}} }}\n\
+         workflow: {{ until: ok, do: {{ seq: [w] }} }}\n\
+         summary: {{ enabled: false }}\n\
+         isolation_policy: {{ network: {{ allow: [{allow}] }} }}\n"
     )
 }
 

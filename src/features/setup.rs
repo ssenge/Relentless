@@ -156,8 +156,9 @@ mod tests {
         use crate::core::config::RelentlessConfig;
         use crate::isolation::Isolation;
         let load = |iso: &str| -> RelentlessConfig {
-            serde_yaml::from_str(&format!(
-                "steps:\n  worker:\n    isolation: {iso}\nsequence:\n  steps: [worker]\n  done_if: \"ok\"\n"
+            crate::workflow::term::loop_config(&format!(
+                "atoms: {{ worker: {{ isolation: \"{iso}\" }} }}\n\
+                 workflow: {{ until: ok, do: {{ seq: [worker] }} }}\n"
             ))
             .expect("fixture config parses")
         };

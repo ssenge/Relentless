@@ -83,9 +83,9 @@ fn project(tier: &str, top_extra: &str) -> (tempfile::TempDir, String) {
         "rlt/loop.yaml",
         &format!(
             "\
-             roles: {{ worker: {{ agent: claude, model: \"fake\" }} }}\ndefaults: {{ isolation: \"{tier}\", write_deny: [\"tests/oracles/**\"] }}\n\
-             steps:\n  worker: {{}}\n\
-             sequence:\n  steps: [\"worker\"]\n  done_if: \"worked\"\n\
+             roles: {{ worker: {{ agent: claude, model: \"fake\" }} }}\ndefaults: {{ isolation: \"{tier}\" }}\ninvariant: {{ protected: [\"tests/oracles/**\"] }}\n\
+             atoms:\n  worker: {{}}\n\
+             workflow: {{ until: worked, do: worker }}\n\
              summary: {{ enabled: false }}\n{top_extra}"
         ),
     );
@@ -289,7 +289,7 @@ fn a_change_between_sessions_is_caught_at_the_next_session() {
     let d = tmp.path();
     // the honest change is made in session 1 and merges; keep going with a done_if it cannot meet
     // so session 2 starts and runs its check.
-    let yaml = fs::read_to_string(d.join("rlt/loop.yaml")).unwrap().replace("done_if: \"worked\"", "done_if: \"never\"");
+    let yaml = fs::read_to_string(d.join("rlt/loop.yaml")).unwrap().replace("until: worked", "until: never");
     write(d, "rlt/loop.yaml", &yaml);
     write(d, "rlt/evaluators/never.sh", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"never\"}'\n");
     chmod_x(&d.join("rlt/evaluators/never.sh"));

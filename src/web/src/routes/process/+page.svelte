@@ -62,7 +62,7 @@
     form = ui.body?.new_project ?? null;
   }
 
-  /** The profile takes seconds to build: fetch it when the map changed (a step ran, was retried or failed), one fetch at a time. */
+  /** The profile takes seconds to build: fetch it when the map changed (a step ran, took rounds or failed), one fetch at a time. */
   async function loadProfile() {
     if (fetchingProfile) return;
     fetchingProfile = true;
@@ -92,7 +92,7 @@
     map = m.body;
     error = '';
     const steps = m.body.phases.flatMap((p) => p.steps);
-    const now = JSON.stringify([m.body.current, m.body.ended, steps.map((s) => [s.state, s.runs, s.failures, s.retries, s.answer])]);
+    const now = JSON.stringify([m.body.current, m.body.ended, steps.map((s) => [s.state, s.runs, s.failures, s.rounds, s.answer])]);
     if (now !== signature || !profile) {
       signature = now;
       loadProfile();
@@ -186,7 +186,7 @@
 <style>
   .app {
     --label: 300px;
-    --cat-agent: var(--accent); --cat-retry: var(--serious); --cat-critic: #a371f7; --cat-check: var(--good);
+    --cat-agent: var(--accent); --cat-round: var(--serious); --cat-critic: #a371f7; --cat-check: var(--good);
     --cat-hooks: #58a6ff; --cat-repair: var(--critical); --cat-human: var(--warning); --cat-driver: var(--muted);
     max-width: 1360px; margin: 0 auto; padding: 24px 16px 72px; display: grid; gap: 16px;
   }

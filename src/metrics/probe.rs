@@ -221,7 +221,7 @@ mod tests {
     use super::*;
 
     fn cfg(yaml: &str) -> RelentlessConfig {
-        let mut cfg: RelentlessConfig = serde_yaml::from_str(yaml).unwrap();
+        let mut cfg: RelentlessConfig = crate::workflow::term::loop_config(yaml).unwrap();
         assert!(cfg.apply_roles(std::path::Path::new(".")).is_empty(), "the test config's roles must apply");
         cfg
     }
@@ -231,8 +231,8 @@ mod tests {
     #[test]
     fn the_probe_goes_where_swe_metrics_will_run() {
         let tmp = tempfile::tempdir().unwrap();
-        assert_eq!(Site::of(&cfg("steps: { a: { isolation: sandbox } }\n"), tmp.path()), Some(Site::Host));
-        let c = cfg("steps: { a: { isolation: container, image: \"w:1\" } }\nevaluator: { image: \"j:1\" }\n");
+        assert_eq!(Site::of(&cfg("atoms: { a: { isolation: sandbox } }\n"), tmp.path()), Some(Site::Host));
+        let c = cfg("atoms: { a: { isolation: container, image: \"w:1\" } }\nevaluator: { image: \"j:1\" }\n");
         match Site::of(&c, tmp.path()) {
             None => assert!(!crate::isolation::container_available(), "only without an engine"),
             Some(Site::Image { image, at, .. }) => assert_eq!((image.as_str(), at.as_str()), ("j:1", "evaluator.image")),

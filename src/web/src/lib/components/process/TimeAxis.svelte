@@ -62,7 +62,7 @@
           <div class="name" title={s.inactive ? `${s.name}: ${s.rationale}` : s.name}>
             <button class="tg" class:none={!hasSubs(s)} onclick={(e) => { e.stopPropagation(); open = { ...open, [s.i]: !open[s.i] }; }} aria-label="substeps">{open[s.i] ? '▾' : '▸'}</button>
             <span class="type {kind}">{TYPE[kind]}</span><span class="t"><span class="n">{num}</span>{title}</span>
-            {#if s.retries}<span class="badge">{s.retries}×</span>{/if}
+            {#if s.rounds}<span class="badge">{s.rounds}×</span>{/if}
             {#if s.kind === 'repair'}<span class="badge t">repair</span>{/if}
             {#if share !== null}<span class="tw" title="share of its agent sessions' time spent waiting on tools">{pct(share)}</span>{/if}
             {#if cut > 0 && showSaved}<span class="save">−{min(cut)}</span>{/if}
@@ -97,7 +97,7 @@
 
 {#if tip}
   <div class="tip" style="left:{tip.x}px;top:{tip.y}px">
-    <b>{tip.s.name}</b> · {min(tip.s.secs)} min{tip.s.retries ? ` · ${tip.s.retries} retries` : ''}
+    <b>{tip.s.name}</b> · {min(tip.s.secs)} min{tip.s.rounds ? ` · ${tip.s.rounds} rounds` : ''}
     <div class="tipparts">
       {#each CATS.filter(([c]) => tip.s.cats[c] > 0) as [c, label] (c)}
         <div><i style="background:var(--cat-{c})"></i> {label}: <b>{min(tip.s.cats[c])}</b> min</div>

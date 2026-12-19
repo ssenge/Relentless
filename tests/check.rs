@@ -61,18 +61,25 @@ fn problem_paths(v: &Value) -> Vec<String> {
     v["problems"].as_array().unwrap().iter().map(|p| p["path"].as_str().unwrap().to_string()).collect()
 }
 
-const GOOD: &str = "summary: { enabled: false }\nsteps: { worker: {} }\n\
-                    sequence: { steps: [\"worker\"], done_if: \"goal\" }\n";
+const GOOD: &str = "summary: { enabled: false }\n\
+                    atoms: { worker: {} }\n\
+                    workflow: { until: goal, do: { seq: [worker] } }\n";
 
 /// One fault per config, each from a different startup stage.
-const BAD_KEY: &str = "defaults: { agnet: \"claude\" }\nsummary: { enabled: false }\n\
-                       steps: { worker: {} }\nsequence: { steps: [\"worker\"], done_if: \"goal\" }\n";
-const BAD_EVALUATOR: &str = "summary: { enabled: false }\nsteps: { worker: {} }\n\
-                         sequence: { steps: [\"worker\"], done_if: \"ghost\" }\n";
-const BAD_TIER: &str = "summary: { enabled: false }\nsteps: { worker: { isolation: \"sandbox\" } }\n\
-                        sequence: { steps: [\"worker\"], done_if: \"goal\" }\n";
-const ALL_THREE: &str = "defaults: { agnet: \"claude\" }\nsummary: { enabled: false }\n\
-                         steps: { worker: { isolation: \"sandbox\" } }\nsequence: { steps: [\"worker\"], done_if: \"ghost\" }\n";
+const BAD_KEY: &str = "defaults: { agnet: claude }\n\
+                       summary: { enabled: false }\n\
+                       atoms: { worker: {} }\n\
+                       workflow: { until: goal, do: { seq: [worker] } }\n";
+const BAD_EVALUATOR: &str = "summary: { enabled: false }\n\
+                             atoms: { worker: {} }\n\
+                             workflow: { until: ghost, do: { seq: [worker] } }\n";
+const BAD_TIER: &str = "summary: { enabled: false }\n\
+                        atoms: { worker: { isolation: sandbox } }\n\
+                        workflow: { until: goal, do: { seq: [worker] } }\n";
+const ALL_THREE: &str = "defaults: { agnet: claude }\n\
+                         summary: { enabled: false }\n\
+                         atoms: { worker: { isolation: sandbox } }\n\
+                         workflow: { until: ghost, do: { seq: [worker] } }\n";
 
 /// THE acceptance criterion: an invalid key, an unknown evaluator and an unavailable sandbox are
 /// returned together, each at its path — and nothing ran to find them.
@@ -85,7 +92,7 @@ fn check_json_returns_every_problem_at_once_and_runs_nothing() {
     let v = json(&out);
     assert_eq!(v["schema_version"], 1);
     assert_eq!(v["ok"], false);
-    assert_eq!(problem_paths(&v), ["defaults.agnet", "sequence.done_if", "steps.worker.isolation"]);
+    assert_eq!(problem_paths(&v), ["defaults.agnet", "workflow.until", "atoms.worker.isolation"]);
     assert!(!dir.join("evaluator_ran").exists(), "check must never run an evaluator");
     assert!(!dir.join("agent_ran").exists(), "check must never run an agent");
 }
@@ -94,7 +101,7 @@ fn check_json_returns_every_problem_at_once_and_runs_nothing() {
 /// what `rlt run` refuses with.
 #[test]
 fn each_check_message_is_what_startup_says() {
-    for (cfg, at) in [(BAD_KEY, "defaults.agnet"), (BAD_EVALUATOR, "sequence.done_if"), (BAD_TIER, "steps.worker.isolation")] {
+    for (cfg, at) in [(BAD_KEY, "defaults.agnet"), (BAD_EVALUATOR, "workflow.until"), (BAD_TIER, "atoms.worker.isolation")] {
         let (tmp, path) = project(cfg);
         let v = json(&rlt(tmp.path(), &path, &["check", "rlt/loop.yaml", "--json"]));
         assert_eq!(problem_paths(&v), [at], "exactly one problem for this fixture: {v}");
@@ -130,7 +137,7 @@ fn check_human_mode_lists_every_problem_and_exits_1() {
     let out = rlt(tmp.path(), &path, &["check", "rlt/loop.yaml"]);
     assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8_lossy(&out.stderr);
-    for want in ["✗ defaults.agnet: unknown field `agnet`", "✗ sequence.done_if:", "✗ steps.worker.isolation:", "3 problem(s)"] {
+    for want in ["✗ defaults.agnet: unknown field `agnet`", "✗ workflow.until:", "✗ atoms.worker.isolation:", "3 problem(s)"] {
         assert!(err.contains(want), "missing `{want}`:\n{err}");
     }
 }
@@ -138,7 +145,7 @@ fn check_human_mode_lists_every_problem_and_exits_1() {
 /// A missing agent CLI is a startup refusal too (`rlt run` preflights every agent it names).
 #[test]
 fn check_reports_a_missing_agent_cli_at_the_key_that_chose_it() {
-    let (tmp, path) = project(&GOOD.replace("steps: { worker: {} }", "roles: { worker: { agent: \"codex\" } }\nsteps: { worker: {} }"));
+    let (tmp, path) = project(&GOOD.replace("atoms: { worker: {} }", "roles: { worker: { agent: codex } }\natoms: { worker: {} }"));
     let v = json(&rlt(tmp.path(), &path, &["check", "rlt/loop.yaml", "--json"]));
     assert_eq!(problem_paths(&v), ["roles.worker.agent"], "{v}");
 }
@@ -197,7 +204,7 @@ fn doctor_json_flags_an_unavailable_requested_tier() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(v["ok"], false);
     assert_eq!(v["isolation"]["sandbox"]["requested"], true);
-    assert_eq!(problem_paths(&v), ["steps.worker.isolation"]);
+    assert_eq!(problem_paths(&v), ["atoms.worker.isolation"]);
 }
 
 /// Doctor adds the one check startup does not make: the forward state file exists.
@@ -219,7 +226,7 @@ fn doctor_json_flags_a_missing_state_file_and_a_missing_config() {
 /// A container engine that answers is reported by name, and makes the container tier available.
 #[test]
 fn doctor_json_names_a_running_container_engine() {
-    let (tmp, path) = project(&GOOD.replace("steps: { worker: {} }", "steps: { worker: { isolation: \"container\" } }"));
+    let (tmp, path) = project(&GOOD.replace("atoms: { worker: {} }", "atoms: { worker: { isolation: container } }"));
     // the fake engine answers `docker version` and the startup probe (the image has the CLI).
     write(tmp.path(), "bin/docker", "#!/bin/sh\ncase \"$*\" in *\"command -v claude\"*) echo 'BIN claude fake-claude 9.9.9';; esac\nexit 0\n");
     let out = rlt(tmp.path(), &path, &["doctor", "rlt/loop.yaml", "--json"]);
@@ -236,10 +243,10 @@ fn doctor_json_names_a_running_container_engine() {
 /// spawn, every time — and `doctor --json` says which CLI is missing.
 #[test]
 fn a_container_image_without_the_agents_cli_is_refused() {
-    let (tmp, path) = project(&GOOD.replace("steps: { worker: {} }", "steps: { worker: { isolation: \"container\", image: \"plain:1\" } }"));
+    let (tmp, path) = project(&GOOD.replace("atoms: { worker: {} }", "atoms: { worker: { isolation: container, image: \"plain:1\" } }"));
     write(tmp.path(), "bin/docker", "#!/bin/sh\ncase \"$*\" in *\"command -v claude\"*) echo 'NOBIN claude';; esac\nexit 0\n");
     let v = json(&rlt(tmp.path(), &path, &["check", "rlt/loop.yaml", "--json"]));
-    assert!(problem_paths(&v).contains(&"steps.worker.image".to_string()), "{v:#}");
+    assert!(problem_paths(&v).contains(&"atoms.worker.image".to_string()), "{v:#}");
     let d = json(&rlt(tmp.path(), &path, &["doctor", "rlt/loop.yaml", "--json"]));
     assert!(d["container_images"][0]["clis"]["claude"].is_null(), "{d:#}");
     assert_eq!(d["ok"], false);

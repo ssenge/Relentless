@@ -19,7 +19,7 @@ const DONE: [&str; 7] = ["done", "tool", "unchanged", "approval", "auto-approval
 const RESULTS: [&str; 10] = ["done", "tool", "unchanged", "approval", "auto-approval", "accepted", "gate", "skipped",
                              "repair", "unmet"];
 /// Lines about a step, not the end of one.
-pub const NOT_RESULTS: [&str; 2] = ["hook", "retry"];
+pub const NOT_RESULTS: [&str; 2] = ["hook", "round"];
 
 /// A process run on a project: everything a report reads.
 pub struct Run {
@@ -168,7 +168,7 @@ impl Run {
             let state = state_of(by.get(&p.key).map(Vec::as_slice).unwrap_or_default());
             let shown = placed(state["state"].as_str().unwrap_or("ahead"), running.as_deref() == Some(p.key.as_str()), self.is_off(p), i < end);
             let mut step = json!({"id": p.key, "n": p.number, "name": p.name, "kind": format!("{:?}", p.kind).to_lowercase(),
-                                  "extra": {}, "runs": state["runs"], "failures": state["failures"], "retries": state["retries"],
+                                  "extra": {}, "runs": state["runs"], "failures": state["failures"], "rounds": state["rounds"],
                                   "state": shown, "answer": state["answer"]});
             if let Some(item) = &p.item {
                 step["item"] = json!(item);
@@ -188,7 +188,7 @@ impl Run {
         let waiting: f64 = rows.iter().filter(|r| asked(r)).map(|r| r["minutes"].as_f64().unwrap_or(0.0)).sum();
         let count = |f: &dyn Fn(&Value) -> bool| rows.iter().filter(|r| f(r)).count();
         json!({"steps": rows, "wall": wall, "waiting": waiting, "paused": paused,
-               "retries": rows.iter().map(|r| r["retries"].as_u64().unwrap_or(0)).sum::<u64>(),
+               "rounds": rows.iter().map(|r| r["rounds"].as_u64().unwrap_or(0)).sum::<u64>(),
                "repair": count(&|r| r["kind"] == "repair"), "gates_asked": count(&|r| asked(r))})
     }
 }
@@ -234,7 +234,7 @@ fn live(project: &Path) -> (Option<String>, bool) {
     (state["step"].as_str().filter(|s| !finished && !s.is_empty()).map(String::from), finished)
 }
 
-/// What the record says of one step: its state, how often it ran, its retries, a gate's answer.
+/// What the record says of one step: its state, how often it ran, its rounds, a gate's answer.
 pub fn state_of(entries: &[Value]) -> Value {
     let entries = replayed_out(entries);
     let kind = |e: &Value| e["kind"].as_str().unwrap_or_default().to_string();
@@ -248,8 +248,8 @@ pub fn state_of(entries: &[Value]) -> Value {
         _ => None,
     }).collect();
     let redone = count("done") > 1 || failures > 0 || count("reentry") > 0 || answers.len() > 1;
-    json!({"state": label(results.last().copied(), redone, count("retry") > 0), "runs": count("done"), "failures": failures,
-           "retries": count("retry"), "answer": answers.last()})
+    json!({"state": label(results.last().copied(), redone, count("round") > 0), "runs": count("done"), "failures": failures,
+           "rounds": count("round"), "answer": answers.last()})
 }
 
 /// An attempt that failed: an unmet result, or one the repair sent back (its own line is met: it held).
@@ -269,15 +269,15 @@ fn replayed_out(entries: &[Value]) -> Vec<Value> {
     }).cloned().collect()
 }
 
-/// A step's state from its last result, whether it was redone and whether it took retries.
-fn label(last: Option<&Value>, redone: bool, retried: bool) -> &'static str {
+/// A step's state from its last result, whether it was redone and whether it took rounds.
+fn label(last: Option<&Value>, redone: bool, in_rounds: bool) -> &'static str {
     let Some(last) = last else { return "ahead" };
     match last["kind"].as_str().unwrap_or_default() {
         "skipped" => "skipped",
         "repair" | "unmet" => "failed",
         _ if last["met"] == false => "failed",
         _ if redone => "again",
-        _ if retried => "retried",
+        _ if in_rounds => "after_rounds",
         _ => "done",
     }
 }
@@ -304,24 +304,24 @@ fn placed(state: &str, running: bool, switched: bool, passed: bool) -> &'static 
         "ahead" => "ahead",
         "done" => "done",
         "again" => "again",
-        "retried" => "retried",
+        "after_rounds" => "after_rounds",
         "skipped" => "skipped",
         _ => "failed",
     }
 }
 
-/// One row per step result with its own retry lines folded in: its minutes from its first entry after the result
+/// One row per step result with its own round lines folded in: its minutes from its first entry after the result
 /// before it, and the minutes paused before that (a halted run's failed attempt, the fix and the restart are a
 /// pause between launches, not the next step's time).
 pub fn steps(rows: &[Value]) -> Vec<Value> {
     let at = |r: &Value| r["at"].as_f64().unwrap_or(0.0);
-    let (mut out, mut retries, mut begun): (Vec<Value>, BTreeMap<String, u64>, BTreeMap<String, f64>) = (vec![], BTreeMap::new(), BTreeMap::new());
+    let (mut out, mut rounds, mut begun): (Vec<Value>, BTreeMap<String, u64>, BTreeMap<String, f64>) = (vec![], BTreeMap::new(), BTreeMap::new());
     let mut last = rows.first().map_or(0.0, at);
     for r in rows {
         let step = r["step"].as_str().unwrap_or_default().to_string();
         begun.entry(step.clone()).or_insert_with(|| at(r));
-        if r["kind"] == "retry" {
-            *retries.entry(step.clone()).or_default() += 1;
+        if r["kind"] == "round" {
+            *rounds.entry(step.clone()).or_default() += 1;
         }
         if NOT_RESULTS.contains(&r["kind"].as_str().unwrap_or_default()) {
             continue;
@@ -331,7 +331,7 @@ pub fn steps(rows: &[Value]) -> Vec<Value> {
         let mut row = r.clone();
         row["minutes"] = json!((at(r) - begin) / 60.0);
         row["paused"] = json!((begin - last) / 60.0);
-        row["retries"] = json!(retries.remove(&step).unwrap_or(0));
+        row["rounds"] = json!(rounds.remove(&step).unwrap_or(0));
         out.push(row);
         last = at(r);
         begun.clear();
@@ -356,12 +356,12 @@ fn text(kind: &str, report: &Value) -> String {
             let mut out: Vec<String> = report["steps"].as_array().into_iter().flatten().map(|r| format!(
                 "{:6.1} min  {:<10} {}{}{}", r["minutes"].as_f64().unwrap_or(0.0), r["kind"].as_str().unwrap_or_default(),
                 if r["met"] == false { "NOT MET " } else { "" }, r["step"].as_str().unwrap_or_default(),
-                match r["retries"].as_u64().unwrap_or(0) { 0 => String::new(), n => format!("  ({n} retries)") })).collect();
+                match r["rounds"].as_u64().unwrap_or(0) { 0 => String::new(), n => format!("  ({n} rounds)") })).collect();
             let (wall, waiting, paused) = (report["wall"].as_f64().unwrap_or(0.0), report["waiting"].as_f64().unwrap_or(0.0), report["paused"].as_f64().unwrap_or(0.0));
             let between = if paused >= 0.1 { format!(", between launches (failed attempts, fixes, restarts) {paused:.1} min") } else { String::new() };
             out.push(String::new());
             out.push(format!("wall {wall:.1} min, of it waiting for humans {waiting:.1} min{between}, the rest {:.1} min", wall - waiting - paused));
-            out.push(format!("retries {}, repairs {}, gates asked {}", report["retries"], report["repair"], report["gates_asked"]));
+            out.push(format!("rounds {}, repairs {}, gates asked {}", report["rounds"], report["repair"], report["gates_asked"]));
             out.join("\n")
         }
         _ => super::profile::render(report),
@@ -408,18 +408,30 @@ mod tests {
         json!({"step": step, "id": step.split(' ').next().unwrap(), "kind": kind, "met": met, "rationale": why, "at": at})
     }
 
-    /// A step's state: done, retried after a retry, again after a second result or a re-entry, failed, skipped.
+    /// A step's state: done, after_rounds after a round, again after a second result or a re-entry, failed, skipped.
     #[test]
     fn a_steps_state_comes_from_its_last_result_and_what_led_to_it() {
         let state = |es: &[Value]| state_of(es)["state"].as_str().unwrap().to_string();
         assert_eq!(state(&[]), "ahead");
         assert_eq!(state(&[e("a", "done", true, "", 1)]), "done");
-        assert_eq!(state(&[e("a", "retry", true, "", 1), e("a", "done", true, "", 2)]), "retried");
+        assert_eq!(state(&[e("a", "round", true, "", 1), e("a", "done", true, "", 2)]), "after_rounds");
         assert_eq!(state(&[e("a", "done", true, "x", 1), e("a", "done", true, "y", 2)]), "again");
         assert_eq!(state(&[e("a", "reentry", true, "", 1), e("a", "done", true, "", 2)]), "again");
         assert_eq!(state(&[e("a", "done", false, "", 1)]), "failed");
         assert_eq!(state(&[e("a", "repair", true, "re-enter at b: x", 1)]), "failed");
         assert_eq!(state(&[e("a", "skipped", true, "", 1)]), "skipped");
+    }
+
+    /// One round of a step's own work is recorded as kind `round` and counted as `rounds`; `retry` names the policy for a
+    /// session that failed for an infrastructure reason, never a round of work.
+    #[test]
+    fn a_round_of_work_is_a_round_not_a_retry() {
+        let rounds = |kind: &str| state_of(&[e("a", kind, false, "unmet", 1), e("a", "done", true, "", 2)]);
+        let r = rounds("round");
+        assert_eq!((r["state"].as_str(), r["rounds"].as_u64()), (Some("after_rounds"), Some(1)));
+        let r = rounds("retry");
+        assert_eq!((r["state"].as_str(), r["rounds"].as_u64()), (Some("done"), Some(0)), "`retry` is no round: {r}");
+        assert!(NOT_RESULTS.contains(&"round") && !NOT_RESULTS.contains(&"retry"));
     }
 
     /// A resumed run's replay of a step is not a second run.
@@ -463,11 +475,11 @@ mod tests {
     /// The timeline: a step's minutes run from the result before it; a restart's gap is paused time.
     #[test]
     fn the_timeline_counts_minutes_from_the_result_before_and_pauses_between_launches() {
-        let rows = vec![e("a", "done", true, "", 0), e("b", "hook", true, "", 600), e("b", "retry", false, "x", 900),
+        let rows = vec![e("a", "done", true, "", 0), e("b", "hook", true, "", 600), e("b", "round", false, "x", 900),
                         e("b", "done", true, "", 1200), e("c", "approval", true, "", 1260)];
         let table = steps(&rows);
         assert_eq!(table.len(), 3);
-        assert_eq!(table[1]["retries"], 1);
+        assert_eq!(table[1]["rounds"], 1);
         assert_eq!(table[1]["minutes"].as_f64().unwrap(), 10.0, "from its first entry (a hook at 600) to its result");
         assert_eq!(table[1]["paused"].as_f64().unwrap(), 10.0, "the 10 minutes before its first entry");
         assert!(asked(&table[2]) && !asked(&e("c", "approval", true, "unchanged since x", 1)));

@@ -76,7 +76,7 @@ mod tests {
 
     #[test]
     fn one_problem_renders_as_its_bare_message() {
-        let p = Problem::new("sequence.done_if", "no evaluator named `x`");
+        let p = Problem::new("workflow.until", "no evaluator named `x`");
         assert_eq!(render(&[p]), "no evaluator named `x`", "a lone problem must keep the old startup text exactly");
     }
 

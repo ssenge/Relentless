@@ -100,12 +100,16 @@ roles: { worker: { agent: claude, model: fake } }
 defaults: { isolation: container, image: "rlt-test-fake-agent:1" }
 evaluator: { image: "$IMAGE" }
 evaluators:
-  cc_max:  { metric: { id: "complexity.cyclomatic", stat: "max", tool: "lizard" }, max: 10 }
-  clones:  { metric: { id: "duplication.clones" }, max: 5 }
-  vulns:   { metric: { id: "dependencies.vulnerabilities" }, max: 1000 }
+  cc_max: { metric: { id: "complexity.cyclomatic", stat: "max", tool: "lizard" }, max: 10 }
+  clones: { metric: { id: "duplication.clones" }, max: 5 }
+  vulns: { metric: { id: "dependencies.vulnerabilities" }, max: 1000 }
   quality: { score: { definition: "swe-default", version: "2" }, min: 0 }
-steps: { worker: {} }
-sequence: { steps: [worker], done_if: "worked AND cc_max AND clones AND quality", invariants: [vulns] }
+atoms: { worker: {} }
+invariant:
+  conditions: [vulns]
+workflow:
+  until: "worked AND cc_max AND clones AND quality"
+  do: worker
 summary: { enabled: false }
 isolation_policy: { network: { allow: ["api.anthropic.com"] } }
 EOF

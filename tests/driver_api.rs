@@ -340,7 +340,7 @@ fn a_stray_and_even_malformed_rlt_yaml_changes_nothing() {
     std::fs::create_dir_all(dir.join("rlt")).unwrap();
     std::fs::write(
         dir.join("rlt/loop.yaml"),
-        "project: [this is not\n  valid: yaml at all\nsequence: { limits: { tokens: 1 } }\n",
+        "project: [this is not\n  valid: yaml at all\nlimits: { tokens: 1 }\n",
     )
     .unwrap();
 

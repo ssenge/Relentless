@@ -3,13 +3,13 @@ import { stopsOf, byCat, toolSecs, toolShare, typeOf, derive, kpis, checks, note
 import { mdHtml } from './md.js';
 
 const seg = (cat, start, end, extra = {}) => ({ cat, start, end, ...extra });
-const step = (name, start, end, extra = {}) => ({ name, phase: name.split('.')[0], kind: 'done', met: true, start, end, retries: 0, segments: [], tools: [], hooks: [], ...extra });
+const step = (name, start, end, extra = {}) => ({ name, phase: name.split('.')[0], kind: 'done', met: true, start, end, rounds: 0, segments: [], tools: [], hooks: [], ...extra });
 const profile = {
   start: 0, end: 600, tokens: 12000, cost: 1.5, repair: 1,
   map: { phases: [{ n: 1, name: 'Setup' }, { n: 2, name: 'Build' }] },
   steps: [
     step('1.1 Env', 0, 60, { segments: [seg('check', 0, 60, { label: 'env', met: true })] }),
-    step('2.1 Code', 60, 600, { agent: true, retries: 1, segments: [seg('agent', 60, 400), seg('retry', 400, 500), seg('critic', 500, 600, { label: 'review', met: false })],
+    step('2.1 Code', 60, 600, { agent: true, rounds: 1, segments: [seg('agent', 60, 400), seg('round', 400, 500), seg('critic', 500, 600, { label: 'review', met: false })],
       tools: [{ tool: 'Bash', start: 100, end: 200 }, { tool: 'Read', start: 150, end: 250 }],
       hooks: [{ when: 'before', name: 'inputs', met: true }, { when: 'after', name: 'parses', met: false }, { when: 'after', name: 'parses', met: true }],
       used: [{ role: 'worker', agent: 'claude', model: 'claude-sonnet-5-5' }, { role: 'critic', agent: 'claude', model: 'claude-opus-5-5' }] })
@@ -33,7 +33,7 @@ describe('times', () => {
   it('tells agent, human and script steps apart', () => {
     expect(typeOf({ kind: 'gate' })).toBe('human');
     expect(typeOf({ kind: 'done', agent: true })).toBe('ai');
-    expect(typeOf({ kind: 'done', segments: [seg('retry', 0, 1)] })).toBe('ai');
+    expect(typeOf({ kind: 'done', segments: [seg('round', 0, 1)] })).toBe('ai');
     expect(typeOf({ kind: 'done', segments: [seg('check', 0, 1)] })).toBe('script');
   });
 });
@@ -45,7 +45,7 @@ describe('the profile', () => {
     expect(d.sessions).toBe(2);
     expect(Object.keys(d.phases)).toEqual(['1', '2']);
     expect(d.names['2']).toBe('Build');
-    expect(phaseTotals(d).map((p) => [p.name, p.secs, p.retries])).toEqual([['1 Setup', 60, 0], ['2 Build', 540, 1]]);
+    expect(phaseTotals(d).map((p) => [p.name, p.secs, p.rounds])).toEqual([['1 Setup', 60, 0], ['2 Build', 540, 1]]);
   });
   it('survives a profile with no steps', () => {
     const d = derive({});

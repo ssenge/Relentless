@@ -9,65 +9,45 @@ use serde::Deserialize;
 use super::settings::{Role, StepSettings};
 
 /// The whole file.
-#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub struct Process {
     /// `{{ name }}` values for prompts, rubrics and every string of the file
-    #[serde(default)]
     pub vars: BTreeMap<String, String>,
     /// a YAML map of more variables, in the process home; `vars` wins on a name both have
-    #[serde(default)]
     pub vars_file: Option<String>,
     /// the roles: the worker's and the critic's agent, model and effort, inline or from a file in the project
-    #[serde(default)]
     pub roles: Option<crate::workflow::RolesSpec>,
     /// where prompts and rubrics are by convention
-    #[serde(default)]
     pub dirs: Dirs,
-    #[serde(default)]
     pub settings: ProcessSettings,
     /// working memory between sessions (rlt's STATE.md, wiki, summary): off by default for a process
-    #[serde(default)]
     pub memory: ProcessMemory,
     /// the operator's own plugins, hooks and connectors in the workers' sessions: off by default
-    #[serde(default)]
     pub user_settings: bool,
     /// the keys of the operator's settings `env` block the Claude workers and evaluators get without loading the rest of
     /// those settings: `false` (none, the default), `true` (every key) or a list of key names; the environment of rlt
     /// itself wins over the file
-    #[serde(default)]
     pub user_env: crate::backend::user_env::UserEnv,
     /// one tiny call with the worker's agent and model before the first step, so an unreachable agent stops the run
     /// with its cause before any work (default true)
-    #[serde(default = "default_on")]
     pub preflight: bool,
     /// `annotate` (record a regression, keep the work) or `rollback`
-    #[serde(default = "default_annotate")]
     pub on_regression: String,
     /// the evaluators' run-level settings
-    #[serde(default)]
     pub evaluator: ProcessEvaluator,
     /// the least free disk space the run needs (`10GB`, `5%` or `false`); below it the run stops, and resumes
-    #[serde(default)]
     pub min_free_disk: Option<crate::os::disk::Floor>,
     /// agent CLIs of your own, by name (the generic command harness); a role or a step's worker names one as its agent
-    #[serde(default)]
     pub agents: BTreeMap<String, crate::backend::command::CommandSpec>,
-    #[serde(default)]
     pub run: RunSpec,
     /// named write-deny lists, referenced by name in `deny:` lists
-    #[serde(default)]
     pub deny: BTreeMap<String, Vec<String>>,
     /// declared evaluators (A-38): a `metric:` or `score:` over swe-metrics, or a `command:` met by its exit code, by
     /// name; a step's `evaluators` and the hooks files name them as `{ evaluator: <name> }`
-    #[serde(default)]
     pub evaluators: BTreeMap<String, crate::core::config::EvaluatorOverride>,
-    #[serde(default)]
     pub repair: Option<RepairSpec>,
-    #[serde(default)]
     pub ladder: Option<LadderSpec>,
     /// what `rlt serve --process` shows and offers beyond rlt's own report
-    #[serde(default)]
     pub ui: Option<UiSpec>,
     pub phases: Vec<Phase>,
 }
@@ -203,24 +183,17 @@ impl Default for Dirs {
 }
 
 /// The process's own settings: defaults under the project's file.
-#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Default)]
 pub struct ProcessSettings {
     /// the project's overlay file (in the project); absent: none
-    #[serde(default)]
     pub project: Option<String>,
     /// keys of the project's file that rlt tolerates and ignores
-    #[serde(default)]
     pub extra_keys: Vec<String>,
-    #[serde(default)]
     pub defaults: StepSettings,
     /// ids of phases or steps kept in the order but not run; the project's list replaces it
-    #[serde(default)]
     pub skip: Option<Vec<String>>,
-    #[serde(default)]
     pub quality: QualitySpec,
     /// size names a ladder tier may use, mapped to models
-    #[serde(default)]
     pub models: BTreeMap<String, String>,
 }
 
@@ -240,19 +213,15 @@ pub struct QualitySpec {
 }
 
 /// A process's `memory:` (the loop's spelling; a process takes only `enabled`).
-#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Default)]
 pub struct ProcessMemory {
-    #[serde(default)]
     pub enabled: bool,
 }
 
 /// A process's `evaluator:` (the loop's spelling; a process takes only `timeout`).
-#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub struct ProcessEvaluator {
     /// an evaluator's time limit, seconds
-    #[serde(default = "default_timeout")]
     pub timeout: u64,
 }
 
@@ -262,14 +231,8 @@ impl Default for ProcessEvaluator {
     }
 }
 
-fn default_annotate() -> String {
-    "annotate".into()
-}
 fn default_timeout() -> u64 {
     3600
-}
-fn default_on() -> bool {
-    true
 }
 
 /// How the run goes about its steps.
@@ -432,39 +395,31 @@ pub struct Trust {
 }
 
 /// How a ladder's tool tiers run.
-#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub struct LadderSpec {
     /// the command of a tool tier: `{{ item }}` the unit, `{tool}` the tier's tool
     pub tool_run: String,
     /// what a tool tier may change: committed after it (the paths that exist)
-    #[serde(default)]
     pub tool_commits: Vec<String>,
     /// the tools a decider may pick, besides the project's `managed` ones
-    #[serde(default)]
     pub tools: Vec<String>,
 }
 
 /// A phase: a named run of steps.
-#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub struct Phase {
     pub id: String,
     pub name: String,
-    #[serde(default)]
     pub pre: Vec<String>,
-    #[serde(default)]
     pub post: Vec<String>,
-    #[serde(default)]
-    #[schemars(with = "Option<serde_json::Value>")]
     pub meta: Option<serde_yaml::Value>,
     pub steps: Vec<Step>,
 }
 
 /// The kinds of step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Kind {
+    #[default]
     Script,
     Agent,
     Gate,
@@ -477,6 +432,20 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The term's key for this kind of step (`agent`, `par`, `condition`, …).
+    pub fn key(self) -> &'static str {
+        match self {
+            Kind::Script => "script",
+            Kind::Agent => "agent",
+            Kind::Gate => "gate",
+            Kind::Each => "each",
+            Kind::Parallel => "par",
+            Kind::Exam => "exam",
+            Kind::Outside => "condition",
+            Kind::Planned => "skip",
+        }
+    }
+
     /// Whether the step only holds others (`each`, `parallel`): it has no number, and its children are what runs.
     pub fn is_container(self) -> bool {
         matches!(self, Kind::Each | Kind::Parallel)
@@ -484,86 +453,53 @@ impl Kind {
 }
 
 /// A step. One struct for every kind: `check` refuses a key that doesn't fit the step's kind.
-#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Default)]
 pub struct Step {
     pub id: String,
     pub name: String,
     pub kind: Kind,
     /// a command, or commands that must all be met; unmet: the step is skipped
-    #[serde(default)]
     pub when: Option<OneOrMany>,
     /// write-deny entries: names of top-level `deny:` lists, or globs
-    #[serde(default)]
     pub deny: Vec<String>,
-    #[serde(default)]
     pub pre: Vec<String>,
-    #[serde(default)]
     pub post: Vec<String>,
-    #[serde(default)]
     pub settings: Option<StepSettings>,
     /// a text for the repair's brief when this step fails
-    #[serde(default)]
     pub constraints: Option<String>,
     /// free-form, ignored by rlt, handed through by `--list` (descriptions for docs and slides)
-    #[serde(default)]
-    #[schemars(with = "Option<serde_json::Value>")]
     pub meta: Option<serde_yaml::Value>,
     // script
-    #[serde(default)]
     pub run: Option<String>,
     // agent
-    #[serde(default)]
     pub prompt: Option<String>,
-    /// the evaluators the step must meet: scripts, or declared ones by name (`checks` is the key's old name, still read)
-    #[serde(default, rename = "evaluators", alias = "checks")]
+    /// the evaluators the step must meet: scripts, or declared ones by name (the atom's `postcondition`)
     pub checks: Vec<Check>,
-    #[serde(default)]
     pub review: Option<Review>,
-    #[serde(default)]
     pub repairs: Option<usize>,
-    #[serde(default)]
     pub sections: Vec<Section>,
-    #[serde(default)]
     pub quality: bool,
     /// run once when the step finally fails, before the repair
-    #[serde(default)]
     pub on_fail: Option<String>,
     // gate
-    #[serde(default)]
     pub prepare: Option<String>,
-    #[serde(default)]
     pub doc: Option<String>,
-    #[serde(default)]
     pub question: Option<String>,
-    #[serde(default)]
     pub owner: Option<String>,
-    #[serde(default)]
     pub go_live: bool,
     // each
-    #[serde(default)]
     pub items: Option<Items>,
     /// run the items as lanes
-    #[serde(default)]
     pub parallel: Option<Parallel>,
-    #[serde(default)]
     pub steps: Vec<Step>,
     // exam
-    #[serde(default)]
     pub examinee: Option<Worker>,
-    #[serde(default)]
     pub answers: Option<String>,
-    #[serde(default)]
     pub grader: Option<String>,
-    #[serde(default)]
     pub repairer: Option<Worker>,
-    #[serde(default)]
     pub rounds: Option<usize>,
-    #[serde(default)]
     pub fresh: Vec<String>,
-    #[serde(default)]
     pub findings_ids: Option<FindingsIds>,
-    #[serde(default)]
     pub dispute: Option<Dispute>,
 }
 
@@ -814,9 +750,10 @@ pub struct Dispute {
 pub type Roles = BTreeMap<String, Role>;
 
 impl Process {
-    /// Parses a process file's text.
+    /// The process of a workflow file's text: the file read and lowered onto the process runner
+    /// ([`crate::workflow::term`]).
     pub fn parse(text: &str) -> anyhow::Result<Process> {
-        Ok(serde_yaml::from_str(text)?)
+        crate::workflow::term::process(text)
     }
 }
 
@@ -827,7 +764,7 @@ mod tests {
     /// A small file parses with its defaults; a typo is refused by name, and so are the removed `version:` and `rlt:`.
     #[test]
     fn a_process_parses_and_a_typo_is_refused() {
-        let text = "phases:\n- id: a\n  name: A\n  steps:\n  - { id: s, name: S, kind: script, run: x.sh }\n";
+        let text = "workflow:\n  seq:\n  - { id: a, name: A, seq: [{ script: { id: s, name: S, run: x.sh } }] }\n";
         let p = Process::parse(text).unwrap();
         assert_eq!((p.phases[0].steps[0].kind, p.dirs.prompts.as_str(), p.evaluator.timeout), (Kind::Script, "prompts", 3600));
         assert!(!p.memory.enabled && p.preflight && p.on_regression == "annotate");
@@ -838,48 +775,44 @@ mod tests {
         }
     }
 
-    /// The run settings sit at the top level, spelled as a loop spells them; a process's `memory:` and `evaluator:` take
-    /// only `enabled` and `timeout`; `roles:` takes the inline form too.
+    /// The run settings sit at the top level; a process takes `memory.enabled` and `evaluator.timeout`, and
+    /// `invariant.no_regression` is its rollback; `roles:` takes the inline form too.
     #[test]
     fn the_run_settings_are_top_level_keys() {
         let text = "memory: { enabled: true }\nevaluator: { timeout: 60 }\nmin_free_disk: false\nuser_settings: true\n\
-                    preflight: false\non_regression: rollback\nagents: {}\nroles: { worker: { agent: claude }, critic: { agent: codex } }\n\
-                    phases: []\n";
+                    preflight: false\ninvariant: { no_regression: true }\nagents: {}\n\
+                    roles: { worker: { agent: claude }, critic: { agent: codex } }\nworkflow: { seq: [] }\n";
         let p = Process::parse(text).unwrap();
         assert!(p.memory.enabled && p.user_settings && !p.preflight && p.on_regression == "rollback");
         assert_eq!(p.evaluator.timeout, 60);
         assert_eq!(p.roles.unwrap().names(), ["critic", "worker"]);
-        assert!(Process::parse("memory: { enabled: true, max_kb: 9 }\nphases: []\n").is_err(), "a process's memory takes only `enabled`");
-        assert!(Process::parse("evaluator: { timeout: 1, agent: claude }\nphases: []\n").is_err(), "and its evaluator only `timeout`");
+        let err = Process::parse("evaluator: { image: x }\nworkflow: { seq: [] }\n").unwrap_err().to_string();
+        assert!(err.contains("evaluator.image") && err.contains("not interpretable yet"), "{err}");
     }
 
-    /// The forms of `when`, `evaluators` and `review`.
+    /// The forms of `when`, `postcondition` and `review`; a postcondition naming a declared evaluator is that evaluator.
     #[test]
     fn the_short_forms_parse() {
-        let step: Step = serde_yaml::from_str("{ id: s, name: S, kind: agent, when: [a, b], review: true, \
-            evaluators: [x.sh, { run: y.sh, when: last }] }").unwrap();
-        assert_eq!(step.when.unwrap().all(), ["a", "b"]);
-        assert!(matches!(step.review, Some(Review::On(true))));
-        assert!(!step.checks[0].last_only() && step.checks[1].last_only() && step.checks[1].command() == Some("y.sh"));
-        let one: Step = serde_yaml::from_str("{ id: s, name: S, kind: script, when: x, review: evaluators/r.md }").unwrap();
-        assert_eq!(one.when.unwrap().all(), ["x"]);
+        let p = Process::parse("evaluators: { tests: { command: \"true\" } }\nworkflow:\n  seq:\n  - id: p\n    seq:\n    \
+            - { when: [a, b], do: { agent: { id: s, review: true, postcondition: [x.sh, tests, { run: y.sh, when: last }] } } }\n    \
+            - { when: x, do: { script: { id: t, run: r.sh } } }\n").unwrap();
+        let (s, t) = (&p.phases[0].steps[0], &p.phases[0].steps[1]);
+        assert_eq!(s.when.as_ref().unwrap().all(), ["a", "b"]);
+        assert!(matches!(s.review, Some(Review::On(true))));
+        assert_eq!((s.checks[0].command(), s.checks[1].evaluator()), (Some("x.sh"), Some("tests")));
+        assert!(!s.checks[0].last_only() && s.checks[2].last_only() && s.checks[2].command() == Some("y.sh"));
+        assert_eq!(t.when.as_ref().unwrap().all(), ["x"]);
+        assert_eq!(s.name, "s", "a step without a name is called by its id");
     }
 
-    /// `checks` is the old name of a step's `evaluators`: a file that still says it parses to the same step.
-    #[test]
-    fn checks_is_still_read_as_evaluators() {
-        let old: Step = serde_yaml::from_str("{ id: s, name: S, kind: agent, checks: [x.sh] }").unwrap();
-        let new: Step = serde_yaml::from_str("{ id: s, name: S, kind: agent, evaluators: [x.sh] }").unwrap();
-        assert_eq!((old.checks.len(), new.checks.len()), (1, 1));
-        assert!(serde_yaml::from_str::<Step>("{ id: s, name: S, kind: agent, evaluators: [x.sh], checks: [y.sh] }").is_err(), "both is a duplicate");
-    }
-
-    /// A check names a declared evaluator, alone or with `when: last`; an unknown key of it is refused.
+    /// A check names a declared evaluator with its marks; an unknown key of it is refused.
     #[test]
     fn a_check_can_name_a_declared_evaluator() {
-        let step: Step = serde_yaml::from_str("{ id: s, name: S, kind: agent, evaluators: [{ evaluator: tests }, { evaluator: p, when: last }] }").unwrap();
-        assert_eq!((step.checks[0].evaluator(), step.checks[0].command()), (Some("tests"), None));
-        assert!(step.checks[1].last_only() && !step.checks[0].last_only());
-        assert!(serde_yaml::from_str::<Step>("{ id: s, name: S, kind: agent, evaluators: [{ evaluator: t, run: x }] }").is_err());
+        let step = |post: &str| Process::parse(&format!("workflow: {{ seq: [{{ id: p, seq: [{{ agent: {{ id: s, postcondition: {post} }} }}] }}] }}\n"));
+        let p = step("[{ evaluator: tests }, { evaluator: p, when: last }]").unwrap();
+        let checks = &p.phases[0].steps[0].checks;
+        assert_eq!((checks[0].evaluator(), checks[0].command()), (Some("tests"), None));
+        assert!(checks[1].last_only() && !checks[0].last_only());
+        assert!(step("[{ evaluator: t, run: x }]").is_err());
     }
 }

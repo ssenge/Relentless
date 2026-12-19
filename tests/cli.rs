@@ -45,14 +45,12 @@ fn write_evaluator(dir: &Path, name: &str, body: &str) {
     chmod_x(&p);
 }
 
-/// A single-`worker`-step loop file. `done_if` is the DoD expression; `seq_extra` is extra lines
-/// under `sequence:` (each already 2-space indented, may be ""); `top_extra` is extra top-level
-/// lines (may be ""). `summary` is off — these fake-worker tests make no ruler calls.
+/// A single-`worker`-atom workflow file. `done_if` is the workflow's `until` condition; `seq_extra` and `top_extra`
+/// are extra top-level lines (may be ""). `summary` is off — these fake-worker tests make no ruler calls.
 fn cfg(done_if: &str, seq_extra: &str, top_extra: &str) -> String {
     format!(
-        "\
-         roles: {{ worker: {{ agent: claude, model: fake }} }}\nsteps:\n  worker: {{}}\n\
-         sequence:\n  steps: [worker]\n  done_if: \"{done_if}\"\n\
+        "roles: {{ worker: {{ agent: claude, model: fake }} }}\natoms: {{ worker: {{}} }}\n\
+         workflow: {{ until: \"{done_if}\", do: worker }}\n\
          {seq_extra}summary: {{ enabled: false }}\n{top_extra}"
     )
 }
@@ -405,7 +403,7 @@ fn doctor_inherits_the_notify_if_validation() {
     write_cfg(
         dir,
         "worked",
-        "  notify_if: \"ghost_detector\"\n  notify: { cmd: [\"true\"] }\n",
+        "notify_if: ghost_detector\nnotify: { cmd: [\"true\"] }\n",
         "",
     );
 
@@ -413,8 +411,8 @@ fn doctor_inherits_the_notify_if_validation() {
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(!out.status.success(), "a notify_if naming an unresolvable evaluator must fail doctor:\n{combined}");
     assert!(
-        combined.contains("✗ sequence + evaluators resolve"),
-        "the failure must be attributed to the sequence/evaluator check, got:\n{combined}"
+        combined.contains("✗ workflow + evaluators resolve"),
+        "the failure must be attributed to the workflow/evaluator check, got:\n{combined}"
     );
     assert!(combined.contains("ghost_detector"), "doctor must NAME the unresolvable detector:\n{combined}");
     assert!(
@@ -430,7 +428,7 @@ fn evaluator_runs_one_name_and_prints_raw_evaluation() {
     let path = std::env::var("PATH").unwrap_or_default(); // no worker → real PATH is fine
     // an evaluator is a FILE resolved by NAME now (§5.1) — no goals.yaml, no inline cmd.
     write_evaluator(dir, "ok", "#!/bin/sh\necho '{\"met\":true,\"rationale\":\"fine\"}'\n");
-    write(dir, "rlt/loop.yaml", "steps: { worker: {} }\nsequence: { steps: [worker], done_if: ok }\n");
+    write(dir, "rlt/loop.yaml", "atoms: { worker: {} }\nworkflow: { until: ok, do: { seq: [worker] } }\n");
     write_state_md(dir, "noop\n");
 
     // a known evaluator: raw evaluation JSON on stdout
@@ -462,7 +460,7 @@ fn dollar_budget_aborts_the_loop() {
     // wired, the loop would run to max_sessions instead.
     write_evaluator(dir, "impossible", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"never\"}'\n");
     // limits.cost: 0 → any spend (the stub's $0.05) is over budget.
-    write_cfg(dir, "impossible", "  abort_if: \"over_cost\"\n  limits: { cost: 0 }\n", "");
+    write_cfg(dir, "impossible", "limits: { cost: 0 }\nabort_if: over_cost\n", "");
 
     // generous session cap so the ABORT (not the cap) is what stops us.
     let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "20"]).output_bounded().unwrap();
@@ -490,7 +488,7 @@ fn status_and_history_json_are_machine_readable() {
     let (tmp, path) = project_with_fake_claude();
     let dir = tmp.path();
     write_evaluator(dir, "worked", "#!/bin/sh\n[ -f did_work ] && echo '{\"met\":true,\"value\":1,\"max\":1,\"target\":1}' || echo '{\"met\":false,\"value\":0,\"max\":1,\"target\":1}'\n");
-    write_cfg(dir, "worked", "  limits: { cost: 5.0 }\n", "");
+    write_cfg(dir, "worked", "limits: { cost: 5.0 }\n", "");
     write_state_md(dir, "create the file did_work\n");
 
     // run once so both the snapshot (state.json) and the ledger (project.json) exist.
@@ -738,7 +736,7 @@ exit 0
     // feature: never met (so the loop actually launches a worker rather than stopping at baseline).
     write_evaluator(dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"not yet\"}'\n");
     // done_if: feature; build_ok is the invariant that must STAY met.
-    write_cfg(dir, "feature", "  invariants: [build_ok]\n", "memory: { enabled: false }\n");
+    write_cfg(dir, "feature", "invariant: { conditions: [build_ok] }\n", "memory: { enabled: false }\n");
     g(&["add", "-A"]);
     g(&["commit", "-qm", "base"]);
 
@@ -792,7 +790,7 @@ exit 0
     write_evaluator(dir, "build_ok", "#!/bin/sh\nif [ -f .flake ]; then echo 'transient evaluator failure' >&2; exit 3; fi\necho '{\"met\":true,\"value\":1,\"max\":1,\"target\":1,\"rationale\":\"build ok\"}'\n");
     // feature: never met, so the loop actually runs a session (doesn't stop at baseline).
     write_evaluator(dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"not yet\"}'\n");
-    write_cfg(dir, "feature", "  invariants: [build_ok]\n", "memory: { enabled: false }\n");
+    write_cfg(dir, "feature", "invariant: { conditions: [build_ok] }\n", "memory: { enabled: false }\n");
     g(&["add", "-A"]);
     g(&["commit", "-qm", "base"]);
 
@@ -853,10 +851,11 @@ exit 0
     write(
         dir,
         "rlt/loop.yaml",
-        "\
-         roles: { worker: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n\
-         sequence:\n  steps:\n    - { step: worker, until: stalled, max: 4 }\n  \
-         done_if: \"feature\"\nsummary: { enabled: false }\nmemory: { enabled: false }\n",
+        "roles: { worker: { agent: claude, model: fake } }\n\
+         atoms: { worker: {} }\n\
+         workflow: { until: feature, do: { seq: [{ until: stalled, max: 4, do: worker }] } }\n\
+         summary: { enabled: false }\n\
+         memory: { enabled: false }\n",
     );
     write_state_md(dir, "do work\n");
     g(&["add", "-A"]);
@@ -916,7 +915,7 @@ exit 0
     write_evaluator(dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"not yet\"}'\n");
     // abort_if carries `any_regressed(invariants)` — the exact term `rlt init` ships that the bug
     // fired through. build_ok is the invariant it ranges over.
-    write_cfg(dir, "feature", "  invariants: [build_ok]\n  abort_if: \"any_regressed(invariants)\"\n", "memory: { enabled: false }\n");
+    write_cfg(dir, "feature", "invariant: { conditions: [build_ok] }\nabort_if: any_regressed(invariants)\n", "memory: { enabled: false }\n");
     g(&["add", "-A"]);
     g(&["commit", "-qm", "base"]);
 
@@ -1166,8 +1165,10 @@ fn an_unknown_step_in_the_sequence_is_a_startup_error() {
     write(
         dir,
         "rlt/loop.yaml",
-        "roles: { worker: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n\
-         sequence:\n  steps: [worker, ghost]\n  done_if: \"worked\"\nsummary: { enabled: false }\n",
+        "roles: { worker: { agent: claude, model: fake } }\n\
+         atoms: { worker: {} }\n\
+         workflow: { until: worked, do: { seq: [worker, ghost] } }\n\
+         summary: { enabled: false }\n",
     );
     write_state_md(dir, "do work\n");
 
@@ -1175,8 +1176,8 @@ fn an_unknown_step_in_the_sequence_is_a_startup_error() {
     assert!(!out.status.success(), "an unknown step must refuse to start");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
-        err.contains("unknown step `ghost`") && err.contains("worker"),
-        "the error must name the miss and list the defined steps, got:\n{err}"
+        err.contains("unknown atom `ghost`") && err.contains("worker"),
+        "the error must name the miss and list the defined atoms, got:\n{err}"
     );
 }
 
@@ -1190,8 +1191,10 @@ fn a_sequence_of_only_stage_only_is_refused_at_startup() {
     write(
         dir,
         "rlt/loop.yaml",
-        "roles: { worker: { agent: claude, model: fake } }\nsteps:\n  stage: { stage_only: true }\n\
-         sequence:\n  steps: [stage]\n  done_if: \"worked\"\nsummary: { enabled: false }\n",
+        "roles: { worker: { agent: claude, model: fake } }\n\
+         atoms: { stage: { stage_only: true } }\n\
+         workflow: { until: worked, do: { seq: [stage] } }\n\
+         summary: { enabled: false }\n",
     );
     write_state_md(dir, "do work\n");
 
@@ -1199,7 +1202,7 @@ fn a_sequence_of_only_stage_only_is_refused_at_startup() {
     assert!(!out.status.success(), "an all-stage_only sequence must refuse to start");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
-        err.contains("stage_only") && err.contains("verified step"),
+        err.contains("stage_only") && err.contains("verified atom"),
         "the error must explain that at least one verified step is required, got:\n{err}"
     );
 }
@@ -1247,8 +1250,11 @@ exit 0
     write(
         dir,
         "rlt/loop.yaml",
-        "roles: { worker: { agent: claude, model: fake } }\nsteps:\n  stage: { stage_only: true }\n  worker: {}\n\
-         sequence:\n  steps: [stage, worker]\n  done_if: \"feature\"\nsummary: { enabled: false }\nmemory: { enabled: false }\n",
+        "roles: { worker: { agent: claude, model: fake } }\n\
+         atoms: { stage: { stage_only: true }, worker: {} }\n\
+         workflow: { until: feature, do: { seq: [stage, worker] } }\n\
+         summary: { enabled: false }\n\
+         memory: { enabled: false }\n",
     );
     write_state_md(dir, "do work\n");
     g(&["add", "-A"]);
@@ -1285,10 +1291,12 @@ fn done_if_all_goals_ignores_an_until_condition_evaluator() {
     write(
         dir,
         "rlt/loop.yaml",
-        "\
-         roles: { worker: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n\
-         sequence:\n  steps:\n    - { step: worker, until: stalled, max: 3 }\n  \
-         done_if: \"all_goals\"\n  invariants: [feature]\nsummary: { enabled: false }\nmemory: { enabled: false }\n",
+        "roles: { worker: { agent: claude, model: fake } }\n\
+         atoms: { worker: {} }\n\
+         invariant: { conditions: [feature] }\n\
+         workflow: { until: all_goals, do: { seq: [{ until: stalled, max: 3, do: worker }] } }\n\
+         summary: { enabled: false }\n\
+         memory: { enabled: false }\n",
     );
     write_state_md(dir, "create the file did_work\n");
 
@@ -1344,10 +1352,13 @@ exit 0
     write(
         dir,
         "rlt/loop.yaml",
-        "\
-         roles: { worker: { agent: claude, model: fake }, ruler: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n\
-         sequence:\n  steps: [worker]\n  done_if: \"reviewed\"\n  abort_if: \"over_budget\"\n  limits: { tokens: 1000 }\n\
-         summary: { enabled: false }\nmemory: { enabled: false }\n",
+        "roles: { worker: { agent: claude, model: fake }, ruler: { agent: claude, model: fake } }\n\
+         atoms: { worker: {} }\n\
+         limits: { tokens: 1000 }\n\
+         abort_if: over_budget\n\
+         workflow: { until: reviewed, do: { seq: [worker] } }\n\
+         summary: { enabled: false }\n\
+         memory: { enabled: false }\n",
     );
     write_state_md(dir, "do work\n");
     git_init(dir);
@@ -1381,10 +1392,13 @@ fn ceilings_are_checked_after_a_stage_only_step_too() {
     write(
         dir,
         "rlt/loop.yaml",
-        "\
-         roles: { worker: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n  stage: { stage_only: true }\n\
-         sequence:\n  steps: [worker, stage]\n  done_if: \"feature\"\n  abort_if: \"over_iterations\"\n  limits: { sessions: 2 }\n\
-         summary: { enabled: false }\nmemory: { enabled: false }\n",
+        "roles: { worker: { agent: claude, model: fake } }\n\
+         atoms: { worker: {}, stage: { stage_only: true } }\n\
+         limits: { sessions: 2 }\n\
+         abort_if: over_iterations\n\
+         workflow: { until: feature, do: { seq: [worker, stage] } }\n\
+         summary: { enabled: false }\n\
+         memory: { enabled: false }\n",
     );
     write_state_md(dir, "do work\n");
 
@@ -1436,7 +1450,7 @@ exit 0
     // Evaluation::failed, error set), NOT a clean not-met.
     write_evaluator(dir, "build_ok", "#!/bin/sh\nif [ -f .flake ]; then echo 'evaluator crashed' >&2; exit 1; fi\necho '{\"met\":true,\"value\":1,\"max\":1,\"target\":1,\"rationale\":\"build ok\"}'\n");
     write_evaluator(dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"not yet\"}'\n");
-    write_cfg(dir, "feature", "  invariants: [build_ok]\n  abort_if: \"any_evaluator_error\"\n", "memory: { enabled: false }\n");
+    write_cfg(dir, "feature", "invariant: { conditions: [build_ok] }\nabort_if: any_evaluator_error\n", "memory: { enabled: false }\n");
     g(&["add", "-A"]);
     g(&["commit", "-qm", "base"]);
 
@@ -1457,7 +1471,7 @@ fn a_clean_not_met_evaluator_does_not_trip_any_evaluator_error() {
     let (tmp, path) = project_with_fake_claude();
     let dir = tmp.path();
     write_evaluator(dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"cleanly not yet\"}'\n");
-    write_cfg(dir, "feature", "  abort_if: \"any_evaluator_error\"\n", "memory: { enabled: false }\n");
+    write_cfg(dir, "feature", "abort_if: any_evaluator_error\n", "memory: { enabled: false }\n");
 
     let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "2"]).output_bounded().unwrap();
     let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -1469,7 +1483,7 @@ fn a_clean_not_met_evaluator_does_not_trip_any_evaluator_error() {
 /// `sessions.txt` (one block per session, separated by `=== SESSION ===`), never meets the DoD, runs
 /// exactly two sessions (plan then build) and exits 4 at the cap. Returns the two recorded argv blocks
 /// `(plan_argv, build_argv)`. The worker echoing its own args is the only honest observation channel
-/// for per-step overrides — rlt logs none of `--model`/`--effort`/`worker_args`. `head` is the YAML above `steps:`
+/// for per-step overrides — rlt logs none of `--model`/`--effort`/`worker_args`. `head` is the YAML above `atoms:`
 /// (`roles:`, `defaults:`), `build_body` the flow-mapping body of the `build` step.
 fn two_step_argv(head: &str, build_body: &str) -> (String, String) {
     let tmp = tempfile::tempdir().unwrap();
@@ -1494,8 +1508,8 @@ exit 0
         "rlt/loop.yaml",
         &format!(
             "{head}\n\
-             steps:\n  plan: {{}}\n  build: {build_body}\n\
-             sequence:\n  steps: [plan, build]\n  done_if: \"nope\"\n\
+             atoms:\n  plan: {{}}\n  build: {build_body}\n\
+             workflow: {{ until: nope, do: {{ seq: [plan, build] }} }}\n\
              summary: {{ enabled: false }}\nmemory: {{ enabled: false }}\n"
         ),
     );
@@ -1609,10 +1623,11 @@ exit 0
     write(
         dir,
         "rlt/loop.yaml",
-        "\
-         roles: { worker: { agent: claude, model: fake }, ruler: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n\
-         sequence:\n  steps: [worker]\n  done_if: \"reviewed\"\n\
-         summary: { enabled: false }\nmemory: { enabled: false }\n",
+        "roles: { worker: { agent: claude, model: fake }, ruler: { agent: claude, model: fake } }\n\
+         atoms: { worker: {} }\n\
+         workflow: { until: reviewed, do: { seq: [worker] } }\n\
+         summary: { enabled: false }\n\
+         memory: { enabled: false }\n",
     );
     write_state_md(dir, "create the file did_work\n");
     git_init(dir);
@@ -1662,10 +1677,11 @@ exit 0
     write(
         dir,
         "rlt/loop.yaml",
-        "\
-         roles: { worker: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n  reconsider: { stage_only: true, prompt: \"RECONSIDER_MARKER_888\" }\n\
-         sequence:\n  steps:\n    - { step: worker, until: stalled, max: 3 }\n    - reconsider\n  done_if: \"feature\"\n\
-         summary: { enabled: false }\nmemory: { enabled: false }\n",
+        "roles: { worker: { agent: claude, model: fake } }\n\
+         atoms: { worker: {}, reconsider: { stage_only: true, prompt: RECONSIDER_MARKER_888 } }\n\
+         workflow: { until: feature, do: { seq: [{ until: stalled, max: 3, do: worker }, reconsider] } }\n\
+         summary: { enabled: false }\n\
+         memory: { enabled: false }\n",
     );
     write_state_md(dir, "do work\n");
     git_init(dir);
@@ -1738,10 +1754,11 @@ exit 0
     write(
         dir,
         "rlt/loop.yaml",
-        "\
-         roles: { worker: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n  reconsider: { stage_only: true, prompt: \"RECONSIDER_FIRED_MARKER\" }\n\
-         sequence:\n  steps:\n    - { step: worker, until: stalled, max: 8 }\n    - reconsider\n  done_if: \"feature\"\n\
-         summary: { enabled: false }\nmemory: { enabled: false }\n",
+        "roles: { worker: { agent: claude, model: fake } }\n\
+         atoms: { worker: {}, reconsider: { stage_only: true, prompt: RECONSIDER_FIRED_MARKER } }\n\
+         workflow: { until: feature, do: { seq: [{ until: stalled, max: 8, do: worker }, reconsider] } }\n\
+         summary: { enabled: false }\n\
+         memory: { enabled: false }\n",
     );
     write_state_md(dir, "do work\n");
     git_init(dir);
@@ -1930,7 +1947,7 @@ exit 0
     write_evaluator(dir, "build_ok", "#!/bin/sh\n[ -f .regressed ] && echo '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"regressed\"}' || echo '{\"met\":true,\"value\":1,\"max\":1,\"target\":1,\"rationale\":\"ok\"}'\n");
     // feature: never met (so the loop runs a session rather than stopping at baseline).
     write_evaluator(dir, "feature", "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1,\"target\":1,\"rationale\":\"not yet\"}'\n");
-    write_cfg(dir, "feature", "  invariants: [build_ok]\n", "memory: { enabled: false }\n");
+    write_cfg(dir, "feature", "invariant: { conditions: [build_ok] }\n", "memory: { enabled: false }\n");
     g(&["add", "-A"]);
     g(&["commit", "-qm", "base"]);
 
@@ -1968,9 +1985,9 @@ fn a_sequence_entry_that_exhausts_max_without_converging_aborts_the_run() {
     write(
         dir,
         "rlt/loop.yaml",
-        "\
-         roles: { worker: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n\
-         sequence:\n  steps: [{ step: worker, until: worked, max: 2 }]\n  done_if: \"worked\"\n\
+        "roles: { worker: { agent: claude, model: fake } }\n\
+         atoms: { worker: {} }\n\
+         workflow: { until: worked, do: { seq: [{ until: worked, max: 2, do: worker }] } }\n\
          summary: { enabled: false }\n",
     );
     write_state_md(dir, "do work\n");
@@ -2036,9 +2053,9 @@ fn a_step_that_commits_nothing_can_still_satisfy_its_until() {
     write(
         dir,
         "rlt/loop.yaml",
-        "\
-         roles: { worker: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n  second: {}\n\
-         sequence:\n  steps: [{ step: worker, until: spec_ok, max: 3 }, { step: second }]\n  done_if: \"never\"\n\
+        "roles: { worker: { agent: claude, model: fake } }\n\
+         atoms: { worker: {}, second: {} }\n\
+         workflow: { until: never, do: { seq: [{ until: spec_ok, max: 3, do: worker }, second] } }\n\
          summary: { enabled: false }\n",
     );
     write_state_md(dir, "write the spec\n");
@@ -2167,7 +2184,7 @@ fn flaky_project(fail: u32, error: &str, defaults: &str) -> (tempfile::TempDir, 
     let dir = tmp.path();
     flaky_claude(dir, fail, error);
     write_evaluator(dir, "worked", "#!/bin/sh\nif [ -f did_work ]; then m=true; else m=false; fi\nprintf '{\"met\":%s,\"rationale\":\"w\"}\\n' $m\n");
-    write(dir, "rlt/loop.yaml", &format!("roles: {{ worker: {{ agent: claude, model: fake }} }}\ndefaults: {{ {defaults} }}\nsteps:\n  worker: {{}}\nsequence:\n  steps: [worker]\n  done_if: \"worked\"\nsummary: {{ enabled: false }}\n"));
+    write(dir, "rlt/loop.yaml", &format!("roles: {{ worker: {{ agent: claude, model: fake }} }}\ndefaults: {{ {defaults} }}\natoms:\n  worker: {{}}\nworkflow: {{ until: worked, do: worker }}\nsummary: {{ enabled: false }}\n"));
     write_state_md(dir, "do work\n");
     (tmp, path)
 }

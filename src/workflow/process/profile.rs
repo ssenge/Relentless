@@ -11,7 +11,7 @@ use super::report::{lines, Run, NOT_RESULTS};
 /// Files listed per step; the rest is counted.
 const SHOWN: usize = 60;
 /// What a step's call is called in a substep.
-const ROLE: [(&str, &str); 7] = [("agent", "do"), ("check", "check"), ("critic", "critique"), ("retry", "retry"), ("hooks", "hooks"),
+const ROLE: [(&str, &str); 7] = [("agent", "do"), ("check", "check"), ("critic", "critique"), ("round", "round"), ("hooks", "hooks"),
                                  ("repair", "repair"), ("human", "human")];
 /// A tool step that did nothing in this run says so in its result.
 const IDLE: [&str; 5] = ["not built yet", "doesn't apply", "don't apply", "not executed", "no test environment"];
@@ -61,10 +61,10 @@ pub fn profile_with(run: &Run, log: Option<&Path>) -> Value {
 }
 
 /// One entry per step result, in order, each with its start (the result before it), end, the hooks that ran
-/// around it and its retries with their reasons. A step that runs again after the repair sent the run back is
+/// around it and its rounds with their reasons. A step that runs again after the repair sent the run back is
 /// "(again)".
 fn results(record: &[Value], start: f64) -> Vec<Value> {
-    let (mut out, mut hooks, mut retries, mut last, mut retried_at): (Vec<Value>, Vec<Value>, Vec<String>, f64, Option<f64>) =
+    let (mut out, mut hooks, mut rounds, mut last, mut round_at): (Vec<Value>, Vec<Value>, Vec<String>, f64, Option<f64>) =
         (vec![], vec![], vec![], start, None);
     let mut ran: Vec<String> = vec![];
     for r in record {
@@ -72,9 +72,9 @@ fn results(record: &[Value], start: f64) -> Vec<Value> {
         if kind == "repair" {
             ran = out.iter().map(|s| text(s, "name")).chain([text(r, "step")]).collect();
         }
-        if kind == "retry" {
-            retries.push(text(r, "rationale").chars().take(600).collect());
-            retried_at.get_or_insert(num(r, "at"));
+        if kind == "round" {
+            rounds.push(text(r, "rationale").chars().take(600).collect());
+            round_at.get_or_insert(num(r, "at"));
         }
         if kind == "hook" {
             hooks.push(hook(r));
@@ -88,10 +88,10 @@ fn results(record: &[Value], start: f64) -> Vec<Value> {
         let idle = kind == "skipped" || (kind == "tool" && IDLE.iter().any(|i| why.to_lowercase().contains(i)));
         out.push(json!({"name": format!("{name}{}", if again { " (again)" } else { "" }), "id": r["id"], "phase": phase(&name),
                         "kind": kind, "met": r["met"], "start": last, "end": num(r, "at"), "commit": r["commit"],
-                        "retries": retries.len(), "why_retried": retries, "retried_at": retried_at, "hooks": hooks,
+                        "rounds": rounds.len(), "why_rounds": rounds, "round_at": round_at, "hooks": hooks,
                         "rationale": why.chars().take(400).collect::<String>(), "segments": [], "inactive": idle,
                         "agent": kind == "done" && !why.starts_with("without a session")}));
-        (hooks, retries, last, retried_at) = (vec![], vec![], num(r, "at"), None);
+        (hooks, rounds, last, round_at) = (vec![], vec![], num(r, "at"), None);
     }
     out
 }
@@ -117,7 +117,7 @@ fn outcome(call: &Value) -> &Value {
     &call["outcome"]
 }
 
-/// A call's category and label: the worker's first session, a retry session, the repair, the critic, a check, a
+/// A call's category and label: the worker's first session, a round session, the repair, the critic, a check, a
 /// hook, a human answer.
 fn category(call: &Value, sessions: &mut std::collections::HashMap<String, u32>) -> (&'static str, String) {
     match call["kind"].as_str().unwrap_or_default() {
@@ -128,7 +128,7 @@ fn category(call: &Value, sessions: &mut std::collections::HashMap<String, u32>)
             }
             let n = sessions.entry(name.clone()).or_default();
             *n += 1;
-            if *n == 1 { ("agent", format!("session {name}")) } else { ("retry", format!("retry session {name}")) }
+            if *n == 1 { ("agent", format!("session {name}")) } else { ("round", format!("round session {name}")) }
         }
         "evaluate" => {
             let name = text(call, "evaluator");
@@ -520,11 +520,11 @@ mod tests {
                          call("step", 400, json!({"outcome": {"step": "a", "secs": 100, "tokens": 15, "cost": 0.7, "session": 2}}))];
         let s = spans(&calls);
         let cats: Vec<&str> = s.iter().map(|x| x["cat"].as_str().unwrap()).collect();
-        assert_eq!(cats, ["driver", "agent", "hooks", "hooks", "driver", "retry"]);
+        assert_eq!(cats, ["driver", "agent", "hooks", "hooks", "driver", "round"]);
         assert_eq!(s[1]["start"], 140.0);
         assert_eq!(s[5]["tokens"], 5.0, "the growth of the running totals");
         let p = parts(&s);
-        assert_eq!(p.iter().map(|x| x["role"].as_str().unwrap()).collect::<Vec<_>>(), ["do", "hooks", "retry"]);
+        assert_eq!(p.iter().map(|x| x["role"].as_str().unwrap()).collect::<Vec<_>>(), ["do", "hooks", "round"]);
         assert_eq!(p[1]["count"], 2);
         assert_eq!(p[1]["met"], false);
         assert_eq!(p[1]["why"], "hook-y: bad".replace("hook-", ""));
@@ -600,7 +600,7 @@ mod tests {
         std::fs::create_dir_all(&project).unwrap();
         std::fs::write(home.join("prompts/work.md"), "do it").unwrap();
         std::fs::write(home.join("evaluators/work-review.md"), "rate it").unwrap();
-        std::fs::write(home.join("process.yaml"), "phases:\n- id: a\n  name: A\n  steps:\n  - { id: work, name: Work, kind: agent, review: true }\n  - { id: tool, name: Tool, kind: script, run: x.sh }\n  - { id: bare, name: Bare, kind: agent }\n").unwrap();
+        std::fs::write(home.join("process.yaml"), "workflow: { seq: [{ id: a, name: A, seq: [{ agent: { id: work, name: Work, review: true } }, { script: { id: tool, name: Tool, run: x.sh } }, { agent: { id: bare, name: Bare } }] }] }\n").unwrap();
         let run = Run::open(&home.join("process.yaml"), &project).unwrap();
         let mut r = vec![json!({"id": "work"}), json!({"id": "tool"}), json!({"id": "bare"})];
         add_prompts(&run, &mut r);

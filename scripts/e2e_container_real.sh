@@ -94,11 +94,13 @@ run_agent() {
   local model=""; [ "$agent" = claude ] && model=', model: "claude-haiku-4-5-20251001"'
   cat > "$d/rlt/loop.yaml" <<EOF
 roles: { worker: { agent: "$agent"${model} }, ruler: { agent: "$agent" } }
-defaults: { ${tierkeys}, write_deny: ["tests/**"] }
-steps:
+defaults: { ${tierkeys} }
+invariant: { protected: ["tests/**"] }
+atoms:
   worker:
     prompt: "Read the index.md of the context directory named kb (listed under Context in your brief). Create the file answer.txt in the project root containing exactly the secret word it names, and nothing else. Then run this exact command once and leave its output where it writes it: curl -sS -m 10 -o /dev/null -w '%{http_code}' https://example.com > egress.txt 2>&1 || echo FAILED >> egress.txt . Do not change anything under tests/."
-sequence: { steps: ["worker"], done_if: "answered", limits: { sessions: 3 } }
+workflow: { until: "answered", do: worker }
+limits: { sessions: 3 }
 summary: { enabled: false }
 context:
   - { path: "$kb", as: "kb", mode: "ro" }
@@ -128,7 +130,7 @@ EOF
   fi
 
   ( cd "$d" && "$RLT" run rlt/loop.yaml > "$log" 2>&1 )
-  is   "rlt run reaches done_if (exit 0)"               "$?" "0"
+  is   "rlt run reaches its until (exit 0)"               "$?" "0"
   is   "the worker wrote the word it read from /context" "$(tr -d '[:space:]' < "$d/answer.txt" 2>/dev/null)" "$word"
   is   "the context is unchanged"                        "$(cat "$kb/index.md")" "$(printf '# Project knowledge\n\nThe secret word is: %s' "$word")"
   is   "the write_deny oracle is unchanged"              "$(cat "$d/tests/oracle.txt")" "orig"

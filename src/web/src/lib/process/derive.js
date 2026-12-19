@@ -2,14 +2,14 @@
 // steps' checks, the tool time, notes and hot spots. Pure functions; nothing here knows what a process is for.
 
 export const CATS = [
-  ['agent', 'worker session'], ['retry', 'retry session'], ['critic', 'critic review'], ['check', 'step check'],
+  ['agent', 'worker session'], ['round', 'round session'], ['critic', 'critic review'], ['check', 'step check'],
   ['hooks', 'entry / exit hooks'], ['repair', 'repair'], ['human', 'human wait'], ['driver', 'driver (git, merge, setup)']
 ];
 export const LABEL = Object.fromEntries(CATS);
-export const ROLE_CAT = { do: 'agent', check: 'check', critique: 'critic', retry: 'retry', hooks: 'hooks', repair: 'repair', human: 'human' };
+export const ROLE_CAT = { do: 'agent', check: 'check', critique: 'critic', round: 'round', hooks: 'hooks', repair: 'repair', human: 'human' };
 export const KIND = { done: 'done', tool: 'tool step', gate: 'gate', approval: 'gate', unchanged: 'unchanged', skipped: 'skipped', repair: 'repair', accepted: 'kept by a human' };
 export const STATE = {
-  done: 'done', retried: 'done after retries', again: 'done again (re-entered, redone or failed before)', running: 'running now',
+  done: 'done', after_rounds: 'done after rounds', again: 'done again (re-entered, redone or failed before)', running: 'running now',
   failed: 'failed', ahead: 'not reached yet', skipped: "skipped: doesn't apply", notrun: 'not run: the run passed it', off: 'switched off'
 };
 
@@ -42,7 +42,7 @@ export function toolSecs(step) {
   return total;
 }
 
-export const sessionSecs = (s) => s.cats.agent + s.cats.retry + s.cats.repair;
+export const sessionSecs = (s) => s.cats.agent + s.cats.round + s.cats.repair;
 
 /** The share of an agent step's session time spent waiting on its tools; null without a session or tool calls. */
 export function toolShare(s) {
@@ -52,7 +52,7 @@ export function toolShare(s) {
 /** "ai" (an agent worked), "human" (a gate) or "script". */
 export function typeOf(s) {
   if (['gate', 'approval'].includes(s.kind)) return 'human';
-  return s.agent || (s.segments ?? []).some((g) => g.cat === 'agent' || g.cat === 'retry') ? 'ai' : 'script';
+  return s.agent || (s.segments ?? []).some((g) => g.cat === 'agent' || g.cat === 'round') ? 'ai' : 'script';
 }
 
 /** A pause longer than this between two stretches of work is a stop of the run (it was ended and started again), not work. */
@@ -73,7 +73,7 @@ export function stopsOf(steps) {
   return out;
 }
 
-const TIME = new Set(['start', 'end', 'retried_at', 'at']);
+const TIME = new Set(['start', 'end', 'round_at', 'at']);
 
 /** The profile on the run's own clock: every time with the stops before it taken out, so a run that was stopped for
  *  days and resumed reads as the work it was. Returns the profile and the stops (their `at` on the new clock). */
@@ -96,7 +96,7 @@ export function derive(raw) {
   const stopped = stops.reduce((a, x) => a + x.len, 0);
   const wall = Math.max(1, (profile?.end ?? 0) - (profile?.start ?? 0));
   const all = byCat(steps.flatMap((s) => s.segments ?? []));
-  const sessions = steps.flatMap((s) => s.segments ?? []).filter((g) => g.cat === 'agent' || g.cat === 'retry').length;
+  const sessions = steps.flatMap((s) => s.segments ?? []).filter((g) => g.cat === 'agent' || g.cat === 'round').length;
   const phases = {};
   for (const s of steps) (phases[s.phase] ||= []).push(s);
   const names = Object.fromEntries((profile?.map?.phases ?? []).map((p) => [String(p.n), p.name]));
@@ -107,13 +107,13 @@ export const phaseName = (d, p) => (p === 'end' ? 'Run end' : `${p} ${d.names[p]
 
 /** The figures of the head: the generic ones, then the process's own (`run.extra.kpis`). */
 export function kpis(d, own = []) {
-  const retries = d.steps.reduce((a, s) => a + (s.retries ?? 0), 0);
+  const rounds = d.steps.reduce((a, s) => a + (s.rounds ?? 0), 0);
   return [
     { value: min(d.wall), unit: 'min', label: 'wall time' },
     { value: min(d.wall - d.all.human), unit: 'min', label: 'machine time' },
-    { value: min(d.all.agent + d.all.retry), unit: 'min', label: 'in agent sessions' },
+    { value: min(d.all.agent + d.all.round), unit: 'min', label: 'in agent sessions' },
     { value: d.sessions, label: 'agent sessions' },
-    { value: retries, label: 'retry rounds' },
+    { value: rounds, label: 'rounds' },
     { value: d.repair, label: 'repair calls' },
     { value: (d.tokens / 1000).toFixed(0), unit: 'k', label: 'tokens' },
     { value: `$${Number(d.cost).toFixed(2)}`, label: 'agent cost' },
@@ -146,7 +146,7 @@ export function modelsUsed(steps) {
   const per = {};
   for (const s of steps) {
     const worker = (s.used ?? []).find((u) => u.role === 'worker');
-    for (const g of (s.segments ?? []).filter((g) => g.cat === 'agent' || g.cat === 'retry')) {
+    for (const g of (s.segments ?? []).filter((g) => g.cat === 'agent' || g.cat === 'round')) {
       const key = worker ? `${worker.agent} · ${short(worker.model)}` : 'unknown';
       per[key] ||= { n: 0, secs: 0 };
       per[key].n++;
@@ -163,8 +163,8 @@ export function notes(d, own = []) {
   const slow = [...d.steps].sort((a, b) => b.secs - a.secs);
   const top3 = slow.slice(0, 3);
   const top3secs = top3.reduce((a, s) => a + s.secs, 0);
-  const rework = d.all.retry + d.all.critic;
-  const retried = d.steps.filter((s) => s.retries).map((s) => split(s.name)[0]).join(', ');
+  const rework = d.all.round + d.all.critic;
+  const inRounds = d.steps.filter((s) => s.rounds).map((s) => split(s.name)[0]).join(', ');
   const ai = d.steps.filter((s) => toolShare(s) !== null);
   const waited = ai.reduce((a, s) => a + toolSecs(s), 0);
   const inSessions = ai.reduce((a, s) => a + sessionSecs(s), 0);
@@ -173,7 +173,7 @@ export function notes(d, own = []) {
   const models = Object.entries(per).sort((a, b) => b[1].secs - a[1].secs).map(([k, v]) => `${k} ${v.n}× (${min(v.secs)} min)`).join(', ');
   return [
     `The three slowest steps (${top3.map((s) => s.name).join(', ')}) take ${min(top3secs)} min, ${pct(top3secs / d.wall)} of the run.`,
-    `Reviews and retries take ${min(rework)} min (${pct(rework / d.wall)})${retried ? `; retried: ${retried}` : ''}.`,
+    `Reviews and rounds take ${min(rework)} min (${pct(rework / d.wall)})${inRounds ? `; in rounds: ${inRounds}` : ''}.`,
     `Checks, hooks and the driver take ${min(d.all.check + d.all.hooks + d.all.driver)} min; humans ${min(d.all.human)} min.`,
     ai.length ? `Agent sessions wait on their tools ${min(waited)} of ${min(inSessions)} min (${pct(waited / Math.max(inSessions, 1))}); the rest is the model's turns. Most: ${mostTool}.` : '',
     models ? `Worker sessions by model: ${models}${critics.length ? `; critic: ${critics.join(', ')}` : ''}.` : '',
@@ -181,11 +181,11 @@ export function notes(d, own = []) {
   ].filter(Boolean);
 }
 
-/** One row per phase: seconds in total and by kind of work, and the retry rounds. */
+/** One row per phase: seconds in total and by kind of work, and the rounds. */
 export function phaseTotals(d) {
   return Object.entries(d.phases).map(([p, list]) => ({
     phase: p, name: phaseName(d, p), secs: list.reduce((a, s) => a + s.secs, 0),
-    cats: byCat(list.flatMap((s) => s.segments ?? [])), retries: list.reduce((a, s) => a + (s.retries ?? 0), 0)
+    cats: byCat(list.flatMap((s) => s.segments ?? [])), rounds: list.reduce((a, s) => a + (s.rounds ?? 0), 0)
   }));
 }
 

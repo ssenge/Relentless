@@ -30,7 +30,7 @@ pub fn declare(cfg: &RelentlessConfig, run_set: &[String], config_base: &Path, p
     let mut d = Declared::default();
     for (name, o) in &cfg.evaluators {
         if o.template.is_some() {
-            d.problems.push(Problem::new(format!("evaluators.{name}"), "a `template:` evaluator is declared in a process file, not in a loop file"));
+            d.problems.push(Problem::new(format!("evaluators.{name}"), "a `template:` evaluator is declared in a workflow file of the process shape, not of the loop shape"));
             continue;
         }
         let shape = Shape {
@@ -102,7 +102,7 @@ fn implied(kind: Option<&EvaluatorKind>) -> Option<Direction> {
 
 fn resolve_ratchets(cfg: &RelentlessConfig, d: &mut Declared) {
     for (name, rc) in &cfg.sequence.ratchet {
-        let at = format!("sequence.ratchet.{name}");
+        let at = format!("invariant.ratchet.{name}");
         let kind = d.kinds.get(name);
         if matches!(kind, Some(EvaluatorKind::Score(_))) && rc.direction == Some(Direction::Down) {
             d.problems.push(Problem::new(format!("{at}.direction"), "a score is higher-is-better — its ratchet direction is `up`"));
@@ -186,8 +186,8 @@ mod tests {
 
     fn cfg(evaluators: &str, ratchet: &str) -> RelentlessConfig {
         let ratchet = if ratchet.is_empty() { " {}\n".to_string() } else { format!("\n{ratchet}") };
-        let body = format!("evaluators:\n{evaluators}sequence:\n  ratchet:{ratchet}");
-        serde_yaml::from_str(&body).unwrap_or_else(|e| panic!("{e}\n{body}"))
+        let body = format!("evaluators:\n{evaluators}invariant:\n  ratchet:{ratchet}");
+        crate::workflow::term::loop_config(&body).unwrap_or_else(|e| panic!("{e}\n{body}"))
     }
 
     fn names(v: &[&str]) -> Vec<String> {
@@ -240,7 +240,7 @@ mod tests {
         );
         let d = declare(&c, &names(&["plain", "both", "q", "new"]), Path::new("/x"), Path::new("/x"), false);
         let at: Vec<&str> = d.problems.iter().map(|p| p.path.as_str()).collect();
-        assert_eq!(at, ["sequence.ratchet.both.direction", "sequence.ratchet.new", "sequence.ratchet.plain.direction", "sequence.ratchet.q.direction"]);
+        assert_eq!(at, ["invariant.ratchet.both.direction", "invariant.ratchet.new", "invariant.ratchet.plain.direction", "invariant.ratchet.q.direction"]);
         assert!(d.ratchets.is_empty());
     }
 

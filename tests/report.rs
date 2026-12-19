@@ -66,7 +66,7 @@ fn project(worker_body: &str, sequence: &str) -> (tempfile::TempDir, String) {
     write(
         &dir.join("rlt/loop.yaml"),
         &format!(
-            "roles: {{ worker: {{ agent: claude, model: \"fake\" }} }}\nsteps:\n  worker: {{}}\nsequence:\n  steps: [\"worker\"]\n{sequence}summary: {{ enabled: false }}\n"
+            "roles: {{ worker: {{ agent: claude, model: \"fake\" }} }}\natoms:\n  worker: {{}}\n{sequence}summary: {{ enabled: false }}\n"
         ),
     );
     write(&relentless::paths::rlt_dir(dir).join("STATE.md"), "work\n");
@@ -248,7 +248,7 @@ fn the_published_schema_is_versioned_complete_and_strict() {
 /// and the report's facts match git and the run.
 #[test]
 fn done_prints_only_the_report_on_stdout_and_logs_to_run_log() {
-    let (tmp, path) = project(WORKS, "  done_if: \"worked\"\n");
+    let (tmp, path) = project(WORKS, "workflow: { until: worked, do: worker }\n");
     let dir = tmp.path();
     let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--report-json"]).output_bounded().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
@@ -279,7 +279,7 @@ fn done_prints_only_the_report_on_stdout_and_logs_to_run_log() {
 /// hold at the same session end, done wins.
 #[test]
 fn abort_if_reports_aborted_and_loses_to_done_in_the_same_session() {
-    let (tmp, path) = project(WORKS, "  done_if: \"never_met\"\n  abort_if: \"worked\"\n");
+    let (tmp, path) = project(WORKS, "abort_if: worked\nworkflow: { until: never_met, do: worker }\n");
     let dir = tmp.path();
     write(&dir.join("rlt/evaluators/never_met.sh"), "#!/bin/sh\necho '{\"met\":false}'\n");
     chmod_x(&dir.join("rlt/evaluators/never_met.sh"));
@@ -289,7 +289,7 @@ fn abort_if_reports_aborted_and_loses_to_done_in_the_same_session() {
     assert_eq!((r["outcome"].as_str(), r["exit_code"].as_u64()), (Some("aborted"), Some(3)));
     assert!(r["stop_reason"].as_str().unwrap().contains("worked"), "name the term that fired: {r}");
 
-    let (tmp, path) = project(WORKS, "  done_if: \"worked\"\n  abort_if: \"worked\"\n");
+    let (tmp, path) = project(WORKS, "abort_if: worked\nworkflow: { until: worked, do: worker }\n");
     let out = rlt(tmp.path(), &path).args(["run", "rlt/loop.yaml"]).output_bounded().unwrap();
     assert_eq!(out.status.code(), Some(0), "done must beat aborted:\n{}", text(&out));
     assert_eq!(report(tmp.path())["outcome"], "done");
@@ -298,7 +298,7 @@ fn abort_if_reports_aborted_and_loses_to_done_in_the_same_session() {
 /// The session cap (exit 4) is an `aborted` run whose reason names the cap.
 #[test]
 fn the_session_cap_reports_aborted_with_exit_4() {
-    let (tmp, path) = project(": > started\n", "  done_if: \"worked\"\n");
+    let (tmp, path) = project(": > started\n", "workflow: { until: worked, do: worker }\n");
     let out = rlt(tmp.path(), &path).args(["run", "rlt/loop.yaml", "--max-sessions", "2"]).output_bounded().unwrap();
     assert_eq!(out.status.code(), Some(4), "{}", text(&out));
     let r = report(tmp.path());
@@ -312,7 +312,7 @@ fn the_session_cap_reports_aborted_with_exit_4() {
 #[test]
 fn sigterm_without_a_tty_reports_stopped_and_exits_5() {
     use std::os::unix::process::CommandExt;
-    let (tmp, path) = project(HANGS, "  done_if: \"worked\"\n");
+    let (tmp, path) = project(HANGS, "workflow: { until: worked, do: worker }\n");
     let dir = tmp.path();
     let child = rlt(dir, &path)
         .args(["run", "rlt/loop.yaml", "--report-json"])
@@ -338,7 +338,7 @@ fn sigterm_without_a_tty_reports_stopped_and_exits_5() {
 #[test]
 fn rlt_stop_from_another_process_beats_done_in_the_same_session() {
     let worker = ": > started\nwhile [ ! -f go ]; do sleep 0.1; done\n: > did_work\ngit add did_work >/dev/null 2>&1\ngit commit -qm w >/dev/null 2>&1\n";
-    let (tmp, path) = project(worker, "  done_if: \"worked\"\n");
+    let (tmp, path) = project(worker, "workflow: { until: worked, do: worker }\n");
     let dir = tmp.path();
     let child = rlt(dir, &path).args(["run", "rlt/loop.yaml"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     wait_for(&dir.join("started"));
@@ -358,7 +358,7 @@ fn rlt_stop_from_another_process_beats_done_in_the_same_session() {
 #[test]
 fn an_internal_fault_during_evaluate_reports_error() {
     for (fault, needle) in [("evaluate-error", "injected fault at evaluate"), ("evaluate-panic", "injected panic at evaluate")] {
-        let (tmp, path) = project(WORKS, "  done_if: \"worked\"\n");
+        let (tmp, path) = project(WORKS, "workflow: { until: worked, do: worker }\n");
         let out = rlt(tmp.path(), &path).env("RLT_TEST_FAULT", fault).args(["run", "rlt/loop.yaml", "--report-json"]).output_bounded().unwrap();
         assert_eq!(out.status.code(), Some(1), "{fault}: {}", text(&out));
         let r = report(tmp.path());
@@ -374,7 +374,7 @@ fn an_internal_fault_during_evaluate_reports_error() {
 /// — and it REPLACES the previous run's, so no consumer reads a stale `done`.
 #[test]
 fn a_refused_start_replaces_the_previous_report_with_an_error() {
-    let (tmp, path) = project(WORKS, "  done_if: \"worked\"\n");
+    let (tmp, path) = project(WORKS, "workflow: { until: worked, do: worker }\n");
     let dir = tmp.path();
     assert_eq!(rlt(dir, &path).args(["run", "rlt/loop.yaml"]).status().unwrap().code(), Some(0));
     let first = report(dir);
@@ -391,7 +391,7 @@ fn a_refused_start_replaces_the_previous_report_with_an_error() {
 /// SIGKILL leaves NO report — and in particular not the previous run's.
 #[test]
 fn a_sigkilled_run_leaves_no_report_at_all() {
-    let (tmp, path) = project(WORKS, "  done_if: \"worked\"\n");
+    let (tmp, path) = project(WORKS, "workflow: { until: worked, do: worker }\n");
     let dir = tmp.path();
     assert_eq!(rlt(dir, &path).args(["run", "rlt/loop.yaml"]).status().unwrap().code(), Some(0));
     assert!(relentless::paths::report_json(dir).exists());
@@ -399,7 +399,7 @@ fn a_sigkilled_run_leaves_no_report_at_all() {
     // a second run whose worker hangs, against a DoD the merged work does not meet.
     let claude = fs::read_to_string(dir.join("bin/claude")).unwrap().replace(WORKS, HANGS);
     write(&dir.join("bin/claude"), &claude);
-    let cfg = fs::read_to_string(dir.join("rlt/loop.yaml")).unwrap().replace("done_if: \"worked\"", "done_if: \"never_met\"");
+    let cfg = fs::read_to_string(dir.join("rlt/loop.yaml")).unwrap().replace("until: worked", "until: never_met");
     write(&dir.join("rlt/loop.yaml"), &cfg);
     write(&dir.join("rlt/evaluators/never_met.sh"), "#!/bin/sh\necho '{\"met\":false}'\n");
     chmod_x(&dir.join("rlt/evaluators/never_met.sh"));
@@ -418,7 +418,7 @@ fn a_sigkilled_run_leaves_no_report_at_all() {
 /// report says so.
 #[test]
 fn base_branch_flag_overrides_the_config() {
-    let (tmp, path) = project(WORKS, "  done_if: \"worked\"\n");
+    let (tmp, path) = project(WORKS, "workflow: { until: worked, do: worker }\n");
     let dir = tmp.path();
     git(dir, &["branch", "release"]);
     let main_before = git(dir, &["rev-parse", "main"]);
@@ -435,7 +435,7 @@ fn base_branch_flag_overrides_the_config() {
 fn a_run_without_limits_runs_until_done() {
     // the third session's work is the first that meets the evaluator.
     let worker = ": > started\necho x >> tally\nif [ \"$(wc -l < tally)\" -ge 3 ]; then : > did_work; git add did_work >/dev/null 2>&1; git commit -qm w >/dev/null 2>&1; fi\n";
-    let (tmp, path) = project(worker, "  done_if: \"worked\"\n");
+    let (tmp, path) = project(worker, "workflow: { until: worked, do: worker }\n");
     let out = rlt(tmp.path(), &path).args(["run", "rlt/loop.yaml"]).output_bounded().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     let r = report(tmp.path());
@@ -447,8 +447,8 @@ fn a_run_without_limits_runs_until_done() {
 #[test]
 fn two_parallel_runs_in_different_directories_do_not_interfere() {
     let slow = ": > started\nsleep 1\n: > did_work\ngit add did_work >/dev/null 2>&1\ngit commit -qm w >/dev/null 2>&1\n";
-    let (a, pa) = project(slow, "  done_if: \"worked\"\n");
-    let (b, pb) = project(slow, "  done_if: \"worked\"\n");
+    let (a, pa) = project(slow, "workflow: { until: worked, do: worker }\n");
+    let (b, pb) = project(slow, "workflow: { until: worked, do: worker }\n");
     let ca = rlt(a.path(), &pa).args(["run", "rlt/loop.yaml", "--report-json"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     let cb = rlt(b.path(), &pb).args(["run", "rlt/loop.yaml", "--report-json"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     let (oa, ob) = (ca.wait_with_output().unwrap(), cb.wait_with_output().unwrap());
@@ -480,7 +480,7 @@ fn report_json_outside_a_project_prints_an_error_report() {
 /// scratch symlink pointing out of them, are refused and recorded rather than copied.
 #[test]
 fn an_evaluator_evidence_file_is_kept_and_referenced() {
-    let (tmp, path) = project(WORKS, "  done_if: \"worked\"\n");
+    let (tmp, path) = project(WORKS, "workflow: { until: worked, do: worker }\n");
     let dir = tmp.path();
     let evaluator = dir.join("rlt/evaluators/worked.sh");
     write(
@@ -542,7 +542,7 @@ printf '%s\n' '{"type":"result","subtype":"success","result":"ok","usage":{"inpu
 /// configured one. `rlt history --json` carries the same totals.
 #[test]
 fn usage_per_session_matches_what_the_agents_reported() {
-    let (tmp, path) = project("", "  done_if: \"worked AND rubric\"\n");
+    let (tmp, path) = project("", "workflow: { until: worked AND rubric, do: worker }\n");
     let dir = tmp.path();
     write(&dir.join("bin/claude"), USAGE_FAKE);
     chmod_x(&dir.join("bin/claude"));

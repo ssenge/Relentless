@@ -50,7 +50,7 @@ enum Cmd {
     /// Diagnose your setup: without a file the host alone (agent CLIs, isolation tiers, skills); with a
     /// workflow file also what it asks (it parses, its agents are on PATH and can do what it asks).
     Doctor {
-        /// a workflow file (a loop or a process) to check against this host
+        /// a workflow file to check against this host
         file: Option<PathBuf>,
         /// only the container side: the engine and which reference images are built (`rlt images build`).
         #[arg(long)]
@@ -60,19 +60,19 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Evaluate every evaluator of a loop file once and print the starting scoreboard (a dry run —
+    /// Evaluate every evaluator of a workflow file (of the loop engine) once and print the starting scoreboard (a dry run —
     /// RE-RUNS evaluators).
     Plan {
-        /// the loop file
+        /// the workflow file
         file: PathBuf,
     },
     /// Print the JSON Schema of a workflow file, generated from the types rlt parses it into.
     Schema {
-        /// which type of workflow file
-        #[arg(value_parser = ["loop", "process"])]
+        /// `workflow` (the one form of a workflow file)
+        #[arg(value_parser = ["workflow"])]
         which: String,
     },
-    /// Validate a workflow file (a loop or a process) exactly as `rlt run` does at startup, listing
+    /// Validate a workflow file exactly as `rlt run` does at startup, listing
     /// EVERY problem at once. Runs no evaluator and no agent. Exits 1 if there is any problem.
     Check {
         /// the workflow file
@@ -109,15 +109,14 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Run a workflow file: a loop (until `done_if`, or `abort_if` fires) or a process (its phases of
-    /// steps). A file whose top level has `phases:` is a process, any other a loop; a flag of the other
-    /// type is an error.
+    /// Run a workflow file: its term lowered onto the loop engine (a top-level `until`: until it holds, or
+    /// `abort_if` fires) or the process runner (a `seq` of phases); a flag of the other engine is an error.
     Run(RunArgs),
-    /// Run ONE evaluator of a loop file once (resolved by NAME next to the file, then the project's
+    /// Run ONE evaluator of a workflow file once (resolved by NAME next to the file, then the project's
     /// rlt/evaluators/, then ~/.rlt/evaluators/) and print its raw evaluation JSON + a human line — for
     /// authoring or debugging a single evaluator without running the whole `plan`.
     Evaluate {
-        /// the loop file
+        /// the workflow file
         file: PathBuf,
         /// the evaluator name to resolve
         name: String,
@@ -251,10 +250,10 @@ enum Cmd {
     Wiki(WikiCmd),
 }
 
-/// `rlt run <file> [<project>]` and its flags: a loop's, a process's, and `--resume` for both.
+/// `rlt run <file> [<project>]` and its flags: the loop engine's, the process runner's, and `--resume` for both.
 #[derive(clap::Args)]
 struct RunArgs {
-    /// the workflow file: a loop, or a process (a top-level `phases:`)
+    /// the workflow file
     file: PathBuf,
     /// the project (default: `--dir`, else the current folder)
     project: Option<PathBuf>,
@@ -264,49 +263,49 @@ struct RunArgs {
     #[arg(long)]
     resume: bool,
 
-    /// a loop: stop after this many sessions regardless (0 = unlimited)
+    /// the loop engine: stop after this many sessions regardless (0 = unlimited)
     #[arg(long, help_heading = "Loop")]
     max_sessions: Option<u32>,
-    /// a loop: run in the background — detach, write rlt/private/run.pid, log to rlt/private/run.log.
+    /// the loop engine: run in the background — detach, write rlt/private/run.pid, log to rlt/private/run.log.
     #[arg(long, short = 'd', help_heading = "Loop")]
     detach: bool,
-    /// a loop, headless: send every log line to rlt/private/run.log and print ONLY the run report
+    /// the loop engine, headless: send every log line to rlt/private/run.log and print ONLY the run report
     /// (rlt/private/report.json) on stdout when the run ends.
     #[arg(long, conflicts_with = "detach", help_heading = "Loop")]
     report_json: bool,
-    /// a loop: the branch the run bases its sessions on and merges into; overrides
+    /// the loop engine: the branch the run bases its sessions on and merges into; overrides
     /// `session_isolation.base_branch`. Must name an existing commit.
     #[arg(long, help_heading = "Loop")]
     base_branch: Option<String>,
 
-    /// a process: start at this step (its id, number or gate name)
+    /// the process runner: start at this step (its id, number or gate name)
     #[arg(long, help_heading = "Process")]
     from: Option<String>,
-    /// a process: end after this step
+    /// the process runner: end after this step
     #[arg(long, help_heading = "Process")]
     until: Option<String>,
-    /// a process: the note the step `--from` starts with
+    /// the process runner: the note the step `--from` starts with
     #[arg(long, help_heading = "Process")]
     note: Option<String>,
-    /// a process: the note, read from a file (no shell quoting)
+    /// the process runner: the note, read from a file (no shell quoting)
     #[arg(long, conflicts_with = "note", help_heading = "Process")]
     note_file: Option<PathBuf>,
-    /// a process: the note is the humans' decision (it doesn't count against the repair's limit)
+    /// the process runner: the note is the humans' decision (it doesn't count against the repair's limit)
     #[arg(long, help_heading = "Process")]
     decided: bool,
-    /// a process: take back what the steps from `--from` on changed before starting there
+    /// the process runner: take back what the steps from `--from` on changed before starting there
     #[arg(long, help_heading = "Process")]
     reset: bool,
-    /// a process: the repair's re-entries so far (set by a re-entry's restart)
+    /// the process runner: the repair's re-entries so far (set by a re-entry's restart)
     #[arg(long, help_heading = "Process")]
     reentries: Option<u32>,
-    /// a process: play these scenarios with scripted agents instead of running on a project
+    /// the process runner: play these scenarios with scripted agents instead of running on a project
     #[arg(long, num_args = 1.., help_heading = "Process")]
     scenario: Vec<PathBuf>,
-    /// a process with `--scenario`: the folder of the projects the scenarios copy
+    /// the process runner with `--scenario`: the folder of the projects the scenarios copy
     #[arg(long, help_heading = "Process")]
     projects: Option<PathBuf>,
-    /// a process with `--scenario`: keep each scenario's folder
+    /// the process runner with `--scenario`: keep each scenario's folder
     #[arg(long, help_heading = "Process")]
     keep: bool,
 }
@@ -535,12 +534,8 @@ fn run_cli() -> Result<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         }
         Cmd::ScriptedAgent { args } => return Ok(relentless::workflow::process::scripted::command(args)),
-        Cmd::Schema { which } => {
-            let schema = match which.as_str() {
-                "process" => relentless::workflow::process::schema(),
-                _ => relentless::schema::config_schema(),
-            };
-            println!("{}", serde_json::to_string_pretty(&schema)?);
+        Cmd::Schema { which: _ } => {
+            println!("{}", serde_json::to_string_pretty(&relentless::schema::workflow_schema())?);
             Ok(())
         }
         Cmd::Plan { file } => {

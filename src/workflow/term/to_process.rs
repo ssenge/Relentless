@@ -1,0 +1,302 @@
+//! Lowering onto the process runner: a term of the process shape — a `seq` of phases (`seq` with an `id` and a `name`),
+//! each a `seq` of atoms, `when`s around atoms, `each`es, `par`s and `choice`s of tries — becomes the runner's phases
+//! of steps. Anything else of the file the runner can't run is a located "not interpretable yet" problem.
+
+use super::atoms::{AgentAtom, ConditionAtom, Contract, ExamAtom, GateAtom, ScriptAtom, SkipAtom};
+use super::file::{AtomDefaults, WorkflowFile};
+use super::node::{SeqHead, Workflow};
+use super::{foreign, not_yet, ENGINE_PROCESS};
+use crate::problem::Problem;
+use crate::workflow::process::format::{Check, DeclaredCheck, Kind, LadderSpec, OneOrMany, Phase, Process, ProcessEvaluator,
+                                       ProcessMemory, ProcessSettings, Step};
+use crate::workflow::process::ladder::{AgentTier, TierSpec};
+use crate::workflow::process::settings::StepSettings;
+
+/// The process runner's phases for `f`, or every problem found.
+pub fn lower(f: &WorkflowFile) -> Result<Process, Vec<Problem>> {
+    let mut p = vec![];
+    foreign(&mut p, ENGINE_PROCESS, &loop_keys(f));
+    let mut l = Lower { f, p: vec![] };
+    let phases = l.phases();
+    p.append(&mut l.p);
+    let s = f.settings.clone().unwrap_or_default();
+    let process = Process {
+        vars: f.vars.clone(),
+        vars_file: f.vars_file.clone(),
+        roles: f.roles.clone(),
+        dirs: f.dirs.clone().unwrap_or_default(),
+        settings: ProcessSettings { project: s.project, extra_keys: s.extra_keys, defaults: defaults(&f.defaults, &mut p), skip: s.skip,
+                                    quality: s.quality, models: s.models },
+        memory: ProcessMemory { enabled: f.memory.as_ref().is_some_and(|m| m.enabled) },
+        user_settings: f.user_settings,
+        user_env: f.user_env.clone().unwrap_or_default(),
+        preflight: f.preflight.unwrap_or(true),
+        on_regression: if f.invariant.no_regression == Some(true) { "rollback" } else { "annotate" }.into(),
+        evaluator: ProcessEvaluator { timeout: f.evaluator.timeout.unwrap_or(ProcessEvaluator::default().timeout) },
+        min_free_disk: f.min_free_disk,
+        agents: f.agents.clone(),
+        run: f.run.clone().unwrap_or_default(),
+        deny: f.deny.clone(),
+        evaluators: f.evaluators.clone(),
+        repair: f.repair.clone(),
+        ladder: f.tools.as_ref().map(|t| LadderSpec { tool_run: t.run.clone(), tool_commits: t.commits.clone(), tools: t.available.clone() }),
+        ui: f.ui.clone(),
+        phases,
+    };
+    if p.is_empty() {
+        Ok(process)
+    } else {
+        Err(p)
+    }
+}
+
+/// The keys of the loop engine `f` sets, each with whether it does.
+fn loop_keys(f: &WorkflowFile) -> Vec<(&'static str, bool)> {
+    let inv = &f.invariant;
+    vec![("abort_if", f.abort_if.is_some()), ("notify_if", f.notify_if.is_some()), ("notify", f.notify.is_some()),
+         ("limits", f.limits.is_some()), ("groups", !f.groups.is_empty()), ("oscillation_window", f.oscillation_window.is_some()),
+         ("merge_requires_improvement", f.merge_requires_improvement), ("heartbeat_secs", f.heartbeat_secs.is_some()),
+         ("watchdog", f.watchdog.is_some()), ("ratelimit_backoff_secs", f.ratelimit_backoff_secs.is_some()),
+         ("ratelimit_min_gap_secs", f.ratelimit_min_gap_secs.is_some()), ("hooks", f.hooks.is_some()),
+         ("prompt_includes", !f.prompt_includes.is_empty()), ("summary", f.summary.is_some()),
+         ("session_isolation", f.session_isolation.is_some()), ("instructions", f.instructions.is_some()),
+         ("context", !f.context.is_empty()), ("isolation_policy", f.isolation_policy.is_some()),
+         ("evaluator.evidence_max_mb", f.evaluator.evidence_max_mb.is_some()), ("evaluator.image", f.evaluator.image.is_some()),
+         ("invariant.conditions", !inv.conditions.is_empty()), ("invariant.ratchet", !inv.ratchet.is_empty()),
+         ("invariant.protected", !inv.protected.is_empty())]
+}
+
+/// Every step's settings unless its own say otherwise.
+fn defaults(d: &AtomDefaults, p: &mut Vec<Problem>) -> StepSettings {
+    foreign(p, ENGINE_PROCESS, &[("defaults.worker_args", d.worker_args.is_some()), ("defaults.state", d.state.is_some()),
+                                 ("defaults.role_prompt", d.role_prompt.is_some()),
+                                 ("defaults.role_prompt_file", d.role_prompt_file.is_some()),
+                                 ("defaults.isolation", d.isolation.is_some()), ("defaults.image", d.image.is_some())]);
+    StepSettings { worker: d.worker.clone(), critic: d.critic.clone(), repairs: d.max, inputs: d.reads.clone(), outputs: d.writes.clone(),
+                   tools: d.tools.clone(), first: d.first.clone(), ladder: None, note: d.note.clone(), retry: d.retry.clone(),
+                   timeout: d.timeout }
+}
+
+/// The walk over the term, with the problems it finds.
+struct Lower<'a> {
+    f: &'a WorkflowFile,
+    p: Vec<Problem>,
+}
+
+impl Lower<'_> {
+    /// The phases: the items of the top-level `seq`, each a `seq` with an id.
+    fn phases(&mut self) -> Vec<Phase> {
+        let Some(Workflow::Seq { items, .. }) = &self.f.workflow else {
+            let why = "the process runner takes a `seq` of phases (each a `seq` with an `id` and a `name`)";
+            self.p.push(not_yet("workflow", why));
+            return vec![];
+        };
+        let mut out = vec![];
+        for (i, item) in items.iter().enumerate() {
+            let at = format!("workflow.seq[{i}]");
+            match item {
+                Workflow::Seq { head, items } if head.id.is_some() => out.push(self.phase(&at, head, items)),
+                _ => self.p.push(not_yet(&at, "a phase is a `seq` with an `id` and a `name`")),
+            }
+        }
+        out
+    }
+
+    fn phase(&mut self, at: &str, head: &SeqHead, items: &[Workflow]) -> Phase {
+        let id = head.id.clone().unwrap_or_default();
+        Phase { name: head.name.clone().unwrap_or_else(|| id.clone()), id, pre: head.pre.clone(), post: head.post.clone(),
+                meta: head.meta.clone(), steps: self.steps(at, "seq", items) }
+    }
+
+    /// The steps of a list of terms at `at.<key>[i]`.
+    fn steps(&mut self, at: &str, key: &str, items: &[Workflow]) -> Vec<Step> {
+        items.iter().enumerate().filter_map(|(i, t)| self.step(&format!("{at}.{key}[{i}]"), t)).collect()
+    }
+
+    /// One term in a step's place.
+    fn step(&mut self, at: &str, t: &Workflow) -> Option<Step> {
+        match t {
+            Workflow::Ref(name) => self.named(at, name),
+            Workflow::Agent(a) => self.agent(&format!("{at}.agent"), a),
+            Workflow::Script(s) => Some(self.script(&format!("{at}.script"), s)),
+            Workflow::Gate(g) => Some(self.gate(&format!("{at}.gate"), g)),
+            Workflow::Condition(c) => Some(self.condition(&format!("{at}.condition"), c)),
+            Workflow::Exam(e) => Some(self.exam(&format!("{at}.exam"), e)),
+            Workflow::Skip(s) => Some(self.skip(&format!("{at}.skip"), s)),
+            Workflow::When { condition, body, otherwise } => self.when(at, condition, body, otherwise.is_some()),
+            Workflow::Choice { items, until } => self.choice(at, items, until.is_some()),
+            Workflow::Each { id, name, lanes, items_source, body } => {
+                let mut s = self.container(at, id, name, Kind::Each)?;
+                (s.items, s.parallel) = (Some(items_source.clone()), lanes.clone());
+                s.steps = match body.as_ref() {
+                    Workflow::Seq { head, items } if head.id.is_none() => self.steps(&format!("{at}.do"), "seq", items),
+                    one => self.step(&format!("{at}.do"), one).into_iter().collect(),
+                };
+                Some(s)
+            }
+            Workflow::Par { id, name, lanes, items } => {
+                let mut s = self.container(at, id, name, Kind::Parallel)?;
+                s.parallel = lanes.clone();
+                s.steps = self.steps(at, "par", items);
+                Some(s)
+            }
+            Workflow::Seq { .. } => self.none(at, "a `seq` inside a phase (list its atoms in the phase, or make it an `each` or a `par`)"),
+            Workflow::Until { .. } => self.none(at, "`until` on the process runner (an atom's `max` repeats it until its postcondition holds)"),
+            Workflow::Attempt { .. } => self.none(at, "`attempt` on the process runner"),
+        }
+    }
+
+    /// No step: the term is not interpretable yet.
+    fn none(&mut self, at: &str, why: &str) -> Option<Step> {
+        self.p.push(not_yet(at, why));
+        None
+    }
+
+    /// An `each`'s or `par`'s step, which needs an id.
+    fn container(&mut self, at: &str, id: &Option<String>, name: &Option<String>, kind: Kind) -> Option<Step> {
+        let Some(id) = id.clone() else { return self.none(&format!("{at}.id"), "an `each` or a `par` of a process needs an `id`") };
+        Some(Step { name: name.clone().unwrap_or_else(|| id.clone()), id, kind, ..Step::default() })
+    }
+
+    /// An atom named under `atoms:`, as the agent step whose id is the name.
+    fn named(&mut self, at: &str, name: &str) -> Option<Step> {
+        let Some(a) = self.f.atoms.get(name) else {
+            let known: Vec<&str> = self.f.atoms.keys().map(String::as_str).collect();
+            self.p.push(Problem::new(at, format!("no atom `{name}` under `atoms:` (there: {})", known.join(", "))));
+            return None;
+        };
+        if a.id.as_deref().is_some_and(|id| id != name) {
+            return self.none(&format!("atoms.{name}.id"), "a named atom's id is its name");
+        }
+        let a = AgentAtom { id: Some(name.to_string()), ..a.clone() };
+        self.agent(&format!("atoms.{name}"), &a)
+    }
+
+    /// The step of an atom: its id and name, kind, contract and the keys every kind shares.
+    fn base(&mut self, at: &str, id: &Option<String>, name: &Option<String>, kind: Kind, c: Contract) -> Step {
+        if id.is_none() {
+            self.p.push(Problem::new(format!("{at}.id"), "an atom of a process needs an `id`"));
+        }
+        let id = id.clone().unwrap_or_default();
+        if !c.precondition.is_empty() {
+            self.p.push(not_yet(&format!("{at}.precondition"), "a precondition on the process runner"));
+        }
+        if c.invariant.is_some() {
+            self.p.push(not_yet(&format!("{at}.invariant"), "an atom's invariant on the process runner (name its paths in `deny:`)"));
+        }
+        let settings = StepSettings { inputs: c.reads, outputs: c.writes, ..StepSettings::default() };
+        Step { name: name.clone().unwrap_or_else(|| id.clone()), id, kind, checks: self.checks(c.postcondition),
+               settings: (settings != StepSettings::default()).then_some(settings), ..Step::default() }
+    }
+
+    /// A postcondition as the runner's checks: a string naming a declared evaluator is that evaluator.
+    fn checks(&self, post: Vec<Check>) -> Vec<Check> {
+        post.into_iter()
+            .map(|c| match c {
+                Check::Command(n) if self.f.evaluators.contains_key(&n) => {
+                    Check::Declared(DeclaredCheck { evaluator: n, when: None, observe: false, yield_after: None, inline: None })
+                }
+                other => other,
+            })
+            .collect()
+    }
+
+    fn agent(&mut self, at: &str, a: &AgentAtom) -> Option<Step> {
+        const NOT: [&str; 11] = ["role", "prompt", "role_prompt", "role_prompt_file", "worker_args", "state", "stage_only", "isolation",
+                                 "image", "readonly", "writable"];
+        let keys: Vec<(String, bool)> = a.keys().into_iter().map(|k| (format!("{at}.{k}"), NOT.contains(&k))).collect();
+        foreign(&mut self.p, ENGINE_PROCESS, &keys);
+        let mut s = self.base(at, &a.id, &a.name, Kind::Agent, a.contract());
+        let mut set = s.settings.take().unwrap_or_default();
+        (set.worker, set.critic, set.tools, set.first, set.note, set.retry, set.timeout) =
+            (a.worker.clone(), a.critic.clone(), a.tools.clone(), a.first.clone(), a.note.clone(), a.retry.clone(), a.timeout);
+        s.settings = (set != StepSettings::default()).then_some(set);
+        (s.prompt, s.review, s.repairs, s.sections, s.quality, s.on_fail) =
+            (a.prompt_file.clone(), a.review.clone(), a.max, a.sections.clone(), a.quality, a.on_fail.clone());
+        (s.constraints, s.deny, s.pre, s.post, s.meta) = (a.constraints.clone(), a.deny.clone(), a.pre.clone(), a.post.clone(), a.meta.clone());
+        Some(s)
+    }
+
+    fn script(&mut self, at: &str, a: &ScriptAtom) -> Step {
+        let mut s = self.base(at, &a.id, &a.name, Kind::Script, a.contract());
+        (s.run, s.constraints, s.deny, s.pre, s.post, s.meta) =
+            (a.run.clone(), a.constraints.clone(), a.deny.clone(), a.pre.clone(), a.post.clone(), a.meta.clone());
+        s
+    }
+
+    fn gate(&mut self, at: &str, a: &GateAtom) -> Step {
+        let mut s = self.base(at, &a.id, &a.name, Kind::Gate, a.contract());
+        (s.question, s.doc, s.prepare, s.owner, s.go_live) = (a.question.clone(), a.doc.clone(), a.prepare.clone(), a.owner.clone(), a.go_live);
+        (s.deny, s.pre, s.post, s.meta) = (a.deny.clone(), a.pre.clone(), a.post.clone(), a.meta.clone());
+        s
+    }
+
+    fn condition(&mut self, at: &str, a: &ConditionAtom) -> Step {
+        let mut s = self.base(at, &a.id, &a.name, Kind::Outside, a.contract());
+        (s.pre, s.post, s.meta) = (a.pre.clone(), a.post.clone(), a.meta.clone());
+        s
+    }
+
+    fn exam(&mut self, at: &str, a: &ExamAtom) -> Step {
+        let mut s = self.base(at, &a.id, &a.name, Kind::Exam, a.contract());
+        let mut set = s.settings.take().unwrap_or_default();
+        (set.worker, set.critic, set.retry, set.timeout) = (a.worker.clone(), a.critic.clone(), a.retry.clone(), a.timeout);
+        s.settings = (set != StepSettings::default()).then_some(set);
+        (s.examinee, s.answers, s.grader, s.repairer, s.rounds) =
+            (a.examinee.clone(), a.answers.clone(), a.grader.clone(), a.repairer.clone(), a.rounds);
+        (s.fresh, s.findings_ids, s.dispute, s.repairs) = (a.fresh.clone(), a.findings_ids.clone(), a.dispute.clone(), a.max);
+        (s.constraints, s.deny, s.pre, s.post, s.meta) = (a.constraints.clone(), a.deny.clone(), a.pre.clone(), a.post.clone(), a.meta.clone());
+        s
+    }
+
+    fn skip(&mut self, at: &str, a: &SkipAtom) -> Step {
+        let mut s = self.base(at, &a.id, &a.name, Kind::Planned, Contract::default());
+        s.meta = a.meta.clone();
+        s
+    }
+
+    /// `when` around a step: the step runs when the conditions (commands, met on exit 0) hold.
+    fn when(&mut self, at: &str, condition: &super::node::Conditions, body: &Workflow, otherwise: bool) -> Option<Step> {
+        if otherwise {
+            return self.none(&format!("{at}.else"), "`else` on the process runner");
+        }
+        let mut s = self.step(&format!("{at}.do"), body)?;
+        if s.when.is_some() {
+            return self.none(&format!("{at}.do"), "a `when` in a `when` (list both conditions in one)");
+        }
+        let all = condition.all();
+        s.when = Some(if all.len() == 1 { OneOrMany::One(all[0].clone()) } else { OneOrMany::Many(all) });
+        Some(s)
+    }
+
+    /// A `choice` of tries of one agent atom: the step and its tries, first to last. The first try is the atom; each
+    /// later one names the same `id` and sets only its `worker` and `max`.
+    fn choice(&mut self, at: &str, items: &[Workflow], until: bool) -> Option<Step> {
+        if until {
+            return self.none(&format!("{at}.until"), "a `choice`'s own `until` (each try ends when the atom's postcondition holds)");
+        }
+        let tries: Vec<&AgentAtom> = items.iter().filter_map(|t| if let Workflow::Agent(a) = t { Some(a.as_ref()) } else { None }).collect();
+        if tries.is_empty() || tries.len() != items.len() {
+            return self.none(at, "a `choice` on the process runner is tries of one agent atom (`agent:` items)");
+        }
+        let mut s = self.agent(&format!("{at}.choice[0].agent"), tries[0])?;
+        let mut tiers = vec![TierSpec::Agent(AgentTier::default())];
+        for (i, t) in tries.iter().enumerate().skip(1) {
+            let here = format!("{at}.choice[{i}].agent");
+            if t.id != tries[0].id {
+                self.p.push(Problem::new(format!("{here}.id"), "every try of a `choice` names the first one's `id`"));
+            }
+            let extra: Vec<(String, bool)> =
+                t.keys().into_iter().map(|k| (format!("{here}.{k}"), !["id", "worker", "max"].contains(&k))).collect();
+            if let Some((k, _)) = extra.iter().find(|(_, on)| *on) {
+                self.p.push(not_yet(k, "a later try of a `choice` sets only its `worker` and `max`"));
+            }
+            let w = t.worker.clone().unwrap_or_default();
+            tiers.push(TierSpec::Agent(AgentTier { model: w.model, effort: w.effort, agent: w.agent, repairs: t.max, ..AgentTier::default() }));
+        }
+        let mut set = s.settings.take().unwrap_or_default();
+        set.ladder = Some(tiers);
+        s.settings = Some(set);
+        Some(s)
+    }
+}

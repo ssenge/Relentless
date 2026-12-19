@@ -118,11 +118,11 @@ fn needs(cfg: &RelentlessConfig, evaluators: &[Evaluator]) -> BTreeMap<String, N
         }
         let body = &cfg.steps[name];
         let at = if body.image.is_some() {
-            format!("steps.{name}.image")
+            format!("atoms.{name}.image")
         } else if cfg.defaults.image.is_some() {
             "defaults.image".into()
         } else if body.isolation.is_some() {
-            format!("steps.{name}.isolation")
+            format!("atoms.{name}.isolation")
         } else {
             "defaults.isolation".into()
         };
@@ -217,7 +217,7 @@ mod tests {
     use super::*;
 
     fn cfg(yaml: &str) -> RelentlessConfig {
-        let mut cfg: RelentlessConfig = serde_yaml::from_str(yaml).unwrap();
+        let mut cfg: RelentlessConfig = crate::workflow::term::loop_config(yaml).unwrap();
         assert!(cfg.apply_roles(std::path::Path::new(".")).is_empty(), "the test config's roles must apply");
         cfg
     }
@@ -226,12 +226,14 @@ mod tests {
     /// the ruler in the evaluators' image only when an rubric evaluator exists.
     #[test]
     fn every_container_image_is_needed_with_its_clis_at_its_key() {
-        let c = cfg("roles: { b: { agent: codex } }\nsteps:\n  a: { isolation: container, image: \"x:1\" }\n  b: { role: b, isolation: container, image: \"x:1\" }\n  c: { isolation: sandbox }\nevaluator: { image: \"j:1\" }\n");
+        let c = cfg("roles: { b: { agent: codex } }\n\
+                     atoms: { a: { isolation: container, image: \"x:1\" }, b: { role: b, isolation: container, image: \"x:1\" }, c: { isolation: sandbox } }\n\
+                     evaluator: { image: \"j:1\" }\n");
         let n = needs(&c, &[]);
         assert_eq!(n.keys().collect::<Vec<_>>(), ["j:1", "x:1"]);
         let bins = |n: &Need| n.bins.iter().map(|(b, _)| b.clone()).collect::<Vec<_>>();
         assert_eq!(bins(&n["x:1"]), ["claude", "codex"]);
-        assert_eq!(n["x:1"].at, "steps.a.image");
+        assert_eq!(n["x:1"].at, "atoms.a.image");
         assert!(n["j:1"].bins.is_empty(), "no rubric evaluator ⇒ the evaluators' image needs no CLI");
         let llm = Evaluator {
             name: "r".into(),
@@ -248,7 +250,7 @@ mod tests {
             inline: None,
         };
         assert_eq!(bins(&needs(&c, &[llm])["j:1"]), ["claude"]);
-        assert!(needs(&cfg("steps: { a: { isolation: sandbox } }\n"), &[]).is_empty());
+        assert!(needs(&cfg("atoms: { a: { isolation: sandbox } }\n"), &[]).is_empty());
         let metric = Evaluator {
             name: "cc".into(),
             kind: EvaluatorKind::Metric(Box::new(crate::metrics::MetricEvaluator::new("complexity.cyclomatic").max(10.0))),
@@ -265,7 +267,9 @@ mod tests {
         };
         assert_eq!(needs(&c, std::slice::from_ref(&metric))["j:1"].bins, [("swe-metrics".to_string(), "evaluator.image".to_string())], "a metric evaluator ⇒ swe-metrics in the evaluators' image");
         // one image for the worker and the evaluators: each CLI is reported at the key of what runs it
-        let shared = cfg("defaults: { isolation: container, image: \"x:1\" }\nsteps: { a: {} }\nevaluator: { image: \"x:1\" }\n");
+        let shared = cfg("defaults: { isolation: container, image: \"x:1\" }\n\
+                          atoms: { a: {} }\n\
+                          evaluator: { image: \"x:1\" }\n");
         let n = needs(&shared, &[metric]);
         assert_eq!(n["x:1"].bins, [("claude".to_string(), "defaults.image".to_string()), ("swe-metrics".to_string(), "evaluator.image".to_string())]);
         assert_eq!(evaluator_image_key(&c), "evaluator.image");

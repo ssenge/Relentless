@@ -98,7 +98,7 @@ mod tests {
     use super::*;
 
     fn cfg(yaml: &str) -> RelentlessConfig {
-        let mut cfg: RelentlessConfig = serde_yaml::from_str(yaml).unwrap();
+        let mut cfg: RelentlessConfig = crate::workflow::term::loop_config(yaml).unwrap();
         assert!(cfg.apply_roles(std::path::Path::new(".")).is_empty(), "the test config's roles must apply");
         cfg
     }
@@ -158,7 +158,7 @@ mod tests {
     #[test]
     fn an_ambiguous_evaluator_image_is_refused_only_for_a_container_run() {
         let tmp = tempfile::tempdir().unwrap();
-        let two = "steps:\n  a: { isolation: container, image: \"x:1\" }\n  b: { isolation: container, image: \"y:1\" }\n";
+        let two = "atoms: { a: { isolation: container, image: \"x:1\" }, b: { isolation: container, image: \"y:1\" } }\n";
         let (_, problems) = resolve(&cfg(two), tmp.path());
         assert_eq!(problems.iter().map(|p| p.path.as_str()).collect::<Vec<_>>(), ["evaluator.image"]);
         assert!(problems[0].message.contains("x:1, y:1"), "{}", problems[0].message);
@@ -166,7 +166,7 @@ mod tests {
         let (p, problems) = resolve(&cfg(&named), tmp.path());
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(p.evaluator_image, "j:1");
-        let one = "steps:\n  a: { isolation: container, image: \"x:1\" }\n  b: { isolation: sandbox }\n";
+        let one = "atoms: { a: { isolation: container, image: \"x:1\" }, b: { isolation: sandbox } }\n";
         assert_eq!(resolve(&cfg(one), tmp.path()).0.evaluator_image, "x:1", "the one container image");
     }
 }

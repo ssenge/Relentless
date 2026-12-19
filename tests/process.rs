@@ -403,10 +403,10 @@ fn an_exam_passes_after_a_repair_and_fails_on_a_stall() {
     };
     let (tmp, out) = exam(2);
     assert!(out.status.success(), "{}", said(&out));
-    assert_eq!(kinds_in(tmp.path(), "3.2 Docs exam"), ["retry", "done"], "{}", said(&out));
+    assert_eq!(kinds_in(tmp.path(), "3.2 Docs exam"), ["round", "done"], "{}", said(&out));
     let (tmp, out) = exam(0);
     assert!(!out.status.success() && said(&out).contains("the repair didn't get past this (round 2)"), "{}", said(&out));
-    assert!(kinds_in(tmp.path(), "3.2 Docs exam").contains(&"retry".to_string()));
+    assert!(kinds_in(tmp.path(), "3.2 Docs exam").contains(&"round".to_string()));
 }
 
 fn kinds_in(dir: &Path, label: &str) -> Vec<String> {
@@ -450,7 +450,7 @@ fn check_and_list_read_only_the_file_and_a_bad_process_is_not_run() {
     let tmp = project(AUTO);
     let d = tmp.path();
     let bad = tempfile::tempdir().unwrap();
-    std::fs::write(bad.path().join("process.yaml"), "phases:\n- id: p\n  name: P\n  steps:\n  - { id: s, name: S, kind: script, run: nowhere/x.sh }\n").unwrap();
+    std::fs::write(bad.path().join("process.yaml"), "workflow: { seq: [{ id: p, name: P, seq: [{ script: { id: s, name: S, run: nowhere/x.sh } }] }] }\n").unwrap();
     let rlt = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_rlt")).args(args).current_dir(d).output_bounded().unwrap();
     let checked = rlt(&["check", bad.path().join("process.yaml").to_str().unwrap()]);
     assert_eq!(checked.status.code(), Some(1));
@@ -480,11 +480,8 @@ fn mini_home() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     std::fs::create_dir_all(d.join("scripts")).unwrap();
-    std::fs::write(d.join("process.yaml"), "run:\n  history: reports/steps.jsonl\n  declared: true\n  scripts_runnable: [scripts-out]\n  \
-        commit_inputs: { branch: main, message: \"Inputs at run start\" }\nphases:\n- id: one\n  name: One\n  steps:\n  \
-        - { id: write, name: Write, kind: script, run: scripts/write.sh, settings: { outputs: [out/result.txt] } }\n  \
-        - { id: drop, name: Drop, kind: script, run: scripts/drop.sh }\n  \
-        - { id: read, name: Read, kind: script, run: scripts/read.sh, settings: { inputs: [out/result.txt] } }\n").unwrap();
+    std::fs::write(d.join("process.yaml"), "run: { history: reports/steps.jsonl, declared: true, scripts_runnable: [scripts-out], commit_inputs: { branch: main, message: Inputs at run start } }\n\
+                                            workflow: { seq: [{ id: one, name: One, seq: [{ script: { id: write, name: Write, run: scripts/write.sh, writes: [out/result.txt] } }, { script: { id: drop, name: Drop, run: scripts/drop.sh } }, { script: { id: read, name: Read, run: scripts/read.sh, reads: [out/result.txt] } }] }] }\n").unwrap();
     for (name, body) in [
         ("write.sh", "mkdir -p out scripts-out\n[ -f .no-output ] || echo result > out/result.txt\n[ -f .bad-script ] && printf '#!/bin/sh\\necho x\\n' > scripts-out/bad.sh\necho '{\"met\": true, \"rationale\": \"written\"}'\n"),
         ("drop.sh", "[ -f .drop ] && rm -f out/result.txt\necho '{\"met\": true, \"rationale\": \"dropped\"}'\n"),
@@ -651,7 +648,7 @@ fn the_run_report_has_a_map_a_timeline_and_a_profile() {
     let profile = report(d, "profile");
     assert!(profile["steps"].as_array().unwrap().len() > 5 && profile["map"]["phases"].is_array(), "{profile}");
     let text = show(d, &["--report", "timeline"]);
-    assert!(said(&text).contains("wall ") && said(&text).contains("retries 0"), "{}", said(&text));
+    assert!(said(&text).contains("wall ") && said(&text).contains("rounds 0"), "{}", said(&text));
     assert!(!show(d, &["--report", "nonsense"]).status.success());
     // what `rlt serve` and `rlt status` read: the project noted its process file
     assert_eq!(relentless::workflow::process::report::of(d, "map").unwrap()["ended"], true);
@@ -906,7 +903,7 @@ fn an_unreachable_agent_stops_the_run_before_any_step_with_its_cause() {
     assert!(!out.status.success(), "{}", said(&out));
     let text = said(&out);
     assert!(text.contains("is not reachable") && text.contains("Invalid API key"), "{text}");
-    assert!(text.contains("the operator's settings env has ANTHROPIC_BASE_URL; set `user_env: true` (or a list) in the process file"), "{text}");
+    assert!(text.contains("the operator's settings env has ANTHROPIC_BASE_URL; set `user_env: true` (or a list) in the workflow file"), "{text}");
     assert!(off.log()[0].starts_with("base=unset "), "the key of the block was not passed: {:#?}", off.log());
     assert_eq!(off.log().len(), 1, "one call, then the run was abandoned: {:#?}", off.log());
     assert!(steps(&off.project()).is_empty(), "no step ran: {:#?}", steps(&off.project()));

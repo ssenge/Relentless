@@ -91,7 +91,7 @@ mod tests {
 
     fn steps() -> Vec<Numbered> {
         let process = Process::parse(
-            "phases:\n  - { id: a, name: Alpha, steps: [\n    { id: s1, name: One, kind: outside, meta: { desc: \"x | y\", done: ok, extra: [1, 2] } },\n    { id: s2, name: Two, kind: outside },\n    { id: s3, name: Three, kind: outside, meta: { done: later } }] }\n  - { id: b, name: Beta, steps: [{ id: s4, name: Four, kind: outside }] }\n",
+            "workflow: { seq: [{ id: a, name: Alpha, seq: [{ condition: { id: s1, name: One, meta: { desc: \"x | y\", done: ok, extra: [1, 2] } } }, { condition: { id: s2, name: Two } }, { condition: { id: s3, name: Three, meta: { done: later } } }] }, { id: b, name: Beta, seq: [{ condition: { id: s4, name: Four } }] }] }\n",
         )
         .expect("parses");
         number::number(&process)

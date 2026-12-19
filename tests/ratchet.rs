@@ -88,15 +88,15 @@ fn commit_base(dir: &Path) {
     git(dir, &["commit", "-qm", "base"]);
 }
 
-/// A loop file with one verified `worker` step, a never-met `feature` DoD, and `seq_extra` under
-/// `sequence:`.
+/// A workflow file with one verified `worker` atom, a never-met `feature` condition, and `seq_extra` as more
+/// top-level lines.
 fn write_cfg(dir: &Path, seq_extra: &str) {
     write(
         dir,
         "rlt/loop.yaml",
         &format!(
-            "roles: {{ worker: {{ agent: claude, model: fake }} }}\nsteps:\n  worker: {{}}\n\
-             sequence:\n  steps: [worker]\n  done_if: \"feature\"\n{seq_extra}\
+            "roles: {{ worker: {{ agent: claude, model: fake }} }}\natoms:\n  worker: {{}}\n\
+             workflow: {{ until: feature, do: worker }}\n{seq_extra}\
              summary: {{ enabled: false }}\nmemory: {{ enabled: false }}\n"
         ),
     );
@@ -137,7 +137,7 @@ fn the_ratchet_rolls_back_beyond_tolerance_keeps_within_it_and_moves_on_improvem
         planned_project(&["echo 10.4 > metric.txt", "echo 11.5 > metric.txt", "echo 9 > metric.txt"]);
     write(&dir, "metric.txt", "10\n");
     metric_evaluator(&dir);
-    write_cfg(&dir, "  ratchet:\n    cc: { direction: \"down\", tolerance: 0.5 }\n");
+    write_cfg(&dir, "invariant: { ratchet: { cc: { direction: down, tolerance: 0.5 } } }\n");
     commit_base(&dir);
 
     let (out, combined) = run(&dir, &path, "3");
@@ -172,7 +172,7 @@ fn the_seeded_baseline_holds_session_one_and_consecutive_rollbacks_abort() {
     metric_evaluator(&dir);
     write_cfg(
         &dir,
-        "  ratchet:\n    cc: { direction: \"up\", tolerance: 1.0, baseline: 71.0 }\n  abort_if: \"consecutive_rollbacks >= 2\"\n",
+        "invariant: { ratchet: { cc: { direction: up, tolerance: 1.0, baseline: 71.0 } } }\nabort_if: consecutive_rollbacks >= 2\n",
     );
     commit_base(&dir);
 
@@ -192,7 +192,7 @@ fn the_seeded_baseline_holds_session_one_and_consecutive_rollbacks_abort() {
 fn a_ratcheted_evaluator_without_a_value_refuses_at_startup() {
     let (_tmp, dir, path) = planned_project(&["echo nope > touched.txt"]);
     write_evaluator(&dir, "cc", "#!/bin/sh\necho '{\"met\":true}'\n");
-    write_cfg(&dir, "  ratchet:\n    cc: { direction: \"down\" }\n");
+    write_cfg(&dir, "invariant: { ratchet: { cc: { direction: down } } }\n");
     commit_base(&dir);
 
     let (out, combined) = run(&dir, &path, "3");
@@ -212,7 +212,7 @@ fn a_ratcheted_evaluator_that_errors_never_passes() {
         "cc",
         "#!/bin/sh\nv=$(cat metric.txt)\n[ \"$v\" = broken ] && { echo crashed >&2; exit 2; }\nprintf '{\"met\":true,\"value\":%s}\\n' \"$v\"\n",
     );
-    write_cfg(&dir, "  ratchet:\n    cc: { direction: \"down\" }\n");
+    write_cfg(&dir, "invariant: { ratchet: { cc: { direction: down } } }\n");
     commit_base(&dir);
 
     let (_, combined) = run(&dir, &path, "1");
@@ -233,7 +233,7 @@ fn oscillating_stops_an_a_b_a_run() {
             &format!("#!/bin/sh\ngrep -q {j} state.txt && echo '{{\"met\":true}}' || echo '{{\"met\":false}}'\n"),
         );
     }
-    write_cfg(&dir, "  invariants: [a, b]\n  abort_if: \"oscillating\"\n");
+    write_cfg(&dir, "invariant: { conditions: [a, b] }\nabort_if: oscillating\n");
     commit_base(&dir);
 
     let (out, combined) = run(&dir, &path, "6");
@@ -260,9 +260,12 @@ fn a_monotonically_improving_run_trips_neither_detector() {
     write(
         &dir,
         "rlt/loop.yaml",
-        "roles: { worker: { agent: claude, model: fake } }\nsteps:\n  worker: {}\n\
-         sequence:\n  steps: [worker]\n  done_if: \"a AND b AND c\"\n  abort_if: \"oscillating OR rollbacks >= 1\"\n\
-         summary: { enabled: false }\nmemory: { enabled: false }\n",
+        "roles: { worker: { agent: claude, model: fake } }\n\
+         atoms: { worker: {} }\n\
+         abort_if: oscillating OR rollbacks >= 1\n\
+         workflow: { until: a AND b AND c, do: { seq: [worker] } }\n\
+         summary: { enabled: false }\n\
+         memory: { enabled: false }\n",
     );
     commit_base(&dir);
 

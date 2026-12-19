@@ -1,8 +1,9 @@
-# loop.yaml — a LOOP: roles + steps + sequence, run with `rlt run rlt/loop.yaml`. One file: an evaluator
-# IS a goal, resolved by NAME next to this file (evaluators/<name>.{sh,md}), then ~/.rlt/evaluators/.
+# loop.yaml — a WORKFLOW FILE, run with `rlt run rlt/loop.yaml`. Its `workflow:` is a term: here a top-level `until`
+# over one atom, which runs on the loop engine — a fresh worker session each lap until the condition holds. An
+# evaluator IS a goal, resolved by NAME next to this file (evaluators/<name>.{sh,md}), then ~/.rlt/evaluators/.
 # The project is the folder you run it in; its name comes from that folder.
 
-# The roles the steps run as: a step picks one with `role:` (default `worker`). `ruler` runs the rubric
+# The roles the atoms run as: an atom picks one with `role:` (default `worker`). `ruler` runs the rubric
 # evaluators + the summarizer — immutable across a run (a grader that moves makes evaluations incomparable).
 roles:
   worker:
@@ -10,50 +11,52 @@ roles:
 {{MODEL_LINE}}{{EFFORT_LINE}}  ruler:
     agent: "{{AGENT}}"
 {{EVALUATOR_MODEL}}
-# Inherited by EVERY step; a step body may override any of these.
+# Inherited by EVERY agent atom; an atom may override any of these.
 defaults:
   state: "state/STATE.md"          # forward "what to do next" file the AGENT maintains (under rlt/, gitignored)
 
 evaluator:
   timeout: 300                     # seconds, EVERY evaluator (script + LLM)
 
-# The step palette. The NAME is your own label; the body is overrides only. A step may also carry
-# `role_prompt:` (generic role framing, e.g. a red-team "reconsider" step) and `prompt:` (its
+# The named atoms. The NAME is your own label; the body is overrides only. An atom may also carry
+# `role_prompt:` (generic role framing, e.g. a red-team "reconsider" atom) and `prompt:` (its
 # specific ask) — both are composed into the per-session brief above the context. Example:
 #   reconsider: { stage_only: true, role_prompt: "Step back — assume the current approach is wrong.",
 #                 prompt: "Name 2-3 different approaches, pick one, record the rejected ones + why." }
-steps:
+atoms:
   worker: {}                       # pure defaults
 
-# The repeating sequence + the run-level ceilings and Definition of Done.
-sequence:
-  steps:
-    - "worker"                     # run `worker`, forever, until done_if fires
-  # Run-level ceilings, unified under one block — each null = unlimited.
-  limits:
-    tokens: null                   # output-token ceiling — worker AND evaluator spend → over_budget
-{{COST_LINE}}    sessions: null                 # session cap → over_iterations (or pass `rlt run --max-sessions <n>`)
-  gate_regressions: true           # roll a session back if a previously-met evaluator regresses
-  invariants: []                   # evaluator names that must STAY met
-  done_if: "tests_pass"            # your Definition of Done — evaluator names, all_goals, count_met, …
-  abort_if: "over_budget{{OVER_COST}} OR over_iterations OR work_time >= 14400"
-  # OPTIONAL — the NON-TERMINAL twin of abort_if: when it fires rlt runs `notify.cmd` and the loop
-  # KEEPS RUNNING (a human is a side-channel, never an attempt). STAYS COMMENTED: `stuck` is an evaluator YOU
-  # author, and naming an evaluator that resolves to no file is a HARD startup error — this file must run
-  # with zero edits. `notify_if: "stalled"` needs no authoring (shipped evaluator) if you want it today.
-  # {{reason}} is the firing evaluator's rationale, shell-quoted BY rlt — never add quotes of your own.
-  # Delivery is FOREGROUND and untimed, so bound every command (`curl --max-time 10`, `timeout 10 …`):
-  # an unbounded curl against a wedged host stalls the loop, the exact thing this clause avoids.
-  # notify_if: "stuck.value >= 85"
-  # notify: { cooldown_sessions: 3, cmd: ["curl -s --max-time 10 -d {{reason}} ntfy.sh/my-topic"] }
+# What must keep holding over the run.
+invariant:
+  no_regression: true              # roll a session back if a previously-met evaluator regresses
+  conditions: []                   # evaluator names that must STAY met
+
+# Run-level ceilings — each null = unlimited.
+limits:
+  tokens: null                     # output-token ceiling — worker AND evaluator spend → over_budget
+{{COST_LINE}}  sessions: null                   # session cap → over_iterations (or pass `rlt run --max-sessions <n>`)
+abort_if: "over_budget{{OVER_COST}} OR over_iterations OR work_time >= 14400"
+# OPTIONAL — the NON-TERMINAL twin of abort_if: when it fires rlt runs `notify.cmd` and the loop
+# KEEPS RUNNING (a human is a side-channel, never an attempt). STAYS COMMENTED: `stuck` is an evaluator YOU
+# author, and naming an evaluator that resolves to no file is a HARD startup error — this file must run
+# with zero edits. `notify_if: "stalled"` needs no authoring (shipped evaluator) if you want it today.
+# {{reason}} is the firing evaluator's rationale, shell-quoted BY rlt — never add quotes of your own.
+# Delivery is FOREGROUND and untimed, so bound every command (`curl --max-time 10`, `timeout 10 …`):
+# an unbounded curl against a wedged host stalls the loop, the exact thing this clause avoids.
+# notify_if: "stuck.value >= 85"
+# notify: { cooldown_sessions: 3, cmd: ["curl -s --max-time 10 -d {{reason}} ntfy.sh/my-topic"] }
+
+# THE TERM: run `worker`, lap after lap, until the condition holds — your Definition of Done: evaluator names,
+# all_goals, count_met, … in the condition language.
+workflow:
+  until: "tests_pass"
+  do: worker
 
 # ── IF THIS FILE EVER STOPS BEING ENOUGH ─────────────────────────────────────────────────────
-# The `sequence:` above is a list that laps forever. It cannot branch on an evaluation, and every
-# run-set evaluator runs after every verified step — so a 40-minute check runs on the cycles where the
-# build is already red. When that starts costing you, the same engine has a Rust driver API:
-# `rlt.step()` / `rlt.evaluator()` / `rlt.attempt()` from ordinary Rust, where `&&` short-circuits and an
-# `if` skips a step. It is heavier and Rust-only — stay here unless you need it.
-#   → docs/RUST_API.md, examples/workflow.rs
+# The term above laps in a fixed order. Other terms (`seq` of phases, `when`, `choice`, `par`, `each`, gates) run on
+# the process runner (docs/WORKFLOW_FILES.md). When you need control flow neither expresses, the same engine has a
+# Rust driver API: `rlt.step()` / `rlt.evaluator()` / `rlt.attempt()` from ordinary Rust, where `&&` short-circuits
+# and an `if` skips a step. → docs/RUST_API.md, examples/workflow.rs
 # (COMMENTED ON PURPOSE: this file must run with zero edits.)
 
 heartbeat_secs: 30

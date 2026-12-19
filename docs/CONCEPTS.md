@@ -25,15 +25,15 @@ The loop has four stages:
 | **`INJECT`** | Builds the agent's prompt: your standing instruction, what past sessions learned, any steering you queued. | code |
 | **`RUN`** | Launches one **fresh** agent session (`claude -p`, `codex exec`, `copilot -p`). It edits files. It never decides whether it succeeded. | **the agent** |
 | **`EVALUATE`** | `rlt` runs your **evaluators** itself. The agent is never asked to grade its own homework. | code |
-| **`ATTEMPT`** | Keeps or rolls back the work, checks `done_if`, carries state forward, or stops. | code |
+| **`ATTEMPT`** | Keeps or rolls back the work, checks the workflow's `until`, carries state forward, or stops. | code |
 
 Three of the four stages are deterministic code; only `RUN` is a stochastic coding agent. Because the agent never runs
 `EVALUATE`, it can't fake the evaluation that decides it is done.
 
 **Your evaluators decide every attempt: your Definition of Done, made executable.** You compose them into one expression,
-`done_if`, that says exactly what *done* means. Good evaluators are built on quantifiable goals: "`solve(Y)` returns `X`",
+the workflow's `until`, that says exactly what *done* means. Good evaluators are built on quantifiable goals: "`solve(Y)` returns `X`",
 "18 of 28 benchmarks pass", "`f(x)` runs in under 200 ms", "the report scores at least 85 % against this rubric", or any
-boolean combination (`done_if: "solves AND fast_enough"`). A vague Definition of Done such as "make the code nicer" gives
+boolean combination (`until: "solves AND fast_enough"`). A vague Definition of Done such as "make the code nicer" gives
 an LLM-based assessment far too much slack, and is easily gamed.
 
 The whole system is **the loop plus plain files**: `rlt` drives one fresh worker, which writes its own state to
@@ -63,7 +63,7 @@ In Relentless that is the [Rust driver](RUST_API.md), and the cost lever is not 
 if rlt.evaluator(&tests).met() && rlt.evaluator(&load).met() { rlt.attempt()?; }
 ```
 
-`&&` short-circuits, so the 40-minute load test never runs on a red build. In a loop file's run-set it would execute
+`&&` short-circuits, so the 40-minute load test never runs on a red build. In a loop-shaped workflow's run-set it would execute
 after *every* verified step.
 
 > The word carries a **second sense** at a different level: `rlt/state/wiki/` is a knowledge graph (one concept per
@@ -79,8 +79,8 @@ syntax, then variables, and arrives at a bad programming language with no type c
 for control flow already exist.
 
 So the whole orchestration (steps, topology, checks, Definition of Done) is **committed source**: a **compiled Rust
-program you can unit-test**, with any control flow, or a workflow file for the two simple cases YAML supports, a loop
-(`rlt/loop.yaml` plus `rlt/evaluators/*`) and a process (phases of steps and gates). A prompt in someone's terminal history is not reproducible; this is. It is
+program you can unit-test**, with any control flow, or a workflow file: one YAML form whose term of atoms and combinators runs as a loop
+(`rlt/loop.yaml` plus `rlt/evaluators/*`) or a process (phases of atoms and gates). A prompt in someone's terminal history is not reproducible; this is. It is
 also why the evaluators are incorruptible: they are committed, so a run that tampers with one is rolled back to the
 version in git.
 

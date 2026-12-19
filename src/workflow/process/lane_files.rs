@@ -163,7 +163,7 @@ mod tests {
     use super::*;
 
     fn spec(extra: &str) -> Process {
-        Process::parse(&format!("run:\n{extra}\nphases: []\n")).unwrap()
+        Process::parse(&format!("run:\n{extra}\nworkflow: {{ seq: [] }}\n")).unwrap()
     }
 
     /// The tracked append-only files are copied into the lane's private folder and what the lane adds comes back after

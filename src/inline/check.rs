@@ -48,7 +48,7 @@ fn steps_without_a_hook(cfg: &RelentlessConfig) -> Vec<Problem> {
         } else {
             continue;
         };
-        out.push(Problem::new(format!("steps.{name}"), message));
+        out.push(Problem::new(format!("atoms.{name}"), message));
     }
     out
 }

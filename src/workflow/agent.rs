@@ -263,7 +263,7 @@ impl Flow {
     /// One repair round: a fresh session fixes the points (or disputes one), then the review.
     fn repair(&self, name: &str, step: &Atom, round: usize, (evaluation, by_critic): (&Evaluation, bool), evaluators: &Evaluators)
               -> Result<(Evaluation, bool), Fatal> {
-        self.record(name, "retry", false, evaluation.rationale());
+        self.record(name, "round", false, evaluation.rationale());
         let disputed = self.scratch(&format!("{}-disputes-{round}.md", self.key_of(name)))?;
         self.step(&with_lead(step, &format!(
             "## Review to address\n\nYou already did this task; a reviewer checked your result and found the \

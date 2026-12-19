@@ -87,7 +87,7 @@ printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"result":"
     write(
         &dir.join("rlt/loop.yaml"),
         &format!(
-            "roles: {{ worker: {{ agent: claude, model: fake }} }}\nsteps:\n{steps}sequence:\n  steps: [{}]\n  done_if: \"finished\"\nsummary: {{ enabled: false }}\n{extra_cfg}",
+            "roles: {{ worker: {{ agent: claude, model: fake }} }}\natoms:\n{steps}workflow: {{ until: finished, do: {{ seq: [{}] }} }}\nsummary: {{ enabled: false }}\n{extra_cfg}",
             seq.join(", ")
         ),
     );

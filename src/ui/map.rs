@@ -387,12 +387,15 @@ mod tests {
     fn the_map_section_is_filled_from_the_process_files_variables() {
         let d = tempfile::tempdir().unwrap();
         let file = d.path().join("p.yaml");
-        std::fs::write(&file, "vars: { old: legacy, new: modernized }\nui:\n  map: { before: [\"{{ old }}\"], after: [\"{{ new }}/app\"], trace: t.sh, peek: false }\nphases:\n- { id: one, name: One, steps: [{ id: a, name: A, kind: outside }] }\n").unwrap();
+        std::fs::write(&file, "vars: { old: legacy, new: modernized }\n\
+                               ui: { map: { before: [\"{{ old }}\"], after: [\"{{ new }}/app\"], trace: t.sh, peek: false } }\n\
+                               workflow: { seq: [{ id: one, name: One, seq: [{ condition: { id: a, name: A } }] }] }\n").unwrap();
         let r = resolve(&file, d.path()).unwrap().unwrap();
         assert_eq!((r.before, r.after, r.trace.as_deref(), r.peek), (vec!["legacy".to_string()], vec!["modernized/app".to_string()], Some("t.sh"), false));
-        std::fs::write(&file, "phases:\n- { id: one, name: One, steps: [{ id: a, name: A, kind: outside }] }\n").unwrap();
+        std::fs::write(&file, "workflow: { seq: [{ id: one, name: One, seq: [{ condition: { id: a, name: A } }] }] }\n").unwrap();
         assert!(resolve(&file, d.path()).unwrap().is_none());
-        std::fs::write(&file, "ui:\n  map: { before: [\"{{ nope }}\"] }\nphases:\n- { id: one, name: One, steps: [{ id: a, name: A, kind: outside }] }\n").unwrap();
+        std::fs::write(&file, "ui: { map: { before: [\"{{ nope }}\"] } }\n\
+                               workflow: { seq: [{ id: one, name: One, seq: [{ condition: { id: a, name: A } }] }] }\n").unwrap();
         assert!(resolve(&file, d.path()).unwrap_err().contains("nope"));
     }
 

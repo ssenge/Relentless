@@ -1,14 +1,13 @@
-//! Configuration loading: a LOOP FILE (harness + roles + steps + sequence), any name and place. One file —
-//! `goals.yaml` is DELETED (§7.1): an evaluator IS a goal, resolved by name from disk.
+//! The loop engine's configuration: what a workflow file of the loop shape (a top-level `until`) LOWERS to
+//! ([`crate::workflow::term`]), and what a Rust driver builds in code. An evaluator IS a goal, resolved by name from disk.
 //!
-//! `#[serde(deny_unknown_fields)]` is on EVERY struct here (§4.1): without it a stale top-level
-//! `budget:` after the config move is silently ignored — an autonomous loop whose spend ceiling is
-//! a decorative key. That guard is also what makes "any other key in a step body (esp `evaluator_*`) is
-//! a HARD ERROR" true.
+//! [`RelentlessConfig`] and its step/sequence structs are lowering targets, not a file format: no file is parsed into
+//! them. The blocks a workflow file spells the same (`limits`, `notify`, `hooks`, `watchdog`, `memory`, …) are
+//! deserialized from the file, and `#[serde(deny_unknown_fields)]` is on EVERY one of them (§4.1): without it a stale
+//! key is silently ignored — an autonomous loop whose spend ceiling is a decorative key.
 //!
-//! This module is the SERDE SHAPE: every loop-file struct, its `Default`, and the `default_*`
-//! helper fns (which must live beside the structs that name them in `#[serde(default = "…")]`),
-//! plus [`ResolvedStep`]. The `impl RelentlessConfig` behaviour (backends, step resolution, load + env
+//! This module is the SHAPE: every struct, its `Default`, and the `default_*` helper fns (which must live beside the
+//! structs that name them in `#[serde(default = "…")]`), plus [`ResolvedStep`]. The `impl RelentlessConfig` behaviour (backends, step resolution, load + env
 //! overrides) lives in the `methods` submodule.
 
 use crate::backend::{for_name, AgentBackend};
@@ -20,77 +19,58 @@ use std::sync::Arc;
 
 mod methods;
 
-/// Harness configuration (a loop file).
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+/// The loop engine's configuration: a workflow file of the loop shape, lowered; or a Rust driver's.
+#[derive(Debug, Clone)]
 pub struct RelentlessConfig {
     /// The project's name — its folder's, set at load ([`Self::load`]); not a key of the file. Branch names, the run
     /// ledger and the dashboard are keyed on it.
-    #[serde(skip)]
     pub project: String,
 
     /// The roles the steps and the ruler run as, by name: inline (`worker: { agent, model, effort }`) or `{ file, names }`
     /// from the project. A step names its `role:` (default `worker`); the ruler (rubric evaluators, the summarizer) is
     /// the role `ruler`. A role left out keeps rlt's default (claude; the ruler on its cheap model).
-    #[serde(default)]
     pub roles: Option<crate::workflow::RolesSpec>,
 
     /// Inherited by EVERY step; a step may override any of these (§4).
-    #[serde(default)]
     pub defaults: Defaults,
 
     /// THE RULER — a run-level, immutable block. Naming any of these keys in a step body is a HARD
     /// ERROR (a grader that moves makes evaluations incomparable across cycles). This is what
     /// [`Self::ruler_backend`] reads.
-    #[serde(default)]
     pub evaluator: EvaluatorCfg,
 
     /// PER-EVALUATOR config, keyed by evaluator NAME: a `timeout:` override, or an evaluator DECLARED here rather
     /// than as a file — a `metric:` or `score:` evaluator over swe-metrics. Singular `evaluator:` above is
     /// the ruler; plural `evaluators:` is this. See [`EvaluatorOverride`].
-    #[serde(default)]
     pub evaluators: BTreeMap<String, EvaluatorOverride>,
 
     /// The step palette. NAME → a body of overrides. The name is a user string literal; any key in
     /// the body other than the [`StepBody`] fields (esp `evaluator_*`) is a HARD ERROR (deny_unknown).
-    #[serde(default)]
     pub steps: BTreeMap<String, StepBody>,
 
     /// The repeating list of steps + the run-level ceilings/DoD. `#[serde(default)]` because a
-    /// loop file may legitimately declare no flow at all — that is a Rust-DRIVER project, whose
+    /// workflow file may legitimately declare no term at all — that is a Rust-DRIVER project, whose
     /// steps are `rlt.step(&s)` calls (BUILD.md §3.6).
-    #[serde(default)]
     pub sequence: Sequence,
 
     // ---- top-level survivors (unchanged, §4.1) ----
-    #[serde(default = "default_heartbeat")]
     pub heartbeat_secs: u64,
-    #[serde(default)]
     pub watchdog: Watchdog,
     /// Agent CLIs of your own, by name (the generic command harness): a step names one as its `agent:`. See
     /// [`crate::backend::command`].
-    #[serde(default)]
     pub agents: BTreeMap<String, crate::backend::command::CommandSpec>,
-    #[serde(default = "default_backoff")]
     pub ratelimit_backoff_secs: u64,
     /// The least free disk space a run needs, checked before each worker session and each round of evaluators: a size
     /// (`10GB`), a share (`5%`) or `false`. Below it the run stops (exit 7) and can be resumed. Default `10GB`.
-    #[serde(default)]
     pub min_free_disk: crate::os::disk::Floor,
     /// The least time between a rate-limited attempt and the next one, in seconds (A-18.2). An
     /// early `rlt send wake` waits this out instead of hammering the provider. A robustness
     /// interval, not a limit: nothing about the run ends because of it.
-    #[serde(default = "default_min_gap")]
     pub ratelimit_min_gap_secs: u64,
-    #[serde(default)]
     pub memory: Memory,
-    #[serde(default)]
     pub hooks: Hooks,
-    #[serde(default)]
     pub prompt_includes: Vec<String>,
-    #[serde(default)]
     pub summary: Summary,
-    #[serde(default)]
     pub session_isolation: SessionIsolation,
     /// The standing project-instructions file the session brief POINTS AT, relative to the PROJECT
     /// dir. Default `rlt/RLT.md` — today's hardcoded path, now nameable.
@@ -100,7 +80,6 @@ pub struct RelentlessConfig {
     /// to be arbitrarily long — it never enters rlt's context budget.
     ///
     /// ADDITIVE, like `limits.wall_hours`: a config written before this key existed still parses.
-    #[serde(default = "default_instructions")]
     pub instructions: String,
     /// READ-ONLY context directories from outside the project — a knowledge base, reference
     /// material, another repository's docs. Each is readable and never writable by the worker and
@@ -108,11 +87,9 @@ pub struct RelentlessConfig {
     ///
     /// Needs a confining tier on EVERY step: under `none` nothing stops a write, so a run that
     /// names a context and has an unconfined step is refused at startup ([`crate::isolation::context`]).
-    #[serde(default)]
     pub context: Vec<ContextDir>,
     /// what crosses into a confined run beyond its tier: the credentials a container receives
     /// (`pass_env`, `credentials`). Run-level — every container of the run, evaluators included.
-    #[serde(default)]
     pub isolation_policy: IsolationPolicy,
 }
 
@@ -167,51 +144,39 @@ pub enum ContextMode {
 }
 
 /// Values inherited by every step (§4). A step body overrides any of them.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub struct Defaults {
     /// the WORKER default agent: the role `worker`'s, filled at load — not a key of the file.
-    #[serde(skip, default = "default_agent")]
     pub agent: String,
     /// worker model (the role `worker`'s); `None` = the step's backend default, resolved at USE time.
-    #[serde(skip)]
     pub model: Option<String>,
     /// thinking effort (the role `worker`'s); `None` = the backend default; `Some("")` = pass none.
-    #[serde(skip)]
     pub effort: Option<String>,
     /// the sandbox constraint — inheritable, so an operator sets it once (§4.1).
-    #[serde(default)]
     pub worker_args: Vec<String>,
     /// the forward state file (`state/STATE.md`), resolved against `rlt/`; the AGENT writes it
     /// best-effort (§5.6). Under the gitignored `rlt/state/`, so a worker's forward advice survives
     /// a session rollback (the code attempt is thrown away, the advice about it is not).
-    #[serde(default = "default_state")]
     pub state: String,
     /// how a worker session that failed for no fault of the work is tried again ([`crate::retry`]): a policy or `false`;
     /// default three tries on transient failures, crashes and timeouts
-    #[serde(default)]
     pub retry: Option<crate::retry::RetrySetting>,
     /// the longest one try of a worker session may run, e.g. `45m`; none by default
-    #[serde(default)]
     pub timeout: Option<crate::retry::Dur>,
     /// the generic framing for this step's ROLE (§4) — prepended as its own section above the
     /// step's own `prompt:`. Config-driven, so a role like `reconsider`/`reviewer`/`tester` needs
     /// no Rust (this replaced the hardcoded `enum Role` red-team arm). `None` = no role section.
-    #[serde(default)]
     pub role_prompt: Option<String>,
     /// [`Self::role_prompt`], read from a FILE at every session start (relative to `rlt/`, or
     /// absolute) — so an edit applies from the next session, and its hash lands in
     /// `rlt/private/prompts.jsonl`. An alternative to `role_prompt`: setting both is a startup error.
-    #[serde(default)]
     pub role_prompt_file: Option<String>,
     /// blast-radius isolation (`none` | `sandbox` | `container`) — the jail around the worker
     /// (DIFFERENT from `session_isolation`, which protects the git history). Inheritable; a step
     /// may override. `None` here = fall through to the [`crate::isolation::Isolation`] default (none).
-    #[serde(default)]
     pub isolation: Option<crate::isolation::Isolation>,
     /// the base image an `isolation: container` step runs in. Inheritable; ignored by every other
     /// tier. `None` = [`crate::isolation::DEFAULT_IMAGE`].
-    #[serde(default)]
     pub image: Option<String>,
     /// PROTECTED PATHS: project-relative globs (`*`, `?`, `**`) every step may read but never
     /// change — oracles, golden files, rule files, attempt config. See [`crate::protect`].
@@ -220,7 +185,6 @@ pub struct Defaults {
     /// can only be MORE restricted than the default. Enforced twice: by the kernel under
     /// `sandbox`/`container`, and on EVERY tier by the attempt's content-hash check, which rolls back a
     /// session that changed a covered path.
-    #[serde(default)]
     pub write_deny: Vec<String>,
 }
 
@@ -244,27 +208,21 @@ impl Default for Defaults {
 }
 
 /// THE RULER (§4): the backend that runs rubric evaluators and the summarizer. Run-level and immutable.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub struct EvaluatorCfg {
     /// the ruler's agent: the role `ruler`'s, filled at load — not a key of the file.
-    #[serde(skip, default = "default_agent")]
     pub agent: String,
     /// the role `ruler`'s model; `None` = the ruler's own cheap-model default, resolved at USE time.
-    #[serde(skip)]
     pub model: Option<String>,
     /// EVERY evaluator's timeout, script and LLM alike (seconds).
-    #[serde(default = "default_evaluator_timeout")]
     pub timeout: u64,
     /// the most evidence (MiB) rlt copies into `rlt/private/evidence/` in ONE run. A disk bound,
     /// not a run limit: a file that does not fit is skipped and recorded, and the run goes on.
-    #[serde(default = "default_evidence_max_mb")]
     pub evidence_max_mb: u64,
     /// the image every evaluator runs in when the run's strongest tier is `container` — script evaluators
     /// and the ruler's rubric evaluators alike. `None` = `defaults.image`, else the one image the container
     /// steps share; several different ones with neither key set is refused (rlt will not guess
     /// which toolchain your evaluators need).
-    #[serde(default)]
     pub image: Option<String>,
 }
 
@@ -394,55 +352,39 @@ pub struct TemplateSel {
 ///
 /// Any other key is a HARD ERROR (deny_unknown), which is what makes naming an `evaluator_*` key in a
 /// step fail loudly instead of being silently ignored.
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Default)]
 pub struct StepBody {
     /// the role this step's worker runs as (a name under `roles:`); `None` = `worker`.
-    #[serde(default)]
     pub role: Option<String>,
     /// the step's role's agent, filled at load when the role is not `worker` — not a key of the file.
-    #[serde(skip)]
     pub agent: Option<String>,
     /// the step's role's model, filled at load.
-    #[serde(skip)]
     pub model: Option<String>,
     /// the step's role's effort, filled at load.
-    #[serde(skip)]
     pub effort: Option<String>,
-    #[serde(default)]
     pub worker_args: Option<Vec<String>>,
-    #[serde(default)]
     pub state: Option<String>,
     /// this step's retry policy (over `defaults.retry`)
-    #[serde(default)]
     pub retry: Option<crate::retry::RetrySetting>,
     /// this step's time limit per try (over `defaults.timeout`)
-    #[serde(default)]
     pub timeout: Option<crate::retry::Dur>,
     /// generic ROLE framing for this step (§4) — a config-driven section above `prompt:`. Overrides
     /// `defaults.role_prompt`; `None` inherits it.
-    #[serde(default)]
     pub role_prompt: Option<String>,
     /// `role_prompt` from a file — see [`Defaults::role_prompt_file`]. Setting either of the pair on
     /// a step overrides BOTH of the defaults' (a step's file replaces the defaults' inline text).
-    #[serde(default)]
     pub role_prompt_file: Option<String>,
     /// ADDITIVE to the composed prompt (§5.6), never replacing.
-    #[serde(default)]
     pub prompt: Option<String>,
     /// `prompt` from a file (relative to `rlt/`, or absolute), read at every session start. An
     /// alternative to `prompt`: setting both is a startup error.
-    #[serde(default)]
     pub prompt_file: Option<String>,
     /// no DoD evaluators run after this step ⇒ nothing merges; the work STAGES (§5.7).
-    #[serde(default)]
     pub stage_only: bool,
     /// blast-radius isolation for this step (`none` | `sandbox` | `container`); overrides
     /// `defaults.isolation`. `None` inherits it. See [`crate::isolation::Isolation`].
-    #[serde(default)]
     pub isolation: Option<crate::isolation::Isolation>,
     /// the base image for this step under `isolation: container`; overrides `defaults.image`.
-    #[serde(default)]
     pub image: Option<String>,
     /// project-relative paths this step may READ but not WRITE — extra denies handed to the OS
     /// wrapper on top of the derived `rlt/private/` carve-out.
@@ -451,36 +393,25 @@ pub struct StepBody {
     /// wrapper only runs under `isolation: sandbox`/`container`; under the default `none` there is
     /// no mechanism to deliver it to and the step can write every path listed. rlt warns; it does
     /// not silently pretend.
-    #[serde(default)]
     pub readonly: Vec<String>,
     /// paths SUBTRACTED from [`Self::readonly`] — how a step re-grants exactly one of the denies it
     /// would otherwise carry. Matching is exact on the normalised spelling
     /// ([`crate::isolation::normalize_path`]), so `rlt/evaluators` and `rlt/evaluators/` are one path.
-    #[serde(default)]
     pub writable: Vec<String>,
     /// MORE protected paths for this step, ADDED to `defaults.write_deny` (union). `writable:` never
     /// subtracts from these — see [`Defaults::write_deny`].
-    #[serde(default)]
     pub write_deny: Vec<String>,
 }
 
-/// One entry in `sequence.steps` — a step name plus how many times to dispatch it.
+/// One entry of the loop's walk — an atom's name, or `{ until, max, do: <name> }` of the workflow term
+/// ([`crate::workflow::term`] lowers it here). A lap dispatches EVERY entry, in order.
 ///
-/// **These are SERDE FIELDS, NOT A GRAMMAR** (RUST_API §11.1), which is the whole point: the terse
-/// line syntax (`worker x4`, `if stalled then reconsider`) needed a hand-written lexer + parser to
-/// read, and this needs a derive. There is deliberately no `if:` — per-entry conditionals were CUT
-/// by the owner on 2026-08-04 (§14.14): *"only simple loops, all evaluators run after every step, then
-/// attempting — everything more complex is the Rust API."* A lap dispatches EVERY entry, in order.
-///
-/// `times:` and `until:`+`max:` are alternatives, and a bound is mandatory on both: an unbounded
-/// repetition in a config file is a run that cannot be reasoned about, and `limits:` is a RUN-level
-/// ceiling, not a per-entry one. [`crate::assembly::assemble`] refuses anything else at startup.
+/// `until` needs `max`: an unbounded repetition is a run that cannot be reasoned about, and `limits:` is a
+/// RUN-level ceiling, not a per-entry one. [`crate::assembly::assemble`] refuses anything else at startup.
 #[derive(Debug, Clone)]
 pub struct SeqStep {
-    /// the step to dispatch — a key in `steps:`.
+    /// the atom to dispatch — a key in `atoms:`.
     pub step: String,
-    /// dispatch it this many times before moving on. Mutually exclusive with `until`.
-    pub times: Option<u32>,
     /// repeat until this expression holds (the §5.3 `stop::` grammar), re-evaluated after each
     /// dispatch. Requires `max`.
     pub until: Option<String>,
@@ -488,116 +419,56 @@ pub struct SeqStep {
     pub max: Option<u32>,
 }
 
-/// The mapping form, and the ONLY place the field names live — [`SeqStep`]'s hand-written
-/// `Deserialize` delegates to it so `deny_unknown_fields` still names a typo'd key precisely (an
-/// `#[serde(untagged)]` enum would report the useless "data did not match any variant" instead).
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct SeqStepBody {
-    step: String,
-    #[serde(default)]
-    times: Option<u32>,
-    #[serde(default)]
-    until: Option<String>,
-    #[serde(default)]
-    max: Option<u32>,
-}
-
-/// A bare `- worker` is the SHORTHAND for `- { step: worker }` — the same step, dispatched once.
-///
-/// It exists because "run this step, once per lap" is what most entries are, and because it is what
-/// every shipped config, example and doc already writes. It is a spelling, not a second shape: it
-/// deserializes into the same struct with every option `None`.
-impl<'de> Deserialize<'de> for SeqStep {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct V;
-        impl<'de> serde::de::Visitor<'de> for V {
-            type Value = SeqStep;
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("a step name, or a mapping `{ step: NAME, times|until+max: … }`")
-            }
-            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<SeqStep, E> {
-                Ok(SeqStep { step: v.to_string(), times: None, until: None, max: None })
-            }
-            fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<SeqStep, A::Error> {
-                let b = SeqStepBody::deserialize(serde::de::value::MapAccessDeserializer::new(map))?;
-                Ok(SeqStep { step: b.step, times: b.times, until: b.until, max: b.max })
-            }
-        }
-        d.deserialize_any(V)
-    }
-}
-
-/// The schema twin of the hand-written `Deserialize` above: a step NAME, or the mapping form. The
-/// mapping half IS [`SeqStepBody`]'s derived schema, so the field list (and its
-/// `additionalProperties: false`) has one source here too.
-impl JsonSchema for SeqStep {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "SeqStep".into()
-    }
-    fn json_schema(g: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        let body = g.subschema_for::<SeqStepBody>();
-        schemars::json_schema!({
-            "description": "A step name (shorthand for `{ step: NAME }`), or `{ step: NAME, times: N }` / `{ step: NAME, until: EXPR, max: N }`.",
-            "anyOf": [{ "type": "string" }, body]
-        })
-    }
-}
-
 /// The sequence: a repeating step list + the run-level ceilings and Definition of Done. The
 /// three ceilings (tokens, cost, sessions) are UNIFIED under one `limits:` block (§4.1) — previously
 /// separate `budget:`/`cost:`/`max_sessions:` keys.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub struct Sequence {
     /// the entries, walked top to bottom and wrapped forever. EMPTY is legal and meaningful: it
     /// marks a Rust-driver project (BUILD.md §3.6), where the flow is the driver's own `for`/`if`.
-    #[serde(default)]
     pub steps: Vec<SeqStep>,
     /// the run-level ceilings — tokens (worker AND evaluator spend), dollars, sessions. Each null/absent
     /// = unlimited. The loop reads these into the `budget_total`/`cost_limit`/`max_sessions` fields
     /// that back the stable `over_budget`/`over_cost`/`over_iterations` grammar.
-    #[serde(default)]
     pub limits: Limits,
     /// RENAME of the shipped `session_isolation.rollback_on_regression` (§5.7).
-    #[serde(default = "default_true")]
     pub gate_regressions: bool,
     /// evaluators that must STAY met.
-    #[serde(default)]
     pub invariants: Vec<String>,
     /// the Definition of Done — success stop (exit 0). RENAME of `stop_when`.
-    #[serde(default = "default_done_if")]
     pub done_if: String,
     /// the giving-up guard (exit 3). RENAME of `halt_when`.
-    #[serde(default)]
     pub abort_if: Option<String>,
     /// the NON-TERMINAL twin of `abort_if` (STUCK_NOTIFY §3): same grammar, but firing it runs
     /// `notify.cmd` and the loop KEEPS RUNNING. Absent ⇒ never notify on a live cycle.
-    #[serde(default)]
     pub notify_if: Option<String>,
     /// how a notification is delivered. Valid WITHOUT `notify_if` — that is the "stop + notify"
     /// policy (ping only when `abort_if` halts, §8.5). Required WITH it (else nothing would fire).
-    #[serde(default)]
     pub notify: Option<NotifyCfg>,
     /// the numeric RATCHET, keyed by evaluator NAME: that evaluator's `value` may not get worse than at the
     /// last kept attempt by more than its tolerance ([`crate::core::ratchet`]). A ratcheted evaluator joins
     /// the run-set (never the DoD-set); a regression is an attempt regression.
-    #[serde(default)]
     pub ratchet: BTreeMap<String, crate::core::ratchet::RatchetCfg>,
     /// how many earlier verified sessions `oscillating` looks back over for an A→B→A repeat.
-    #[serde(default = "default_oscillation_window")]
     pub oscillation_window: usize,
     /// named evaluator GROUPS, keyed by group name: the aggregates take one as a subset —
     /// `count_met(quality) >= 2` is "two of three" ([`crate::core::groups`]). Every member joins the
     /// run-set; a group named in `done_if` puts its members in the DoD-set too.
-    #[serde(default)]
     pub groups: BTreeMap<String, Vec<String>>,
     /// merge a verified session only if something IMPROVED: a DoD-set evaluator went unmet→met (a `done_if`
     /// group: gained ground net), or a ratcheted value moved the good way by more than its
     /// tolerance. A session that improved nothing is not merged and is recorded `no_improvement` —
     /// not a regression (it never counts for `rollbacks`), but it does count for `stalled`.
-    #[serde(default)]
     pub merge_requires_improvement: bool,
+    /// where each entry of `steps` is in the workflow file (`workflow.do.seq[1]`), for the problems about it.
+    pub paths: Vec<String>,
+}
+
+impl Sequence {
+    /// Where entry `i` is in the workflow file.
+    pub fn entry_path(&self, i: usize) -> String {
+        self.paths.get(i).cloned().unwrap_or_else(|| format!("workflow.do.seq[{i}]"))
+    }
 }
 
 impl Default for Sequence {
@@ -615,17 +486,18 @@ impl Default for Sequence {
             oscillation_window: default_oscillation_window(),
             groups: BTreeMap::new(),
             merge_requires_improvement: false,
+            paths: vec![],
         }
     }
 }
 
-/// The DRIVER's starting config — every key at exactly the value a loop file that mentioned
+/// The DRIVER's starting config — every key at exactly the value a workflow file that mentioned
 /// nothing would deserialize to, with an EMPTY `sequence.steps` (which is what marks a project as
 /// driver-driven, BUILD.md §3.6) and an empty `project` for the caller to name.
 ///
 /// The YAML path never reaches this: it always deserializes a real file. It exists because
 /// `Relentless::open` must produce a config the builder chain can fill, and `RelentlessConfig::load` is the one
-/// thing the driver path must NOT do — a stray loop file in a driver project is IGNORED.
+/// thing the driver path must NOT do — a stray workflow file in a driver project is IGNORED.
 impl Default for RelentlessConfig {
     fn default() -> Self {
         RelentlessConfig {

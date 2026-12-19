@@ -8,22 +8,22 @@ agents:                            # a CLI of your own: `{brief_file}` holds the
 roles: { file: tools.yaml }
 run:
   history: reports/steps.jsonl       # every lane writes its own copy; the run takes each back when it joins the lane
-phases:
-- id: build
-  name: Build
-  steps:
-  - id: units
-    name: The units
-    kind: each
-    items: { file: plan.yaml, items: units, key: id }
-    parallel: { max: 4 }             # four lanes at once; the rest start as lanes end
-    steps:
-    - id: make
-      name: Make one unit
-      kind: agent
-      sections: [{ text: "ITEM={{ item }}" }]   # the brief names the unit this lane makes
-      evaluators: [evaluators/made.sh]    # runs in the lane, with RLT_ITEM set
-  - id: collect
-    name: Collect the units
-    kind: script
-    run: scripts/collect.sh
+workflow:
+  seq:
+  - id: build
+    name: Build
+    seq:
+    - id: units
+      name: The units
+      each: { file: plan.yaml, items: units, key: id }
+      lanes: { max: 4 }                # four lanes at once; the rest start as lanes end
+      do:
+        agent:
+          id: make
+          name: Make one unit
+          sections: [{ text: "ITEM={{ item }}" }]   # the brief names the unit this lane makes
+          postcondition: [evaluators/made.sh]   # runs in the lane, with RLT_ITEM set
+    - script:
+        id: collect
+        name: Collect the units
+        run: scripts/collect.sh

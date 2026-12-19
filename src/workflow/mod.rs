@@ -16,6 +16,7 @@ mod git;
 mod history;
 mod instructions;
 pub mod process;
+pub mod term;
 mod review;
 mod roles;
 pub(crate) mod scratch;

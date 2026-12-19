@@ -117,9 +117,10 @@ fn project_with(r: &Root, img: &str, extra_pass: &str, extra_policy: &str) -> (P
         "rlt/loop.yaml",
         &format!(
             "\
-             roles: {{ worker: {{ agent: claude, model: \"fake\" }}, ruler: {{ agent: \"claude\", model: \"fake\" }} }}\ndefaults: {{ isolation: \"container\", image: \"{img}\", write_deny: [\"tests/**\"] }}\n\
-             steps: {{ worker: {{}} }}\n\
-             sequence: {{ steps: [\"worker\"], done_if: \"done AND reviewed\" }}\n\
+             roles: {{ worker: {{ agent: claude, model: \"fake\" }}, ruler: {{ agent: \"claude\", model: \"fake\" }} }}\ndefaults: {{ isolation: \"container\", image: \"{img}\" }}\n\
+             invariant: {{ protected: [\"tests/**\"] }}\n\
+             atoms: {{ worker: {{}} }}\n\
+             workflow: {{ until: \"done AND reviewed\", do: worker }}\n\
              summary: {{ enabled: false }}\n\
              context: [{{ path: \"{kb}\", as: \"kb\" }}]\n\
              isolation_policy: {{ pass_env: [\"RLT_TEST_PASSED\"{extra_pass}], credentials: [\"~/.rlt-test-cred\"]{extra_policy} }}\n",

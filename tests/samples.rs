@@ -69,20 +69,18 @@ fn the_yaml_sample_loads() {
 
     // ---- sequence: the walk, the DoD, the ceilings ----
     let seq = &cfg.sequence;
-    /// one `sequence.steps` entry, flattened: name · times · until · max. These four ARE the
-    /// schema since the 2026-08-04 cut — serde fields, not a grammar.
-    type Entry<'a> = (&'a str, Option<u32>, Option<&'a str>, Option<u32>);
-    let walk: Vec<Entry<'_>> =
-        seq.steps.iter().map(|e| (e.step.as_str(), e.times, e.until.as_deref(), e.max)).collect();
+    /// one entry of the walk, flattened: name · until · max — an atom's name or `{ until, max, do: <name> }`.
+    type Entry<'a> = (&'a str, Option<&'a str>, Option<u32>);
+    let walk: Vec<Entry<'_>> = seq.steps.iter().map(|e| (e.step.as_str(), e.until.as_deref(), e.max)).collect();
     assert_eq!(
         walk,
         [
-            ("survey", None, Some("survey_good.value >= 85"), Some(3)),
-            ("spec", None, Some("spec_sound"), Some(2)),
-            ("implement", None, None, None),
-            ("fix", None, Some("tests_pass AND lint_clean"), Some(8)),
-            ("harden", None, None, None),
-            ("document", None, None, None),
+            ("survey", Some("survey_good.value >= 85"), Some(3)),
+            ("spec", Some("spec_sound"), Some(2)),
+            ("implement", None, None),
+            ("fix", Some("tests_pass AND lint_clean"), Some(8)),
+            ("harden", None, None),
+            ("document", None, None),
         ],
         "the lap runs every entry in order — there is no `if:` in YAML since the 2026-08-04 cut"
     );

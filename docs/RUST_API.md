@@ -6,39 +6,42 @@ with any control flow: a branch that depends on an evaluator's number, the best 
 changes with what it learned, cycles, a loop that asks an expensive evaluator only when three cheap ones already passed.
 That is the general case, and this page is its reference.
 
-YAML supports two simple cases of it, in one format ([WORKFLOW_FILES.md](WORKFLOW_FILES.md)): a **loop** (one job,
-repeated until verified) and a **process** (phases of steps, gates, lists, ladders). Both run on this engine:
-`rlt.step()` dispatches through the identical primitive a loop's walk does, and every entry of a process is a call of a
-`relentless::workflow` block — one execution model. A program adds `if`, `for`, `?` and the borrow checker, and is compiled
+A YAML workflow file says it as data, in one form whose `workflow:` is a term of atoms and combinators
+([WORKFLOW_FILES.md](WORKFLOW_FILES.md)); rlt lowers it onto this engine: the **loop shape** (one job, repeated until
+verified) and the **process shape** (phases of atoms, gates, lists, choices). `rlt.step()` dispatches through the
+identical primitive a loop's walk does, and every atom of a process is a call of a `relentless::workflow` block — one
+execution model. A program adds `if`, `for`, `?` and the borrow checker, and is compiled
 into a binary of its own.
 
 ---
 
-## The two cases YAML covers
+## The two shapes a workflow file runs as
 
-A **loop** is a sequence with bounded repetition:
+The **loop shape** is a top-level `until` over a `seq` of atoms, with bounded repetition:
 
 ```yaml
-sequence:
-  steps:
-    - { step: survey,    until: survey_good.value >= 85, max: 3 }
-    - { step: implement }
-    - { step: fix,       until: tests_pass AND lint_clean, max: 8 }
-  done_if: tests_pass AND lint_clean
+workflow:
+  until: tests_pass AND lint_clean
+  do:
+    seq:
+      - { until: survey_good.value >= 85, max: 3, do: survey }
+      - implement
+      - { until: tests_pass AND lint_clean, max: 8, do: fix }
 ```
 
 That is a real loop with real convergence conditions, and it needs no program: `rlt run <file>` runs it
-([A loop](WORKFLOW_FILES.md#a-loop)). `examples/workflow.yaml` is a heavily-commented reference.
+([The loop shape](WORKFLOW_FILES.md#the-loop-shape)). `examples/workflow.yaml` is a heavily-commented reference.
 
-A **process** is phases of steps, each a script, an agent's work verified by checks and a critic, a human's approval, a
-loop over a list or an exam: `rlt run <file> <project>` runs it ([A process](WORKFLOW_FILES.md#a-process)). It composes the
+The **process shape** is a `seq` of phases of atoms, each a script, an agent's work verified by its postcondition and a
+critic, a human's gate, a loop over a list or an exam: `rlt run <file> <project>` runs it
+([The process shape](WORKFLOW_FILES.md#the-process-shape)). It composes the
 blocks of [`relentless::workflow`](#workflow-building-blocks-relentlessworkflow); the YAML has no logic of its own.
 
 ## What takes a program
 
-Four things a loop file cannot express, each of which is a `for`/`if` in Rust:
+Four things the loop shape cannot express, each of which is a `for`/`if` in Rust:
 
-| you want | a loop file | Rust |
+| you want | the loop shape | Rust |
 |---|---|---|
 | skip a step based on an evaluation | ✗ — a lap runs every entry (there is no `if:`) | `if rlt.evaluator(&x).met() { continue }` |
 | **not run** an expensive evaluator unless cheap ones pass | ✗ — every run-set evaluator runs after every verified step | `rlt.evaluator(&cheap).met() && rlt.evaluator(&slow).met()` |
@@ -213,7 +216,7 @@ its own writable cwd.
 `attempt()`'s boolean rule protects `met`. A ratchet protects a NUMBER: a ratcheted evaluator's `value` may not
 get worse than at the last kept attempt by more than its tolerance, or the attempt counts a regression and,
 under `OnRegression::Rollback`, discards the span. Same engine, same body as a loop's
-[`sequence.ratchet`](WORKFLOW_FILES.md#the-ratchet--numeric-no-regression):
+[`invariant.ratchet`](WORKFLOW_FILES.md#the-ratchet--numeric-no-regression):
 
 ```rust
 let rlt = Relentless::open(".")?
@@ -312,7 +315,7 @@ A human answers with `rlt answer <id> …` (`rlt status` lists open asks and the
 `choose`/`bool` ask the value must be on the recorded list, so the CLI refuses anything else and this
 call cannot hand you a value you did not offer — that is why `gate_choose` exists next to `gate_input`.
 
-⛔ **A loop file has no `gate` key and the worker cannot reach these.** `rlt gate` records an ask and
+⛔ **A loop-shaped workflow has no `gate` and the worker cannot reach these.** `rlt gate` records an ask and
 exits; only a driver author, at a call site they wrote, can make the loop wait. With no bound on the
 wait, that asymmetry is the only thing standing between this and the interactive agent rlt replaces.
 
@@ -524,7 +527,7 @@ for f in forks { rlt.merge(f)?; }
    that was still running continues after its last kept attempt. The forks' spend is kept in `rlt/private/forks/spend.json`, so a
    resumed run's ceilings count what they spent before; work run again after a resume counts twice, which errs on the safe side.
 
-Not there yet: forks on another machine from Rust (use a process file's `parallel.target`), and ending one fork from code.
+Not there yet: forks on another machine from Rust (use the process shape's `lanes.target`), and ending one fork from code.
 
 ## Two rules that are easy to get wrong
 
@@ -545,5 +548,5 @@ the right default.
 |---|---|
 | `examples/workflow.rs` | the full surface in use — steps, all three evaluator kinds, `&&` attempting, `block()` |
 | `examples/selfimprove.rs` | a driver that improves the tool that runs it, and the hazards that come with it |
-| `examples/workflow.yaml` | the same workflow as a loop file, with an honest list of what it loses |
-| `docs/WORKFLOW_FILES.md` | every key of a loop or a process file |
+| `examples/workflow.yaml` | the same workflow as a workflow file of the loop shape, with an honest list of what it loses |
+| `docs/WORKFLOW_FILES.md` | every key of a workflow file |

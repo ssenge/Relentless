@@ -1,30 +1,30 @@
 # p-vs-np — full-feature showcase. Every rlt mechanism on one famous problem.
 # An evaluator IS a goal, resolved by NAME from rlt/evaluators/<name>.{sh,md}. Run it: `rlt run rlt/loop.yaml`.
 
-# Who does the work. The worker runs every step that names no other role: Claude/Opus at the highest thinking
+# Who does the work. The worker runs every atom that names no other role: Claude/Opus at the highest thinking
 # effort — this is a HARD problem (`max` is Claude's headless ceiling). THE RULER runs the rubric evaluator
 # (paper_written) + the summarizer, and stays the same across the run: a grader that moves makes evaluations
 # incomparable across cycles. A cheap model grades the paper; the worker stays on Opus. `diverse` is the
-# `reconsider` step's role, on another vendor. See the README to port.
+# `reconsider` atom's role, on another vendor. See the README to port.
 roles:
   worker: { agent: "claude", model: "claude-opus-4-8[1m]", effort: "max" }
   ruler: { agent: "claude", model: "claude-haiku-4-5-20251001" }
   diverse: { agent: "codex" }
 
-# Inherited by EVERY step; a step body may override any of these.
+# Inherited by EVERY agent atom; an atom may override any of these.
 defaults:
   state: "state/STATE.md"                # worker-curated forward advice; under gitignored rlt/state/, survives a rollback
 
 evaluator:
   timeout: 1800                          # Lean builds are slow — every evaluator gets 30 min
 
-# The step palette. Two steps: the grunt worker, and a vendor-diverse `reconsider` (the headline).
-steps:
+# The named atoms. Two: the grunt worker, and a vendor-diverse `reconsider` (the headline).
+atoms:
   worker: {}                             # pure defaults — Opus does the proof work
 
-  # THE PERSPECTIVE-DIVERSITY STEP. When the run stalls, step back on a DIFFERENT VENDOR — a Claude
+  # THE PERSPECTIVE-DIVERSITY ATOM. When the run stalls, step back on a DIFFERENT VENDOR — a Claude
   # rabbit hole is not necessarily a Codex rabbit hole. stage_only ⇒ nothing merges; the work stages
-  # and the next worker step attempts it. (Swap `codex` for any installed agent; run `rlt doctor rlt/loop.yaml` first.)
+  # and the next worker session attempts it. (Swap `codex` for any installed agent; run `rlt doctor rlt/loop.yaml` first.)
   reconsider:
     role: diverse
     prompt: >
@@ -33,23 +33,27 @@ steps:
       scratch note — rlt will persist them so no future session repeats them.
     stage_only: true
 
-# The repeating sequence + the run-level ceilings and Definition of Done.
-sequence:
-  steps:
-    # up to four grunt sessions on Opus — but the repeat ENDS EARLY the moment progress resumes…
-    - { step: worker, until: "NOT stalled", max: 4 }
-    # …so `reconsider` is reached only when all four stayed flat: step back on Codex. There is no
-    # `if:` in a sequence entry (the Rust driver API owns conditional flow); a converging `until:`
-    # repeat falling through to the next entry is how a recovery step stays conditional here.
-    - reconsider
-  limits: { tokens: 50000000 }           # output-token ceiling → over_budget. A hopeless run can't run forever.
-                                         # NOTE: no `cost` here — it is Claude-only, and this sequence
-                                         # names a `codex` step, so a dollar guard could never cover the
+# What must keep holding, the ceilings, and when to give up.
+invariant:
+  conditions: ["no_sorry"]               # the soundness guard must STAY met — the attempt protects it
+limits: { tokens: 50000000 }             # output-token ceiling → over_budget. A hopeless run can't run forever.
+                                         # NOTE: no `cost` here — it is Claude-only, and this workflow
+                                         # names a `codex` atom, so a dollar guard could never cover the
                                          # whole run. `limits.tokens` works on every agent. See the README.
-  invariants: ["no_sorry"]               # the soundness guard must STAY met — the attempt protects it
-  done_if: "proof_verified AND paper_written"        # the prize (don't hold your breath)
-  abort_if: "any_regressed(invariants) OR over_budget"   # bail on a smuggled gap or the token ceiling
+abort_if: "any_regressed(invariants) OR over_budget"     # bail on a smuggled gap or the token ceiling
 
+# THE TERM: up to 4 worker sessions while they keep moving, then one vendor-diverse `reconsider`, lap after lap
+# until the prize holds (don't hold your breath).
+workflow:
+  until: "proof_verified AND paper_written"
+  do:
+    seq:
+      # up to four grunt sessions on Opus — but the repeat ENDS EARLY the moment progress resumes…
+      - { until: "NOT stalled", max: 4, do: worker }
+      # …so `reconsider` is reached only when all four stayed flat: step back on Codex. There is no
+      # `when:` in the loop shape (the Rust driver API owns conditional flow); a converging `until:`
+      # repeat falling through to the next entry is how a recovery atom stays conditional here.
+      - reconsider
 hooks:
   on_start: ["lake build || true"]       # fetch/build the Lean project + Mathlib once (rlt stays tool-agnostic)
 summary: { enabled: true }               # rolling progress digests (runs on the ruler)

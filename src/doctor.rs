@@ -26,7 +26,7 @@ pub fn run(dir: &Path, file: Option<&Path>) -> Result<()> {
             for p in &problems {
                 check(false, p, "", &mut fail);
             }
-            check(problems.is_empty(), &format!("the process file {} is sound", f.display()), "", &mut fail);
+            check(problems.is_empty(), &format!("the workflow file {} is sound", f.display()), "", &mut fail);
             host(&mut fail)
         }
         Some(f) => loop_file(dir, f, &mut fail),
@@ -45,7 +45,7 @@ pub fn run(dir: &Path, file: Option<&Path>) -> Result<()> {
 
     eprintln!();
     if fail == 0 {
-        eprintln!("✔ all checks passed — you're ready: `rlt plan <loop file>`, then `rlt run <file>`.");
+        eprintln!("✔ all checks passed — you're ready: `rlt plan <file>`, then `rlt run <file>`.");
         Ok(())
     } else {
         anyhow::bail!("{fail} check(s) failed — fix the items marked ✗ above, then re-run `rlt doctor`.");
@@ -116,14 +116,14 @@ fn loop_file(dir: &Path, config: &Path, fail: &mut u32) -> String {
     //    every evaluator name to a file, validates the sequence, and checks the done/abort expressions.
     match crate::loop_::assemble(c, &base, dir) {
         Ok(asm) => {
-            check(true, &format!("sequence + evaluators resolve ({} evaluator(s))", asm.engine.evaluators.len()), "", fail);
+            check(true, &format!("workflow + evaluators resolve ({} evaluator(s))", asm.engine.evaluators.len()), "", fail);
             // 3b) the chosen agent(s) can do what the config asks.
             match crate::capability::check(c, &asm.engine.evaluators, dir) {
                 Ok(()) => check(true, "the agent(s) can do everything this config asks", "", fail),
                 Err(e) => check(false, "the agent(s) support what this config asks", &format!("{e}"), fail),
             }
         }
-        Err(e) => check(false, "sequence + evaluators resolve", &format!("{e}"), fail),
+        Err(e) => check(false, "workflow + evaluators resolve", &format!("{e}"), fail),
     }
     tiers(c, fail);
 

@@ -137,7 +137,9 @@ fn a_failed_second_child_leaves_the_first_joined_and_fails_the_block() {
 /// A child whose `when:` isn't met ends its lane done with nothing to merge; the other is joined.
 #[test]
 fn a_child_that_is_skipped_by_its_when_merges_nothing() {
-    let f = fixture(&[("process.yaml", "      name: Write the guide\n", "      name: Write the guide\n      when: scripts/never.sh\n"),
+    let f = fixture(&[("process.yaml", "          sections: [{ text: \"FILE=guide.md\" }]     # the brief names the file this lane writes\n          postcondition: [evaluators/guide-made.sh]\n", ""),
+                      ("process.yaml", "      - agent:\n          id: guide\n          name: Write the guide\n",
+                       "      - when: scripts/never.sh\n        do: { agent: { id: guide, name: Write the guide, sections: [{ text: \"FILE=guide.md\" }], postcondition: [evaluators/guide-made.sh] } }\n"),
                       ("scripts/collect.sh", "cat guide.md slides.md > docs.txt", "cat slides.md > docs.txt"),
                       ("demo/agents/worker.sh", "sleep 2", "sleep 1")]);
     let never = f.process.parent().unwrap().join("scripts/never.sh");
@@ -153,21 +155,21 @@ fn a_child_that_is_skipped_by_its_when_merges_nothing() {
 /// kinds.
 #[test]
 fn a_parallel_step_refuses_what_a_lane_cannot_do() {
-    let cp = fixture(&[("process.yaml", "    - id: slides\n", "    - { id: cp-docs, name: Approve, kind: gate, doc: guide.md, question: \"ok?\" }\n    - id: slides\n")]);
+    let cp = fixture(&[("process.yaml", "      - agent:\n          id: slides\n", "      - { gate: { id: cp-docs, name: Approve, doc: guide.md, question: \"ok?\" } }\n      - agent:\n          id: slides\n")]);
     let (ok, said) = check(&cp);
     assert!(!ok && said.contains("a gate inside a parallel step"), "{said}");
-    let nested = fixture(&[("process.yaml", "    steps:\n    - id: guide\n      name: Write the guide\n      kind: agent\n",
-                            "    steps:\n    - id: inner\n      name: Inner\n      kind: parallel\n      steps:\n      - { id: deep, name: Deep, kind: script, run: scripts/collect.sh }\n    - id: guide\n      name: Write the guide\n      kind: agent\n")]);
+    let nested = fixture(&[("process.yaml", "      par:\n      - agent:\n          id: guide\n",
+                            "      par:\n      - { id: inner, name: Inner, par: [{ script: { id: deep, name: Deep, run: scripts/collect.sh } }] }\n      - agent:\n          id: guide\n")]);
     let (ok, said) = check(&nested);
     assert!(!ok && said.contains("parallel inside the parallel step `docs`"), "{said}");
     let none = fixture(&[("process.yaml", "max: 2", "max: 0")]);
     let (ok, said) = check(&none);
-    assert!(!ok && said.contains("`parallel.max` must be at least 1"), "{said}");
-    let keys = fixture(&[("process.yaml", "    kind: parallel\n", "    kind: parallel\n    run: scripts/collect.sh\n")]);
+    assert!(!ok && said.contains("`lanes.max` must be at least 1"), "{said}");
+    let keys = fixture(&[("process.yaml", "      name: The docs\n", "      name: The docs\n      max: 2\n")]);
     let (ok, said) = check(&keys);
-    assert!(!ok && said.contains("`run` doesn't belong to a Parallel step"), "{said}");
-    let empty = fixture(&[("process.yaml", "    parallel: { max: 2 }             # optional: without it, every child runs at once\n", "")]);
-    assert!(check(&empty).0, "`parallel:` is optional");
+    assert!(!ok && said.contains("`max` doesn't go with `par`"), "{said}");
+    let empty = fixture(&[("process.yaml", "      lanes: { max: 2 }                # optional: without it, every item runs at once\n", "")]);
+    assert!(check(&empty).0, "`lanes:` is optional");
 }
 
 /// The steps of the file are numbered through the block like an `each`'s, and `--list` shows them.
@@ -185,8 +187,11 @@ fn the_children_of_a_parallel_step_are_numbered_and_listed() {
 #[test]
 fn a_parallel_step_inside_an_each_gives_every_lane_the_item() {
     let f = fixture(&[
-        ("process.yaml", "  - id: docs\n    name: The docs\n    kind: parallel\n    parallel: { max: 2 }             # optional: without it, every child runs at once\n    steps:\n    - id: guide\n      name: Write the guide\n      kind: agent\n      sections: [{ text: \"FILE=guide.md\" }]     # the brief names the file this lane writes\n      evaluators: [evaluators/guide-made.sh]\n    - id: slides\n      name: Write the slides\n      kind: agent\n      sections: [{ text: \"FILE=slides.md\" }]\n      evaluators: [evaluators/slides-made.sh]\n  - id: collect\n    name: Collect the docs\n    kind: script\n    run: scripts/collect.sh\n",
-         "  - id: units\n    name: The units\n    kind: each\n    items: { file: plan.yaml, items: units, key: id }\n    steps:\n    - id: docs\n      name: The docs\n      kind: parallel\n      steps:\n      - id: guide\n        name: Write the guide\n        kind: agent\n        sections: [{ text: \"FILE={{ item }}-guide.md\" }]\n        evaluators: [evaluators/guide-made.sh]\n      - id: slides\n        name: Write the slides\n        kind: agent\n        sections: [{ text: \"FILE={{ item }}-slides.md\" }]\n        evaluators: [evaluators/slides-made.sh]\n  - id: collect\n    name: Collect the docs\n    kind: script\n    run: scripts/collect.sh\n"),
+        ("process.yaml", "      - agent:\n          id: guide\n          name: Write the guide\n          sections: [{ text: \"FILE=guide.md\" }]     # the brief names the file this lane writes\n          postcondition: [evaluators/guide-made.sh]\n      - agent:\n          id: slides\n          name: Write the slides\n          sections: [{ text: \"FILE=slides.md\" }]\n          postcondition: [evaluators/slides-made.sh]\n", ""),
+        ("process.yaml", "    - id: docs\n      name: The docs\n      lanes: { max: 2 }                # optional: without it, every item runs at once\n      par:\n",
+         "    - id: units\n      name: The units\n      each: { file: plan.yaml, items: units, key: id }\n      do:\n        id: docs\n        name: The docs\n        par:\n        \
+          - { agent: { id: guide, name: Write the guide, sections: [{ text: \"FILE={{ item }}-guide.md\" }], postcondition: [evaluators/guide-made.sh] } }\n        \
+          - { agent: { id: slides, name: Write the slides, sections: [{ text: \"FILE={{ item }}-slides.md\" }], postcondition: [evaluators/slides-made.sh] } }\n"),
         ("evaluators/guide-made.sh", "[ -s guide.md ]", "ls *-guide.md >/dev/null 2>&1"),
         ("evaluators/slides-made.sh", "[ -s slides.md ]", "ls *-slides.md >/dev/null 2>&1"),
         ("scripts/collect.sh", "cat guide.md slides.md > docs.txt", "cat a-guide.md a-slides.md b-guide.md b-slides.md > docs.txt"),
@@ -222,7 +227,7 @@ fn the_parallel_steps_example_plays_through_its_scenario() {
 /// nothing: a lane's own run never came to the step `--from` names, so it never began.
 #[test]
 fn the_lanes_of_a_run_that_starts_before_them_run() {
-    let f = fixture(&[("process.yaml", "  steps:\n  - id: docs", "  steps:\n  - id: prep\n    name: Prep\n    kind: script\n    run: \"echo '{\\\"met\\\": true, \\\"rationale\\\": \\\"prep\\\"}'\"\n  - id: docs")]);
+    let f = fixture(&[("process.yaml", "    seq:\n    - id: docs", "    seq:\n    - { script: { id: prep, name: Prep, run: \"echo '{\\\"met\\\": true, \\\"rationale\\\": \\\"prep\\\"}'\" } }\n    - id: docs")]);
     let (code, said) = rlt(&f, &["--from", "prep"]);
     assert_eq!(code, 0, "{said}");
     assert!(f.project.join("guide.md").exists() && f.project.join("slides.md").exists(), "both lanes ran:\n{said}");

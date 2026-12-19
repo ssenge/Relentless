@@ -90,7 +90,7 @@ fn a_third_party_plugin_owns_state_and_is_dispatched_by_the_real_core() {
     std::fs::create_dir_all(relentless::paths::rlt_dir(tmp.path())).unwrap();
     std::fs::create_dir_all(relentless::paths::private_dir(tmp.path())).unwrap();
     let cfg_path = tmp.path().join("loop.yaml");
-    std::fs::write(&cfg_path, "sequence:\n  steps: []\n").unwrap();
+    std::fs::write(&cfg_path, "workflow: { until: all_goals, do: { seq: [] } }\n").unwrap();
     let cfg = relentless::core::config::RelentlessConfig::load(&cfg_path, tmp.path()).unwrap();
 
     let mut st = probe_state(&cfg, tmp.path());

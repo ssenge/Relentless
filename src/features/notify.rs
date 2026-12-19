@@ -270,7 +270,8 @@ mod tests {
         std::fs::create_dir_all(crate::paths::rlt_dir(tmp.path())).unwrap();
         std::fs::create_dir_all(crate::paths::private_dir(tmp.path())).unwrap();
         let yaml = format!(
-            "sequence:\n  steps: []\n  notify:\n    cooldown_sessions: {cooldown}\n    cmd:\n      - '{cmd}'\n"
+            "notify: {{ cooldown_sessions: {cooldown}, cmd: ['{cmd}'] }}\n\
+             workflow: {{ until: all_goals, do: {{ seq: [] }} }}\n"
         );
         let path = tmp.path().join("loop.yaml");
         std::fs::write(&path, yaml).unwrap();

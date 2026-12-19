@@ -110,14 +110,12 @@ impl Ctr {
             &d,
             "rlt/loop.yaml",
             &format!(
-                "\
-                 roles: {{ worker: {{ agent: claude, model: \"fake\" }} }}\ndefaults: {{ isolation: \"container\", image: \"{worker}\" }}\n\
+                "roles: {{ worker: {{ agent: claude, model: fake }} }}\n\
+                 defaults: {{ isolation: container, image: \"{worker}\" }}\n\
                  evaluator: {{ image: \"{evaluators}\" }}\n\
-                 evaluators:\n  \
-                   sessions: {{ metric: {{ id: \"work.sessions\" }}, min: 2 }}\n  \
-                   quality: {{ score: {{ definition: \"swe-default\", version: \"2\" }}, min: 60 }}\n\
-                 steps: {{ worker: {{}} }}\n\
-                 sequence: {{ steps: [\"worker\"], done_if: \"sessions AND quality\" }}\n\
+                 evaluators: {{ sessions: {{ metric: {{ id: work.sessions }}, min: 2 }}, quality: {{ score: {{ definition: swe-default, version: \"2\" }}, min: 60 }} }}\n\
+                 atoms: {{ worker: {{}} }}\n\
+                 workflow: {{ until: sessions AND quality, do: {{ seq: [worker] }} }}\n\
                  summary: {{ enabled: false }}\n"
             ),
         );

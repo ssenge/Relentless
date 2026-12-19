@@ -1,4 +1,4 @@
-# Different steps at once: the children of a `kind: parallel` step run as lanes, each in a worktree of its own, and are joined
+# Different steps at once: the items of a `par` run as lanes, each in a worktree of its own, and are joined
 # in the order they are listed. Run it:   rlt run examples/parallel-steps/process.yaml <project>
 # Try it without tokens: see README.md (the writer is a script that sleeps a moment).
 agents:                            # a CLI of your own: `{brief_file}` holds the step's brief, `{workdir}` is the lane's folder
@@ -8,26 +8,26 @@ agents:                            # a CLI of your own: `{brief_file}` holds the
 roles: { file: tools.yaml }
 run:
   history: reports/steps.jsonl
-phases:
-- id: build
-  name: Build
-  steps:
-  - id: docs
-    name: The docs
-    kind: parallel
-    parallel: { max: 2 }             # optional: without it, every child runs at once
-    steps:
-    - id: guide
-      name: Write the guide
-      kind: agent
-      sections: [{ text: "FILE=guide.md" }]     # the brief names the file this lane writes
-      evaluators: [evaluators/guide-made.sh]
-    - id: slides
-      name: Write the slides
-      kind: agent
-      sections: [{ text: "FILE=slides.md" }]
-      evaluators: [evaluators/slides-made.sh]
-  - id: collect
-    name: Collect the docs
-    kind: script
-    run: scripts/collect.sh
+workflow:
+  seq:
+  - id: build
+    name: Build
+    seq:
+    - id: docs
+      name: The docs
+      lanes: { max: 2 }                # optional: without it, every item runs at once
+      par:
+      - agent:
+          id: guide
+          name: Write the guide
+          sections: [{ text: "FILE=guide.md" }]     # the brief names the file this lane writes
+          postcondition: [evaluators/guide-made.sh]
+      - agent:
+          id: slides
+          name: Write the slides
+          sections: [{ text: "FILE=slides.md" }]
+          postcondition: [evaluators/slides-made.sh]
+    - script:
+        id: collect
+        name: Collect the docs
+        run: scripts/collect.sh

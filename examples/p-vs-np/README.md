@@ -20,7 +20,7 @@ The name an evaluator is referenced by in `done_if` / `invariants` **is its file
 p-vs-np/
   proof/Basic.lean              # the Lean work the worker grows — at the project root (evaluators read it)
   rlt/
-    loop.yaml                   # roles / defaults / evaluator / steps / sequence   — COMMITTED
+    loop.yaml                   # roles / defaults / evaluator / atoms / workflow   — COMMITTED
     RLT.md                    # stable scope / goal / rules the worker reads   — COMMITTED
     evaluators/                     # the moat — an evaluator IS a goal, resolved by name — COMMITTED
       proof_verified.sh         #   → the `proof_verified` name (was verify_proof.sh)
@@ -73,7 +73,7 @@ The `.sh`/`.md` extension is what decides script-vs-LLM.
 ```bash
 # 1. install Lean 4 + lake (elan): https://lean-lang.org/  then `lake init` / add Mathlib
 # 2. authenticate Codex too (the reconsider step drives it), or change that step to `claude`
-rlt doctor rlt/loop.yaml   # checks BOTH agents the sequence names, and that budget (not cost) is the guard
+rlt doctor rlt/loop.yaml   # checks BOTH agents the workflow names, and that budget (not cost) is the guard
 rlt plan rlt/loop.yaml     # dry run: evaluate every evaluator once, print the scoreboard
 rlt run rlt/loop.yaml      # watch lemmas_verified climb; it will not reach proof_verified
 ```
@@ -117,7 +117,7 @@ fi
 **2. When it stalls, a different vendor reconsiders.** Most sessions are grunt work (the repeated `worker` on
 Opus). The repeat ends the moment `stalled` clears, so the next entry is reached only when the run
 made no evaluation progress across the last few merged steps for four sessions running — then the
-sequence steps back on **Codex**, told to assume the current route is a dead end and name a different
+workflow steps back on **Codex**, told to assume the current route is a dead end and name a different
 one. Its `stage_only: true` means nothing merges from that step: the work stages,
 and the next worker step attempts the whole span. The rejected routes reach institutional memory
 (`rlt/private/LOG.md`, rlt-owned) through the worker's scratch note in `rlt/state/sessions/`, so no
@@ -126,33 +126,32 @@ write, the trail rlt reasons from is not.
 
 ```yaml
 roles:
-  diverse: { agent: "codex" }    # a DIFFERENT VENDOR — perspective diversity breaks a local optimum
-steps:
+  diverse: { agent: "codex" }      # a DIFFERENT VENDOR — perspective diversity breaks a local optimum
+atoms:
   worker: {}
   reconsider:
     role: diverse
     prompt: "Assume the current strategy is a dead end. Name 2-3 different routes…"
     stage_only: true            # stages; the next worker step attempts it
-sequence:
-  steps:
-    - { step: worker, until: "NOT stalled", max: 4 }
-    - reconsider
+workflow:
+  until: all_goals
+  do: { seq: [{ until: "NOT stalled", max: 4, do: worker }, reconsider] }
 ```
 
 ## Porting to another agent
 
-The loop file names two agents already (the `claude` role `worker`, the `codex` role `diverse` the reconsider
+The workflow file names two agents already (the `claude` role `worker`, the `codex` role `diverse` the reconsider
 step runs on). To change either, edit its role under `roles:`. Two rules the capability check enforces at startup:
 
-- **`limits.cost` is Claude-only.** Because this sequence names a `codex` step, a dollar guard could
+- **`limits.cost` is Claude-only.** Because this workflow names a `codex` atom, a dollar guard could
   never cover the whole run — so this loop uses **`limits.tokens`**, which works on every agent. Add
-  `limits.cost` back only in an all-Claude sequence. `rlt doctor rlt/loop.yaml` refuses the contradiction outright.
+  `limits.cost` back only in an all-Claude workflow. `rlt doctor rlt/loop.yaml` refuses the contradiction outright.
 - **Codex: omit `model:`** (naming one is a hard 400). **Copilot: `model: auto`** with no `effort:`.
 
-`rlt doctor rlt/loop.yaml` checks **every** agent the sequence names, not just one.
+`rlt doctor rlt/loop.yaml` checks **every** agent the workflow names, not just one.
 
 ## Files
-- `rlt/loop.yaml` — roles/defaults/evaluator/steps/sequence: two agents, a stall-triggered reconsider, budget
+- `rlt/loop.yaml` — roles/defaults/evaluator/atoms/workflow: two agents, a stall-triggered reconsider, budget
 - `rlt/RLT.md` — the stable scope / goal / rules the worker reads for orientation (committed)
 - `rlt/evaluators/proof_verified.sh` — Lean compiles + no smuggled assumptions → the real check
 - `rlt/evaluators/lemmas_verified.sh` — counts Lean-verified, sorry-free lemmas (partial progress)

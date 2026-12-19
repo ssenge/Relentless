@@ -75,11 +75,12 @@ fn an_evaluator_that_does_not_yield_counts_as_it_did() {
 /// A process file's check carries `yield_after` in each of its shapes, and the evaluator it makes yields.
 #[test]
 fn a_process_check_can_yield() {
-    use relentless::workflow::process::format::Step as ProcessStep;
-    let step: ProcessStep = serde_yaml::from_str(
-        "{ id: s, name: S, kind: agent, evaluators: [{ run: x.sh, yield_after: 3 }, { evaluator: t, yield_after: 1 }, y.sh] }",
+    use relentless::workflow::process::format::Process;
+    let p = Process::parse(
+        "workflow: { seq: [{ id: p, seq: [{ agent: { id: s, postcondition: [{ run: x.sh, yield_after: 3 }, { evaluator: t, yield_after: 1 }, y.sh] } }] }] }\n",
     )
     .unwrap();
+    let step = &p.phases[0].steps[0];
     let marks: Vec<_> = step.checks.iter().map(|c| c.yield_after()).collect();
     assert_eq!(marks, [Some(3), Some(1), None]);
     let made = step.checks[0].marked(Evaluator::native("x", |_| unmet()));
@@ -93,7 +94,7 @@ fn rlt_process_check_refuses_what_a_yield_cannot_be() {
     let file = d.path().join("process.yaml");
     std::fs::write(
         &file,
-        "phases:\n- id: p\n  name: P\n  steps:\n  - id: a\n    name: A\n    kind: agent\n    evaluators: [{ run: x.sh, yield_after: 0 }, { run: y.sh, observe: true, yield_after: 2 }, { run: z.sh, yield_after: 2 }]\n",
+        "workflow: { seq: [{ id: p, name: P, seq: [{ agent: { id: a, name: A, postcondition: [{ run: x.sh, yield_after: 0 }, { run: y.sh, observe: true, yield_after: 2 }, { run: z.sh, yield_after: 2 }] } }] }] }\n",
     )
     .unwrap();
     let found = relentless::workflow::process::check::check(&file);
@@ -109,7 +110,7 @@ fn rlt_process_check_refuses_a_yield_on_an_exam_step() {
     let file = d.path().join("process.yaml");
     std::fs::write(
         &file,
-        "phases:\n- id: p\n  name: P\n  steps:\n  - id: e\n    name: E\n    kind: exam\n    examinee: { prompt: p.md }\n    answers: a.sh\n    grader: g.md\n    repairer: { prompt: r.md }\n    evaluators: [{ run: y.sh, yield_after: 2 }]\n",
+        "workflow: { seq: [{ id: p, name: P, seq: [{ exam: { id: e, name: E, examinee: { prompt: p.md }, answers: a.sh, grader: g.md, repairer: { prompt: r.md }, postcondition: [{ run: y.sh, yield_after: 2 }] } }] }] }\n",
     )
     .unwrap();
     let found = relentless::workflow::process::check::check(&file);

@@ -439,7 +439,7 @@ mod tests {
     }
 
     fn spec(extra: &str) -> Process {
-        Process::parse(&format!("run:\n  commit_inputs: {extra}\nphases: []\n")).unwrap()
+        Process::parse(&format!("run: {{ commit_inputs: {extra} }}\nworkflow: {{ seq: [] }}\n")).unwrap()
     }
 
     /// The inputs a human filled in are committed on the branch the file names, rlt's runtime ignored; a second call with nothing new
@@ -467,7 +467,7 @@ mod tests {
         assert_eq!(git(d, &["log", "-1", "--format=%s"]), "Inputs at run start", "the defaults: main and this message");
         let err = commit_inputs(&spec("{ branch: nowhere }"), d).unwrap_err();
         assert!(format!("{err:?}").contains("to nowhere failed"), "{err:?}");
-        assert!(commit_inputs(&Process::parse("phases: []\n").unwrap(), d).is_ok(), "without the key: nothing");
+        assert!(commit_inputs(&Process::parse("workflow: { seq: [] }\n").unwrap(), d).is_ok(), "without the key: nothing");
     }
 
     /// The process commit a run uses, with a note when its checkout has uncommitted changes; none in git says so.

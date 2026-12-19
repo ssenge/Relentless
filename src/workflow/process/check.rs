@@ -50,7 +50,7 @@ struct Ctx<'a> {
 impl Ctx<'_> {
     fn run(&mut self, list: &[Numbered]) {
         if self.process.phases.is_empty() {
-            self.out.push("phases: none".into());
+            self.out.push("workflow: no phases".into());
         }
         for phase in &self.process.phases {
             self.id(&phase.id, "phase");
@@ -131,37 +131,37 @@ impl Ctx<'_> {
         let set = |names: &[(&str, bool)]| -> Vec<String> {
             names.iter().filter(|(_, on)| *on).map(|(n, _)| (*n).to_string()).collect()
         };
-        let mine = set(&[("run", s.run.is_some()), ("prompt", s.prompt.is_some()), ("evaluators", !s.checks.is_empty()),
-                         ("review", s.review.is_some()), ("repairs", s.repairs.is_some()), ("sections", !s.sections.is_empty()),
+        let mine = set(&[("run", s.run.is_some()), ("prompt_file", s.prompt.is_some()), ("postcondition", !s.checks.is_empty()),
+                         ("review", s.review.is_some()), ("max", s.repairs.is_some()), ("sections", !s.sections.is_empty()),
                          ("quality", s.quality), ("on_fail", s.on_fail.is_some()), ("prepare", s.prepare.is_some()),
                          ("doc", s.doc.is_some()), ("question", s.question.is_some()), ("owner", s.owner.is_some()),
-                         ("go_live", s.go_live), ("items", s.items.is_some()), ("parallel", s.parallel.is_some()),
-                         ("steps", !s.steps.is_empty()),
+                         ("go_live", s.go_live), ("each", s.items.is_some()), ("lanes", s.parallel.is_some()),
+                         ("do", !s.steps.is_empty()),
                          ("examinee", s.examinee.is_some()), ("answers", s.answers.is_some()), ("grader", s.grader.is_some()),
                          ("repairer", s.repairer.is_some()), ("rounds", s.rounds.is_some()), ("fresh", !s.fresh.is_empty()),
                          ("findings_ids", s.findings_ids.is_some()), ("dispute", s.dispute.is_some())]);
         let takes: &[&str] = match s.kind {
             Kind::Script => &["run"],
-            Kind::Agent => &["prompt", "evaluators", "review", "repairs", "sections", "quality", "on_fail"],
+            Kind::Agent => &["prompt_file", "postcondition", "review", "max", "sections", "quality", "on_fail"],
             Kind::Gate => &["prepare", "doc", "question", "owner", "go_live"],
-            Kind::Each => &["items", "parallel", "steps"],
-            Kind::Parallel => &["parallel", "steps"],
-            Kind::Exam => &["evaluators", "examinee", "answers", "grader", "repairer", "rounds", "fresh", "findings_ids", "dispute", "repairs"],
+            Kind::Each => &["each", "lanes", "do"],
+            Kind::Parallel => &["lanes", "do"],
+            Kind::Exam => &["postcondition", "examinee", "answers", "grader", "repairer", "rounds", "fresh", "findings_ids", "dispute", "max"],
             Kind::Outside | Kind::Planned => &[],
         };
         for key in mine.iter().filter(|k| !takes.contains(&k.as_str())) {
-            self.out.push(format!("{at}: `{key}` doesn't belong to a {:?} step", s.kind));
+            self.out.push(format!("{at}: `{key}` doesn't go with `{}`", s.kind.key()));
         }
         let needs: &[&str] = match s.kind {
             Kind::Script => &["run"],
             Kind::Gate => &["doc", "question"],
-            Kind::Each => &["items", "steps"],
-            Kind::Parallel => &["steps"],
+            Kind::Each => &["each", "do"],
+            Kind::Parallel => &["do"],
             Kind::Exam => &["examinee", "answers", "grader", "repairer"],
             _ => &[],
         };
         for key in needs.iter().filter(|k| !mine.iter().any(|m| m == *k)) {
-            self.out.push(format!("{at}: a {:?} step needs `{key}`", s.kind));
+            self.out.push(format!("{at}: `{}` needs `{key}`", s.kind.key()));
         }
     }
 
@@ -205,7 +205,7 @@ impl Ctx<'_> {
             None => entry == decisions || (entry.ends_with('/') && decisions.starts_with(entry)),
         };
         if !inputs.iter().any(|i| template::render(i, &self.vars).is_ok_and(|i| covers(&i))) {
-            self.out.push(format!("{at}: its owner `{owner}` doesn't read `{decisions}` among its `settings.inputs`, so a decision \
+            self.out.push(format!("{at}: its owner `{owner}` doesn't read `{decisions}` among its `reads`, so a decision \
                 taken in the yes would never reach it"));
         }
     }
@@ -239,7 +239,7 @@ impl Ctx<'_> {
     fn parallel(&mut self, par: Option<&super::format::Parallel>, s: &Step, at: &str) {
         if let Some(par) = par {
             if par.max == 0 {
-                self.out.push(format!("{at}: `parallel.max` must be at least 1"));
+                self.out.push(format!("{at}: `lanes.max` must be at least 1"));
             }
             self.target(&par.target, at);
         }
@@ -367,15 +367,12 @@ impl Ctx<'_> {
         }
         let tool_tier = s.ladder.iter().flatten().any(|t| matches!(t, super::ladder::TierSpec::Tool { .. }));
         if tool_tier && self.process.ladder.is_none() {
-            self.out.push(format!("{at}: a tool tier needs the process's `ladder`"));
+            self.out.push(format!("{at}: a tool try needs the workflow's `tools`"));
         }
     }
 
     fn top_level(&mut self, _list: &[Numbered]) {
         let p = self.process;
-        if !matches!(p.on_regression.as_str(), "annotate" | "rollback") {
-            self.out.push(format!("on_regression: `{}` is `annotate` or `rollback`", p.on_regression));
-        }
         for id in p.settings.skip.iter().flatten() {
             if !self.ids.contains(id) {
                 self.out.push(format!("settings.skip: `{id}` names no phase or step"));
@@ -605,13 +602,11 @@ mod tests {
         dir
     }
 
-    const GOOD: &str = "vars: { legacy: legacy }\nroles: { file: tools.yaml }\ndeny: { inputs: [task.md] }\n\
-        repair: { prompt: prompts/tf.md, checks: [scripts/fix.sh], trust: [{ failed_in: verify, reenter: build }] }\n\
-        phases:\n- id: verify\n  name: Verify\n  steps:\n\
-        \x20 - { id: build, name: Build, kind: agent, review: true, deny: [inputs, \"{{ legacy }}/**\"], checks: [scripts/check.sh] }\n\
-        \x20 - { id: units, name: Units, kind: each, items: { file: plan.yaml }, steps: [\
-        { id: merge, name: Merge, kind: script, run: \"scripts/merge.sh {{ item }} {{ item.scope }}\" }] }\n\
-        \x20 - { id: cp-build, name: OK, kind: gate, prepare: scripts/doc.sh, doc: a.md, question: \"{{ gate.cp-build }}: ok?\", owner: build }\n";
+    const GOOD: &str = "vars: { legacy: legacy }\n\
+                        roles: { file: tools.yaml }\n\
+                        deny: { inputs: [task.md] }\n\
+                        repair: { prompt: prompts/tf.md, checks: [scripts/fix.sh], trust: [{ failed_in: verify, reenter: build }] }\n\
+                        workflow: { seq: [{ id: verify, name: Verify, seq: [{ agent: { id: build, name: Build, review: true, deny: [inputs, \"{{ legacy }}/**\"], postcondition: [scripts/check.sh] } }, { each: { file: plan.yaml }, id: units, name: Units, do: { script: { id: merge, name: Merge, run: \"scripts/merge.sh {{ item }} {{ item.scope }}\" } } }, { gate: { id: cp-build, name: OK, prepare: scripts/doc.sh, doc: a.md, question: \"{{ gate.cp-build }}: ok?\", owner: build } }] }] }\n";
 
     fn files() -> Vec<(&'static str, &'static str)> {
         vec![("prompts/build.md", "Do {{ legacy }} for {{ step.build }}. ${{ github.sha }}"), ("evaluators/build-review.md", "review"),
@@ -646,8 +641,8 @@ mod tests {
     #[test]
     fn declared_evaluators_are_held_to_their_declarations() {
         let declared = GOOD.replace("vars:", "evaluators: { tests: { command: pytest -q }, parse: { metric: { id: syntax.parse_errors }, max: 0 } }\nvars:")
-            .replace("checks: [scripts/check.sh]", "checks: [scripts/check.sh, { evaluator: tests }, { evaluator: parse, when: last }]")
-            .replace("phases:", "run: { hooks: { process: hooks.yaml } }\nphases:");
+            .replace("postcondition: [scripts/check.sh]", "postcondition: [scripts/check.sh, { evaluator: tests }, { evaluator: parse, when: last }]")
+            .replace("workflow:", "run: { hooks: { process: hooks.yaml } }\nworkflow:");
         let mut f = files();
         f.push(("hooks.yaml", "step: { after: [{ evaluator: parse }] }\n"));
         let dir = home(&f, &declared);
@@ -671,22 +666,22 @@ mod tests {
     /// Keys of another kind, missing keys, a name a prompt uses that nobody fills in, and ids used twice.
     #[test]
     fn keys_files_and_ids_are_held_to_their_kind() {
-        let bad = GOOD.replace("kind: script, run:", "kind: script, prompt: p.md, run:").replace("id: cp-build", "id: build")
+        let bad = GOOD.replace("name: Merge, run:", "name: Merge, postcondition: [scripts/check.sh], run:").replace("id: cp-build", "id: build")
             .replace("doc: a.md, ", "");
         let mut f = files();
         f[0].1 = "uses {{ step.typo }} and {{ nope }}";
         let dir = home(&f, &bad);
         let problems = check(&dir.path().join("process.yaml")).join("\n");
-        for expect in ["`prompt` doesn't belong to a Script step", "a Gate step needs `doc`", "used twice",
+        for expect in ["`postcondition` doesn't go with `script`", "`gate` needs `doc`", "used twice",
                        "uses `{{ step.typo }}`", "uses `{{ nope }}`"] {
             assert!(problems.contains(expect), "missing {expect:?} in:\n{problems}");
         }
-        let dir = home(&[], "phases: []\n");
-        assert_eq!(check(&dir.path().join("process.yaml")), ["phases: none"]);
-        let reads = GOOD.replace("kind: agent, review: true,", "kind: agent, settings: { inputs: [task.md] }, review: true,");
+        let dir = home(&[], "workflow: { seq: [] }\n");
+        assert_eq!(check(&dir.path().join("process.yaml")), ["workflow: no phases"]);
+        let reads = GOOD.replace("name: Build, review: true,", "name: Build, reads: [task.md], review: true,");
         let dir = home(&files(), &reads);
         assert!(check(&dir.path().join("process.yaml")).join("\n").contains("its owner `build` doesn't read `cp-build-decisions.md`"));
-        let covered = reads.replace("inputs: [task.md]", "inputs: [task.md, \"*-decisions.md\"]");
+        let covered = reads.replace("reads: [task.md]", "reads: [task.md, \"*-decisions.md\"]");
         let dir = home(&files(), &covered);
         assert_eq!(check(&dir.path().join("process.yaml")), Vec::<String>::new(), "a glob covers it");
         assert!(check(&dir.path().join("none.yaml"))[0].contains("none.yaml"));

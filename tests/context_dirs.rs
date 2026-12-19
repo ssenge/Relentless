@@ -80,8 +80,8 @@ fn project(tier: &str, context: &str) -> (tempfile::TempDir, tempfile::TempDir, 
         &format!(
             "\
              roles: {{ worker: {{ agent: claude, model: \"fake\" }} }}\ndefaults: {{ isolation: \"{tier}\" }}\n\
-             steps:\n  worker: {{}}\n\
-             sequence:\n  steps: [\"worker\"]\n  done_if: \"read_kb\"\n\
+             atoms:\n  worker: {{}}\n\
+             workflow: {{ until: read_kb, do: worker }}\n\
              summary: {{ enabled: false }}\n{context}"
         ),
     );

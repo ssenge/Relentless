@@ -95,9 +95,9 @@
     {@render checkList(c.entry)}
     <h4>Exit checks</h4>
     {@render checkList(c.exit)}
-    {#if step.why_retried?.length}
+    {#if step.why_rounds?.length}
       <h4>Repair rounds</h4>
-      <ol class="retries">{#each step.why_retried as w (w)}<li>{w}</li>{/each}</ol>
+      <ol class="rounds">{#each step.why_rounds as w (w)}<li>{w}</li>{/each}</ol>
     {/if}
     {#if hits.length}
       <h4>What-if options for this step</h4>
@@ -174,8 +174,8 @@
   .kind { color: var(--ink-3); font-size: 11.5px; margin-left: 4px; font-weight: 400; text-transform: none; letter-spacing: 0; }
   .why { color: var(--ink-3); font-size: 12px; }
   .warn { color: var(--critical); }
-  .retries { margin: 0; padding-left: 18px; font-size: 12.5px; }
-  .retries li { margin-bottom: 6px; }
+  .rounds { margin: 0; padding-left: 18px; font-size: 12.5px; }
+  .rounds li { margin-bottom: 6px; }
   .files { list-style: none; margin: 0 0 4px; padding: 0; font-size: 12px; font-family: var(--font-mono); }
   .files li { padding: 1px 0; overflow-wrap: anywhere; }
   .files a { color: var(--accent); text-decoration: none; }

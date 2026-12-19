@@ -55,8 +55,8 @@ fn project(steps_yaml: &str, files: &[(&str, &str)]) -> (tempfile::TempDir, temp
     write(
         &dir.join("rlt/loop.yaml"),
         &format!(
-            "roles: {{ worker: {{ agent: claude, model: \"fake\" }} }}\nsteps:\n{steps_yaml}\nsequence:\n  steps: [\"w\"]\n  \
-             done_if: \"never\"\n  limits: {{ sessions: 2 }}\nsummary: {{ enabled: false }}\nmemory: {{ enabled: false }}\n"
+            "roles: {{ worker: {{ agent: claude, model: \"fake\" }} }}\natoms:\n{steps_yaml}\n\
+             workflow: {{ until: never, do: w }}\nlimits: {{ sessions: 2 }}\nsummary: {{ enabled: false }}\nmemory: {{ enabled: false }}\n"
         ),
     );
     write(&dir.join(".gitignore"), "bin/\n");
@@ -135,8 +135,8 @@ fn both_forms_or_a_missing_file_are_refused_at_startup_with_their_path() {
     assert_eq!(c.status.code(), Some(1), "{}", text(&c));
     let v: serde_json::Value = serde_json::from_slice(&c.stdout).unwrap();
     let paths: Vec<&str> = v["problems"].as_array().unwrap().iter().filter_map(|p| p["path"].as_str()).collect();
-    assert!(paths.contains(&"steps.w.prompt_file"), "{paths:?}");
-    assert!(paths.contains(&"steps.v.role_prompt_file"), "{paths:?}");
+    assert!(paths.contains(&"atoms.w.prompt_file"), "{paths:?}");
+    assert!(paths.contains(&"atoms.v.role_prompt_file"), "{paths:?}");
     let r = rlt(p.path(), out.path(), None, &["run", "rlt/loop.yaml"]);
     assert_eq!(r.status.code(), Some(1), "{}", text(&r));
     assert!(fs::read_dir(out.path().join("briefs")).unwrap().next().is_none(), "no worker ran");

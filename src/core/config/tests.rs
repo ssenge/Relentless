@@ -1,15 +1,15 @@
 use super::*;
 
 /// Parse a config body the way `RelentlessConfig::load` does (minus the env overrides): serde, then the roles.
-fn parse(body: &str) -> Result<RelentlessConfig, serde_yaml::Error> {
-    let mut cfg = serde_yaml::from_str::<RelentlessConfig>(body)?;
+fn parse(body: &str) -> anyhow::Result<RelentlessConfig> {
+    let mut cfg = crate::workflow::term::loop_config(body)?;
     let problems = cfg.apply_roles(std::path::Path::new("."));
     assert!(problems.is_empty(), "the test config's roles must apply: {problems:?}");
     Ok(cfg)
 }
 
 /// A small config that parses — no key is required.
-const MINIMAL: &str = "steps: { worker: {} }\nsequence: { steps: [worker] }\n";
+const MINIMAL: &str = "atoms: { worker: {} }\nworkflow: { until: all_goals, do: { seq: [worker] } }\n";
 
 /// THE NEW `sequence.steps` SHAPE (RUST_API §11.1): serde fields, not a grammar. Both spellings
 /// land on the same struct, `deny_unknown_fields` still names a typo'd entry key, and the retired
@@ -18,27 +18,29 @@ const MINIMAL: &str = "steps: { worker: {} }\nsequence: { steps: [worker] }\n";
 #[test]
 fn a_sequence_entry_parses_in_both_spellings() {
     let cfg = parse(
-        "steps: { survey: {}, fix: {} }\nsequence:\n  steps:\n    \
-         - survey\n    - { step: fix, until: tests_pass AND lint_clean, max: 8 }\n",
+        "atoms: { survey: {}, fix: {} }\n\
+         workflow: { until: all_goals, do: { seq: [survey, { until: tests_pass AND lint_clean, max: 8, do: fix }] } }\n",
     )
     .expect("both entry spellings must parse");
     let (a, b) = (&cfg.sequence.steps[0], &cfg.sequence.steps[1]);
     assert_eq!(a.step, "survey");
-    assert!(a.times.is_none() && a.until.is_none() && a.max.is_none(), "a bare name is `{{ step: NAME }}`");
+    assert!(a.until.is_none() && a.max.is_none(), "a bare name runs once");
     assert_eq!(b.step, "fix");
     assert_eq!(b.until.as_deref(), Some("tests_pass AND lint_clean"), "conditions are UNQUOTED plain scalars");
     assert_eq!(b.max, Some(8));
 
     // a typo'd key inside an entry must still be REJECTED BY NAME (an untagged enum would report
     // the useless "data did not match any variant" here — this is why the impl is hand-written).
-    let err = parse("steps: { fix: {} }\nsequence: { steps: [{ step: fix, untl: x, max: 2 }] }\n")
+    let err = parse("atoms: { fix: {} }\n\
+                     workflow: { until: all_goals, do: { seq: [{ max: 2, untl: x, do: fix }] } }\n")
         .expect_err("a typo'd entry key must be a hard parse error")
         .to_string();
     assert!(err.contains("untl"), "the parse error must name the unknown key, got: {err}");
 
     // ⛔ there is NO `if:` on an entry (owner cut, 2026-08-04) — naming one is a parse error, not a
     // silently ignored key.
-    let err = parse("steps: { fix: {} }\nsequence: { steps: [{ step: fix, if: stalled }] }\n")
+    let err = parse("atoms: { fix: {} }\n\
+                     workflow: { until: all_goals, do: { seq: [{ if: stalled, do: fix }] } }\n")
         .expect_err("`if:` was CUT from the schema and must not parse")
         .to_string();
     assert!(err.contains("if"), "got: {err}");
@@ -74,13 +76,17 @@ fn the_retired_ceiling_keys_are_a_hard_error_not_silently_ignored() {
     let top = parse(&format!("{MINIMAL}budget: {{ total: 5 }}\n")).unwrap_err().to_string();
     assert!(top.contains("unknown field `budget`"), "must reject the retired key, got: {top}");
     // and the PRE-UNIFICATION `sequence.budget:` is gone too — an OLD config hard-errors.
-    let old = parse("steps: { worker: {} }\nsequence: { steps: [worker], budget: { total: 5 } }\n")
+    let old = parse("atoms: { worker: {} }\n\
+                     sequence: { budget: { total: 5 } }\n\
+                     workflow: { until: all_goals, do: { seq: [worker] } }\n")
         .unwrap_err()
         .to_string();
-    assert!(old.contains("unknown field `budget`"), "the pre-unification `sequence.budget:` is retired, got: {old}");
+    assert!(old.contains("unknown field `sequence`"), "the pre-unification `sequence.budget:` is retired, got: {old}");
     // …and the unified block IS the new home and must parse (all three keys, null-able).
-    parse("steps: { worker: {} }\nsequence: { steps: [worker], limits: { tokens: 5, cost: 1.5, sessions: 3 } }\n")
-        .expect("`limits` under `sequence:` is the unified home and must parse");
+    parse("atoms: { worker: {} }\n\
+           limits: { tokens: 5, cost: 1.5, sessions: 3 }\n\
+           workflow: { until: all_goals, do: { seq: [worker] } }\n")
+        .expect("`limits` is the unified home and must parse");
 }
 
 /// BUILD.md §2.2: `wall_hours` is ADDITIVE to the one shared `Limits` struct. Two things must hold
@@ -105,12 +111,16 @@ fn limits_round_trips_with_and_without_wall_hours() {
     assert_eq!(round(&new).wall_time, Some(12.0));
 
     // …and it is a real loop file key, not just a Rust field.
-    let cfg = parse("steps: { worker: {} }\nsequence: { steps: [worker], limits: { wall_time: 12 } }\n")
+    let cfg = parse("atoms: { worker: {} }\n\
+                     limits: { wall_time: 12 }\n\
+                     workflow: { until: all_goals, do: { seq: [worker] } }\n")
         .expect("`limits.wall_time` is a valid loop file key");
     assert_eq!(cfg.sequence.limits.wall_time, Some(12.0));
 
     // the guard the whole config module rests on still bites.
-    let typo = parse("steps: { worker: {} }\nsequence: { steps: [worker], limits: { wall_hour: 12 } }\n")
+    let typo = parse("atoms: { worker: {} }\n\
+                      limits: { wall_hour: 12 }\n\
+                      workflow: { until: all_goals, do: { seq: [worker] } }\n")
         .unwrap_err()
         .to_string();
     assert!(typo.contains("unknown field `wall_hour`"), "a typo'd limit must be a hard error, got: {typo}");
@@ -156,11 +166,11 @@ fn the_embedded_new_scaffold_parses_as_a_current_config() {
         .find(|(name, _)| *name == "rlt-new")
         .expect("the rlt-new skill must be embedded in SKILLS");
 
-    // the scaffold is the fenced yaml block carrying the whole config: sequence.limits + done_if.
+    // the scaffold is the fenced yaml block carrying the whole config: limits + the workflow's until.
     let scaffold = fenced_yaml_blocks(new_skill)
         .into_iter()
-        .find(|b| b.contains("sequence:") && b.contains("limits:") && b.contains("done_if"))
-        .expect("the /rlt:new scaffold (a ```yaml block with sequence.limits + done_if) must be present");
+        .find(|b| b.contains("workflow:") && b.contains("limits:") && b.contains("until:"))
+        .expect("the /rlt:new scaffold (a ```yaml block with limits + workflow.until) must be present");
 
     // fill the human placeholders with concrete VALID values (an agent / a number / an evaluator name).
     let filled = scaffold
@@ -189,8 +199,8 @@ fn the_embedded_new_scaffold_parses_as_a_current_config() {
 
     // …and it is the CURRENT shape, not a coincidental parse: the unified ceiling home + the
     // renamed Definition-of-Done keys are the ones a retired-key reversion would break.
-    assert_eq!(cfg.sequence.limits.tokens, Some(100), "sequence.limits.tokens is the unified token-ceiling home");
-    assert_eq!(cfg.sequence.done_if, "all_tests_pass", "done_if (the rename of stop_when) must carry the scaffold's DoD");
+    assert_eq!(cfg.sequence.limits.tokens, Some(100), "limits.tokens is the unified token-ceiling home");
+    assert_eq!(cfg.sequence.done_if, "all_tests_pass", "the workflow's `until` must carry the scaffold's DoD");
     assert_eq!(
         cfg.sequence.abort_if.as_deref(),
         Some("over_iterations"),
@@ -202,12 +212,14 @@ fn the_embedded_new_scaffold_parses_as_a_current_config() {
 /// step body is a HARD ERROR — a grader that moves makes evaluations incomparable across cycles.
 #[test]
 fn an_evaluator_key_in_a_step_body_is_a_hard_error() {
-    let err = parse("steps: { worker: { evaluator: mine } }\nsequence: { steps: [worker] }\n")
+    let err = parse("atoms: { worker: { evaluator: mine } }\n\
+                     workflow: { until: all_goals, do: { seq: [worker] } }\n")
         .unwrap_err()
         .to_string();
     assert!(err.contains("unknown field `evaluator`"), "a step may not name an evaluator, got: {err}");
     // a stray recheck-era key in a step body is likewise refused (deny_unknown catches all of them).
-    let err2 = parse("steps: { worker: { recheck: once_met } }\nsequence: { steps: [worker] }\n")
+    let err2 = parse("atoms: { worker: { recheck: once_met } }\n\
+                      workflow: { until: all_goals, do: { seq: [worker] } }\n")
         .unwrap_err()
         .to_string();
     assert!(err2.contains("unknown field `recheck`"), "got: {err2}");
@@ -219,13 +231,8 @@ fn an_evaluator_key_in_a_step_body_is_a_hard_error() {
 #[test]
 fn a_step_takes_normalised_readonly_and_writable_lists() {
     let cfg = parse(
-        "\
-         steps:\n  \
-           implement:\n    \
-             isolation: sandbox\n    \
-             readonly: [tests/, rlt/evaluators/, ./src]\n    \
-             writable: [tests]\n\
-         sequence: { steps: [implement] }\n",
+        "atoms: { implement: { isolation: sandbox, readonly: [tests/, rlt/evaluators/, ./src], writable: [tests] } }\n\
+         workflow: { until: all_goals, do: { seq: [implement] } }\n",
     )
     .expect("readonly/writable are legal step keys");
     let step = cfg.resolve_step("implement").expect("resolves");
@@ -241,11 +248,13 @@ fn a_step_takes_normalised_readonly_and_writable_lists() {
 /// The new keys must not widen the schema: a near-miss is still a HARD ERROR.
 #[test]
 fn a_typod_isolation_list_key_is_still_refused() {
-    let err = parse("steps: { worker: { read_only: [src/] } }\nsequence: { steps: [worker] }\n")
+    let err = parse("atoms: { worker: { read_only: [src/] } }\n\
+                     workflow: { until: all_goals, do: { seq: [worker] } }\n")
         .unwrap_err()
         .to_string();
     assert!(err.contains("unknown field `read_only`"), "got: {err}");
-    let plural = parse("steps: { worker: { writables: [src/] } }\nsequence: { steps: [worker] }\n")
+    let plural = parse("atoms: { worker: { writables: [src/] } }\n\
+                        workflow: { until: all_goals, do: { seq: [worker] } }\n")
         .unwrap_err()
         .to_string();
     assert!(plural.contains("unknown field `writables`"), "got: {plural}");
@@ -260,7 +269,8 @@ fn resume_sessions_is_refused_unconditionally() {
     assert!(top.contains("unknown field `resume_sessions`"), "got: {top}");
     // and inside a step body
     let step =
-        parse("steps: { worker: { resume_sessions: [1] } }\nsequence: { steps: [worker] }\n")
+        parse("atoms: { worker: { resume_sessions: [1] } }\n\
+               workflow: { until: all_goals, do: { seq: [worker] } }\n")
             .unwrap_err()
             .to_string();
     assert!(step.contains("unknown field `resume_sessions`"), "got: {step}");
@@ -273,8 +283,8 @@ fn a_step_overrides_what_it_names_and_inherits_the_rest() {
     let cfg = parse(
         "roles: { worker: { agent: claude, model: opus, effort: high }, coder: { agent: codex, model: gpt } }\n\
          defaults: { worker_args: [\"--sandbox\"], state: S.md }\n\
-         steps:\n  plan: {}\n  build: { role: coder, stage_only: true }\n\
-         sequence: { steps: [plan, build] }\n",
+         atoms: { plan: {}, build: { role: coder, stage_only: true } }\n\
+         workflow: { until: all_goals, do: { seq: [plan, build] } }\n",
     )
     .expect("config parses");
 
@@ -297,7 +307,7 @@ fn a_step_overrides_what_it_names_and_inherits_the_rest() {
 
     // an unknown step name is a hard error that lists the palette (never a runtime surprise).
     let err = cfg.resolve_step("nope").unwrap_err().to_string();
-    assert!(err.contains("unknown step `nope`") && err.contains("plan") && err.contains("build"), "got: {err}");
+    assert!(err.contains("unknown atom `nope`") && err.contains("plan") && err.contains("build"), "got: {err}");
 }
 
 /// §10.2/§10.7: per-step blast-radius `isolation:` resolves like every other step key — a step
@@ -313,10 +323,9 @@ fn resolve_step_merges_isolation_step_over_defaults_default_none() {
 
     // defaults names sandbox; a step overrides back to none; a bare step inherits the default.
     let cfg = parse(
-        "\
-         defaults: { isolation: sandbox }\n\
-         steps:\n  plan: { isolation: none }\n  build: {}\n\
-         sequence: { steps: [plan, build] }\n",
+        "defaults: { isolation: sandbox }\n\
+         atoms: { plan: { isolation: none }, build: {} }\n\
+         workflow: { until: all_goals, do: { seq: [plan, build] } }\n",
     )
     .expect("isolation parses on both defaults and a step body");
 
@@ -335,10 +344,9 @@ fn resolve_step_merges_the_container_tier_and_its_image() {
     assert_eq!(bare.resolve_step("worker").unwrap().image, crate::isolation::DEFAULT_IMAGE);
 
     let cfg = parse(
-        "\
-         defaults: { isolation: container, image: \"debian:12\" }\n\
-         steps:\n  plan: { isolation: sandbox }\n  build: { image: \"alpine:3.20\" }\n\
-         sequence: { steps: [plan, build] }\n",
+        "defaults: { isolation: container, image: \"debian:12\" }\n\
+         atoms: { plan: { isolation: sandbox }, build: { image: \"alpine:3.20\" } }\n\
+         workflow: { until: all_goals, do: { seq: [plan, build] } }\n",
     )
     .expect("`container` + `image` parse on both defaults and a step body");
 
@@ -352,9 +360,9 @@ fn resolve_step_merges_the_container_tier_and_its_image() {
 #[test]
 fn agent_names_collects_every_distinct_agent() {
     let cfg = parse(
-        "\
-         roles: { worker: { agent: claude }, ruler: { agent: claude }, build: { agent: codex }, review: { agent: copilot } }\nsteps:\n  plan: {}\n  build: { role: build }\n  review: { role: review }\n\
-         sequence: { steps: [plan, build, review] }\n",
+        "roles: { worker: { agent: claude }, ruler: { agent: claude }, build: { agent: codex }, review: { agent: copilot } }\n\
+         atoms: { plan: {}, build: { role: build }, review: { role: review } }\n\
+         workflow: { until: all_goals, do: { seq: [plan, build, review] } }\n",
     )
     .unwrap();
     assert_eq!(cfg.agent_names(), vec!["claude", "codex", "copilot"]);
@@ -373,17 +381,11 @@ fn notify_if_and_its_delivery_block_parse_off_sequence() {
     assert!(bare.sequence.notify.is_none(), "no delivery block unless asked for");
 
     let cfg = parse(
-        r#"
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  abort_if: over_iterations
-  notify_if: "stuck.value >= 85"
-  notify:
-    cooldown_sessions: 5
-    cmd:
-      - "curl -s -d {{reason}} ntfy.sh/my-topic"
-      - "echo {{project}} {{session}} {{step}} >> rlt/state/NOTIFY.log"
+        r#"atoms: { worker: {} }
+abort_if: over_iterations
+notify_if: stuck.value >= 85
+notify: { cooldown_sessions: 5, cmd: ["curl -s -d {{reason}} ntfy.sh/my-topic", "echo {{project}} {{session}} {{step}} >> rlt/state/NOTIFY.log"] }
+workflow: { until: all_goals, do: { seq: [worker] } }
 "#,
     )
     .expect("the full notify ladder must parse under `sequence:`");
@@ -405,15 +407,19 @@ sequence:
 #[test]
 fn cooldown_sessions_defaults_to_three_and_an_explicit_zero_survives() {
     let defaulted = parse(
-        "steps: { worker: {} }\n\
-         sequence: { steps: [worker], notify_if: stalled, notify: { cmd: [\"true\"] } }\n",
+        "atoms: { worker: {} }\n\
+         notify_if: stalled\n\
+         notify: { cmd: [\"true\"] }\n\
+         workflow: { until: all_goals, do: { seq: [worker] } }\n",
     )
     .expect("a notify block may name only `cmd:`");
     assert_eq!(defaulted.sequence.notify.unwrap().cooldown_sessions, 3, "the debounce default is 3");
 
     let eager = parse(
-        "steps: { worker: {} }\n\
-         sequence: { steps: [worker], notify_if: stalled, notify: { cmd: [\"true\"], cooldown_sessions: 0 } }\n",
+        "atoms: { worker: {} }\n\
+         notify_if: stalled\n\
+         notify: { cmd: [\"true\"], cooldown_sessions: 0 }\n\
+         workflow: { until: all_goals, do: { seq: [worker] } }\n",
     )
     .expect("cooldown_sessions: 0 is legal");
     assert_eq!(eager.sequence.notify.unwrap().cooldown_sessions, 0, "0 means every qualifying cycle, not `use the default`");
@@ -425,16 +431,20 @@ fn cooldown_sessions_defaults_to_three_and_an_explicit_zero_survives() {
 #[test]
 fn an_unknown_key_inside_notify_is_a_hard_error() {
     let typo = parse(
-        "steps: { worker: {} }\n\
-         sequence: { steps: [worker], notify_if: stalled, notify: { cmd: [\"true\"], cooldown: 5 } }\n",
+        "atoms: { worker: {} }\n\
+         notify_if: stalled\n\
+         notify: { cmd: [\"true\"], cooldown: 5 }\n\
+         workflow: { until: all_goals, do: { seq: [worker] } }\n",
     )
     .unwrap_err()
     .to_string();
     assert!(typo.contains("unknown field `cooldown`"), "must reject the near-miss key, got: {typo}");
 
     let plural = parse(
-        "steps: { worker: {} }\n\
-         sequence: { steps: [worker], notify_if: stalled, notify: { cmds: [\"true\"] } }\n",
+        "atoms: { worker: {} }\n\
+         notify_if: stalled\n\
+         notify: { cmds: [\"true\"] }\n\
+         workflow: { until: all_goals, do: { seq: [worker] } }\n",
     )
     .unwrap_err()
     .to_string();
@@ -447,8 +457,10 @@ fn an_unknown_key_inside_notify_is_a_hard_error() {
 #[test]
 fn a_notify_block_without_notify_if_is_valid_the_stop_plus_notify_policy() {
     let cfg = parse(
-        "steps: { worker: {} }\n\
-         sequence: { steps: [worker], abort_if: \"blocked OR over_iterations\", notify: { cmd: [\"say {{reason}}\"] } }\n",
+        "atoms: { worker: {} }\n\
+         abort_if: blocked OR over_iterations\n\
+         notify: { cmd: [\"say {{reason}}\"] }\n\
+         workflow: { until: all_goals, do: { seq: [worker] } }\n",
     )
     .expect("notify: alone must load — it is the stop+notify policy, not a broken ladder");
     assert!(cfg.sequence.notify_if.is_none(), "no live-cycle notification is configured…");
@@ -499,12 +511,12 @@ fn a_loops_roles_come_inline_or_from_a_file_in_the_project() {
     let project = tempfile::tempdir().unwrap();
     std::fs::write(project.path().join("tools.yaml"), "worker: { agent: codex }\nruler: { agent: claude, model: cheap }\nother: 1\n").unwrap();
     let mut cfg: RelentlessConfig =
-        serde_yaml::from_str("roles: { file: tools.yaml, names: [worker, ruler] }\nsteps: { w: {} }\n").unwrap();
+        crate::workflow::term::loop_config("roles: { file: tools.yaml, names: [worker, ruler] }\natoms: { w: {} }\n").unwrap();
     assert!(cfg.finish_load(project.path()).is_empty());
     assert_eq!((cfg.defaults.agent.as_str(), cfg.evaluator.agent.as_str(), cfg.evaluator.model.as_deref()), ("codex", "claude", Some("cheap")));
     assert_eq!(cfg.project, RelentlessConfig::project_name(project.path()), "the project is named by its folder");
 
-    let cfg = parse("roles: { other: { agent: codex, effort: low } }\nsteps: { w: {}, o: { role: other } }\n").unwrap();
+    let cfg = parse("roles: { other: { agent: codex, effort: low } }\natoms: { w: {}, o: { role: other } }\n").unwrap();
     assert_eq!((cfg.defaults.agent.as_str(), cfg.evaluator.agent.as_str()), ("claude", "claude"), "absent roles keep the defaults");
     let o = cfg.resolve_step("o").unwrap();
     assert_eq!((o.agent.as_str(), o.model.as_deref(), o.effort.as_deref()), ("codex", None, Some("low")));
@@ -516,10 +528,10 @@ fn a_loops_roles_come_inline_or_from_a_file_in_the_project() {
 #[test]
 fn a_roles_problem_is_located() {
     let at = |yaml: &str| {
-        let mut cfg: RelentlessConfig = serde_yaml::from_str(yaml).unwrap();
+        let mut cfg: RelentlessConfig = crate::workflow::term::loop_config(yaml).unwrap();
         cfg.apply_roles(std::path::Path::new("/nowhere")).into_iter().map(|p| p.path).collect::<Vec<_>>()
     };
-    assert_eq!(at("steps: { w: { role: ghost } }\n"), ["steps.w.role"]);
+    assert_eq!(at("atoms: { w: { role: ghost } }\n"), ["atoms.w.role"]);
     assert_eq!(at("roles: { ruler: { agent: claude, effort: high } }\n"), ["roles.ruler.effort"]);
     assert_eq!(at("roles: { file: tools.yaml }\n"), ["roles"]);
     assert_eq!(at("roles: { worker: { agent: robot } }\n"), ["roles"]);

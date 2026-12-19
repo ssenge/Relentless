@@ -1,5 +1,5 @@
 <!-- Where the run is: every step of the process in its phase with what the run did with it; a step folds open to its substeps
-     (do, check, critique, retry, hooks, repair). A step's `warnings` (the process's own) show as ⚠ and are listed below the map. -->
+     (do, check, critique, round, hooks, repair). A step's `warnings` (the process's own) show as ⚠ and are listed below the map. -->
 <script>
   import { STATE, KIND, ROLE_CAT, attemptsOf, dur, split } from '$lib/process/derive.js';
   let { map, steps, selected, onselect, waiting = [], onopen } = $props();
@@ -25,7 +25,7 @@
     if (s.answer) return { t: s.answer, c: s.answer };
     if (s.runs > 1) return { t: `↻${s.runs}` };
     if (s.failures) return { t: `✗${s.failures}` };
-    if (s.retries) return { t: `⟳${s.retries}` };
+    if (s.rounds) return { t: `⟳${s.rounds}` };
     return null;
   }
   function click(s) {
@@ -98,7 +98,7 @@
   .line b { margin-left: auto; flex: none; font-weight: 500; font-size: 10.5px; color: var(--ink-3); }
   .line b.no { color: var(--critical); }
   .ms i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--good); display: inline-block; }
-  .ms.retried i { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--serious); }
+  .ms.after_rounds i { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--serious); }
   .ms.again i { background: var(--serious); }
   .ms.failed i { background: var(--critical); }
   .ms.running { font-weight: 600; background: var(--surface-2); }

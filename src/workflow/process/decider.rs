@@ -83,7 +83,7 @@ fn valid(tier: &TierSpec, ok: &Allowed) -> bool {
 fn brief(p: &Proc, l: &Ladder, ok: &Allowed, last: &str, file: &str) -> String {
     let name = &l.ctx.label;
     let history: Vec<String> = p.steps().entries().iter()
-        .filter(|e| e["step"] == name.as_str() && ["tier", "unmet", "retry", "repair"].contains(&e["kind"].as_str().unwrap_or("")))
+        .filter(|e| e["step"] == name.as_str() && ["tier", "unmet", "round", "repair"].contains(&e["kind"].as_str().unwrap_or("")))
         .map(|e| format!("- {}: {}", e["kind"].as_str().unwrap_or(""), clip(e["rationale"].as_str().unwrap_or(""))))
         .collect();
     let modes: Vec<String> = ok.modes.iter().map(|m| format!("{m:?}").to_lowercase()).collect();

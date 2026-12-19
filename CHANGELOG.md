@@ -15,15 +15,36 @@ Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; t
   - stop guard → **inline evaluator**: `evaluators.<n>.inline`, `Atom::inline`, `Evaluator::inline`, the hidden
     `rlt inline-hook --spec` (was `rlt guard`), `src/inline/`, `rlt/private/inline/`.
   - keep-or-roll-back gate → **attempt**: `rlt.attempt()`, `AttemptOutcome`, `AttemptFailure`, `AttemptState`,
-    `rlt/private/attempt.json`, the call record and loop stage `attempt`. (`gate_regressions` stays until the `invariant:` block.)
+    `rlt/private/attempt.json`, the call record and loop stage `attempt`.
   - checkpoint → **gate**: process step `kind: gate`, gate labels `G<k>` (were `CP<k>`), template names `{{ gate.<id> }}`,
     `rlt.gate_bool`/`gate_choose`/`gate_input` (were `hil_*`), the worker's `rlt gate bool|choose|input` (was `rlt hil`),
     `GET /api/gate` (was `/api/checkpoint`).
   - task force → **repair**: `repair:` in a process file, `RepairSpec`, the `repair` history kind, `defaults/repair.md`.
-    A step's own fix round, which shared the word, is now a **retry**: history kind `retry`, `retries` and the state
-    `retried` in the process report, the `retry` category of the profile.
+    A step's own fix round, which shared the word, is a **round** (stage 2; stage 1 called it a retry, which is the policy
+    for re-running a session that failed for an infrastructure reason): history kind `round`, `rounds`, `why_rounds`,
+    `round_at` and the state `after_rounds` in the process report, the `round` category and part of the profile.
   - the driver's `Step` → **`Atom`**, `StepOutcome` → **`AtomOutcome`** (`rlt.step(&atom)` keeps its name).
   - Schemas: `docs/schemas/report.v5.json` and `status.v3.json`; the older report and status schemas are deleted.
+- **One workflow-file form (rework stage 2): `workflow:` is a TERM of the algebra.** The loop file (`steps:` + `sequence:`)
+  and the process file (`phases:` of `kind:` steps) are gone, not aliased; a file in either old form is refused.
+  - The term (`src/workflow/term/`): an atom's name, the atoms `agent`, `script`, `gate`, `condition` (was `kind: outside`),
+    `exam`, `skip` (was `kind: planned`), and the combinators `seq` (with `id`/`name`: a phase), `until` + `do` + `max`,
+    `when` + `do` + `else`, `choice` (+ `until`; a ladder's tiers), `par` (was `kind: parallel`), `each` + `do` (was
+    `kind: each` + `items`/`steps`), `attempt` + `keep_if`. Each atom carries its contract: `precondition`,
+    `postcondition` (was a process step's `evaluators`), `invariant`, `reads`/`writes` (were `settings.inputs`/`outputs`);
+    an agent atom's own bound `max` (was `repairs`). A step's `settings:` keys are the atom's own keys now; `prompt:` of a
+    process step is `prompt_file:`; `parallel:` (lane settings) is `lanes:`; a process's `settings.defaults` is the
+    top-level `defaults:`; `ladder: { tool_run, tool_commits, tools }` is `tools: { run, commits, available }`.
+  - Top level: `atoms:` (was the loop's `steps:`), one `invariant:` block — `conditions` (was `invariants`), `ratchet`,
+    `no_regression` (was `gate_regressions`, and a process's `on_regression`), `protected` (was `write_deny`, also per
+    atom) — and `limits`, `abort_if`, `notify_if`, `notify`, `groups`, `oscillation_window`,
+    `merge_requires_improvement` at the top level. `done_if` is the top-level `until` of the term. A loop entry's
+    `times:` is gone (name the atom n times).
+  - The interpreter is a lowering onto the existing machinery: a top-level `until` over atom names runs on the loop
+    engine, a `seq` of phases on the process runner; any other shape, and a key the chosen engine does not take, is a
+    `rlt check` problem at its dotted path: `not interpretable yet: …`.
+  - `rlt schema workflow` (was `rlt schema loop|process`); `rlt check` paths are the new keys (`atoms.w.isolation`,
+    `workflow.do.seq[1].until`, `invariant.ratchet.cc`); `rlt init` writes the new form.
 
 ## 0.8.3 (2026-12-14)
 

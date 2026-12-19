@@ -247,8 +247,8 @@ mod tests {
         assert_eq!(r["network"]["mode"], "open");
         let host = serde_json::to_value(report(tmp.path(), None)).unwrap();
         assert_eq!((host["config"].is_null(), host["problems"].as_array().map(Vec::len)), (true, Some(0)), "the host alone: no file");
-        std::fs::write(tmp.path().join("p.yaml"), "phases: []\n").unwrap();
+        std::fs::write(tmp.path().join("p.yaml"), "workflow: { seq: [] }\n").unwrap();
         let process = serde_json::to_value(report(tmp.path(), Some(&tmp.path().join("p.yaml")))).unwrap();
-        assert_eq!(process["problems"][0]["message"], "phases: none", "a process file is checked as `rlt check` does");
+        assert_eq!(process["problems"][0]["message"], "workflow: no phases", "a process file is checked as `rlt check` does");
     }
 }

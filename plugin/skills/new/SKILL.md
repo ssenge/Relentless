@@ -1,6 +1,6 @@
 ---
 name: rlt-new
-description: Set up Relentless for the current project — read existing plans, then generate the loop file rlt/loop.yaml (roles/defaults/evaluator/steps/sequence), the evaluator files under rlt/evaluators/, rlt/RLT.md (stable scope) and rlt/state/STATE.md (forward advice) so `rlt run rlt/loop.yaml` can drive the work to completion. Use when the user wants to turn a plan/spec/roadmap into an autonomous agent loop.
+description: Set up Relentless for the current project — read existing plans, then generate the workflow file rlt/loop.yaml (roles/defaults/evaluator/atoms/workflow), the evaluator files under rlt/evaluators/, rlt/RLT.md (stable scope) and rlt/state/STATE.md (forward advice) so `rlt run rlt/loop.yaml` can drive the work to completion. Use when the user wants to turn a plan/spec/roadmap into an autonomous agent loop.
 disable-model-invocation: false
 ---
 
@@ -10,7 +10,7 @@ You are setting up **Relentless** (`rlt`): a loop that runs fresh headless agent
 **Definition of Done** — expressed as evaluators — is met. Your job in this skill is to turn whatever
 planning material already exists into the files the loop reads, all under the mandatory `rlt/` folder:
 
-- `rlt/loop.yaml` — the loop file: `roles` / `defaults` / `evaluator` / `steps` / `sequence`
+- `rlt/loop.yaml` — the workflow file: `roles` / `defaults` / `evaluator` / `atoms` / `workflow` (the term)
 - `rlt/evaluators/<name>.sh` (a script evaluator) or `rlt/evaluators/<name>.md` (an LLM rubric evaluator) — one per
   clause of the Definition of Done. **An evaluator IS a goal.**
 - `rlt/RLT.md` — the stable scope/goals/architecture each worker reads for orientation (committed)
@@ -21,7 +21,7 @@ planning material already exists into the files the loop reads, all under the ma
 evaluators. Only ask the user for what's genuinely missing.
 
 **The model in one sentence: your evaluators DECIDE the attempt — your Definition of Done, made executable.**
-Each evaluator decides one clause; `done_if` composes them into "done"; rlt runs the evaluators, never the
+Each evaluator decides one clause; the workflow's `until` composes them into "done"; rlt runs the evaluators, never the
 worker, so the loop cannot fake its own completion.
 
 `rlt` can drive **Claude Code, OpenAI Codex, or GitHub Copilot** — chosen by the `roles:` you
@@ -70,17 +70,17 @@ in `rlt/loop.yaml`. Then obey the matrix below.
 | script evaluators | ✅ | ✅ | ✅ |
 | rubric evaluators (an `.md` rubric evaluator) | ✅ | ✅ | ✅ |
 | summaries (`summary.enabled`) | ✅ | ✅ | ✅ |
-| token budget (`sequence.limits.tokens`, `over_budget`) | ✅ | ✅ | ✅ |
+| token budget (`limits.tokens`, `over_budget`) | ✅ | ✅ | ✅ |
 | thinking effort (`effort:`) | ✅ | ✅ (clamps `max`→`high`) | ⚠️ **not with `model: auto`** |
 | rate-limit backoff | ✅ | ✅ | ❌ |
-| **dollar cost (`sequence.limits.cost`, `over_cost`)** | ✅ | ❌ | ❌ |
+| **dollar cost (`limits.cost`, `over_cost`)** | ✅ | ❌ | ❌ |
 
 ### Four hard rules. Break one and the config you write CANNOT START.
 
-1. **`sequence.limits.cost` and `abort_if: over_cost` are CLAUDE-ONLY.** Codex and Copilot cannot
+1. **`limits.cost` and `abort_if: over_cost` are CLAUDE-ONLY.** Codex and Copilot cannot
    price a session in dollars, so `rlt` refuses the config outright rather than let a spend guard
    silently never fire. **This is checked per step:** even one step on a Codex role in an otherwise
-   Claude sequence makes a `cost` guard uncoverable — use **`sequence.limits.tokens` (output
+   Claude workflow makes a `cost` guard uncoverable — use **`limits.tokens` (output
    tokens)** instead, which works on all three. (Copilot can additionally cap itself with
    `--max-ai-credits <n>` via `worker_args`.)
 2. **Codex: OMIT a role's `model:` entirely** unless the user explicitly names one. Guessing (e.g.
@@ -92,7 +92,7 @@ in `rlt/loop.yaml`. Then obey the matrix below.
    concrete model if the user really wants an effort level.
    Claude: `model: "claude-opus-4-8[1m]"` is the default.
 4. **Finish by running `rlt doctor rlt/loop.yaml`** (Step 7). It re-checks every rule above against
-   **every agent the loop file names**. It is a free correctness check — if it passes, the config starts.
+   **every agent the workflow file names**. It is a free correctness check — if it passes, the config starts.
 
 > ⚠️ **The failure this ordering exists to prevent:** an early version of this skill said "default
 > to the agent you are running in", and Copilot — unable to introspect its own identity — wrote
@@ -121,7 +121,7 @@ From the plans, derive a small set of **concrete, checkable evaluators** (aim fo
 single clause of the Definition of Done. For each, decide:
 
 - **name**: short snake_case (e.g. `tests_pass`, `modules_migrated`, `api_documented`). **This name
-  IS the filename** and how `done_if` refers to it — `tests_pass` → `rlt/evaluators/tests_pass.sh`.
+  IS the filename** and how the `until` refers to it — `tests_pass` → `rlt/evaluators/tests_pass.sh`.
 - **kind**: `script` (a `.sh` file) when the check is mechanical, or `llm` (a `.md` rubric file) when
   it's qualitative. **The file extension decides** — there is no `kind:` tag any more.
 - **the check**: for a script, the command that decides met/not-met; for a rubric, the criteria.
@@ -129,7 +129,7 @@ single clause of the Definition of Done. For each, decide:
   `value`/`max`/`target` in its evaluation. An evaluator that emits no `value` is treated as binary.
 
 Mark any **soundness/invariant** evaluator (things that must STAY true — "never break the build", "no
-wrong results") for the `invariants:` list you'll write in Step 4 — not with a per-evaluator flag.
+wrong results") for the `invariant.conditions:` list you'll write in Step 4 — not with a per-evaluator flag.
 
 **There is no `recheck:` any more.** Every evaluator in the run-set runs after every step. To skip
 verifying on a purely-exploratory step, that STEP sets `stage_only: true` (Step 4.5) — the lever is
@@ -177,16 +177,16 @@ Two kinds, chosen by extension:
 
 **Reuse the standard library.** A set of parameterless evaluators ships inside the binary and installs to
 `~/.rlt/evaluators/`: `cargo_test`, `build_ok`, `lint_clean`, `git_clean`, `no_regression`, `stalled`,
-`cmd_exit`, `grep_count`. If one fits, just name it in `done_if` — no file needed. To customise it,
+`cmd_exit`, `grep_count`. If one fits, just name it in the `until` — no file needed. To customise it,
 copy it into `rlt/evaluators/<name>.sh` (a project file shadows the library by name). Anything needing an
 argument is a three-line project script.
 
-## Step 4 — Compose the Definition of Done (`done_if`, `abort_if`, `notify_if`, `invariants`)
+## Step 4 — Compose the Definition of Done (`workflow.until`, `abort_if`, `notify_if`, `invariant`)
 
-These live under `sequence:` (Step 6). All use the same whitelisted expression grammar over evaluator
-**names** (NOT arbitrary code):
+The `until` is the top-level condition of the `workflow:` term (Step 6); the others are top-level keys. All use the
+same whitelisted condition grammar over evaluator **names** (NOT arbitrary code):
 
-- **`done_if`** — the success condition (exit 0). This IS your Definition of Done. A **bare evaluator
+- **`workflow.until`** — the success condition (exit 0). This IS your Definition of Done. A **bare evaluator
   name** is its `met` bool; compose with `AND`/`OR`/`NOT` and parentheses. Aggregates: `all_goals`,
   `count_met`, `total`, `met_fraction`. Default: `all_goals`.
   - **Numeric thresholds use the dotted accessor** — `coverage.value >= 80`, NOT `coverage >= 80`.
@@ -205,7 +205,7 @@ These live under `sequence:` (Step 6). All use the same whitelisted expression g
   abort_if: "any_regressed(invariants) OR over_budget OR over_iterations OR work_time >= 28800"
   ```
 - **`notify_if`** — *optional, and the ONLY clause that does not end the run.* Same grammar; when it
-  is true rlt runs `sequence.notify.cmd` and **the loop keeps running**. A human is a side-channel,
+  is true rlt runs `notify.cmd` and **the loop keeps running**. A human is a side-channel,
   never an attempt — a loop that halts to ask is exactly the babysitting rlt exists to remove. Detectors
   are ordinary evaluators, so there is nothing new to learn.
   ```yaml
@@ -221,7 +221,7 @@ These live under `sequence:` (Step 6). All use the same whitelisted expression g
   **shell-quoted**, so **never wrap a placeholder in quotes of your own** — you would get literal
   quote characters. `notify_if` with an empty `notify.cmd` is refused at startup (nothing would
   fire); `notify:` **without** `notify_if` is valid and means "stop + notify" — a ping only when
-  `abort_if` halts, including an `abort_if` already true at launch. A `done_if` success never pings;
+  `abort_if` halts, including an `abort_if` already true at launch. The `until` holding never pings;
   for that use `hooks.on_stop`.
   - **⚠ THE MOAT — a WORKER-AUTHORED signal goes in `notify_if`, NEVER in `abort_if`.** A detector
     that reads something the worker wrote (a `blocked` evaluator over `rlt/state/BLOCKED.md`, say) hands
@@ -238,43 +238,43 @@ These live under `sequence:` (Step 6). All use the same whitelisted expression g
     so the kernel refuses the write. Under the default `isolation: none` it is a protocol boundary
     only — the worker can reach it and the ledger has no integrity check.
   - **Do not reuse one detector across clauses.** `notify_if: "stalled"` next to a
-    `{ step: worker, until: "NOT stalled", max: 3 }` entry pages the human at the attempt of the session
+    `{ until: "NOT stalled", max: 3, do: worker }` entry pages the human at the attempt of the session
     that just ran, one full cycle before the recovery step is dispatched. Either drop the `until:`
     bound, or give `notify_if` the stricter detector (`stuck.value >= 85`).
   - **Only propose a detector that resolves.** `stalled` is shipped; `stuck` and `blocked` are evaluators
     you must WRITE into `rlt/evaluators/` in Step 3 first — naming one that resolves to no file is a hard
     startup error, and `rlt doctor` will refuse the config.
-- **`invariants:`** — a list of evaluator names that must STAY met (the soundness guards). The attempt rolls
+- **`invariant.conditions:`** — a list of evaluator names that must STAY met (the soundness guards). The attempt rolls
   back any session that regresses one, and `any_regressed(invariants)` in `abort_if` gives up on it.
 
 **Never leave an autonomous loop with no ceiling at all.** If you drop `over_cost` for codex/copilot,
-you MUST keep `over_budget` (with a real `sequence.limits.tokens`) in its place. **Never put an evaluator
-that only bounds an entry's `until:` (like `stalled`) into `done_if`** — the loop would "succeed" by
+you MUST keep `over_budget` (with a real `limits.tokens`) in its place. **Never put an evaluator
+that only bounds an entry's `until:` (like `stalled`) into the top-level `until`** — the loop would "succeed" by
 getting stuck.
 
-## Step 4.5 — Design the steps and the sequence
+## Step 4.5 — Design the atoms and the term
 
-This is what's new and powerful. A **step** is a role (an agent, a model and an effort, declared under
-`roles:`) plus its prompts; a **sequence** is a repeating list of entries over those steps. Most projects need just one plain `worker` step. Reach
+This is what's new and powerful. An **agent atom** is a role (an agent, a model and an effort, declared under
+`roles:`) plus its prompts; the **term** under `workflow:` is a top-level `until` over a `seq` of entries naming those
+atoms. Most projects need just one plain `worker` atom. Reach
 for more when the run risks going down a rabbit hole.
 
-- **`steps:`** — a palette. Each NAME maps to a body of *overrides* over `defaults:` (keys you'll use:
+- **`atoms:`** — the named atoms. Each NAME maps to a body of *overrides* over `defaults:` (keys you'll use:
   `role` (default `worker`), `worker_args`, `state`, `role_prompt`, `prompt`, `stage_only` — an
   unknown key is a hard error). `prompt:` is ADDITIVE to the composed prompt; `role_prompt:` is a
-  generic ROLE framing composed *above* `prompt:` (e.g. a red-team "reconsider" step). `stage_only:
-  true` means no evaluators run after that step, so nothing merges — its work **stages**, and the next
-  verified step attempts the whole span.
-- **`sequence.steps:`** — a list of entries, each one of:
-  - `NAME` — run that step once (shorthand for `{ step: NAME }`)
-  - `{ step: NAME, times: N }` — run it exactly N times, then move on
-  - `{ step: NAME, until: <expr>, max: N }` — repeat it until the condition holds, at most N times;
-    `<expr>` is the Step-4 grammar (e.g. `until: "NOT stalled"`), checked AFTER each dispatch
+  generic ROLE framing composed *above* `prompt:` (e.g. a red-team "reconsider" atom). `stage_only:
+  true` means no evaluators run after that atom, so nothing merges — its work **stages**, and the next
+  verified atom attempts the whole span.
+- **`workflow: { until: <condition>, do: { seq: [entries] } }`** — the entries, each one of:
+  - `NAME` — run that atom once per lap (to run it N times, name it N times)
+  - `{ until: <condition>, max: N, do: NAME }` — repeat it until the condition holds, at most N times;
+    the condition is the Step-4 grammar (e.g. `until: "NOT stalled"`), checked AFTER each dispatch
 
-  `times:` and `until:`+`max:` are alternatives, and both bounds are mandatory — rlt refuses an
-  unbounded or zero repetition at startup. There is **no `if:`**: a lap dispatches every entry, in
-  order. Conditional flow is a workflow in Rust (the driver API), not this file.
+  The bound is mandatory — rlt refuses an unbounded or zero repetition at startup. There is **no `when:`** in
+  the loop shape: a lap dispatches every entry, in order. Conditional flow is a workflow in Rust (the driver API),
+  or the process shape — not this file.
 
-  The sequence repeats from the top, forever, until `done_if` fires (exit 0) or `abort_if` (exit 3).
+  The `seq` repeats from the top, forever, until the top-level `until` holds (exit 0) or `abort_if` (exit 3).
 
 **The headline pattern — vendor-diverse reconsider.** When a run stalls, a step-back on a *different
 vendor* breaks the local optimum better than the same vendor's stronger model — a Claude rabbit hole
@@ -283,20 +283,22 @@ the cost argument. Offer this when the project is open-ended/research-shaped:
 
 ```yaml
 roles:
-  worker:     { agent: "claude" }
-  reconsider: { agent: "codex" }   # a DIFFERENT vendor — perspective diversity
-steps:
+  worker: { agent: "claude" }
+  reconsider: { agent: "codex" }     # a DIFFERENT vendor — perspective diversity
+atoms:
   worker: {}                       # pure defaults, on the role `worker` — the grunt worker
   reconsider:
     role: reconsider
     prompt: >
       Assume the current approach is wrong. Name 2-3 fundamentally different approaches, pick one,
       and write the rejected ones and WHY into your scratch note — rlt will persist them.
-    stage_only: true              # stages; the next worker step attempts it
-sequence:
-  steps:
-    - { step: worker, until: "NOT stalled", max: 4 }   # up to 4 tries, stop early if it's moving
-    - reconsider                                       # reached only when 4 tries stayed stalled
+    stage_only: true              # stages; the next worker session attempts it
+workflow:
+  until: all_goals
+  do:
+    seq:
+      - { until: "NOT stalled", max: 4, do: worker }   # up to 4 tries, stop early if it's moving
+      - reconsider                                     # reached only when 4 tries stayed stalled
 ```
 
 `stalled` is the library evaluator (it reads the evaluation history). Naming it in an `until:` puts the
@@ -379,21 +381,18 @@ defaults:
 evaluator:
   timeout: 300                           # seconds, EVERY evaluator (script + LLM)
 
-steps:
+atoms:
   worker: {}                             # add more only if Step 4.5 designed them
   # a step may also carry `prompt:` (its specific ask) and `role_prompt:` (generic role framing,
   # e.g. a "reconsider" red-team step: { stage_only: true, role_prompt: "...", prompt: "..." })
 
-sequence:
-  steps:
-    - "worker"
-  limits:                                # run ceilings — omit a key or use null for "unlimited"
-    tokens: <int or null>                # output-token ceiling → over_budget. Works on ALL agents.
-    # cost: <dollars or null>            # → over_cost. CLAUDE-ONLY, all-Claude sequences only.
-    sessions: <int or null>              # worker-session cap → over_iterations (or `rlt run --max-sessions <n>`)
-  invariants: [<evaluator names that must STAY met>]
-  done_if: "<expression over evaluator names>"
-  abort_if: "<ceiling expression>"       # see Step 4
+invariant:
+  conditions: [<evaluator names that must STAY met>]
+limits:                                  # run ceilings — omit a key or use null for "unlimited"
+  tokens: <int or null>                  # output-token ceiling → over_budget. Works on ALL agents.
+    # cost: <dollars or null>            # → over_cost. CLAUDE-ONLY, all-Claude workflows only.
+  sessions: <int or null>                # worker-session cap → over_iterations (or `rlt run --max-sessions <n>`)
+abort_if: "<ceiling expression>"         # see Step 4
   # notify_if: "stalled"                 # optional PING that does NOT stop the loop — see Step 4.
   #                                      # `stalled` is shipped; a `stuck`/`blocked` detector must be
   #                                      # AUTHORED in rlt/evaluators/ first, or startup hard-errors.
@@ -403,7 +402,10 @@ sequence:
 # heartbeat_secs: 30
 # watchdog: { idle_secs: 900, cpu_grace: 180 }
 # ratelimit_backoff_secs: 1800           # claude + codex; copilot cannot flag a rate-limit
-summary: { enabled: true, min_interval_secs: 300 }   # runs on the role `ruler` (no model: here)
+workflow:
+  until: "<expression over evaluator names>"
+  do: worker
+summary: { enabled: true, min_interval_secs: 300 }     # runs on the role `ruler` (no model: here)
 # hooks + prompt_includes: ONLY if Step 4.7 wired tools the user confirmed
 ```
 
@@ -414,7 +416,7 @@ Agent-specific reminders (Step 0): **codex** — no `model:` in any codex role (
 ### `rlt/evaluators/<name>.sh` and `rlt/evaluators/<name>.md`
 
 Write one file per evaluator you derived in Step 2 (skip any you're reusing from the library). `chmod +x`
-the `.sh` scripts. Reference each by its bare name in `done_if` / `abort_if` / `invariants`.
+the `.sh` scripts. Reference each by its bare name in the `until` / `abort_if` / `invariant.conditions`.
 
 ### `rlt/RLT.md` — the stable scope (committed) and `rlt/state/STATE.md` — the forward advice
 
@@ -438,7 +440,7 @@ runs the session on a throwaway branch, and keeps it only if the evaluators pass
 
 ## Step 7 — Validate: `rlt doctor`, then `rlt plan`
 
-**`rlt doctor` first — it is the check that catches a loop file the chosen agent(s) cannot honour**
+**`rlt doctor` first — it is the check that catches a loop-shaped workflow file the chosen agent(s) cannot honour**
 (a cost guard on a codex step, a model name codex will reject, a stray `effort:`). It verifies every
 agent the file names is installed AND that every key you wrote is one that agent can deliver:
 ```bash
@@ -469,7 +471,7 @@ To stop / steer:
   rlt stop               # graceful stop at the next session boundary
   rlt send inject "…"    # high-priority instruction for the next session
 
-The loop stops when:  <done_if>
+The loop stops when:  <until>
 ```
 
 (If `rlt` is not on PATH, tell them to install it — the install script or GitHub Releases, see

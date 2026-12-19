@@ -4,7 +4,7 @@ Make a machine, run the lane on it, bring the clone back, remove the machine. `<
 four commands are all `rlt` needs.
 
 ```yaml
-parallel:
+lanes:
   max: 3
   target:
     kind: command

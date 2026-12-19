@@ -1,5 +1,6 @@
-//! `rlt check <loop file>` — validate a loop file and the evaluators it names exactly as `rlt run` does at startup,
-//! and report EVERY problem at once, each at its dotted config path. Runs no evaluator and no agent
+//! `rlt check <workflow file>` — validate a workflow file of the loop shape (lowered onto the loop engine) and the
+//! evaluators it names exactly as `rlt run` does at startup, and report EVERY problem at once, each at its dotted path
+//! in the file. Runs no evaluator and no agent
 //! (the only subprocess is each agent CLI's `--version`, the same probe startup makes).
 //!
 //! Startup refuses at the first error of each stage; that is right for a run and wrong for a
@@ -12,6 +13,7 @@ use crate::assembly::{self, Assembly};
 use crate::core::config::RelentlessConfig;
 use crate::core::model::Evaluator;
 use crate::problem::{self, Problem};
+use crate::workflow::term::{dotted, WorkflowFile};
 use serde::Serialize;
 use serde_yaml::Value as Yaml;
 use std::path::Path;
@@ -57,7 +59,7 @@ impl Validation {
     }
 }
 
-/// Run every startup check on the loop file `config` for the project at `project` (its inputs resolved
+/// Run every startup check on the workflow file `config` (of the loop shape) for the project at `project` (its inputs resolved
 /// against `config_base`, the file's folder), collecting all problems.
 pub fn validate(config_base: &Path, config: &Path, project: &Path) -> Validation {
     let mut v = Validation::default();
@@ -139,8 +141,21 @@ fn parse(config: &Path, problems: &mut Vec<Problem>) -> Option<RelentlessConfig>
         problems.push(Problem::new(doc.as_ref().map(removed_key_path).unwrap_or_default(), format!("{e:#}")));
         return None;
     }
-    let first = match serde_path_to_error::deserialize::<_, RelentlessConfig>(serde_yaml::Deserializer::from_str(&text)) {
-        Ok(cfg) => return Some(cfg),
+    let file = parse_file(&text, doc, problems)?;
+    match crate::workflow::term::to_loop(&file) {
+        Ok(cfg) => Some(cfg),
+        Err(p) => {
+            problems.extend(p);
+            None
+        }
+    }
+}
+
+/// The workflow file, listing EVERY parse problem; when the only problems were unknown keys or refused values, they
+/// are set aside (their keys fall back to their defaults) so the later stages still run.
+fn parse_file(text: &str, doc: Option<Yaml>, problems: &mut Vec<Problem>) -> Option<WorkflowFile> {
+    let first = match serde_path_to_error::deserialize::<_, WorkflowFile>(serde_yaml::Deserializer::from_str(text)) {
+        Ok(f) => return Some(f),
         Err(e) => e,
     };
     let Some(mut doc) = doc else {
@@ -165,8 +180,8 @@ fn parse(config: &Path, problems: &mut Vec<Problem>) -> Option<RelentlessConfig>
     // default), so one bad value does not hide the problems behind it. Bounded: every round
     // removes a key, and a refusal that names no removable key ends it.
     for _ in 0..MAX_PARSE_ROUNDS {
-        match serde_path_to_error::deserialize::<_, RelentlessConfig>(doc.clone()) {
-            Ok(cfg) => return Some(cfg),
+        match serde_path_to_error::deserialize::<_, WorkflowFile>(doc.clone()) {
+            Ok(f) => return Some(f),
             Err(e) => {
                 let at = dotted(e.path());
                 problems.push(Problem::new(at.clone(), e.inner().to_string()));
@@ -182,25 +197,16 @@ fn parse(config: &Path, problems: &mut Vec<Problem>) -> Option<RelentlessConfig>
 /// How many refused values one `rlt check` sets aside before giving up on the parse.
 const MAX_PARSE_ROUNDS: usize = 64;
 
-/// `serde_path_to_error`'s path in our spelling: the root (`.`) is the empty string.
-fn dotted(p: &serde_path_to_error::Path) -> String {
-    match p.to_string().as_str() {
-        "." => String::new(),
-        s => s.to_string(),
-    }
-}
-
-/// Where a removed `wall_hours` sits: the `limits` key, else the expression that uses it.
+/// Where a removed `wall_hours` sits: the `limits` key, else the condition that uses it.
 fn removed_key_path(doc: &Yaml) -> String {
-    let seq = &doc["sequence"];
-    if !seq["limits"]["wall_hours"].is_null() {
-        return "sequence.limits.wall_hours".into();
+    if !doc["limits"]["wall_hours"].is_null() {
+        return "limits.wall_hours".into();
     }
-    ["done_if", "abort_if", "notify_if"]
-        .iter()
-        .find(|k| seq[**k].as_str().is_some_and(|e| e.contains("wall_hours")))
-        .map(|k| format!("sequence.{k}"))
-        .unwrap_or_else(|| "sequence".into())
+    let uses = |v: &Yaml| v.as_str().is_some_and(|e| e.contains("wall_hours"));
+    if uses(&doc["workflow"]["until"]) {
+        return "workflow.until".into();
+    }
+    ["abort_if", "notify_if"].iter().find(|k| uses(&doc[**k])).map(|k| k.to_string()).unwrap_or_default()
 }
 
 /// Delete the key at a dotted path (`a.b[1].c`) from a YAML document. Returns whether a key was
@@ -223,7 +229,7 @@ fn remove_at(doc: &mut Yaml, path: &str) -> bool {
     }
 }
 
-/// `rlt check <loop file> [--json]`: print the result and return whether the file is valid.
+/// `rlt check <workflow file> [--json]`: print the result and return whether the file is valid.
 pub fn run(config_base: &Path, config: &Path, project: &Path, json: bool) -> anyhow::Result<bool> {
     let v = validate(config_base, config, project);
     let r = v.report(config);

@@ -1,4 +1,4 @@
-//! `rlt schema loop` is checked by an INDEPENDENT validator (the `jsonschema` crate), never by rlt's own
+//! `rlt schema workflow` is checked by an INDEPENDENT validator (the `jsonschema` crate), never by rlt's own
 //! walker: the claim under test is that the published schema says what the parser does.
 //!
 //! Two directions, both against real files: every config rlt SHIPS (the examples, and what
@@ -12,9 +12,9 @@ use assert_cmd::cargo::CommandCargoExt;
 use std::path::Path;
 use std::process::Command;
 
-/// The schema exactly as a consumer gets it: the stdout of `rlt schema loop`.
+/// The schema exactly as a consumer gets it: the stdout of `rlt schema workflow`.
 fn published_schema() -> serde_json::Value {
-    let out = Command::cargo_bin("rlt").unwrap().args(["schema", "loop"]).output_bounded().unwrap();
+    let out = Command::cargo_bin("rlt").unwrap().args(["schema", "workflow"]).output_bounded().unwrap();
     assert!(out.status.success(), "rlt schema failed: {}", String::from_utf8_lossy(&out.stderr));
     serde_json::from_slice(&out.stdout).expect("rlt schema prints JSON")
 }
@@ -48,6 +48,12 @@ fn the_shipped_examples_validate() {
         "examples/hello-loop/rlt/loop.yaml",
         "examples/p-vs-np/rlt/loop.yaml",
         "examples/quality-gates/rlt/loop.yaml",
+        "examples/hello/process.yaml",
+        "examples/mixed-agents/process.yaml",
+        "examples/parallel/process.yaml",
+        "examples/parallel-steps/process.yaml",
+        "examples/process/process.yaml",
+        "examples/remote-session/process.yaml",
     ] {
         let text = std::fs::read_to_string(root.join(rel)).unwrap();
         let errs = errors(&v, &text);
@@ -84,9 +90,9 @@ fn a_misspelled_key_fails_both_the_schema_and_the_parser() {
     for bad in [
         "projet: \"p\"\n",
         "defaults: { agnet: \"claude\" }\n",
-        "steps: { w: { evaluator_model: \"x\" } }\n",
-        "sequence: { steps: [{ step: \"w\", tims: 2 }] }\n",
-        "sequence: { limits: { token: 5 } }\n",
+        "atoms: { w: { evaluator_model: x } }\n",
+        "workflow: { until: all_goals, do: { seq: [{ tims: 2, do: w }] } }\n",
+        "limits: { token: 5 }\n",
         "evaluators: { cc: { metric: { idd: \"a.b\" }, max: 1 } }\n",
         "evaluators: { q: { score: { definition: \"swe-default\", version: \"2\", name: \"x\" } } }\n",
         "context: [{ path: \"/kb\", as: \"kb\", mod: \"ro\" }]\n",
@@ -102,7 +108,7 @@ fn a_misspelled_key_fails_both_the_schema_and_the_parser() {
     }
 }
 
-/// The keys a loop file no longer has — the project's name (its folder's), and an agent, model or effort anywhere but
+/// The keys a workflow file no longer has — the project's name (its folder's), and an agent, model or effort anywhere but
 /// under `roles:` — are refused by the schema and the parser alike; their `roles:` form is accepted by both.
 #[test]
 fn the_removed_keys_are_refused_and_roles_take_their_place() {
@@ -112,8 +118,8 @@ fn the_removed_keys_are_refused_and_roles_take_their_place() {
         "defaults: { agent: \"claude\" }\n",
         "defaults: { model: \"m\", effort: \"high\" }\n",
         "evaluator: { agent: \"claude\", model: \"m\" }\n",
-        "steps: { w: { agent: \"codex\" } }\n",
-        "steps: { w: { model: \"m\" } }\n",
+        "atoms: { w: { agent: codex } }\n",
+        "atoms: { w: { model: m } }\n",
     ] {
         assert!(!errors(&v, gone).is_empty(), "the schema must reject:\n{gone}");
         let tmp = tempfile::tempdir().unwrap();
@@ -122,8 +128,8 @@ fn the_removed_keys_are_refused_and_roles_take_their_place() {
         let err = relentless::core::config::RelentlessConfig::load(&p, tmp.path()).expect_err("the parser must reject it too");
         assert!(format!("{err:#}").contains("unknown field"), "{err:#}");
     }
-    let roles = "roles: { worker: { agent: \"claude\", model: \"m\", effort: \"high\" }, ruler: { agent: \"claude\" }, other: { agent: \"claude\" } }\n\
-                 steps: { w: { role: \"other\" } }\n";
+    let roles = "roles: { worker: { agent: claude, model: m, effort: high }, ruler: { agent: claude }, other: { agent: claude } }\n\
+                 atoms: { w: { role: other } }\n";
     let errs = errors(&v, roles);
     assert!(errs.is_empty(), "{}", errs.join("\n"));
     assert!(errors(&v, "roles: { file: \"tools.yaml\", names: [worker] }\n").is_empty(), "the file form");
@@ -133,7 +139,7 @@ fn the_removed_keys_are_refused_and_roles_take_their_place() {
 /// The good twin of the test above, so a schema that rejects EVERYTHING cannot pass it.
 #[test]
 fn a_minimal_config_validates() {
-    assert!(errors(&validator(), "steps: { w: {} }\n").is_empty());
+    assert!(errors(&validator(), "atoms: { w: {} }\n").is_empty());
 }
 
 /// The run-level confinement keys, each in the shape the docs show, validate.

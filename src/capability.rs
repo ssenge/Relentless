@@ -307,7 +307,9 @@ fn step_demands(cfg: &RelentlessConfig, step_name: &str, a: &mut Assessment) {
     // Protected paths (`write_deny`): a pattern this tier cannot enforce in the kernel is
     // REFUSED here rather than silently left to the attempt alone; under `none` it is a warning,
     // because there the attempt check is the whole mechanism and says so.
-    let deny_at = at("write_deny", !body.write_deny.is_empty(), !cfg.defaults.write_deny.is_empty());
+    let deny_at = if body.write_deny.is_empty() { "invariant.protected".to_string() } else {
+        format!("atoms.{step_name}.invariant.protected")
+    };
     match crate::protect::check_step(step_name, step.isolation, &step.write_deny) {
         Err(found) => a.problems.extend(found.into_iter().map(|m| Problem::new(deny_at.clone(), m))),
         Ok(Some(w)) => a.warnings.push(Problem::new(deny_at, w)),
@@ -325,7 +327,7 @@ fn origin(cfg: &RelentlessConfig, step: &str, key: &str, in_body: bool, in_defau
         return format!("roles.{role}.{key}");
     }
     if in_body {
-        format!("steps.{step}.{key}")
+        format!("atoms.{step}.{key}")
     } else if in_defaults {
         format!("defaults.{key}")
     } else {
@@ -336,11 +338,11 @@ fn origin(cfg: &RelentlessConfig, step: &str, key: &str, in_body: bool, in_defau
 /// Where a spend guard is switched on: its `limits:` key when set, else the expression naming it.
 fn guard_at(cfg: &RelentlessConfig, limit_set: bool, key: &str, term: &str) -> String {
     if limit_set {
-        format!("sequence.limits.{key}")
+        format!("limits.{key}")
     } else if cfg.sequence.done_if.contains(term) {
-        "sequence.done_if".into()
+        "workflow.until".into()
     } else {
-        "sequence.abort_if".into()
+        "abort_if".into()
     }
 }
 
@@ -350,7 +352,7 @@ mod tests {
     use crate::core::model::{Evaluator, EvaluatorKind, Lifecycle};
 
     fn cfg_yaml(body: &str) -> RelentlessConfig {
-        let mut cfg: RelentlessConfig = serde_yaml::from_str(body).expect("test config parse");
+        let mut cfg: RelentlessConfig = crate::workflow::term::loop_config(body).expect("test config parse");
         assert!(cfg.apply_roles(Path::new(".")).is_empty(), "the test config's roles must apply");
         cfg
     }
@@ -404,9 +406,11 @@ mod tests {
     #[test]
     fn a_cost_guard_on_an_agent_that_cannot_self_cap_is_refused() {
         let cfg = cfg_yaml(
-            "\
-             roles: { worker: { agent: codex }, ruler: { agent: claude } }\nsummary: { enabled: false }\nsteps: { work: {} }\n\
-             sequence: { steps: [work], limits: { cost: 5.0 } }\n",
+            "roles: { worker: { agent: codex }, ruler: { agent: claude } }\n\
+             summary: { enabled: false }\n\
+             atoms: { work: {} }\n\
+             limits: { cost: 5.0 }\n\
+             workflow: { until: all_goals, do: { seq: [work] } }\n",
         );
         let err = check(&cfg, &[script_evaluator("g")], Path::new(".")).unwrap_err().to_string();
         assert!(err.contains("limits.cost"), "must name the offending key:\n{err}");
@@ -420,9 +424,11 @@ mod tests {
     #[test]
     fn a_cost_guard_on_a_self_capping_agent_is_allowed() {
         let cfg = cfg_yaml(
-            "\
-             roles: { worker: { agent: copilot }, ruler: { agent: claude } }\nsummary: { enabled: false }\nsteps: { work: {} }\n\
-             sequence: { steps: [work], limits: { cost: 5.0 } }\n",
+            "roles: { worker: { agent: copilot }, ruler: { agent: claude } }\n\
+             summary: { enabled: false }\n\
+             atoms: { work: {} }\n\
+             limits: { cost: 5.0 }\n\
+             workflow: { until: all_goals, do: { seq: [work] } }\n",
         );
         check(&cfg, &[script_evaluator("g")], Path::new("."))
             .expect("copilot self-caps (--max-ai-credits), so an inert dollar guard only warns");
@@ -433,8 +439,11 @@ mod tests {
     #[test]
     fn an_agent_that_cannot_be_confined_is_refused_a_confinement_tier() {
         let yaml = |iso: &str| cfg_yaml(&format!(
-            "roles: {{ worker: {{ agent: opencode }}, ruler: {{ agent: claude }} }}\ndefaults: {{ isolation: {iso} }}\n\
-             summary: {{ enabled: false }}\nsteps: {{ work: {{}} }}\nsequence: {{ steps: [work] }}\n"));
+            "roles: {{ worker: {{ agent: opencode }}, ruler: {{ agent: claude }} }}\n\
+             defaults: {{ isolation: \"{iso}\" }}\n\
+             summary: {{ enabled: false }}\n\
+             atoms: {{ work: {{}} }}\n\
+             workflow: {{ until: all_goals, do: {{ seq: [work] }} }}\n"));
         let err = check(&yaml("sandbox"), &[script_evaluator("g")], Path::new(".")).unwrap_err().to_string();
         assert!(err.contains("opencode") && err.contains("shared background server"), "{err}");
         assert!(err.contains("isolation: sandbox"), "must name the tier:\n{err}");
@@ -448,9 +457,10 @@ mod tests {
     #[test]
     fn a_model_effort_pair_the_agent_cannot_combine_is_refused() {
         let bad = cfg_yaml(
-            "\
-             roles: { worker: { agent: copilot, model: auto, effort: high }, ruler: { agent: claude } }\nsummary: { enabled: false }\nsteps: { work: {} }\n\
-             sequence: { steps: [work] }\n",
+            "roles: { worker: { agent: copilot, model: auto, effort: high }, ruler: { agent: claude } }\n\
+             summary: { enabled: false }\n\
+             atoms: { work: {} }\n\
+             workflow: { until: all_goals, do: { seq: [work] } }\n",
         );
         let err = check(&bad, &[script_evaluator("g")], Path::new(".")).unwrap_err().to_string();
         assert!(err.contains("model: auto"), "must name the offending pair:\n{err}");
@@ -458,16 +468,18 @@ mod tests {
 
         // …and each key ALONE is still fine — this must not become a blanket ban.
         let auto_no_effort = cfg_yaml(
-            "\
-             roles: { worker: { agent: copilot, model: auto, effort: \"\" }, ruler: { agent: claude } }\nsummary: { enabled: false }\nsteps: { work: {} }\n\
-             sequence: { steps: [work] }\n",
+            "roles: { worker: { agent: copilot, model: auto, effort: \"\" }, ruler: { agent: claude } }\n\
+             summary: { enabled: false }\n\
+             atoms: { work: {} }\n\
+             workflow: { until: all_goals, do: { seq: [work] } }\n",
         );
         check(&auto_no_effort, &[script_evaluator("g")], Path::new(".")).expect("`auto` with no effort is the default, and works");
 
         let named_model_with_effort = cfg_yaml(
-            "\
-             roles: { worker: { agent: copilot, model: claude-sonnet-4.5, effort: high }, ruler: { agent: claude } }\nsummary: { enabled: false }\nsteps: { work: {} }\n\
-             sequence: { steps: [work] }\n",
+            "roles: { worker: { agent: copilot, model: claude-sonnet-4.5, effort: high }, ruler: { agent: claude } }\n\
+             summary: { enabled: false }\n\
+             atoms: { work: {} }\n\
+             workflow: { until: all_goals, do: { seq: [work] } }\n",
         );
         check(&named_model_with_effort, &[script_evaluator("g")], Path::new(".")).expect("a concrete model may carry an effort");
     }
@@ -479,8 +491,10 @@ mod tests {
     #[test]
     fn an_llm_evaluator_demand_lands_on_the_ruler_not_the_worker() {
         let cfg = cfg_yaml(
-            "\
-             roles: { worker: { agent: codex }, ruler: { agent: claude } }\nsummary: { enabled: true }\nsteps: { work: {} }\nsequence: { steps: [work] }\n",
+            "roles: { worker: { agent: codex }, ruler: { agent: claude } }\n\
+             summary: { enabled: true }\n\
+             atoms: { work: {} }\n\
+             workflow: { until: all_goals, do: { seq: [work] } }\n",
         );
         check(&cfg, &[llm_evaluator("rubric")], Path::new(".")).expect("the ruler (claude) hosts the one-shot; the codex worker is irrelevant");
     }
@@ -489,9 +503,11 @@ mod tests {
     #[test]
     fn claude_satisfies_a_fully_loaded_config() {
         let cfg = cfg_yaml(
-            "\
-             roles: { worker: { agent: claude, effort: max }, ruler: { agent: claude } }\nsummary: { enabled: true }\nsteps: { work: {} }\n\
-             sequence: { steps: [work], limits: { cost: 5.0, tokens: 10 } }\n",
+            "roles: { worker: { agent: claude, effort: max }, ruler: { agent: claude } }\n\
+             summary: { enabled: true }\n\
+             atoms: { work: {} }\n\
+             limits: { cost: 5.0, tokens: 10 }\n\
+             workflow: { until: all_goals, do: { seq: [work] } }\n",
         );
         check(&cfg, &[llm_evaluator("rubric"), script_evaluator("build")], Path::new(".")).expect("claude does it all");
     }
@@ -500,8 +516,10 @@ mod tests {
     #[test]
     fn a_modest_config_runs_on_any_agent() {
         let cfg = cfg_yaml(
-            "\
-             roles: { worker: { agent: codex }, ruler: { agent: claude } }\nsummary: { enabled: false }\nsteps: { work: {} }\nsequence: { steps: [work] }\n",
+            "roles: { worker: { agent: codex }, ruler: { agent: claude } }\n\
+             summary: { enabled: false }\n\
+             atoms: { work: {} }\n\
+             workflow: { until: all_goals, do: { seq: [work] } }\n",
         );
         check(&cfg, &[script_evaluator("g")], Path::new(".")).expect("nothing demanded, nothing refused");
     }
@@ -512,10 +530,11 @@ mod tests {
     #[test]
     fn the_check_is_per_step() {
         let cfg = cfg_yaml(
-            "\
-             roles: { worker: { agent: claude }, ruler: { agent: claude }, build: { agent: codex } }\nsummary: { enabled: false }\n\
-             steps: { plan: {}, build: { role: build } }\n\
-             sequence: { steps: [plan, build], limits: { cost: 5.0 } }\n",
+            "roles: { worker: { agent: claude }, ruler: { agent: claude }, build: { agent: codex } }\n\
+             summary: { enabled: false }\n\
+             atoms: { plan: {}, build: { role: build } }\n\
+             limits: { cost: 5.0 }\n\
+             workflow: { until: all_goals, do: { seq: [plan, build] } }\n",
         );
         let err = check(&cfg, &[script_evaluator("g")], Path::new(".")).unwrap_err().to_string();
         assert!(err.contains("build"), "must name the codex STEP:\n{err}");
@@ -532,27 +551,32 @@ mod tests {
     #[test]
     fn each_problem_is_located_where_it_is_configured() {
         let cfg = cfg_yaml(
-            "roles: { worker: { agent: codex }, ruler: { agent: claude }, b: { agent: codex, effort: \"\" }, c: { agent: copilot, model: auto, effort: high } }\nsummary: { enabled: false }\n\
-             steps: { b: { role: b }, c: { role: c } }\n\
-             sequence: { steps: [b], limits: { cost: 1.0 } }\n",
+            "roles: { worker: { agent: codex }, ruler: { agent: claude }, b: { agent: codex, effort: \"\" }, c: { agent: copilot, model: auto, effort: high } }\n\
+             summary: { enabled: false }\n\
+             atoms: { b: { role: b }, c: { role: c } }\n\
+             limits: { cost: 1.0 }\n\
+             workflow: { until: all_goals, do: { seq: [b] } }\n",
         );
         // b: codex, no dollar reporting, no self-cap → at the limits key; c: copilot auto+effort → at its effort.
-        assert_eq!(problem_paths(&cfg), ["sequence.limits.cost", "roles.c.effort"]);
+        assert_eq!(problem_paths(&cfg), ["limits.cost", "roles.c.effort"]);
 
         let cfg = cfg_yaml(
-            "roles: { worker: { agent: codex }, ruler: { agent: claude } }\nsummary: { enabled: false }\n\
-             steps: { w: {} }\nsequence: { steps: [w], abort_if: \"over_cost\" }\n",
+            "roles: { worker: { agent: codex }, ruler: { agent: claude } }\n\
+             summary: { enabled: false }\n\
+             atoms: { w: {} }\n\
+             abort_if: over_cost\n\
+             workflow: { until: all_goals, do: { seq: [w] } }\n",
         );
-        assert_eq!(problem_paths(&cfg), ["sequence.abort_if"], "no limit set → the expression naming the guard");
-        assert_eq!(guard_at(&cfg, false, "cost", "over_cost"), "sequence.abort_if");
-        let cfg = cfg_yaml("sequence: { done_if: \"over_cost\" }\n");
-        assert_eq!(guard_at(&cfg, false, "cost", "over_cost"), "sequence.done_if");
+        assert_eq!(problem_paths(&cfg), ["abort_if"], "no limit set → the expression naming the guard");
+        assert_eq!(guard_at(&cfg, false, "cost", "over_cost"), "abort_if");
+        let cfg = cfg_yaml("workflow: { until: over_cost, do: { seq: [] } }\n");
+        assert_eq!(guard_at(&cfg, false, "cost", "over_cost"), "workflow.until");
     }
 
     #[test]
     fn origin_falls_back_from_step_to_defaults_to_the_agent_choice() {
-        let cfg = cfg_yaml("roles: { s: { agent: codex } }\nsteps: { s: { role: s }, t: {} }\n");
-        assert_eq!(origin(&cfg, "s", "isolation", true, true), "steps.s.isolation");
+        let cfg = cfg_yaml("roles: { s: { agent: codex } }\natoms: { s: { role: s }, t: {} }\n");
+        assert_eq!(origin(&cfg, "s", "isolation", true, true), "atoms.s.isolation");
         assert_eq!(origin(&cfg, "s", "isolation", false, true), "defaults.isolation");
         assert_eq!(origin(&cfg, "s", "effort", false, false), "roles.s.agent");
         assert_eq!(origin(&cfg, "s", "effort", true, false), "roles.s.effort");
@@ -564,7 +588,7 @@ mod tests {
     #[test]
     fn an_unknown_agent_is_located_and_check_bails_with_it_alone() {
         // `roles:` refuses an unknown agent at load; set past it, the agents are found where the roles put them
-        let mut cfg = cfg_yaml("roles: { w: { agent: claude } }\nsteps: { w: { role: w } }\n");
+        let mut cfg = cfg_yaml("roles: { w: { agent: claude } }\natoms: { w: { role: w } }\n");
         cfg.evaluator.agent = "robot".into();
         cfg.steps.get_mut("w").unwrap().agent = Some("droid".into());
         let a = assess(&cfg, &[], Path::new("."));

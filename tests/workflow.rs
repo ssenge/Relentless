@@ -129,7 +129,7 @@ fn a_failed_check_is_repaired_and_the_critic_runs_only_after_it() {
     let outcome = f.task(&task("1 Build").critic(critic()).repairs(2)).unwrap();
     f.flush().unwrap();
     assert_eq!(outcome, Outcome::Done);
-    assert_eq!(kinds(&f, "1 Build"), ["retry", "done"]);
+    assert_eq!(kinds(&f, "1 Build"), ["round", "done"]);
     assert_eq!(critic_calls(tmp.path()).len(), 1, "the critic ran once, after the check was met");
     assert_eq!(git(tmp.path(), &["show", "main:work.log"]).lines().count(), 2, "both sessions' work landed");
     let briefs = std::fs::read_to_string(tmp.path().join(".git/rlt-worker.args")).unwrap();
@@ -146,7 +146,7 @@ fn a_critic_point_left_after_its_round_is_accepted_and_returned() {
     let outcome = f.task(&task("1 Build").critic(critic()).repairs(2)).unwrap();
     f.flush().unwrap();
     assert!(matches!(outcome, Outcome::Accepted(ref p) if p.contains("fix A")), "{outcome:?}");
-    assert_eq!(kinds(&f, "1 Build"), ["retry", "accepted", "done"]);
+    assert_eq!(kinds(&f, "1 Build"), ["round", "accepted", "done"]);
     let calls = critic_calls(tmp.path());
     assert_eq!(calls.len(), 2);
     assert!(calls[1].contains("This is a re-review") && calls[1].contains("fix A"));
@@ -168,7 +168,7 @@ fn a_climbing_task_that_ends_unmet_returns_why_with_its_work_kept() {
     let next = f.task(&task("1 Build").repairs(1).climbs()).unwrap();
     f.flush().unwrap();
     assert_eq!(next, Outcome::Done, "the next attempt continued from it: 3 sessions in all");
-    assert_eq!(kinds(&f, "1 Build"), ["unmet", "retry", "done"]);
+    assert_eq!(kinds(&f, "1 Build"), ["unmet", "round", "done"]);
 }
 
 /// L8-P2: a ladder's next tier continues an attempt that ended unmet, so it still gets the note at `--from`; only a

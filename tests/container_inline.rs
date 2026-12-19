@@ -62,8 +62,13 @@ fn project(root: &Path, img: &str) -> PathBuf {
         &d,
         "rlt/loop.yaml",
         &format!(
-            "roles: {{ worker: {{ agent: claude, model: fake }}, ruler: {{ agent: claude, model: fake }} }}\ndefaults: {{ isolation: container, image: \"{img}\" }}\nsteps: {{ worker: {{}} }}\n\
-             sequence: {{ steps: [worker], done_if: \"hello AND notes\", abort_if: \"over_iterations\" }}\nsummary: {{ enabled: false }}\nevaluators:\n  notes: {{ inline: true }}\n"
+            "roles: {{ worker: {{ agent: claude, model: fake }}, ruler: {{ agent: claude, model: fake }} }}\n\
+             defaults: {{ isolation: container, image: \"{img}\" }}\n\
+             atoms: {{ worker: {{}} }}\n\
+             abort_if: over_iterations\n\
+             workflow: {{ until: hello AND notes, do: {{ seq: [worker] }} }}\n\
+             summary: {{ enabled: false }}\n\
+             evaluators: {{ notes: {{ inline: true }} }}\n"
         ),
     );
     write(&d, "rlt/state/STATE.md", "work\n");

@@ -83,7 +83,7 @@ impl Groups {
 /// The refusals for ONE group: a name the grammar cannot read as a group, no members, a member listed
 /// twice. Each is `(config path, message)`; member resolution is the caller's (it owns the files).
 pub fn problems(name: &str, members: &[String]) -> Vec<(String, String)> {
-    let at = format!("sequence.groups.{name}");
+    let at = format!("groups.{name}");
     let mut out = Vec::new();
     let ident = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
@@ -226,10 +226,10 @@ mod tests {
         let p = problems("invariants", &names(&["a"]));
         assert!(p[0].1.contains("reserved"), "{p:?}");
         let p = problems("q", &[]);
-        assert_eq!(p[0].0, "sequence.groups.q");
+        assert_eq!(p[0].0, "groups.q");
         assert!(p[0].1.contains("empty"));
         let p = problems("q", &names(&["a", "b", "a"]));
-        assert_eq!(p, vec![("sequence.groups.q[2]".into(), "group `q` lists `a` twice — it would be counted twice".into())]);
+        assert_eq!(p, vec![("groups.q[2]".into(), "group `q` lists `a` twice — it would be counted twice".into())]);
     }
 
     /// `group_only` — the attempt's question: is this evaluator held only through an attempted group?

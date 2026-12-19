@@ -20,7 +20,7 @@ cat rlt/private/state.json 2>/dev/null
 The worker's own files live next door in `rlt/state/`. Reading either is always fine.)
 
 If it's missing, the loop hasn't been started — tell the user to run `/rlt:new` (to set up)
-or `rlt run rlt/loop.yaml` (if already configured; the loop file may have another name), and stop here.
+or `rlt run rlt/loop.yaml` (if already configured; the workflow file may have another name), and stop here.
 
 You can also run the dry-run scoreboard directly (re-evaluates every evaluator right now):
 ```bash
@@ -44,16 +44,16 @@ Summarize from the state JSON:
   A `worker`-origin ask does NOT block the loop (the worker asked and ended its session); a
   `driver`-origin one does. Say which. If an ask is hours old, lead with that — a forgotten ask is
   the failure mode this design deliberately accepts, and noticing it is your job.
-- **Headline**: `N/M evaluators met` and the `done_if` condition (are we close?). `done_if` is the
+- **Headline**: `N/M evaluators met` and the workflow's `until` condition (are we close?). The `until` is the
   project's Definition of Done, composed from evaluator names.
 - **Per evaluator**: name, current measure (`18/28`, `82%`, `yes`), lifecycle state
   (met ✔ / in_progress ◑ / regressed ⚠ / pending ·), and any `▲+N` delta. **Call out
   regressions loudly** — an evaluator that was met and broke is the most important signal (the attempt
   rolls that session back).
-- **Current step**: which step is running, and its **agent + model** (a mixed sequence runs
+- **Current step**: which step is running, and its **agent + model** (a mixed workflow runs
   different agents at different steps — say which one is live).
 - **Run health**: current `session`, `phase`, `idle_secs` (flag if ≥240 = possible stall),
-  `tokens_spent` vs the `sequence.limits.tokens` ceiling, `up_secs`. Note the **per-agent** token/cost
+  `tokens_spent` vs the `limits.tokens` ceiling, `up_secs`. Note the **per-agent** token/cost
   breakdown if present — a mixed run's single total is otherwise uninterpretable.
 - **Latest progress**: the `summary_cumulative` (story so far) and `summary_windowed`
   (last cycle) lines, plus the live `now`/`think` activity.
@@ -68,5 +68,5 @@ view, suggest `rlt dashboard` in a second terminal.
 - Stalled (high idle, no token growth) → the watchdog should auto-recover; if not, the
   worker may be wedged — suggest checking `rlt/private/run.log` / restarting with `rlt run rlt/loop.yaml --resume`.
 - Close to done (e.g. `met_fraction` high) → let it run.
-- Out of budget (`over_budget`) → raise `sequence.limits.tokens` in the loop file (`rlt/loop.yaml`) and restart,
+- Out of budget (`over_budget`) → raise `limits.tokens` in the workflow file (`rlt/loop.yaml`) and restart,
   or accept the partial result.

@@ -137,11 +137,11 @@ EOF
 
   cat > "$d/rlt/loop.yaml" <<EOF
 roles: { worker: { agent: claude, model: fake } }
-steps:
+atoms:
   worker: {}
-sequence:
-  steps: [worker]
-  done_if: "worked"
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 hooks:
   on_session_start: ["sh bin/rec INJECT"]
@@ -297,11 +297,11 @@ is  "…ledger finalized as stopped" \
 B="$(mkproj budget)"; : > "$B/NO_WORK"; echo 2 > "$B/WORKER_SLEEP"; echo 500 > "$B/WORKER_TOKENS"
 cat > "$B/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
-  abort_if: "over_budget"
+atoms: { worker: {} }
+abort_if: "over_budget"
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 EOF
 rlt_bg BLOOP "$B" run.log run rlt/loop.yaml --max-sessions 6
@@ -380,10 +380,10 @@ EOF
 chmod +x "$GI/bin/claude"
 cat > "$GI/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
+atoms: { worker: {} }
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 memory: { enabled: false }
 EOF
@@ -418,11 +418,12 @@ EOF
 chmod +x "$GR/rlt/evaluators/endless.sh"
 cat > "$GR/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "endless"
-  invariants: [worked]
+atoms: { worker: {} }
+invariant:
+  conditions: [worked]
+workflow:
+  until: "endless"
+  do: worker
 summary: { enabled: false }
 EOF
 echo base > "$GR/tracked.txt"
@@ -449,10 +450,10 @@ EOF
 chmod +x "$GV/bin/claude"
 cat > "$GV/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
+atoms: { worker: {} }
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 session_isolation: { red_file: "RLT_RED" }
 EOF
@@ -478,10 +479,10 @@ EOF
 chmod +x "$RL/bin/claude"
 cat > "$RL/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
+atoms: { worker: {} }
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 ratelimit_backoff_secs: 1
 hooks:
@@ -535,10 +536,10 @@ EOF
 chmod +x "$WD/bin/claude"
 cat > "$WD/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
+atoms: { worker: {} }
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 watchdog: { idle_secs: 3, cpu_grace: 2 }
 EOF
@@ -572,10 +573,10 @@ EOF
 chmod +x "$PI/bin/claude"
 cat > "$PI/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
+atoms: { worker: {} }
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 prompt_includes: ["frag.md"]
 hooks:
@@ -636,10 +637,10 @@ EOF
 rm -f "$LJ/rlt/evaluators/worked.sh"   # this project's DoD is the rubric evaluator, not the script evaluator
 cat > "$LJ/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake }, ruler: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "reviewed"
+atoms: { worker: {} }
+workflow:
+  until: "reviewed"
+  do: worker
 summary: { enabled: true, min_interval_secs: 0 }
 EOF
 rlt_do "$LJ" run rlt/loop.yaml --max-sessions 2 > "$LJ/run.log" 2>&1
@@ -674,10 +675,10 @@ cat > "$WA/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
 defaults:
   worker_args: ["--allowedTools", "Edit,Bash", "--add-dir", "SENTINEL_SRC"]
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
+atoms: { worker: {} }
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 hooks:
   on_session_start: ["sh bin/rec INJECT"]
@@ -731,10 +732,10 @@ EOF
 chmod +x "$GT/bin/claude"
 cat > "$GT/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "coverage.value >= 100 AND solved.value >= 28"
+atoms: { worker: {} }
+workflow:
+  until: "coverage.value >= 100 AND solved.value >= 28"
+  do: worker
 summary: { enabled: false }
 hooks:
   on_session_start: ["sh bin/rec INJECT"]
@@ -755,11 +756,11 @@ has "…and the compound .value DoD (AND) fires"            "$GT/run.log" "2/2 g
 OI="$(mkproj overiter)"; : > "$OI/NO_WORK"
 cat > "$OI/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
-  abort_if: "over_iterations"
+atoms: { worker: {} }
+abort_if: "over_iterations"
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 EOF
 rlt_do "$OI" run rlt/loop.yaml --max-sessions 2 > "$OI/run.log" 2>&1
@@ -774,11 +775,11 @@ WH="$(mkproj wallhours)"; : > "$WH/NO_WORK"; echo 4 > "$WH/WORKER_SLEEP"
 # that the EFFORT ceiling fires at all.
 cat > "$WH/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
-  abort_if: "work_time >= 2"
+atoms: { worker: {} }
+abort_if: "work_time >= 2"
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 EOF
 rlt_do "$WH" run rlt/loop.yaml --max-sessions 5 > "$WH/run.log" 2>&1
@@ -798,11 +799,11 @@ IDL="$(mkproj idle)"; : > "$IDL/NO_WORK"; mkdir -p "$WS/idle-home"
 printf '.obsidian/\n' >> "$IDL/.gitignore"; ( cd "$IDL" && git commit -qam "ignore .obsidian/" )
 cat > "$IDL/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
-  abort_if: "stalled"
+atoms: { worker: {} }
+abort_if: "stalled"
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 EOF
 ( cd "$IDL" && PATH="$IDL/bin:$PATH" HOME="$WS/idle-home" "$RLT" run rlt/loop.yaml --max-sessions 10 ) > "$IDL/run.log" 2>&1
@@ -878,14 +879,14 @@ NTF="$(mkproj notify)"; : > "$NTF/NO_WORK"     # `worked` never fires → only t
 mkstuck "$NTF" "no evaluator moved in 3 sessions"
 cat > "$NTF/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
-  notify_if: "stuck.value >= 85"
-  notify:
-    cooldown_sessions: 0
-    cmd: ["touch rlt/state/NOTIFIED"]
+atoms: { worker: {} }
+notify_if: "stuck.value >= 85"
+notify:
+  cooldown_sessions: 0
+  cmd: ["touch rlt/state/NOTIFIED"]
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 EOF
 rlt_do "$NTF" run rlt/loop.yaml --max-sessions 2 > "$NTF/run.log" 2>&1; NRC=$?
@@ -916,14 +917,14 @@ NCD_REASON='evaluations flat for 3 sessions; diff churning'
 mkstuck "$NCD" "$NCD_REASON"; mknotifier "$NCD"
 cat > "$NCD/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
-  notify_if: "stuck.value >= 85"
-  notify:
-    cooldown_sessions: 3
-    cmd: ["sh bin/notify {{reason}}"]
+atoms: { worker: {} }
+notify_if: "stuck.value >= 85"
+notify:
+  cooldown_sessions: 3
+  cmd: ["sh bin/notify {{reason}}"]
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 EOF
 rlt_do "$NCD" run rlt/loop.yaml --max-sessions 3 > "$NCD/run.log" 2>&1; NRC=$?
@@ -945,14 +946,14 @@ NHX_REASON='STUCK $(touch PWNED) it'\''; touch PWNED2; echo '\''`touch PWNED3` &
 mkstuck "$NHX" "$NHX_REASON"
 cat > "$NHX/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
-  notify_if: "stuck.value >= 85"
-  notify:
-    cooldown_sessions: 0
-    cmd: ["sh bin/notify {{reason}}"]
+atoms: { worker: {} }
+notify_if: "stuck.value >= 85"
+notify:
+  cooldown_sessions: 0
+  cmd: ["sh bin/notify {{reason}}"]
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 EOF
 rlt_do "$NHX" run rlt/loop.yaml --max-sessions 1 > "$NHX/run.log" 2>&1
@@ -966,13 +967,13 @@ is     "…while the literal text is delivered verbatim (§12.4 quoting, through
 NAB="$(mkproj notifystop)"; : > "$NAB/NO_WORK"; mknotifier "$NAB"
 cat > "$NAB/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
-  abort_if: "over_iterations"
-  notify:
-    cmd: ["sh bin/notify {{reason}}"]
+atoms: { worker: {} }
+abort_if: "over_iterations"
+notify:
+  cmd: ["sh bin/notify {{reason}}"]
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 EOF
 rlt_do "$NAB" run rlt/loop.yaml --max-sessions 2 > "$NAB/run.log" 2>&1
@@ -998,14 +999,14 @@ NOK="$(mkproj notifyok)"; mknotifier "$NOK"    # default worker writes did_work 
 mkstuck "$NOK" "still shouting"
 cat > "$NOK/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
-  notify_if: "stuck.value >= 85"
-  notify:
-    cooldown_sessions: 0
-    cmd: ["sh bin/notify {{reason}}"]
+atoms: { worker: {} }
+notify_if: "stuck.value >= 85"
+notify:
+  cooldown_sessions: 0
+  cmd: ["sh bin/notify {{reason}}"]
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 EOF
 rlt_do "$NOK" run rlt/loop.yaml --max-sessions 3 > "$NOK/run.log" 2>&1
@@ -1035,13 +1036,13 @@ NBL_BLOCKER='MISSING CREDENTIAL: I need the prod deploy key to continue'
 printf '%s\n' "$NBL_BLOCKER" > "$NBL/rlt/state/BLOCKED.md"      # ← left behind by YESTERDAY's run
 cat > "$NBL/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
-  abort_if: "blocked"
-  notify:
-    cmd: ["sh bin/notify {{reason}}"]
+atoms: { worker: {} }
+abort_if: "blocked"
+notify:
+  cmd: ["sh bin/notify {{reason}}"]
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 EOF
 rlt_do "$NBL" run rlt/loop.yaml --max-sessions 3 > "$NBL/run.log" 2>&1
@@ -1073,13 +1074,13 @@ EOF
 chmod +x "$NHR/bin/claude"
 cat > "$NHR/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
-  abort_if: "blocked OR over_iterations"
-  notify:
-    cmd: ["sh bin/notify {{reason}}"]
+atoms: { worker: {} }
+abort_if: "blocked OR over_iterations"
+notify:
+  cmd: ["sh bin/notify {{reason}}"]
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 EOF
 rlt_do "$NHR" run rlt/loop.yaml --max-sessions 3 > "$NHR/run.log" 2>&1
@@ -1106,14 +1107,14 @@ EOF
 chmod +x "$NMF/rlt/evaluators/stuck.sh"
 cat > "$NMF/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
-  notify_if: "stuck.value >= 85 OR blocked"
-  notify:
-    cooldown_sessions: 0
-    cmd: ["sh bin/notify {{reason}}"]
+atoms: { worker: {} }
+notify_if: "stuck.value >= 85 OR blocked"
+notify:
+  cooldown_sessions: 0
+  cmd: ["sh bin/notify {{reason}}"]
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 EOF
 rlt_do "$NMF" run rlt/loop.yaml --max-sessions 1 > "$NMF/run.log" 2>&1
@@ -1133,16 +1134,16 @@ is "…and {{reason}} is the FIRING detector's rationale, not the highest-VALUE 
 NVR="$(mkproj notifyvars)"; : > "$NVR/NO_WORK"; mkstuck "$NVR" "flat"
 cat > "$NVR/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps:
+atoms:
   worker: {}
   review: {}
-sequence:
-  steps: [worker, review]
-  done_if: "worked"
-  notify_if: "stuck.value >= 85"
-  notify:
-    cooldown_sessions: 0
-    cmd: ["echo p={{project}} s={{session}} st={{step}} r={{reason}} >> rlt/state/ctx.txt"]
+notify_if: "stuck.value >= 85"
+notify:
+  cooldown_sessions: 0
+  cmd: ["echo p={{project}} s={{session}} st={{step}} r={{reason}} >> rlt/state/ctx.txt"]
+workflow:
+  until: "worked"
+  do: { seq: [worker, review] }
 summary: { enabled: false }
 EOF
 rlt_do "$NVR" run rlt/loop.yaml --max-sessions 3 > "$NVR/run.log" 2>&1
@@ -1178,12 +1179,13 @@ EOF
 chmod +x "$EM/rlt/evaluators/endless.sh"
 cat > "$EM/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "endless"
-  invariants: [worked]
-  gate_regressions: false
+atoms: { worker: {} }
+invariant:
+  conditions: [worked]
+  no_regression: false
+workflow:
+  until: "endless"
+  do: worker
 summary: { enabled: false }
 EOF
 echo base > "$EM/tracked.txt"
@@ -1209,10 +1211,10 @@ EOF
 chmod +x "$MC/bin/claude"
 cat > "$MC/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
+atoms: { worker: {} }
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 EOF
 echo base > "$MC/tracked.txt"
@@ -1239,10 +1241,10 @@ strand() { # strand <dir> <branch-name>  → leaves a conflicted, uncommitted me
 SR="$(mkproj recover)"
 cat > "$SR/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
+atoms: { worker: {} }
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 EOF
 echo base > "$SR/tracked.txt"; gitbase "$SR"
@@ -1260,10 +1262,10 @@ has "…so isolation still turns ON"                   "$SR/run.log" "per-sessio
 SU="$(mkproj unrelated)"
 cat > "$SU/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
+atoms: { worker: {} }
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 EOF
 echo base > "$SU/tracked.txt"; gitbase "$SU"
@@ -1292,10 +1294,10 @@ EOF
 chmod +x "$MK/bin/claude"
 cat > "$MK/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
+atoms: { worker: {} }
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 memory: { enabled: true, max_kb: 1, inject_kb: 1 }
 hooks:
@@ -1349,10 +1351,10 @@ EOF
 chmod +x "$EF/bin/claude"
 cat > "$EF/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake, effort: low } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
+atoms: { worker: {} }
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 hooks:
   on_session_start: ["sh bin/rec INJECT"]
@@ -1366,10 +1368,10 @@ has "…with the configured value"                 "$EF/argv.txt" "low"
 BB="$(mkproj basebranch)"
 cat > "$BB/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
+atoms: { worker: {} }
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 session_isolation: { base_branch: "trunk" }
 EOF
@@ -1406,13 +1408,14 @@ EOF
 chmod +x "$IV/bin/claude"
 cat > "$IV/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "endless"
-  invariants: [safe]
-  abort_if: "any_regressed(invariants)"
-  gate_regressions: false
+atoms: { worker: {} }
+invariant:
+  conditions: [safe]
+  no_regression: false
+abort_if: "any_regressed(invariants)"
+workflow:
+  until: "endless"
+  do: worker
 summary: { enabled: false }
 EOF
 echo base > "$IV/tracked.txt"; gitbase "$IV"
@@ -1435,10 +1438,10 @@ chmod +x "$JT/rlt/evaluators/worked.sh"
 cat > "$JT/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
 evaluator: { timeout: 1 }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
+atoms: { worker: {} }
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 EOF
 JTS=$(date +%s)
@@ -1509,11 +1512,10 @@ sec "9k. the sequence/step model, observed end-to-end (§5.4 · §5.7 · §4.1)"
 RX="$(mkproj repeatx)"; : > "$RX/NO_WORK"
 cat > "$RX/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps:
-    - { step: worker, times: 4 }
-  done_if: "worked"
+atoms: { worker: {} }
+workflow:
+  until: "worked"
+  do: { seq: [worker, worker, worker, worker] }
 summary: { enabled: false }
 hooks:
   on_session_start: ["sh bin/rec INJECT"]
@@ -1557,14 +1559,12 @@ EOF
 chmod +x "$BR/bin/claude"
 cat > "$BR/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps:
+atoms:
   worker: {}
   reconsider: { stage_only: true, prompt: "RECONSIDER_MARKER_QRS" }
-sequence:
-  steps:
-    - { step: worker, until: flip, max: 8 }
-    - reconsider
-  done_if: "worked"
+workflow:
+  until: "worked"
+  do: { seq: [{ until: flip, max: 8, do: worker }, reconsider] }
 summary: { enabled: false }
 EOF
 echo base > "$BR/tracked.txt"; gitbase "$BR"
@@ -1593,14 +1593,12 @@ EOF
 chmod +x "$PA/bin/claude" "$PA/bin/codex"
 cat > "$PA/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake }, ruler: { agent: claude, model: fake }, build: { agent: codex } }
-steps:
+atoms:
   plan: {}
   build: { role: build }
-sequence:
-  steps:
-    - plan
-    - build
-  done_if: "worked"
+workflow:
+  until: "worked"
+  do: { seq: [plan, build] }
 summary: { enabled: false }
 EOF
 rlt_do "$PA" run rlt/loop.yaml --max-sessions 2 > "$PA/run.log" 2>&1
@@ -1614,10 +1612,10 @@ has "…and a step on another role runs its agent (codex)" "$PA/whoran.txt" "AGE
 DK="$(mkproj denyunknown)"
 cat > "$DK/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
+atoms: { worker: {} }
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 budget: { total: 5 }
 EOF
@@ -1674,13 +1672,13 @@ EOF
   printf 'echo hook ran\n' > "$SB/hook_payload.sh"
   cat > "$SB/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps:
+atoms:
   worker: { isolation: sandbox }
 hooks:
   on_session_end: ["sh hook_payload.sh"]
-sequence:
-  steps: [worker]
-  done_if: "worked"
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 memory: { enabled: false }
 EOF
@@ -1701,11 +1699,11 @@ EOF
   make_wrapper "$NB"          # wrapper IS on PATH — the point is rlt does NOT reach for it under none
   cat > "$NB/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps:
+atoms:
   worker: { isolation: none }
-sequence:
-  steps: [worker]
-  done_if: "worked"
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 memory: { enabled: false }
 EOF
@@ -1809,14 +1807,14 @@ EOF
   cat > "$CX/rlt/loop.yaml" <<EOF
 roles: { worker: { agent: claude, model: fake } }
 defaults: { isolation: sandbox }
-steps:
+atoms:
   worker: {}
-sequence:
-  steps: [worker]
-  done_if: "worked"
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 context:
-  - { path: "$KB", as: "brain", mode: "ro" }
+- { path: "$KB", as: "brain", mode: "ro" }
 EOF
   rlt_do "$CX" run rlt/loop.yaml --max-sessions 1 > "$CX/run.log" 2>&1
   is   "context: a sandboxed run with a context dir reaches done (exit 0)" "$?" "0"
@@ -1861,9 +1859,13 @@ EOF
   echo "work" > "$CP/rlt/state/STATE.md"
   cat > "$CP/rlt/loop.yaml" <<EOF
 roles: { worker: { agent: claude, model: fake }, ruler: { agent: claude, model: fake } }
-defaults: { isolation: container, image: "rlt-test-fake-agent:1", write_deny: ["tests/**"] }
-steps: { worker: {} }
-sequence: { steps: [worker], done_if: "done AND reviewed" }
+defaults: { isolation: container, image: "rlt-test-fake-agent:1" }
+atoms: { worker: {} }
+invariant:
+  protected: ["tests/**"]
+workflow:
+  until: "done AND reviewed"
+  do: worker
 summary: { enabled: false }
 context: [{ path: "$CT/kb", as: "kb" }]
 EOF
@@ -1908,9 +1910,11 @@ defaults: { isolation: container, image: "rlt-test-fake-agent:1" }
 evaluator: { image: "rlt-test-fake-metrics:1" }
 evaluators:
   sessions: { metric: { id: "work.sessions" }, min: 1 }
-  quality:  { score: { definition: "swe-default", version: "2" }, min: 60 }
-steps: { worker: {} }
-sequence: { steps: [worker], done_if: "sessions AND quality" }
+  quality: { score: { definition: "swe-default", version: "2" }, min: 60 }
+atoms: { worker: {} }
+workflow:
+  until: "sessions AND quality"
+  do: worker
 summary: { enabled: false }
 EOF
   ( cd "$CMP" && git init -q -b main && git config user.email t@t && git config user.name t && git add -A && git commit -qm init )
@@ -1954,8 +1958,10 @@ EOF
   cat > "$EG/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
 defaults: { isolation: sandbox }
-steps: { worker: {} }
-sequence: { steps: [worker], done_if: "worked" }
+atoms: { worker: {} }
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 isolation_policy: { network: { allow: ["api.anthropic.com"] } }
 EOF
@@ -1986,8 +1992,10 @@ EOF
   cat > "$EC/proj/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
 defaults: { isolation: container, image: "rlt-test-fake-agent:1" }
-steps: { worker: {} }
-sequence: { steps: [worker], done_if: "done" }
+atoms: { worker: {} }
+workflow:
+  until: "done"
+  do: worker
 summary: { enabled: false }
 isolation_policy: { pass_env: ["RLT_TEST_EGRESS"], network: { allow: ["api.anthropic.com"] } }
 EOF
@@ -2027,10 +2035,10 @@ EOF
 chmod +x "$HL/rlt/evaluators/never.sh"
 cat > "$HL/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "never"
+atoms: { worker: {} }
+workflow:
+  until: "never"
+  do: worker
 summary: { enabled: false }
 EOF
 
@@ -2243,18 +2251,19 @@ EOF
   cat > "$SM/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
 evaluators:
-  cc_max:  { metric: { id: "complexity.cyclomatic", stat: "max", tool: "lizard" }, max: 10 }
-  cc_p95:  { metric: { id: "complexity.cyclomatic", stat: "p95", tool: "lizard" }, max: 20 }
-  clones:  { metric: { id: "duplication.clones" }, max: 5 }
+  cc_max: { metric: { id: "complexity.cyclomatic", stat: "max", tool: "lizard" }, max: 10 }
+  cc_p95: { metric: { id: "complexity.cyclomatic", stat: "p95", tool: "lizard" }, max: 20 }
+  clones: { metric: { id: "duplication.clones" }, max: 5 }
   dup_pct: { metric: { id: "duplication.percent" }, max: 50 }
   secrets: { metric: { id: "secrets.findings" }, max: 0 }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: "worked"
-  invariants: [cc_p95, clones, dup_pct, secrets]
+atoms: { worker: {} }
+invariant:
+  conditions: [cc_p95, clones, dup_pct, secrets]
   ratchet:
     cc_max: { tolerance: 0 }
+workflow:
+  until: "worked"
+  do: worker
 summary: { enabled: false }
 EOF
   gitbase "$SM"
@@ -2652,7 +2661,7 @@ sec "13. rlt skills install — the /rlt:* skills reach all three agents"
 # refuses is worse than no setup skill at all.
 
 SK="$WS/skills"; mkdir -p "$SK/rlt"
-printf 'roles: { worker: { agent: codex } }\nsteps: { worker: {} }\nsequence: { steps: [worker] }\n' > "$SK/rlt/loop.yaml"
+printf 'roles: { worker: { agent: codex } }\natoms: { worker: {} }\nworkflow: { until: all_goals, do: worker }\n' > "$SK/rlt/loop.yaml"
 
 # --- (a) the right directory per agent. Claude and the other two do NOT share one. ----------
 "$RLT" --dir "$SK" skills install --agent claude  > "$SK/i-claude.log"  2>&1
@@ -2695,7 +2704,7 @@ exists "--user --agent claude installs under \$HOME/.claude/skills/" "$HM/.claud
 has "rlt doctor reports the skills are installed for the active agent" "$SK/doc.log" \
     "the /rlt:* skills are installed for \`codex\`"
 DN="$WS/skills-none"; mkdir -p "$DN/rlt"
-printf 'roles: { worker: { agent: codex } }\nsteps: { worker: {} }\nsequence: { steps: [worker] }\n' > "$DN/rlt/loop.yaml"
+printf 'roles: { worker: { agent: codex } }\natoms: { worker: {} }\nworkflow: { until: all_goals, do: worker }\n' > "$DN/rlt/loop.yaml"
 ( cd "$DN" && "$RLT" doctor rlt/loop.yaml > "$DN/doc.log" 2>&1 )
 has "…and says so, non-fatally, when they are not" "$DN/doc.log" "are not installed for \`codex\`"
 
@@ -2726,29 +2735,29 @@ capcheck() { # capcheck <desc> <expect: ok|refused|inert> <loop file body>
 # the recipes the skill prescribes → must all start
 capcheck "the skill's claude recipe starts"  ok \
   'roles: { worker: { agent: claude, model: "claude-opus-4-8[1m]" }, ruler: { agent: claude, model: haiku } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: g
-  limits: { tokens: 100000, cost: 5.0 }
+atoms: { worker: {} }
+limits: { tokens: 100000, cost: 5.0 }
+workflow:
+  until: g
+  do: worker
 summary: { enabled: true }
 '
 capcheck "the skill's codex recipe starts (no model, no cost)" ok \
   'roles: { worker: { agent: codex } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: g
-  limits: { tokens: 100000 }
+atoms: { worker: {} }
+limits: { tokens: 100000 }
+workflow:
+  until: g
+  do: worker
 summary: { enabled: true }
 '
 capcheck "the skill's copilot recipe starts (model auto, no cost)" ok \
   'roles: { worker: { agent: copilot, model: auto } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: g
-  limits: { tokens: 100000 }
+atoms: { worker: {} }
+limits: { tokens: 100000 }
+workflow:
+  until: g
+  do: worker
 summary: { enabled: true }
 '
 # and the mistake the skill exists to prevent → a dollar guard on an agent that cannot report USD.
@@ -2758,19 +2767,19 @@ summary: { enabled: true }
 #     inertness is surfaced LOUDLY (never a silent no-op). Both verified on the wire.
 capcheck "a Claude-shaped cost guard on codex is REFUSED (no self-cap → unbounded)" refused \
   'roles: { worker: { agent: codex } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: g
-  limits: { cost: 5.0 }
+atoms: { worker: {} }
+limits: { cost: 5.0 }
+workflow:
+  until: g
+  do: worker
 '
 capcheck "a Claude-shaped cost guard on copilot is INERT-but-loud (it self-caps, §7.3)" inert \
   'roles: { worker: { agent: copilot, model: auto } }
-steps: { worker: {} }
-sequence:
-  steps: [worker]
-  done_if: g
-  limits: { cost: 5.0 }
+atoms: { worker: {} }
+limits: { cost: 5.0 }
+workflow:
+  until: g
+  do: worker
 '
 
 # --- the OTHER silent-wrong-config trap: the skill must not GUESS the agent -----------------

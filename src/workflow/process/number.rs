@@ -129,16 +129,7 @@ mod tests {
     use super::*;
 
     fn process() -> Process {
-        Process::parse("phases:\n\
-            - id: one\n  name: One\n  steps:\n\
-            \x20 - { id: a, name: Alpha, kind: outside }\n\
-            \x20 - { id: b, name: Beta, kind: script, run: x }\n\
-            \x20 - { id: cp-b, name: B approved, kind: gate, prepare: p, doc: d.md, question: q }\n\
-            - id: two\n  name: Two\n  steps:\n\
-            \x20 - { id: units, name: Units, kind: each, items: { file: plan.yaml }, steps: [\
-            { id: build, name: Build, kind: agent }, { id: merge, name: Merge, kind: script, run: m }] }\n\
-            \x20 - { id: later, name: Later, kind: planned }\n\
-            \x20 - { id: cp-later, name: Later approved, kind: gate, prepare: p, doc: d2.md, question: q }\n").unwrap()
+        Process::parse("workflow: { seq: [{ id: one, name: One, seq: [{ condition: { id: a, name: Alpha } }, { script: { id: b, name: Beta, run: x } }, { gate: { id: cp-b, name: B approved, prepare: p, doc: d.md, question: q } }] }, { id: two, name: Two, seq: [{ each: { file: plan.yaml }, id: units, name: Units, do: { seq: [{ agent: { id: build, name: Build } }, { script: { id: merge, name: Merge, run: m } }] } }, { skip: { id: later, name: Later } }, { gate: { id: cp-later, name: Later approved, prepare: p, doc: d2.md, question: q } }] }] }\n").unwrap()
     }
 
     /// Phases and steps count from 1; an `each` takes no number and its children count in its place; gates

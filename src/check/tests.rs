@@ -34,17 +34,19 @@ fn a_missing_config_is_one_problem_at_the_root() {
 #[test]
 fn every_stage_reports_in_one_pass() {
     let v = check(
-        "roles: { w: { agent: robot } }\ndefaults: { agnet: claude }\nsteps: { w: { role: w, evaluator_x: 1 } }\n\
-         sequence:\n  steps: [w, { step: w, until: goal }]\n  done_if: \"ghost\"\n",
+        "roles: { w: { agent: robot } }\n\
+         defaults: { agnet: claude }\n\
+         atoms: { w: { role: w, evaluator_x: 1 } }\n\
+         workflow: { until: ghost, do: { seq: [w, { until: goal, do: w }] } }\n",
         &["goal"],
     );
     let ps = paths(&v);
-    for want in ["defaults.agnet", "steps.w.evaluator_x", "sequence.steps[1].until", "sequence.done_if", "roles"] {
+    for want in ["defaults.agnet", "atoms.w.evaluator_x", "workflow.do.seq[1].until", "workflow.until", "roles"] {
         assert!(ps.contains(&want), "missing `{want}` in {ps:?}");
     }
     let robot = v.problems.iter().find(|p| p.path == "roles").unwrap();
     assert!(robot.message.contains("robot"), "the roles problem names the agent: {}", robot.message);
-    let ghost = v.problems.iter().find(|p| p.path == "sequence.done_if").unwrap();
+    let ghost = v.problems.iter().find(|p| p.path == "workflow.until").unwrap();
     assert!(ghost.message.contains("ghost"), "the evaluator problem names the evaluator: {}", ghost.message);
     assert!(v.cfg.is_some(), "unknown keys are set aside, so the later stages still ran");
     assert!(!v.report(Path::new("x")).ok);
@@ -55,10 +57,10 @@ fn every_stage_reports_in_one_pass() {
 #[test]
 fn type_errors_beside_unknown_keys_are_all_reported() {
     let v = check(
-        "bogus: 1\nevaluator: { timeout: \"soon\" }\nheartbeat_secs: \"often\"\nsteps: { w: {} }\nsequence: { steps: [w], done_if: \"ghost\" }\n",
+        "bogus: 1\nevaluator: { timeout: \"soon\" }\nheartbeat_secs: \"often\"\natoms: { w: {} }\nworkflow: { until: ghost, do: w }\n",
         &[],
     );
-    assert_eq!(&paths(&v)[..4], ["bogus", "evaluator.timeout", "heartbeat_secs", "sequence.done_if"]);
+    assert_eq!(&paths(&v)[..4], ["bogus", "evaluator.timeout", "heartbeat_secs", "workflow.until"]);
     assert!(v.problems[1].message.contains("invalid type"), "{}", v.problems[1].message);
     assert!(v.cfg.is_some(), "the refused values fall back to their defaults so checking goes on");
 }
@@ -90,16 +92,16 @@ fn a_lone_type_error_keeps_the_startup_message() {
 
 #[test]
 fn a_removed_key_stops_the_check_with_the_migration_message() {
-    let v = check("sequence: { limits: { wall_hours: 8 } }\n", &[]);
-    assert_eq!(paths(&v), ["sequence.limits.wall_hours"]);
+    let v = check("limits: { wall_hours: 8 }\n", &[]);
+    assert_eq!(paths(&v), ["limits.wall_hours"]);
     assert!(v.problems[0].message.contains("28800"), "{}", v.problems[0].message);
-    let v = check("sequence: { abort_if: \"wall_hours >= 8\" }\n", &[]);
-    assert_eq!(paths(&v), ["sequence.abort_if"]);
+    let v = check("abort_if: wall_hours >= 8\n", &[]);
+    assert_eq!(paths(&v), ["abort_if"]);
 }
 
 #[test]
 fn a_valid_config_assembles_and_reports_ok_json() {
-    let v = check("summary: { enabled: false }\nsteps: { w: {} }\nsequence: { steps: [w], done_if: \"goal\" }\n", &["goal"]);
+    let v = check("summary: { enabled: false }\natoms: { w: {} }\nworkflow: { until: goal, do: { seq: [w] } }\n", &["goal"]);
     // the agent CLI may be absent on this host; that is the ONLY problem a valid config may have.
     assert!(v.problems.iter().all(|p| p.path == "roles.worker.agent"), "{:?}", v.problems);
     assert_eq!(v.assembly.as_ref().map(|a| a.engine.evaluators.len()), Some(1));
@@ -111,8 +113,9 @@ fn a_valid_config_assembles_and_reports_ok_json() {
 
 #[test]
 fn agent_sites_name_each_agent_once_at_its_first_key() {
-    let mut cfg: RelentlessConfig = serde_yaml::from_str(
-        "roles: { worker: { agent: claude }, ruler: { agent: claude }, a: { agent: codex }, b: { agent: codex } }\nsteps: { a: { role: a }, b: { role: b } }\n",
+    let mut cfg: RelentlessConfig = crate::workflow::term::loop_config(
+        "roles: { worker: { agent: claude }, ruler: { agent: claude }, a: { agent: codex }, b: { agent: codex } }\n\
+         atoms: { a: { role: a }, b: { role: b } }\n",
     )
     .unwrap();
     assert!(cfg.apply_roles(Path::new(".")).is_empty());
@@ -132,7 +135,7 @@ fn remove_at_follows_keys_and_indices_and_ignores_dead_ends() {
 }
 
 #[test]
-fn removed_key_path_falls_back_to_the_sequence() {
-    let doc: Yaml = serde_yaml::from_str("sequence: { done_if: \"x\" }\n").unwrap();
-    assert_eq!(removed_key_path(&doc), "sequence");
+fn removed_key_path_falls_back_to_the_file() {
+    let doc: Yaml = serde_yaml::from_str("workflow: { until: x, do: { seq: [] } }\n").unwrap();
+    assert_eq!(removed_key_path(&doc), "");
 }

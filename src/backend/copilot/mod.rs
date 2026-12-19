@@ -110,7 +110,7 @@ impl AgentBackend for Copilot {
     /// Copilot bills in AI Credits, so it cannot report dollars — but it is NOT unboundable.
     fn spend_ceiling_hint(&self) -> Option<&'static str> {
         Some("Copilot bills in AI Credits, so cap the session with `--max-ai-credits <n>` \
-              via the loop file's `worker_args`")
+              via the workflow file's `worker_args`")
     }
 
     /// `copilot -p <prompt> --output-format json` — the prompt goes on `-p` (unlike Codex, where

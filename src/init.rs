@@ -1,6 +1,6 @@
 //! `rlt init` — scaffold a working Relentless project.
 //!
-//! `rlt/loop.yaml` (roles/defaults/evaluator/steps/sequence), a committed `RLT.md` (stable scope), the gitignored
+//! `rlt/loop.yaml` (a workflow file: roles/defaults/evaluator/atoms/workflow), a committed `RLT.md` (stable scope), the gitignored
 //! forward-state file `state/STATE.md`, and a starter evaluator. `goals.yaml` is gone: an evaluator IS a
 //! goal, resolved by name from `rlt/evaluators/` (§7.1). Config + RLT.md are COMMITTED under `rlt/`;
 //! runtime state is gitignored and split by who writes it — the worker's own files (STATE.md,
@@ -33,11 +33,11 @@ pub fn run(dir: &Path, force: bool, agent: Option<&str>) -> Result<()> {
         m => format!("    model: \"{m}\"               # the cheap RULER model for rubric evaluators\n"),
     };
     let (cost_line, over_cost) = if b.capabilities().reports_cost_usd {
-        ("    cost: null                     # dollar ceiling (null = unlimited) → over_cost\n".to_string(), " OR over_cost")
+        ("  cost: null                       # dollar ceiling (null = unlimited) → over_cost\n".to_string(), " OR over_cost")
     } else {
         // cost omitted (not null) so the block stays minimal; a comment says why it's absent.
         (format!(
-            "    # cost: omitted — `{agent}` cannot report dollars, so over_cost can never fire (rlt warns/refuses). Use `tokens`.\n"
+            "  # cost: omitted — `{agent}` cannot report dollars, so over_cost can never fire (rlt warns/refuses). Use `tokens`.\n"
         ), "")
     };
 
@@ -94,12 +94,12 @@ pub fn run(dir: &Path, force: bool, agent: Option<&str>) -> Result<()> {
     eprintln!(
         "\n✔ Scaffolded an Relentless starter in {}.\n\n\
          Next steps:\n  \
-         1. Edit rlt/loop.yaml `done_if` + rlt/evaluators/ to match YOUR project.\n  \
+         1. Edit rlt/loop.yaml `workflow.until` + rlt/evaluators/ to match YOUR project.\n  \
          2. Edit rlt/RLT.md — the standing project instructions each worker reads (committed).\n  \
          3. Edit rlt/state/STATE.md — the forward \"what to do next\" advice (rlt regenerates the\n     \
             per-session brief at rlt/private/INSTRUCTIONS.md from these; both gitignored).\n  \
          4. rlt plan rlt/loop.yaml   # dry-run: see the starting scoreboard (run from the project root)\n  \
-         5. rlt run rlt/loop.yaml    # launch the loop until done_if is met\n",
+         5. rlt run rlt/loop.yaml    # launch the loop until its `until` holds\n",
         base.display()
     );
     Ok(())

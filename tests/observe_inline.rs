@@ -218,7 +218,7 @@ fn loop_project(done_if: &str, evaluators: &str) -> tempfile::TempDir {
     script(d.path(), "rlt/evaluators/lint.sh", NOT_YET);
     std::fs::write(
         d.path().join("rlt/loop.yaml"),
-        format!("roles: {{ worker: {{ agent: claude, model: fake }} }}\nsteps:\n  worker: {{}}\nsequence:\n  steps: [worker]\n  done_if: \"{done_if}\"\nsummary: {{ enabled: false }}\n{evaluators}"),
+        format!("roles: {{ worker: {{ agent: claude, model: fake }} }}\natoms:\n  worker: {{}}\nworkflow: {{ until: \"{done_if}\", do: worker }}\nsummary: {{ enabled: false }}\n{evaluators}"),
     )
     .unwrap();
     std::fs::create_dir_all(d.path().join("rlt/state")).unwrap();
@@ -307,11 +307,13 @@ fn an_observed_evaluation_reads_met_and_keeps_what_was_said() {
 #[test]
 fn a_process_check_can_be_observed_or_inline() {
     use relentless::core::model::Inline;
-    use relentless::workflow::process::format::Step as ProcessStep;
-    let step: ProcessStep = serde_yaml::from_str(
-        "{ id: s, name: S, kind: agent, evaluators: [{ run: x.sh, observe: true }, { evaluator: t, inline: { max_blocks: 2 } }, { evaluator: u, inline: true }, y.sh] }",
+    use relentless::workflow::process::format::Process;
+    let p = Process::parse(
+        "workflow: { seq: [{ id: p, seq: [{ agent: { id: s, postcondition: [{ run: x.sh, observe: true }, \
+         { evaluator: t, inline: { max_blocks: 2 } }, { evaluator: u, inline: true }, y.sh] } }] }] }\n",
     )
     .unwrap();
+    let step = &p.phases[0].steps[0];
     let marks: Vec<_> = step.checks.iter().map(|c| c.marks()).collect();
     assert_eq!(marks, [(true, None), (false, Some(Inline { max_blocks: 2 })), (false, Some(Inline::default())), (false, None)]);
 }
@@ -323,7 +325,8 @@ fn rlt_process_check_refuses_what_a_check_cannot_be() {
     let file = d.path().join("process.yaml");
     std::fs::write(
         &file,
-        "evaluators:\n  size: { template: { doc: a.md, from: t.md } }\nphases:\n- id: p\n  name: P\n  steps:\n  - id: a\n    name: A\n    kind: agent\n    evaluators: [{ run: x.sh, observe: true, inline: true }, { evaluator: size, inline: true }]\n",
+        "evaluators: { size: { template: { doc: a.md, from: t.md } } }\n\
+         workflow: { seq: [{ id: p, name: P, seq: [{ agent: { id: a, name: A, postcondition: [{ run: x.sh, observe: true, inline: true }, { evaluator: size, inline: true }] } }] }] }\n",
     )
     .unwrap();
     let found = relentless::workflow::process::check::check(&file);
@@ -345,8 +348,9 @@ fn the_marks_of_a_check_survive_the_evaluator_cache() {
     std::fs::write(d.path().join(".gitignore"), "rlt/state/\nrlt/private/\n").unwrap();
     std::fs::write(
         home.join("process.yaml"),
-        "roles: { file: tools.yaml }\nrun: { evaluator_cache: { ignore: [] } }\nphases:\n- id: p\n  name: P\n  steps:\n  - id: work\n    name: Work\n    kind: agent\n    \
-         evaluators: [{ run: evaluators/ok.sh, inline: true }, { run: evaluators/bad.sh, observe: true }]\n",
+        "roles: { file: tools.yaml }\n\
+         run: { evaluator_cache: { ignore: [] } }\n\
+         workflow: { seq: [{ id: p, name: P, seq: [{ agent: { id: work, name: Work, postcondition: [{ run: evaluators/ok.sh, inline: true }, { run: evaluators/bad.sh, observe: true }] } }] }] }\n",
     )
     .unwrap();
     git(d.path(), &["add", "-A"]);
@@ -371,8 +375,9 @@ fn a_check_that_yields_ends_the_step_and_leaves_an_open_point() {
     std::fs::write(d.path().join(".gitignore"), "rlt/state/\nrlt/private/\n").unwrap();
     std::fs::write(
         home.join("process.yaml"),
-        "roles: { file: tools.yaml }\nrun: { open_points: open-points.md }\nphases:\n- id: p\n  name: P\n  steps:\n  - id: work\n    name: Work\n    kind: agent\n    repairs: 5\n    \
-         evaluators: [{ run: evaluators/bad.sh, yield_after: 2 }]\n",
+        "roles: { file: tools.yaml }\n\
+         run: { open_points: open-points.md }\n\
+         workflow: { seq: [{ id: p, name: P, seq: [{ agent: { id: work, name: Work, max: 5, postcondition: [{ run: evaluators/bad.sh, yield_after: 2 }] } }] }] }\n",
     )
     .unwrap();
     git(d.path(), &["add", "-A"]);

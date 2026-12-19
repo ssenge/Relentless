@@ -36,7 +36,11 @@ fn project() -> tempfile::TempDir {
     }
     fs::write(
         d.join("rlt/loop.yaml"),
-        "roles: { worker: { agent: my-cli } }\nagents:\n  my-cli:\n    command: [\"sh\", \"{workdir}/agent.sh\", \"{brief_file}\"]\n    output: text\nsteps:\n  worker: {}\nsequence:\n  steps: [worker]\n  done_if: \"worked\"\nsummary: { enabled: false }\n",
+        "roles: { worker: { agent: my-cli } }\n\
+         agents: { my-cli: { command: [sh, \"{workdir}/agent.sh\", \"{brief_file}\"], output: text } }\n\
+         atoms: { worker: {} }\n\
+         workflow: { until: worked, do: { seq: [worker] } }\n\
+         summary: { enabled: false }\n",
     )
     .unwrap();
     fs::write(d.join("rlt/state/STATE.md"), "").ok();
@@ -72,7 +76,7 @@ fn an_unknown_agent_is_refused_and_a_shipped_name_cannot_be_a_command_agent() {
     let out = Command::new(env!("CARGO_BIN_EXE_rlt")).args(["check", "rlt/loop.yaml"]).current_dir(tmp.path()).output_bounded().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && said.contains("unknown agent `nope`") && said.contains("my-cli (configured)"), "{said}");
-    fs::write(&cfg, text.replace("  my-cli:", "  claude:")).unwrap();
+    fs::write(&cfg, text.replace("agents: { my-cli:", "agents: { claude:")).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_rlt")).args(["check", "rlt/loop.yaml"]).current_dir(tmp.path()).output_bounded().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(said.contains("is a shipped agent"), "{said}");
@@ -113,8 +117,8 @@ fn a_preset_agent_runs_by_name_and_says_it_is_experimental() {
     fs::set_permissions(bin.join("qwen"), p).unwrap();
     let cfg = d.join("rlt/loop.yaml");
     let text = fs::read_to_string(&cfg).unwrap();
-    let text = text.replace("agents:\n  my-cli:", "agents_unused:\n  my-cli:").replace("agent: my-cli", "agent: qwen");
-    fs::write(&cfg, text.replace("agents_unused:\n  my-cli:\n    command: [\"sh\", \"{workdir}/agent.sh\", \"{brief_file}\"]\n    output: text\n", "")).unwrap();
+    let text = text.replace("agent: my-cli", "agent: qwen");
+    fs::write(&cfg, text.replace("agents: { my-cli: { command: [sh, \"{workdir}/agent.sh\", \"{brief_file}\"], output: text } }\n", "")).unwrap();
     sh(d, &["add", "-A"]);
     sh(d, &["commit", "-q", "-m", "config"]);
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
@@ -156,7 +160,7 @@ fn stand_in_opencode(d: &Path, flags: &str) {
     fs::set_permissions(bin.join("opencode"), p).unwrap();
     let cfg = d.join("rlt/loop.yaml");
     let text = fs::read_to_string(&cfg).unwrap().replace("agent: my-cli", "agent: opencode");
-    fs::write(&cfg, text.replace("agents:\n  my-cli:\n    command: [\"sh\", \"{workdir}/agent.sh\", \"{brief_file}\"]\n    output: text\n", "")).unwrap();
+    fs::write(&cfg, text.replace("agents: { my-cli: { command: [sh, \"{workdir}/agent.sh\", \"{brief_file}\"], output: text } }\n", "")).unwrap();
     sh(d, &["add", "-A"]);
     sh(d, &["commit", "-q", "-m", "config"]);
 }

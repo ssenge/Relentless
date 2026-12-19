@@ -77,7 +77,7 @@ mod tests {
     use crate::core::model::EvaluatorKind;
 
     fn process(evaluators: &str) -> Process {
-        Process::parse(&format!("evaluators:\n{evaluators}phases: []\n")).unwrap()
+        Process::parse(&format!("evaluators:\n{evaluators}workflow: {{ seq: [] }}\n")).unwrap()
     }
 
     /// Each kind of declaration becomes its evaluator, with its timeout.

@@ -1,0 +1,129 @@
+//! The workflow file, one form (rework stage 2): run-level settings and `workflow:`, a TERM of the algebra — atoms
+//! (`agent`, `script`, `gate`, `condition`, `exam`, `skip`, or an atom's name) combined by `seq`, `until`, `when`,
+//! `choice`, `par`, `each` and `attempt`, each atom with its contract (precondition, postcondition, invariant, reads,
+//! writes).
+//!
+//! The interpreter is a LOWERING onto the machinery rlt already has: a term of the loop shape (a top-level `until`
+//! over atom names) becomes the loop engine's config ([`to_loop`]), every other shape the process runner's phases
+//! ([`to_process`]). A shape neither can run is a located "not interpretable yet" problem, which `rlt check` lists.
+
+pub mod atoms;
+pub mod file;
+pub mod node;
+mod to_loop;
+mod to_process;
+
+#[cfg(test)]
+mod tests;
+
+pub use atoms::{AgentAtom, ConditionAtom, Contract, ExamAtom, GateAtom, Invariant, ScriptAtom, SkipAtom};
+pub use file::WorkflowFile;
+pub use node::{Condition, Conditions, Workflow};
+
+use crate::core::config::RelentlessConfig;
+use crate::problem::Problem;
+use crate::workflow::process::format::Process;
+use crate::workflow_file::Type;
+
+/// The engine named in a problem of the loop shape.
+const ENGINE_LOOP: &str = "the loop engine (a top-level `until`)";
+/// The engine named in a problem of the process shape.
+const ENGINE_PROCESS: &str = "the process runner";
+
+/// A problem of a shape the engines can't run yet, at `at`.
+fn not_yet(at: &str, why: &str) -> Problem {
+    Problem::new(at, format!("not interpretable yet: {why}"))
+}
+
+/// A problem at each key given (`on`) that `engine` takes no part of.
+fn foreign<K: AsRef<str>>(p: &mut Vec<Problem>, engine: &str, keys: &[(K, bool)]) {
+    for (k, _) in keys.iter().filter(|(_, on)| *on) {
+        let key = k.as_ref().rsplit('.').next().unwrap_or_default();
+        p.push(not_yet(k.as_ref(), &format!("{engine} takes no `{key}`")));
+    }
+}
+
+/// The file's text read into a [`WorkflowFile`], or its problems: every unknown key at once (with its path), else the
+/// first value serde refuses (with its path).
+pub fn parse(text: &str) -> Result<WorkflowFile, Vec<Problem>> {
+    let first = match serde_path_to_error::deserialize::<_, WorkflowFile>(serde_yaml::Deserializer::from_str(text)) {
+        Ok(f) => return Ok(f),
+        Err(e) => e,
+    };
+    let unknown = serde_yaml::from_str::<serde_yaml::Value>(text).map(|doc| crate::schema::unknown_keys(&doc)).unwrap_or_default();
+    if !unknown.is_empty() {
+        return Err(unknown);
+    }
+    Err(vec![Problem::new(dotted(first.path()), first.inner().to_string())])
+}
+
+/// `serde_path_to_error`'s path in our spelling: the root (`.`) is the empty string.
+pub fn dotted(p: &serde_path_to_error::Path) -> String {
+    match p.to_string().as_str() {
+        "." => String::new(),
+        s => s.to_string(),
+    }
+}
+
+/// Which engine runs `f`: the loop engine for a top-level `until` (or no term at all: a file of evaluators), else the
+/// process runner.
+pub fn shape(f: &WorkflowFile) -> Type {
+    match &f.workflow {
+        None | Some(Workflow::Until { .. }) => Type::Loop,
+        Some(_) => Type::Process,
+    }
+}
+
+/// [`shape`] of a file's text, read loosely so a broken file still has one (whose parser then says what is wrong).
+pub fn shape_of_text(text: &str) -> Type {
+    let doc: Option<serde_yaml::Value> = serde_yaml::from_str(text).ok();
+    match doc.as_ref().and_then(|d| d.get("workflow")) {
+        Some(serde_yaml::Value::Mapping(m)) if !m.contains_key("until") || m.contains_key("choice") => Type::Process,
+        Some(serde_yaml::Value::String(_)) => Type::Process,
+        _ => Type::Loop,
+    }
+}
+
+/// The loop engine's config of a parsed file; a file of the process shape is a problem.
+pub fn to_loop(f: &WorkflowFile) -> Result<RelentlessConfig, Vec<Problem>> {
+    to_loop::lower(f)
+}
+
+/// The process runner's phases of a parsed file.
+pub fn to_process(f: &WorkflowFile) -> Result<Process, Vec<Problem>> {
+    to_process::lower(f)
+}
+
+/// The process of a workflow file's text, every problem rendered into one error.
+pub fn process(text: &str) -> anyhow::Result<Process> {
+    let f = parse(text).map_err(render)?;
+    if shape(&f) == Type::Loop {
+        anyhow::bail!("this workflow has a top-level `until`: it runs on the loop engine, not as a process");
+    }
+    to_process(&f).map_err(render)
+}
+
+/// The loop config of a workflow file's text (before the project fills it in), every problem rendered into one error.
+pub fn loop_config(text: &str) -> anyhow::Result<RelentlessConfig> {
+    let f = parse(text).map_err(render)?;
+    if shape(&f) == Type::Process {
+        anyhow::bail!("this workflow has no top-level `until`: it runs on the process runner, not the loop engine");
+    }
+    to_loop(&f).map_err(render)
+}
+
+/// Problems as one error, each located.
+fn render(problems: Vec<Problem>) -> anyhow::Error {
+    let lines: Vec<String> = problems.iter().map(Problem::to_string).collect();
+    anyhow::anyhow!("{}", lines.join("\n"))
+}
+
+/// The JSON Schema of a workflow file, derived from the types the parser reads.
+pub fn schema() -> serde_json::Value {
+    let mut s = schemars::schema_for!(WorkflowFile).to_value();
+    if let Some(o) = s.as_object_mut() {
+        o.insert("title".into(), "workflow file".into());
+        o.insert("$comment".into(), format!("generated by rlt {}", env!("CARGO_PKG_VERSION")).into());
+    }
+    s
+}

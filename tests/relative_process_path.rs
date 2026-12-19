@@ -17,7 +17,8 @@ fn a_script_step_of_a_process_file_named_by_a_relative_path_is_found() {
     fs::create_dir_all(d.join("project")).unwrap();
     fs::write(
         d.join("workflow/process.yaml"),
-        "run: { history: reports/steps.jsonl }\nphases:\n- id: p\n  name: P\n  steps:\n  - id: s\n    name: S\n    kind: script\n    run: ../scripts/s.sh\n",
+        "run: { history: reports/steps.jsonl }\n\
+         workflow: { seq: [{ id: p, name: P, seq: [{ script: { id: s, name: S, run: ../scripts/s.sh } }] }] }\n",
     )
     .unwrap();
     fs::write(d.join("scripts/s.sh"), "#!/bin/sh\necho '{\"met\": true, \"rationale\": \"ran\"}'\n").unwrap();

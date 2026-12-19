@@ -83,7 +83,10 @@ fn live_project() -> (tempfile::TempDir, PathBuf, PathBuf, String) {
     chmod_x(&evaluator);
     write(
         &dir.join("rlt/loop.yaml"),
-        "roles: { worker: { agent: claude, model: \"configured-model\" } }\nsteps:\n  worker: {}\nsequence:\n  steps: [\"worker\"]\n  done_if: \"worked\"\nsummary: { enabled: false }\n",
+        "roles: { worker: { agent: claude, model: configured-model } }\n\
+         atoms: { worker: {} }\n\
+         workflow: { until: worked, do: { seq: [worker] } }\n\
+         summary: { enabled: false }\n",
     );
     write(&relentless::paths::rlt_dir(&dir).join("STATE.md"), "work\n");
     git(&dir, &["init", "-q", "-b", "main"]);

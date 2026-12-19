@@ -94,8 +94,8 @@ serialized as-is into `rlt doctor --json`, so their names are a stable interface
 
 | flag | true means | a config that needs it | when `false` | Claude / Codex / Copilot |
 |---|---|---|---|---|
-| `reports_output_tokens` | `parse_usage` yields output tokens | `sequence.limits.tokens`, `over_budget` in `done_if`/`abort_if` | refused at startup | ✅ / ✅ / ✅ |
-| `reports_cost_usd` | `parse_result` yields `cost_usd` in **dollars** (a credit multiplier is not dollars) | `sequence.limits.cost`, `over_cost` | **warning** if `spend_ceiling_hint()` names a self-cap (the guard is inert, the run is still bounded), else refused | ✅ / ❌ / ❌ (hint: `--max-ai-credits`) |
+| `reports_output_tokens` | `parse_usage` yields output tokens | `limits.tokens`, `over_budget` in `done_if`/`abort_if` | refused at startup | ✅ / ✅ / ✅ |
+| `reports_cost_usd` | `parse_result` yields `cost_usd` in **dollars** (a credit multiplier is not dollars) | `limits.cost`, `over_cost` | **warning** if `spend_ceiling_hint()` names a self-cap (the guard is inert, the run is still bounded), else refused | ✅ / ❌ / ❌ (hint: `--max-ai-credits`) |
 | `supports_effort` | `session_command` passes `spec.effort` | a non-empty `effort:` | refused at startup | ✅ / ✅ (`-c model_reasoning_effort=`, `max` clamps to `high`) / ✅ |
 | `supports_one_shot` | `one_shot` is a read-only call: tools that write are denied, MCP off, **worker-writable repo config ignored** | an rubric evaluator, or `summary.enabled`, on the **ruler** | refused at startup (your `one_shot` may then be `unreachable!()`) | ✅ / ✅ / ✅ |
 | `detects_rate_limits` | `parse_result` can tell a rate/usage limit from an ordinary failure | nothing refuses on it | reported (`rlt doctor --json`, the agent table in `docs/GUIDE.md`); a limit is then scored as an ordinary failed session | ✅ / ✅ / ❌ |
@@ -299,7 +299,7 @@ is what caught Copilot's `auto` + `effort` conflict, which no unit test could.
 ## Command agents and the experimental presets
 
 A CLI that needs no parser of its own is described in YAML and driven by the **command harness**
-(`src/backend/command.rs`): `agents: { <name>: { command, output, fields, capabilities, ... } }` at the top level of a loop or a process file; a role's
+(`src/backend/command.rs`): `agents: { <name>: { command, output, fields, capabilities, ... } }` at the top level of a loop or a workflow file of the process shape; a role's
 `agent: <name>` then picks it like a shipped one. It is honest by construction: it sets only
 the capability flags it is told, shows each output line, and the exit code decides success. `fields` says where
 `json_lines` output holds the text, tokens, cost and session (JSON pointers, `type=/pointer` to look only at lines of that

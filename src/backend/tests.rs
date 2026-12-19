@@ -134,7 +134,9 @@ fn config_parses_without_a_backend_and_defaults_resolve_at_use_time() {
     // `model:` — the missing key is what used to force a backend-specific default to resolve
     // mid-parse. (`resume_prompt` is gone; `deny_unknown_fields` would now reject it outright.)
     let p = dir.join("loop.yaml");
-    let copilot_cfg = "roles: { worker: { agent: copilot } }\nsteps: { work: {} }\nsequence: { steps: [work] }\n";
+    let copilot_cfg = "roles: { worker: { agent: copilot } }\n\
+                       atoms: { work: {} }\n\
+                       workflow: { until: all_goals, do: { seq: [work] } }\n";
     std::fs::write(&p, copilot_cfg).unwrap();
     let cfg = RelentlessConfig::load(&p, &dir).expect("a full parse must not need a backend");
     assert_eq!(cfg.defaults.agent, "copilot");
@@ -154,7 +156,9 @@ fn config_parses_without_a_backend_and_defaults_resolve_at_use_time() {
     assert_eq!(step.model(copilot), copilot.default_model());
     assert_ne!(step.model(copilot), claude().default_model(), "…and it is NOT claude's");
     // an EXPLICIT model wins over any backend default, on every backend.
-    std::fs::write(&p, "roles: { worker: { agent: copilot, model: pinned } }\nsteps: { work: {} }\nsequence: { steps: [work] }\n").unwrap();
+    std::fs::write(&p, "roles: { worker: { agent: copilot, model: pinned } }\n\
+                        atoms: { work: {} }\n\
+                        workflow: { until: all_goals, do: { seq: [work] } }\n").unwrap();
     let cfg = RelentlessConfig::load(&p, &dir).unwrap();
     let step = cfg.resolve_step("work").unwrap();
     assert_eq!(step.model(copilot), "pinned");
@@ -162,7 +166,7 @@ fn config_parses_without_a_backend_and_defaults_resolve_at_use_time() {
 
     // `agent_name` survives for the paths where the loop file may not exist or may not parse
     // (doctor / plan / evaluator / skills install): absent or agent-less → the default.
-    std::fs::write(&p, "sequence: { steps: [work] }\n").unwrap();
+    std::fs::write(&p, "workflow: { until: all_goals, do: { seq: [work] } }\n").unwrap();
     assert_eq!(RelentlessConfig::agent_name(&p), "claude");
     assert_eq!(RelentlessConfig::agent_name(&dir.join("nope.yaml")), "claude");
     let _ = std::fs::remove_dir_all(&dir);

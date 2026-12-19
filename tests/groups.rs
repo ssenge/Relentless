@@ -83,14 +83,14 @@ fn commit_base(dir: &Path) {
     git(dir, &["commit", "-qm", "base"]);
 }
 
-/// A loop file with one verified `worker` step and `seq` as the whole body under `sequence:`.
+/// A workflow file with one verified `worker` atom and `seq` as its top-level lines (the `workflow:` term among them).
 fn write_cfg(dir: &Path, seq: &str) {
     write(
         dir,
         "rlt/loop.yaml",
         &format!(
-            "roles: {{ worker: {{ agent: claude, model: fake }} }}\nsteps:\n  worker: {{}}\n\
-             sequence:\n  steps: [worker]\n{seq}summary: {{ enabled: false }}\nmemory: {{ enabled: false }}\n"
+            "roles: {{ worker: {{ agent: claude, model: fake }} }}\natoms:\n  worker: {{}}\n\
+             {seq}summary: {{ enabled: false }}\nmemory: {{ enabled: false }}\n"
         ),
     );
 }
@@ -127,7 +127,7 @@ fn k_of_n_passes_with_two_of_three_and_not_with_one() {
     let (_tmp, dir, path) = planned_project(&["echo a > state.txt", "echo ab > state.txt", "echo abc > state.txt"]);
     write(&dir, "state.txt", "\n");
     letter_evaluators(&dir, &["a", "b", "c"]);
-    write_cfg(&dir, "  groups:\n    qs: [\"a\", \"b\", \"c\"]\n  done_if: \"count_met(qs) >= 2\"\n");
+    write_cfg(&dir, "groups: { qs: [a, b, c] }\nworkflow: { until: count_met(qs) >= 2, do: worker }\n");
     commit_base(&dir);
 
     let (code, combined) = run(&dir, &path, "5");
@@ -148,7 +148,7 @@ fn a_swap_inside_a_group_is_kept_and_a_net_loss_is_rolled_back() {
     let (_tmp, dir, path) = planned_project(&plan);
     write(&dir, "state.txt", "a\n");
     letter_evaluators(&dir, &["a", "b", "c"]);
-    write_cfg(&dir, "  groups:\n    qs: [\"a\", \"b\", \"c\"]\n  done_if: \"count_met(qs) >= 3\"\n");
+    write_cfg(&dir, "groups: { qs: [a, b, c] }\nworkflow: { until: count_met(qs) >= 3, do: worker }\n");
     commit_base(&dir);
 
     let (code, combined) = run(&dir, &path, "2");
@@ -164,7 +164,7 @@ fn a_swap_inside_a_group_is_kept_and_a_net_loss_is_rolled_back() {
     let (_tmp2, dir2, path2) = planned_project(&plan);
     write(&dir2, "state.txt", "a\n");
     letter_evaluators(&dir2, &["a", "b", "c"]);
-    write_cfg(&dir2, "  done_if: \"a AND b AND c\"\n");
+    write_cfg(&dir2, "workflow: { until: a AND b AND c, do: worker }\n");
     commit_base(&dir2);
     let (_, combined) = run(&dir2, &path2, "1");
     assert_eq!(outcomes(&dir2, "b")[1], (Some(1), Outcome::RolledBack), "a regressed on its own:\n{combined}");
@@ -176,7 +176,7 @@ fn a_group_in_abort_if_aborts_on_its_count() {
     let (_tmp, dir, path) = planned_project(&["echo c > state.txt", "echo cd > state.txt"]);
     write(&dir, "state.txt", "\n");
     letter_evaluators(&dir, &["goal", "c", "d"]);
-    write_cfg(&dir, "  groups:\n    alarms: [\"c\", \"d\"]\n  done_if: \"goal\"\n  abort_if: \"all_goals(alarms)\"\n");
+    write_cfg(&dir, "groups: { alarms: [c, d] }\nabort_if: all_goals(alarms)\nworkflow: { until: goal, do: worker }\n");
     commit_base(&dir);
 
     let (code, combined) = run(&dir, &path, "5");
@@ -189,18 +189,18 @@ fn a_group_in_abort_if_aborts_on_its_count() {
 fn an_unknown_member_or_group_refuses_at_startup_listing_the_valid_names() {
     let (_tmp, dir, path) = planned_project(&["echo nope > touched.txt"]);
     letter_evaluators(&dir, &["a", "b"]);
-    write_cfg(&dir, "  groups:\n    qs: [\"a\", \"ghost\"]\n  done_if: \"count_met(qs) >= 1\"\n");
+    write_cfg(&dir, "groups: { qs: [a, ghost] }\nworkflow: { until: count_met(qs) >= 1, do: worker }\n");
     commit_base(&dir);
     let (code, combined) = run(&dir, &path, "1");
     assert_eq!(code, Some(1), "{combined}");
     assert!(combined.contains("ghost") && combined.contains("available evaluators") && combined.contains("a, b"), "{combined}");
 
-    write_cfg(&dir, "  groups:\n    qs: [\"a\", \"b\"]\n  done_if: \"count_met(quality) >= 1\"\n");
+    write_cfg(&dir, "groups: { qs: [a, b] }\nworkflow: { until: count_met(quality) >= 1, do: worker }\n");
     let (code, combined) = run(&dir, &path, "1");
     assert_eq!(code, Some(1), "{combined}");
     assert!(combined.contains("unknown group `quality`") && combined.contains("defined groups: qs"), "{combined}");
 
-    write_cfg(&dir, "  groups:\n    qs: [\"a\", \"b\"]\n  done_if: \"count_met(qs) >= 3\"\n");
+    write_cfg(&dir, "groups: { qs: [a, b] }\nworkflow: { until: count_met(qs) >= 3, do: worker }\n");
     let (code, combined) = run(&dir, &path, "1");
     assert_eq!(code, Some(1), "{combined}");
     assert!(combined.contains("can never hold"), "k > n: {combined}");
@@ -215,8 +215,8 @@ fn a_reformat_only_session_is_not_merged_with_the_option_and_merged_without() {
     let setup = |on: bool| {
         let (tmp, dir, path) = planned_project(&plan);
         write_evaluator(&dir, "feature", "#!/bin/sh\n[ -f feature.txt ] && echo '{\"met\":true}' || echo '{\"met\":false}'\n");
-        let opt = if on { "  merge_requires_improvement: true\n" } else { "" };
-        write_cfg(&dir, &format!("  done_if: \"feature\"\n  abort_if: \"rollbacks >= 1\"\n{opt}"));
+        let opt = if on { "merge_requires_improvement: true\n" } else { "" };
+        write_cfg(&dir, &format!("workflow: {{ until: feature, do: worker }}\nabort_if: rollbacks >= 1\n{opt}"));
         commit_base(&dir);
         (tmp, dir, path)
     };
@@ -254,7 +254,7 @@ fn a_ratchet_improvement_beyond_tolerance_counts_and_noise_does_not() {
     write_evaluator(&dir, "feature", "#!/bin/sh\necho '{\"met\":false}'\n");
     write_cfg(
         &dir,
-        "  done_if: \"feature\"\n  merge_requires_improvement: true\n  ratchet:\n    cc: { direction: \"down\", tolerance: 0.5 }\n",
+        "invariant: { ratchet: { cc: { direction: down, tolerance: 0.5 } } }\nmerge_requires_improvement: true\nworkflow: { until: feature, do: worker }\n",
     );
     commit_base(&dir);
 
@@ -275,7 +275,7 @@ fn a_no_improvement_streak_aborts_on_consecutive_no_improvements() {
     write_evaluator(&dir, "feature", "#!/bin/sh\necho '{\"met\":false}'\n");
     write_cfg(
         &dir,
-        "  done_if: \"feature\"\n  merge_requires_improvement: true\n  abort_if: \"rollbacks >= 1 OR consecutive_no_improvements >= 2\"\n",
+        "merge_requires_improvement: true\nabort_if: rollbacks >= 1 OR consecutive_no_improvements >= 2\nworkflow: { until: feature, do: worker }\n",
     );
     commit_base(&dir);
 
@@ -354,7 +354,7 @@ fn idle_project(plan: &[&str], seq: &str) -> (tempfile::TempDir, PathBuf, String
 /// sees three, and the run aborts.
 #[test]
 fn an_idle_worker_is_a_stall_and_abort_if_stalled_ends_the_run() {
-    let (_tmp, dir, path) = idle_project(&["true"; 8], "  done_if: \"feature\"\n  abort_if: \"stalled\"\n");
+    let (_tmp, dir, path) = idle_project(&["true"; 8], "abort_if: stalled\nworkflow: { until: feature, do: worker }\n");
     let (code, combined) = run(&dir, &path, "8");
     assert_eq!(code, Some(3), "abort_if, not the session cap:\n{combined}");
     let no_changes = |s| (Some(s), Outcome::NoChanges);
@@ -381,7 +381,7 @@ fn an_idle_worker_is_a_stall_and_abort_if_stalled_ends_the_run() {
 fn an_idle_streak_aborts_on_consecutive_no_changes_counted_from_the_last_keep() {
     let (_tmp, dir, path) = idle_project(
         &["true", "touch work.txt", "true", "true", "true"],
-        "  done_if: \"feature\"\n  abort_if: \"consecutive_no_changes >= 2\"\n",
+        "abort_if: consecutive_no_changes >= 2\nworkflow: { until: feature, do: worker }\n",
     );
     let (code, combined) = run(&dir, &path, "5");
     assert_eq!(code, Some(3), "{combined}");

@@ -12,14 +12,16 @@ harness is deterministic Rust; the worker is the one stochastic step. **An evalu
 
 Loop: **INJECT** (compose the worker's brief) → **RUN** (one fresh worker on its own git branch) →
 **EVALUATE** (rlt runs the evaluators itself, externally) → **ATTEMPT** (merge the branch if evaluators pass, else
-roll back). Repeat until `done_if` (exit 0) or `abort_if` (exit 3).
+roll back). Repeat until the workflow's `until` holds (exit 0) or `abort_if` (exit 3).
 
-**Workflows: in Rust, or in YAML for two simple cases.** Relentless is Rust: a workflow is a Rust program on
+**Workflows: in Rust, or in YAML as a term.** Relentless is Rust: a workflow is a Rust program on
 the engine's calls (`step`, `evaluator`, `attempt`, `fork`, `merge`, `block`) and the `relentless::workflow`
-blocks, with any control flow (`if`, best of N, cycles, forks). YAML covers two simple cases in ONE format:
-a **loop** (`sequence:` — one job, repeated until verified) and a **process** (`phases:` at the top level —
-phases of steps, gates, lists, ladders). A workflow file has any name and place (`rlt/loop.yaml`,
-`my_process_v3.yaml`); `rlt run <file> [<project>]` runs either.
+blocks, with any control flow (`if`, best of N, cycles, forks). A YAML **workflow file** is ONE form: run-level
+settings + `workflow:`, a TERM of atoms (`agent`, `script`, `gate`, `condition`, `exam`, `skip`, or an atom's name)
+combined by `seq`, `until`, `when`, `choice`, `par`, `each`, `attempt` (`src/workflow/term/`). rlt LOWERS the term
+onto the machinery it has: a top-level `until` over atom names → the loop engine; a `seq` of phases → the process
+runner; anything else → a `rlt check` error "not interpretable yet" at its path. A workflow file has any name and
+place (`rlt/loop.yaml`, `my_process_v3.yaml`); `rlt run <file> [<project>]` runs either.
 
 **The three ideas everything here follows from**, IN THIS ORDER — Loop Engineering · Graph
 Engineering · Agentic Workflows as Code. They are a ladder, each rung generalising the last. If a
@@ -52,12 +54,12 @@ than `ratelimit_min_gap_secs`, default 60, after the limited attempt), `stop` en
 other command is re-queued for the next boundary. `wake` outside a wait is a no-op.
 
 ## CLI (run from the project root)
-`<file>` is a workflow file: a loop (`sequence:`) or a process (`phases:` at the top level), any name and place.
+`<file>` is a workflow file, any name and place; its term's shape picks the engine (loop engine / process runner).
 - `rlt init [--agent claude|codex|copilot] [--force]` — scaffold `rlt/loop.yaml` + `RLT.md` + `state/STATE.md` + a starter evaluator.
-- `rlt plan <file>` — dry run of a loop: evaluate every evaluator once, print the starting scoreboard.
-- `rlt run <file> [<project>]` — run either type on the project (default: the current directory); a flag of the other
-  type is an error. Both: `--resume`. A loop: `--max-sessions N`, `--detach`, `--report-json`, `--base-branch <ref>`; it
-  runs until `done_if`/`abort_if`. A process: `--from <step>`, `--until <step>`, `--note <text>` / `--note-file <f>`
+- `rlt plan <file>` — dry run of a loop-shaped workflow: evaluate every evaluator once, print the starting scoreboard.
+- `rlt run <file> [<project>]` — run it on the project (default: the current directory); a flag of the other
+  engine is an error. Both: `--resume`. The loop engine: `--max-sessions N`, `--detach`, `--report-json`, `--base-branch <ref>`;
+  it runs until the top-level `until`/`abort_if`. The process runner: `--from <step>`, `--until <step>`, `--note <text>` / `--note-file <f>`
   (`--decided`), `--reset`, `--reentries <n>`, `--scenario <s.yaml>… --projects <dir>` (scripted agents, no tokens).
   `--resume` continues the last interrupted run: same `run_id`, session counter (next session = n+1),
   ratchet state and call ledger — truncated back to the last KEPT attempt (`features/resume.rs`). The run record names the
@@ -66,14 +68,16 @@ other command is re-queued for the next boundary. `wake` outside a wait is a no-
   schema `docs/schemas/report.v5.json`; older versions superseded). `--report-json`: logs → `rlt/private/run.log`, stdout = the report only.
   The report carries usage per session (`session_log`: worker and ruler apart, the model the agent REPORTED,
   tokens `input`/`output`/`cache_write`/`cache_read`, `cost_usd` + `cost_source` reported|partial|unknown) and totals.
-  Exit codes of a loop: 0 done · 3 abort_if · 4 max-sessions · 5 stopped (rlt stop / SIGTERM / SIGINT) · 7 disk below
-  `min_free_disk` · 1 error. Precedence at one session end: error > stopped > done > aborted. A process: 0 done · 3 halted ·
+  Exit codes of the loop engine: 0 done · 3 abort_if · 4 max-sessions · 5 stopped (rlt stop / SIGTERM / SIGINT) · 7 disk below
+  `min_free_disk` · 1 error. Precedence at one session end: error > stopped > done > aborted. The process runner: 0 done · 3 halted ·
   6 a step's repair limit is spent · 1 error. `--project <dir>` = `--dir <dir>` (global).
-  A PROCESS (phases of standard steps: script, agent with checks + critic, gate, `each` over a list, exam;
-  `docs/WORKFLOW_FILES.md`, `examples/process/`): a step is its id; numbers and `G<k>` names are computed from position.
+  The PROCESS SHAPE (a `seq` of phases of atoms: script, agent with its postcondition + critic, gate, `each` over a list,
+  `par`, `choice`, exam; `docs/WORKFLOW_FILES.md`, `examples/process/`): an atom is its id; numbers and `G<k>` names are
+  computed from position. One round of an agent atom's work (bounded by its `max:`) is recorded as kind `round`
+  (`rounds`, `why_rounds`); `retry:` is only the policy for a session that failed for an infrastructure reason.
   `rlt cached -- <cmd>` is the evaluator cache it wraps script checks in.
-- `rlt show <file> --list | --overview | --brief <step> <project> | --report map|timeline|profile <project>` — a
-  process's read-only views: the numbered steps as JSON, a Markdown table per phase, what a step's worker and critic
+- `rlt show <file> --list | --overview | --brief <step> <project> | --report map|timeline|profile <project>` — the
+  process shape's read-only views: the numbered steps as JSON, a Markdown table per phase, what a step's worker and critic
   get, what a run left. Runs nothing.
 - `rlt observed [--json]` — what the observe-only evaluators (`observe: true`) said: per evaluator how often each would have blocked. Reads `rlt/private/evaluations.jsonl`.
 - `rlt inline-hook --spec <file>` (hidden) — the Stop hook of a Claude Code session with inline evaluators (`evaluators.<name>.inline`, `Atom::inline`): prints the
@@ -85,12 +89,12 @@ other command is re-queued for the next boundary. `wake` outside a wait is a no-
 - `rlt dashboard [--once]` — live TUI (or one-shot snapshot).
 - `rlt doctor [<file>] [--json]` — check the agents the file names are installed and the file is valid for them. `--json`: a
   versioned report (every backend's path/version/capability flags, isolation tiers available, problems).
-- `rlt check <file> [--json]` — validate a loop or a process file EXACTLY as `rlt run` startup does, listing ALL problems
+- `rlt check <file> [--json]` — validate a loop or a workflow file of the process shape EXACTLY as `rlt run` startup does, listing ALL problems
   at once, each with a dotted path into the file (`steps.w.isolation`). Runs no evaluator/agent. Exit 1 on any problem.
-- `rlt schema loop|process` — print the JSON Schema of a loop file or a process file (generated from the types; cannot drift).
+- `rlt schema workflow` — print the JSON Schema of a workflow file (generated from the types; cannot drift).
 - `rlt evaluate <file> <name>` — run ONE evaluator of a loop and print its evaluation (author/debug an evaluator).
 - `rlt history [--json]` — run history + lifetime totals (`--json`: each run with its `usage` totals).
-- `rlt send inject "<text>" | pause | resume | wake | budget <n> | stop | note "<text>"` — steer a RUNNING loop.
+- `rlt send inject "<text>" | pause | resume | wake | budget <n> | stop | note "<text>"` — steer a RUNNING workflow.
   `wake` ends a rate-limit wait now (`resume` does too while waiting).
 - `rlt answer <id> <value> [--json]` — answer an open ask (works with nothing running). `--json`:
   `{schema_version, accepted, reason, id, answer}` (`docs/schemas/answer.v1.json`); refused ⇒ exit 1.
@@ -102,60 +106,66 @@ other command is re-queued for the next boundary. `wake` outside a wait is a no-
   `type` on every concept, reserved `index.md` (§8) / `log.md` (§9). READ-ONLY — rlt never writes the worker's wiki
   (no frontmatter, never `verified`). Problems ⇒ exit 1; §5 family issues only warn. `docs/schemas/wiki_lint.v1.json`.
 
-## A loop file: `rlt/loop.yaml` (full reference in `docs/WORKFLOW_FILES.md`)
+## A workflow file: `rlt/loop.yaml` (full reference in `docs/WORKFLOW_FILES.md`)
 **RULE: quote every string scalar** — `agent: "claude"`, never `agent: claude`. Bare bools/ints stay unquoted.
 The file does not name the project: the project is the folder `rlt run <file> [<project>]` runs it on.
+ONE form; old `steps:`/`sequence:`/`phases:`/`kind:` files are refused (no compatibility).
 
 ```yaml
 roles:                           # inline (role → agent, model, effort) or { file: "<path in the project>", names: [...] }
-  worker:                        # the role a step runs on unless it names `role:`
+  worker:                        # the role an agent atom runs on unless it names `role:`
     agent: "claude"              # claude | codex | copilot
     model: "claude-opus-4-8[1m]" # codex: OMIT the key (naming a model is a hard 400); copilot: "auto"
     effort: "max"                # low|medium|high|xhigh|max. DEFAULTS: claude max, codex high, copilot none.
-                                 # codex clamps xhigh/max -> high; copilot cannot combine effort with model:"auto".
   ruler:                         # THE RULER — runs .md evaluators + the summarizer. Immutable across a run.
     agent: "claude"
     model: "haiku"
-defaults:                        # inherited by every step; a step may override any of these
+defaults:                        # inherited by every agent atom; an atom may override any of these
   state: "state/STATE.md"        # worker-curated forward-advice file (under gitignored rlt/state/)
-  write_deny: ["tests/oracles/**"]  # PROTECTED: readable, never changed — attempt-checked on EVERY tier
-context:                         # READ-ONLY dirs from OUTSIDE the project; every step must be sandbox/container
+context:                         # READ-ONLY dirs from OUTSIDE the project; every atom must be sandbox/container
   - { path: "~/kb/brain", as: "brain", mode: "ro" }   # container: /context/brain · env RLT_CONTEXT_BRAIN
 isolation_policy:                # run-level confinement beyond the tier
   network: { allow: ["api.anthropic.com"] }   # egress allow-list (default "open"); the agent's endpoint MUST be listed
   pass_env: ["NPM_TOKEN"]        # env NAMES into a container, never values · credentials: ["~/.config/x"] = ro mounts
-evaluator:                        # the evaluators' run settings: timeout, image, evidence_max_mb
+evaluator:                       # the evaluators' run settings: timeout, image, evidence_max_mb
   timeout: 300
-  # image: "rlt-claude"          # evaluators' image when any step is `container` (they run IN it, project read-only)
-steps:                           # palette. legal keys: role worker_args state role_prompt prompt stage_only
-                                 #   isolation image readonly writable write_deny role_prompt_file prompt_file retry timeout
-                                 # *_file = the inline key read from a file (next to the loop file, or absolute) at
+atoms:                           # named agent atoms. loop-engine keys: role worker_args state role_prompt prompt stage_only
+                                 #   isolation image readonly writable role_prompt_file prompt_file retry timeout invariant.protected
+                                 # *_file = the inline key read from a file (next to the workflow file, or absolute) at
                                  # EVERY session start; both forms in one block = startup error; hash → private/prompts.jsonl
   worker: {}                     # role: "worker" (the default)
-sequence:
-  steps: ["worker"]              # entries; e.g. { step: worker, times: 4 } / { step: w, until: X, max: 4 }
-  limits: { tokens: null, cost: null, sessions: null }   # null = unlimited
-  invariants: []                 # evaluator names that must STAY met
+invariant:
+  conditions: []                 # evaluator names that must STAY met
   ratchet: {}                    # NUMERIC no-regression, e.g. { cc: { direction: "down", tolerance: 0.5, baseline: 12 } }
-  groups: {}                     # named evaluator lists, e.g. { quality: ["sonar", "lizard", "codescene"] } → count_met(quality) >= 2
-  merge_requires_improvement: false  # true ⇒ merge only if a DoD evaluator / done_if group / ratchet IMPROVED, else `no_improvement`
-  done_if: "tests_pass"          # SUCCESS (exit 0)
-  abort_if: "over_budget OR over_iterations OR work_time >= 14400"  # GIVE UP (exit 3). SECONDS.
-  notify_if: "stalled"           # OPTIONAL, NON-TERMINAL: fire notify.cmd, KEEP RUNNING
-  notify: { cooldown_sessions: 3, cmd: ["curl -s --max-time 10 -d {{reason}} ntfy.sh/my-topic"] }
+  no_regression: true            # roll back a session that makes a met evaluator unmet (false = annotate)
+  protected: ["tests/oracles/**"]  # PROTECTED: readable, never changed — attempt-checked on EVERY tier
+limits: { tokens: null, cost: null, sessions: null }   # null = unlimited
+groups: {}                       # named evaluator lists, e.g. { quality: ["sonar", "lizard", "codescene"] } → count_met(quality) >= 2
+merge_requires_improvement: false  # true ⇒ merge only if a DoD evaluator / group / ratchet IMPROVED, else `no_improvement`
+abort_if: "over_budget OR over_iterations OR work_time >= 14400"  # GIVE UP (exit 3). SECONDS.
+notify_if: "stalled"             # OPTIONAL, NON-TERMINAL: fire notify.cmd, KEEP RUNNING
+notify: { cooldown_sessions: 3, cmd: ["curl -s --max-time 10 -d {{reason}} ntfy.sh/my-topic"] }
+workflow:                        # THE TERM. A top-level `until` = the loop engine; its condition = SUCCESS (exit 0)
+  until: "tests_pass"
+  do:
+    seq: ["worker"]              # entries: an atom's name, or { until: X, max: 4, do: w }
 ```
-A process file uses the same spelling for what both need: `roles:`, `evaluators:`, and the run settings at the top
-level (`memory: { enabled }`, `min_free_disk`, `agents`, `evaluator: { timeout }`, plus `user_settings`, `user_env`,
-`preflight`, `on_regression`); a process's `roles: { file, names }` defaults to `names: [worker, critic]`.
+The process shape (`workflow: { seq: [ { id, name, seq: [atoms…] } ] }`) uses the same spelling for what both need:
+`roles:`, `evaluators:`, `defaults:`, and the run settings at the top level (`memory: { enabled }`, `min_free_disk`,
+`agents`, `evaluator: { timeout }`, `invariant: { no_regression }`, plus `user_settings`, `user_env`, `preflight`, `run`,
+`deny`, `repair`, `tools`, `ui`, `vars`, `dirs`, `settings`); a process's `roles: { file, names }` defaults to
+`names: [worker, critic]`. An agent atom of a process takes `prompt_file`, `postcondition` (evaluators), `review`,
+`max` (rounds), `reads`/`writes` (was `settings.inputs/outputs`), `worker`, `critic`, `sections`, …; a gate is
+`gate: { id, question, doc, owner }`; `kind: outside` → `condition:`, `kind: planned` → `skip:`, a ladder → `choice:`.
 
-### `done_if` / `abort_if` / `notify_if` grammar
+### Condition grammar (`until` / `abort_if` / `notify_if`)
 Bare evaluator names combined with `AND` / `OR` / parens, plus these terms: `all_goals`, `count_met >= N`,
 `over_budget` (tokens), `over_cost` (**claude-only**), `over_iterations`, `stalled`,
 `any_regressed(invariants)`, `count_regressed >= N`, a GROUP subset on any aggregate —
 `count_met(<group>) >= k` (k of n), `all_goals(<group>)`, `any_regressed(<group>)` …, the attempt's own
 history — `rollbacks >= N`, `consecutive_rollbacks >= N`, `no_improvements >= N`,
 `consecutive_no_improvements >= N`, `no_changes >= N`, `consecutive_no_changes >= N`, `oscillating` (A→B→A over the unmet DoD-set, window
-`sequence.oscillation_window`, default 4), `ratchet_regressed`, `<evaluator>.ref` (a ratcheted evaluator's
+`oscillation_window`, default 4), `ratchet_regressed`, `<evaluator>.ref` (a ratcheted evaluator's
 reference) — and the three clock terms — all **SECONDS**:
 `wall_time` (e2e, human waiting included — a deadline), `human_wait_time`, `work_time`
 (`wall_time − human_wait_time` — an effort ceiling, and what a run with humans in it wants).
@@ -169,7 +179,7 @@ the loop CONTINUES. Its evaluators join the run-set, never the DoD-set. `{{reaso
 evaluator named in the expression: `met` first, then highest `value`) / `{{project}}` / `{{session}}` /
 `{{step}}` are substituted **shell-quoted by rlt** — never quote a placeholder yourself.
 `cooldown_sessions` (default 3) debounces; an `abort_if` halt pings once ignoring it — including an
-`abort_if` already true at launch; `done_if` success never pings (that is `hooks.on_stop`). `notify_if`
+`abort_if` already true at launch; the `until` holding never pings (that is `hooks.on_stop`). `notify_if`
 with an empty `notify.cmd` is a hard startup error; `notify:` alone is valid and means "ping only when
 `abort_if` halts". **THE MOAT: put WORKER-AUTHORED signals (a `blocked` evaluator over a worker-written
 file) in `notify_if`, never `abort_if` — otherwise the agent can end its own run.** `stalled`/`stuck`
@@ -181,20 +191,20 @@ worker's writable cwd on every isolation tier. Only the process-internal terms (
 `ratchet_regressed`, `<evaluator>.ref`) are unfakeable —
 the attempt's history is computed in rlt's memory and only persisted (`rlt/private/attempt.json`) for resume.
 
-**The ratchet** (`sequence.ratchet.<evaluator>: { direction: up|down, tolerance, tolerance_pct?, baseline? }`):
+**The ratchet** (`invariant.ratchet.<evaluator>: { direction: up|down, tolerance, tolerance_pct?, baseline? }`):
 a ratcheted evaluator's `value` may not get worse than at the last KEPT attempt beyond tolerance, else the
 session is an attempt regression (rolled back). Reference before the first keep: the `baseline:` seed, else
 the baseline pass. A ratcheted evaluator with no `value` refuses at startup; one that errors never passes.
 It joins the run-set, never the DoD-set. Driver: `Relentless::ratchet(name, Ratchet::down(0.5))`, read with
 `rlt.attempt_state()`.
-**Groups** (`sequence.groups.<name>: [evaluators]`): a NAME for an evaluator list, usable only as an aggregate
-subset. A group is its members — all join the run-set; a group in `done_if` puts them in the DoD-set.
-At the attempt an evaluator held ONLY through a `done_if` group is verified with the group, NET (more members
+**Groups** (`groups.<name>: [evaluators]`): a NAME for an evaluator list, usable only as an aggregate
+subset. A group is its members — all join the run-set; a group in the top-level `until` puts them in the DoD-set.
+At the attempt an evaluator held ONLY through a group in the top-level `until` is verified with the group, NET (more members
 met→unmet than unmet→met = regression), so a swap inside k-of-n is not a rollback. Refused at startup:
 unknown member, empty group, duplicate member, reserved name, unknown group in a condition, literal k > n.
 Code: `src/core/groups.rs` (`assess` = the one rule both attempts call). Driver: `Group::new` + `rlt.group(&g)`.
 **`merge_requires_improvement: true`**: a staged session merges only if a DoD evaluator went unmet→met (a
-`done_if` group: net gain) or a ratchet improved beyond tolerance; else ledger outcome `no_improvement`
+group in the `until`: net gain) or a ratchet improved beyond tolerance; else ledger outcome `no_improvement`
 — NOT a rollback (never `rollbacks`), counts for `stalled` and `consecutive_no_improvements`. Attempt
 precedence: protected path > `red_file` > `stage_only` > regression > improvement.
 **A session that changes nothing git-visible** (`StagedSession::NoChanges`): nothing to merge, base IS
@@ -205,8 +215,8 @@ Do NOT name the SAME detector in `notify_if` and an entry's `until:`: the `until
 start of the next session, so the human is paged before the recovery step runs.
 
 ## Writing an evaluator (an evaluator IS a goal)
-An evaluator lives at `rlt/evaluators/<name>.{sh,md}` (or in `evaluators/` next to the loop file) and is referenced by its **bare NAME** in
-`done_if`/`abort_if`/`notify_if`/`invariants`/an entry's `until:`.
+An evaluator lives at `rlt/evaluators/<name>.{sh,md}` (or in `evaluators/` next to the workflow file) and is referenced by its **bare NAME** in
+the top-level `until`/`abort_if`/`notify_if`/`invariant.conditions`/an entry's `until:`.
 - **`.sh`** = SCRIPT evaluator — runs and prints ONE line of evaluation JSON to stdout. Runs from the PROJECT
   ROOT (sees the worker's files). `chmod +x` it.
 - **`.md`** = LLM RUBRIC evaluator — rlt sends it to the ruler as a READ-ONLY one-shot; it must return the same JSON.
@@ -246,7 +256,7 @@ scoreboard). `rationale` is a short human string.
 
 Env rlt sets when running an evaluator: `RLT_SESSION`, `RLT_STEP`, `RLT_EVALUATOR`, `RLT_PROJECT_DIR`.
 
-Name resolution: `evaluators/<name>` next to the loop file first, then `<project>/rlt/evaluators/<name>`, then
+Name resolution: `evaluators/<name>` next to the workflow file first, then `<project>/rlt/evaluators/<name>`, then
 `~/.rlt/evaluators/<name>`, the standard library rlt installs from its binary (which ships `cargo_test`, `build_ok`, `lint_clean`,
 `git_clean`, `no_regression`, `stalled`, `cmd_exit`, `grep_count`). Runtime state stays in `<project>/rlt/{state,private}`.
 
@@ -262,7 +272,7 @@ n="$(pytest -q 2>/dev/null | grep -oE '[0-9]+ passed' | grep -oE '[0-9]+' || ech
 ## File layout
 ```
 rlt/RLT.md                   COMMITTED  standing project instructions the worker reads (the CLAUDE.md-analog)
-rlt/loop.yaml                COMMITTED  the loop file (any name and place; `rlt init` writes this one)
+rlt/loop.yaml                COMMITTED  the workflow file (any name and place; `rlt init` writes this one)
 rlt/evaluators/<name>.{sh,md}    COMMITTED  the Definition of Done  ← THE MOAT: evaluators MUST stay committed
 rlt/state/                   GITIGNORED runtime state THE WORKER WRITES (rlt reads it as untrusted input)
   STATE.md                     worker-curated forward advice (rewritten wholesale each session)
@@ -295,24 +305,27 @@ met, so a project with `abort_if: "stalled"` has its worker end its own run. `sr
 authority — the classification IS a test there. Binds only under `isolation: sandbox`/`container`; under
 the default `none` the worker has the whole filesystem and no layout changes that.
 
-**Protected paths (`write_deny`)** — `defaults.write_deny` ∪ each step's own; globs `*` `?` `**`,
+**Protected paths (`invariant.protected`)** — `invariant.protected` ∪ each step's own; globs `*` `?` `**`,
 project-relative. UNION ONLY: `writable:` never subtracts from it. Two layers, and the SECOND is the
 guarantee: (1) the kernel denies the write under `sandbox` (Seatbelt regex on macOS; bwrap `--ro-bind`
 on Linux) and `container` (`:ro` mounts); (2) on EVERY tier, `none` included, `features/protect.rs`
 hashes every covered entry (tracked, untracked AND gitignored) right before the worker and compares the
 moment it exits — a difference is restored before verifying, recorded as `protected_path_violation` in
 `rlt/private/violations.jsonl`, and the attempt rolls the span back regardless of evaluations or
-`gate_regressions`. A bind tier (Linux sandbox, container) REFUSES any pattern but a literal path or
+`invariant.no_regression`. A bind tier (Linux sandbox, container) REFUSES any pattern but a literal path or
 `dir/**` at startup; `none` warns that only the attempt applies. Platform matrix: `docs/WORKFLOW_FILES.md`.
 Code: `src/protect/` (glob, snapshot, sha256, the matrix), `src/features/protect.rs` (the bracket).
 
 ## The two ways to drive the loop (`src/` map)
-One engine, two front ends. `rlt.step()` and the YAML loop's walk dispatch through the **same** primitive —
-there is no second execution model, and adding one is the thing to refuse. A YAML process runs on the
-`relentless::workflow` blocks (`src/workflow/`), which are Rust on the same calls.
+One engine, two front ends. `rlt.step()` and the loop shape's walk dispatch through the **same** primitive —
+there is no second execution model, and adding one is the thing to refuse. The process shape runs on the
+`relentless::workflow` blocks (`src/workflow/`), which are Rust on the same calls. A workflow file is parsed and lowered in
+`src/workflow/term/` (`node.rs` the term and its parser, `atoms.rs` the atoms and their contract, `file.rs` the top-level
+keys, `to_loop.rs` / `to_process.rs` the lowerings onto `core::config::RelentlessConfig` and `workflow::process::format::Process`,
+which are lowering targets now, not file formats). A new shape the engines can't run is a located `not interpretable yet`.
 
 ```
-src/core/walk.rs      the WHOLE of a YAML loop's flow (~30 lines): lap the list, honour times/until+max.
+src/core/walk.rs      the WHOLE of the loop shape's flow (~30 lines): lap the entries, honour until+max.
                       Exhausting `max` without the condition holding is an ERROR, not an advance.
 src/driver/facade.rs  the Rust API — `Relentless`, the eleven calls, lazy+memoized evaluators, `attempt()`.
 src/core/evaluator.rs     runs an evaluator (script/rubric/native) and confines it AS A EVALUATOR. The tier is the
@@ -338,21 +351,21 @@ src/usage.rs          what every agent call REPORTED (model, 4 token kinds, cost
 src/driver/facade/fork.rs  parallel work for a driver: `fork(&mut self)` (an instance in a worktree of its own),
                       `merge(&mut self, fork)`, drop = discard. `Relentless` is `Send + Sync`; parallelism is plain
                       Rust (rayon, `std::thread`). A fork shares the run's bus, asks, views and spend through
-                      `lanes::Shared`. A process file's parallel `each` / `kind: parallel` run on `workflow/process/lanes.rs`.
+                      `lanes::Shared`. The process shape's parallel `each` / `par` run on `workflow/process/lanes.rs`.
 src/core/calls.rs     `rlt/private/calls.jsonl` — the CALL ledger that makes `--resume` work (the driver's
                       calls; on the YAML path one `step` row per session + one `attempt` row per verified one,
                       the step's label carrying the walk position — `features/resume.rs`).
                       Fast-forward is sound only back to the last KEPT attempt (OD-12): everything after
                       it is parked on per-run span branches the ledger cannot carry.
-src/assembly.rs       builds the run-set: `done_if ∪ abort_if ∪ invariants ∪ every until: ∪ ratchet keys
-                      ∪ every group member` (a group named in `done_if` joins the DoD-set too).
+src/assembly.rs       builds the run-set: `until ∪ abort_if ∪ invariant.conditions ∪ every entry's until ∪ ratchet keys
+                      ∪ every group member` (a group named in the top-level `until` joins the DoD-set too).
                       An evaluator named by NO expression never runs, however many files sit in rlt/evaluators/.
                       `build` COLLECTS every problem (a `Problem {path, message}`); `assemble` is
                       its startup face. `src/check.rs` (`rlt check`) runs parse → build →
                       `capability::assess` → agent preflight with the same functions — add a new
                       startup refusal THERE (as a located `Problem`), never as a bare `bail!`, or
                       `rlt check` stops seeing it.
-src/schema.rs         `rlt schema loop|process` = schemars over the file types. A new config struct needs
+src/schema.rs         `rlt schema workflow` = schemars over the file types (`WorkflowFile`). A new file struct needs
                       `JsonSchema` beside `Deserialize`; `tests/schema.rs` validates every shipped
                       example + the scaffold against it with an independent validator.
 ```

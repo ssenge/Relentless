@@ -13,27 +13,28 @@ roles:
 defaults:
   isolation: "container"            # the worker AND its evaluators run in containers
   image: "rlt-claude"
-  write_deny: ["tests/oracles/**"]  # readable, never changed
-
 evaluator:
   image: "rlt-claude"               # the evaluators' image: it needs whatever your evaluators run
 
 context:
-  - { path: "~/kb/architecture", as: "arch", mode: "ro" }   # /context/arch inside the container
+- { path: "~/kb/architecture", as: "arch", mode: "ro" }       # /context/arch inside the container
 
 isolation_policy:
   network:
     allow:
-      - "api.anthropic.com"         # the agent's own endpoint — required, checked at startup
-      - "registry.npmjs.org:443"
+    - "api.anthropic.com"           # the agent's own endpoint — required, checked at startup
+    - "registry.npmjs.org:443"
   pass_env: ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "NPM_TOKEN"]
 
-steps:
+atoms:
   worker:
     prompt: "Implement the next item from the plan, following the reference architecture in /context/arch."
 
-sequence:
-  steps: ["worker"]
-  done_if: "tests_pass"
-  abort_if: "over_iterations OR consecutive_rollbacks >= 3"
-  limits: { sessions: 20 }
+invariant:
+  protected: ["tests/oracles/**"]   # readable, never changed
+
+limits: { sessions: 20 }
+abort_if: "over_iterations OR consecutive_rollbacks >= 3"
+workflow:
+  until: "tests_pass"
+  do: worker

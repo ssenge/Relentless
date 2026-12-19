@@ -9,14 +9,14 @@ Definition of Done, made executable.**
 ## Layout
 
 Everything rlt reads as config lives under `rlt/` (committed). Runtime state lands in two gitignored
-dirs beside it, split by **who may write them**. One loop file, `rlt/loop.yaml` — an evaluator is
+dirs beside it, split by **who may write them**. One workflow file, `rlt/loop.yaml` — an evaluator is
 resolved by NAME from `rlt/evaluators/`, the folder beside it.
 
 ```
 hello-loop/
   add.py                    # the (broken) target the worker fixes  — at the project root
   rlt/
-    loop.yaml               # roles / defaults / evaluator / steps / sequence — the whole loop
+    loop.yaml               # roles / defaults / evaluator / atoms / workflow — the whole loop
     RLT.md                # the stable goal + rules the worker reads for orientation
     evaluators/
       prints_two.sh         # the evaluator — resolved by the NAME `prints_two` in `done_if`
@@ -63,7 +63,7 @@ The evaluator rejects `3` → the worker edits `add.py` to `print(1 + 1)` → th
 ## How `done_if` works
 
 `done_if` is your Definition of Done, written as a boolean over evaluator names. Here it is a single
-evaluator, `prints_two`. A real project composes several — `done_if: "outputs_two AND tests_pass"` — so
+evaluator, `prints_two`. A real project composes several — `until: "outputs_two AND tests_pass"` — so
 the loop only stops when every clause holds. The evaluator NAME in `done_if` resolves to
 `rlt/evaluators/<name>.sh` (a script evaluator) or `rlt/evaluators/<name>.md` (an LLM rubric evaluator); the file
 extension decides.
@@ -76,11 +76,10 @@ that halts to ask a human is just the babysitting you were trying to escape, so 
 side-channel, never an attempt. This config wires it up:
 
 ```yaml
-sequence:
-  notify_if: "stalled"             # `stalled` ships in the binary — nothing to author
-  notify:
-    cooldown_sessions: 3           # at most one ping per 3 sessions
-    cmd: ["echo session {{session}}: {{reason}} >> rlt/state/NOTIFY.log"]
+notify_if: "stalled"               # `stalled` ships in the binary — nothing to author
+notify:
+  cooldown_sessions: 3             # at most one ping per 3 sessions
+  cmd: ["echo session {{session}}: {{reason}} >> rlt/state/NOTIFY.log"]
 ```
 
 Detectors are just evaluators, so there's no new machinery to learn: `stalled` is a library evaluator that
@@ -88,7 +87,7 @@ reads `rlt/private/evaluations.jsonl` and reports `met` when no evaluator has mo
 steps. Swap in a `curl` to a push service and you get the ping on your phone instead of in a file —
 bound it (`curl --max-time 10`), because delivery is foreground and rlt imposes no timeout.
 
-`stalled` is the right detector here because this sequence has no `until: "NOT stalled"` recovery repeat.
+`stalled` is the right detector here because this workflow has no `until: "NOT stalled"` recovery repeat.
 Put the same detector in both and the ping lands a cycle *before* the recovery runs; see
 [the escalation ladder](../../docs/WORKFLOW_FILES.md#the-escalation-ladder-is-composition-not-a-config-object).
 
@@ -107,7 +106,7 @@ policies, authoring a `stuck` detector, the sandbox caveat) → [`docs/WORKFLOW_
 
 The evaluator is a shell script, so nothing here is Claude-specific — only the `roles:` in
 `rlt/loop.yaml` are. Edit the `worker` (and `ruler`) role and re-run, or let `rlt init --agent <a>`
-write a correct loop file for you:
+write a correct workflow file for you:
 
 ```yaml
 # Claude Code (as shipped)
@@ -131,7 +130,7 @@ The loop, the evaluator and the attempt behave identically on all three.
 
 ## Files
 - `add.py` — the (broken) target the worker fixes
-- `rlt/loop.yaml` — the loop file: one `worker` step, `done_if: prints_two`, and a `notify_if` that pings without stopping
+- `rlt/loop.yaml` — the workflow file: one `worker` atom, `until: prints_two`, and a `notify_if` that pings without stopping
 - `rlt/RLT.md` — the stable goal + rules the worker reads for orientation (rlt folds it into `private/INSTRUCTIONS.md` every session)
 - `rlt/evaluators/prints_two.sh` — the evaluator; prints `{"met":…}` — a plain script, so it works on any agent
 
@@ -168,27 +167,26 @@ The evaluator emits `value`/`max` so the dashboard shows partial progress (`18/2
 decides. There is no `type:` field any more — an evaluator that emits a `value` is displayed as a count;
 one that emits only `{"met":…}` is binary.
 
-**3. `rlt/loop.yaml`** — the loop file, with a Definition of Done and a wall-clock ceiling:
+**3. `rlt/loop.yaml`** — the workflow file, with a Definition of Done and a wall-clock ceiling:
 
 ```yaml
 roles:
-  worker: { agent: "claude", model: "claude-opus-4-8[1m]" }   # ⚠️ CLAUDE-SHAPED — see "Run it on another agent" above
-  ruler: { agent: "claude", model: "claude-haiku-4-5-20251001" } # the cheap RULER model for any rubric evaluators
+  worker: { agent: "claude", model: "claude-opus-4-8[1m]" }     # ⚠️ CLAUDE-SHAPED — see "Run it on another agent" above
+  ruler: { agent: "claude", model: "claude-haiku-4-5-20251001" }   # the cheap RULER model for any rubric evaluators
 defaults:
   state: "state/STATE.md"
 evaluator:
   timeout: 300
-steps:
+atoms:
   worker: {}
-sequence:
-  steps:
-    - "worker"
-  limits: { tokens: 2000000 }      # output-token ceiling → over_budget. Works on ANY agent.
-  done_if: "tests_pass"            # the Definition of Done: the suite is green
-  abort_if: "over_budget OR work_time >= 1800"   # give up after 30 min (SECONDS) or the token ceiling
+limits: { tokens: 2000000 }          # output-token ceiling → over_budget. Works on ANY agent.
+abort_if: "over_budget OR work_time >= 1800"     # give up after 30 min (SECONDS) or the token ceiling
+workflow:                          # the Definition of Done: the suite is green
+  until: "tests_pass"
+  do: worker
 ```
 
-The three ceilings — tokens, cost, sessions — are unified under **`sequence.limits:`** now. A stray
+The three ceilings — tokens, cost, sessions — are unified under **`limits:`** now. A stray
 top-level `budget:` (or the retired `budget:`/`cost:`/`max_sessions:` keys) is a hard error at startup
 (so a spend ceiling can never silently become decorative). `limits.cost` is Claude-only; on
 Codex/Copilot omit it and rely on `limits.tokens`.

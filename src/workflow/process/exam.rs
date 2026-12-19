@@ -48,7 +48,7 @@ impl Proc {
             if last.as_ref() == Some(&found) || round == rounds {
                 return self.fail(label, &format!("the repair didn't get past this (round {round}): {}", evaluation.rationale()));
             }
-            self.record(label, "retry", false, evaluation.rationale());
+            self.record(label, "round", false, evaluation.rationale());
             match self.exam_repaired(ctx, evaluation.rationale())? {
                 Repair::Disputed(why) => return self.exam_disputed(ctx, &why),
                 Repair::Unchanged => return self.fail(label, &format!("the repair changed nothing: {}", evaluation.rationale())),
@@ -118,7 +118,7 @@ impl Proc {
             Ok(self.check(&ctx.label, When::After).err())
         };
         let Some(why) = run(&examinee)? else { return Ok(None) };
-        self.record(&ctx.label, "retry", false, &why);
+        self.record(&ctx.label, "round", false, &why);
         run(&with_lead(&examinee, &format!("## Your result fails its checks\n\nYou answered the exam before; your answers \
             are in place, but they fail these checks. Fix exactly this, and change no answer:\n\n{why}"))?)
     }

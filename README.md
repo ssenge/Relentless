@@ -16,7 +16,7 @@
 </p>
 
 **Relentless** is a **workflow engine** for (coding) agents - but not only for coding. It runs agentic **workflows** (branching, loop, forking, ...), e.g. a bug fix, a migration, a whole business
-process, written in Rust, or in YAML for the two simple cases (a loop, a process). Coding agents (Claude Code, Codex CLI, GitHub Copilot CLI, …) do the work, **evaluators** they can't fool decide when it is
+process, written in Rust, or in YAML as one workflow-file form: a term of atoms and combinators. Coding agents (Claude Code, Codex CLI, GitHub Copilot CLI, …) do the work, **evaluators** they can't fool decide when it is
 done, and humans decide only where they must via human-in-the-loop (HiL). A long-running agentic job, written as a workflow (simple loop or, more generally a graph), therefore ends only when the job is *truly* done.
 
 <p align="center">
@@ -42,10 +42,11 @@ can branch, run in parallel and remotely, and wait for humans:
 </p>
 
 - **Evaluators decide.** Scripts, rubrics for an agent to grade, metrics such as complexity and coverage, and conditions like
-  `done_if: "tests AND docs"`. They are committed in git, and a change a worker makes to one is rolled back.
-- **Workflows in Rust, or in YAML for two simple cases.** In Rust any control flow is possible. A YAML file holds a loop
-  (one job, repeated until verified) or a process (phases, steps, human gates, `each` over a list), and `rlt run <file>`
-  runs either. [More](#workflows-in-rust-or-in-yaml-for-two-simple-cases)
+  `until: "tests AND docs"`. They are committed in git, and a change a worker makes to one is rolled back.
+- **Workflows in Rust, or in YAML as a term.** In Rust any control flow is possible. A YAML workflow file is one form: a
+  term of atoms (agents, scripts, gates) combined by `seq`, `until`, `when`, `choice`, `par`, `each` — a loop (one job,
+  repeated until verified) or a process (phases, human gates, `each` over a list), and `rlt run <file>` runs either.
+  [More](#workflows-in-rust-or-in-yaml)
 - **A fresh session for every attempt**, on its own git branch: kept when verified, rolled back when not. No context rot.
 - **Humans where they must.** A gate waits for an answer (`rlt answer`, or the web UI), and what the human decides goes
   back to the step that wrote the document.
@@ -73,26 +74,27 @@ its **contract**. The agent isn't asked to keep it: Relentless enforces it at th
 merged; work that doesn't is rolled back, and the reason goes back for another attempt. Where a human should look (a design, a
 release), a gate waits for an answer. Steps chain into a workflow, and the workflow ends only when it is truly done.
 
-## Workflows: in Rust, or in YAML for two simple cases
+## Workflows: in Rust, or in YAML
 
 Relentless is Rust. A workflow is a Rust program on the engine's calls (`step`, `evaluator`, `attempt`, `fork`, `merge`, `block`)
-and its building blocks, with any control flow: `if`, best of N, cycles, work in parallel. Two simple cases need no program:
-a YAML file holds a **loop** or a **process**, and `rlt run <file>` runs it. Everything a YAML file says, Rust can say too;
+and its building blocks, with any control flow: `if`, best of N, cycles, work in parallel. A YAML **workflow file** says it as
+data, in one form: its `workflow:` is a **term** — atoms (an agent's work, a script, a human's gate, …) combined by `seq`,
+`until`, `when`, `choice`, `par`, `each` — and `rlt run <file>` runs it. Everything a workflow file says, Rust can say too;
 the reverse is not true.
 
-| | **Rust** | **YAML: a loop** | **YAML: a process** |
+| | **Rust** | **YAML: the loop shape** | **YAML: the process shape** |
 |---|---|---|---|
-| What it is | any control flow | one job, repeated until verified | phases of steps, in order |
-| Written as | a program on `relentless::driver` and `relentless::workflow` | a file with `sequence:` | a file with `phases:` |
+| What it is | any control flow | one job, repeated until verified | phases of atoms, in order |
+| Written as | a program on `relentless::driver` and `relentless::workflow` | `workflow: { until: …, do: … }` | `workflow: { seq: [phases] }` |
 | Run with | your binary | `rlt run <file>` | `rlt run <file> <project>` |
-| Pick it when | what happens next depends on results: `if`, best of N, cycles | one job has one definition of done | a pipeline needs gates, lists of items, ladders |
+| Pick it when | what happens next depends on results: `if`, best of N, cycles | one job has one definition of done | a pipeline needs gates, lists of items, choices of tries |
 
-A YAML file can have any name (`fix_loop.yaml`, `release_process_v3.yaml`); what it holds decides whether it is a loop or a
-process. All three examples below solve one small problem: a project has a bug. `add.py` should print the sum of
+A workflow file can have any name (`fix_loop.yaml`, `release_process_v3.yaml`); the shape of its term decides which engine
+runs it. All three examples below solve one small problem: a project has a bug. `add.py` should print the sum of
 1 and 2, and it prints 2. The job is to have an agent fix it and to **prove** that it is fixed.
 
 The proof is an evaluator, a script that runs the program and prints an evaluation as its last line. This is all an evaluator needs to
-be (`evaluators/tests.sh`; the Rust program and the loop file below read it from `rlt/evaluators/`):
+be (`evaluators/tests.sh`; the Rust program and the workflow file below read it from `rlt/evaluators/`):
 
 ```sh
 #!/bin/sh
@@ -160,8 +162,11 @@ met the reason goes back for another lap.
 **In YAML**, two lines in a file of any name, here `rlt/loop.yaml` (the evaluator next to it is `rlt/evaluators/tests.sh`):
 
 ```yaml
-steps: { worker: { prompt: "Fix add.py so that `python3 add.py` prints 3. Change only add.py." } }
-sequence: { steps: [worker], done_if: "tests", abort_if: "over_iterations" }   # done when `tests` is met; give up at the session cap
+atoms: { worker: { prompt: "Fix add.py so that `python3 add.py` prints 3. Change only add.py." } }
+abort_if: "over_iterations"
+workflow:
+  until: "tests"
+  do: worker
 ```
 
 ```bash
@@ -226,22 +231,23 @@ workflow/
 **In YAML** (`examples/hello/process.yaml`):
 
 ```yaml
-roles: { file: tools.yaml }          # in the project: which agent works (the worker) and which one reviews (the critic)
-run: { history: reports/steps.jsonl }   # the record of what ran, kept in git
-phases:
-- id: build
-  name: Build
-  steps:
-  - id: fix
-    name: Fix add.py
-    kind: agent                        # the agent is told what to do by prompts/fix.md
-    evaluators: [evaluators/tests.sh]    # must be met: a script whose last output line is {"met": …, "rationale": …}
-    review: true                       # a second agent grades the result against evaluators/fix-review.md
-  - id: approve
-    name: Human approval
-    kind: gate
-    doc: add.py                        # what the human reads
-    question: "Approve the fix to add.py?"
+roles: { file: tools.yaml }            # in the project: which agent works (the worker) and which one reviews (the critic)
+run: { history: reports/steps.jsonl }     # the record of what ran, kept in git
+workflow:
+  seq:
+  - id: build
+    name: Build
+    seq:
+    - agent:                           # the agent is told what to do by prompts/fix.md
+        id: fix
+        name: Fix add.py
+        postcondition: [evaluators/tests.sh]   # must be met: a script whose last output line is {"met": …, "rationale": …}
+        review: true                   # a second agent grades the result against evaluators/fix-review.md
+    - gate:
+        id: approve
+        name: Human approval
+        doc: add.py                    # what the human reads
+        question: "Approve the fix to add.py?"
 ```
 
 ```bash
@@ -322,7 +328,7 @@ An evaluator decides whether one goal is met. It is the Definition of Done, made
   against real work (`rlt observed` counts how often it would have blocked; you decide whether it was right) before it is enforced.
 - **Inline evaluators.** `inline: true` also runs an evaluator when a Claude Code worker tries to stop: one that is not met sends it back to
   work in the same session, with the reason. It is a nudge; the evaluator still runs at the attempt, which is the contract.
-- **Conditions.** `done_if: "tests AND docs"` says what *done* means; `abort_if` says when to give up. A ratchet turns
+- **Conditions.** `until: "tests AND docs"` says what *done* means; `abort_if` says when to give up. A ratchet turns
   "never worse than the last kept result" into an attempt.
 
 Evaluators are committed with the project. If a worker changes one, the change is rolled back. Together with the paths a
@@ -333,19 +339,24 @@ isolation, their evaluations are cached on the content they saw, and the agent n
 
 ## Workflow files
 
-A YAML workflow file holds a loop (`sequence:`) or a process (`phases:`); `rlt run <file>` runs either and `rlt check <file>`
-checks it without running. A process is a list of phases; each phase is a list of steps of a closed set of kinds:
+A YAML workflow file is one form: run-level settings and `workflow:`, a term. A term of the loop shape (a top-level
+`until`) runs on the loop engine, a `seq` of phases on the process runner; `rlt run <file>` runs either and
+`rlt check <file>` checks it without running, naming every place a term is not interpretable yet. The term's nodes:
 
-| Kind | What it does |
+| Term | What it does |
 |---|---|
 | `script` | runs a command; its evaluation is the step's |
-| `agent` | an agent's task, with `evaluators`, a `review` (a critic agent) and repairs |
-| `gate` | a human approves a document; their decisions go back to the step that wrote it |
-| `each` | the same steps once per item of a list (at once with `parallel:`) |
-| `parallel` | different steps at once, each as a lane in a worktree of its own |
+| `agent` | an agent's task, with its `postcondition` (evaluators), a `review` (a critic agent) and `max` rounds |
+| `gate` | a human approves a document; their decisions go back to the atom that wrote it |
+| `seq` | terms in order (with an `id` and a `name`: a phase) |
+| `until` | a term again and again until a condition holds, at most `max` times |
+| `when` | a term only when a condition holds |
+| `each` | the same atoms once per item of a list (at once with `lanes:`) |
+| `par` | different atoms at once, each as a lane in a worktree of its own |
+| `choice` | tries of one agent atom, first to last (a cheap agent first, a stronger one when it fails) |
 | `exam` | an examinee, a grader and a repairer, in rounds |
 
-Around the steps: **ladders** (a cheap agent first, a stronger one when the cheap one fails), a **repair** that
+Around the atoms: a **repair** that
 finds the cause of a failed step and repairs it in place, re-enters an earlier step or asks a human, **re-entry** with
 a decision, hooks, an evaluation cache, and **scenarios** that play the whole workflow with scripted agents (no tokens) so
 control flow can be tested.
@@ -371,7 +382,7 @@ control flow can be tested.
 | GitHub Copilot CLI | `copilot` | |
 | Gemini CLI, OpenCode, Qwen Code, Pi | `gemini`, `opencode`, `qwen`, `pi` | experimental presets of the command harness; so is any CLI you describe under `agents:` |
 
-**Parallel work.** Items of an `each` can run at once (`parallel: { max: 4 }`), and so can different steps (`kind: parallel`): each as
+**Parallel work.** Items of an `each` can run at once (`lanes: { max: 4 }`), and so can different atoms (`par`): each as
 a lane in a worktree of its own, joined in order, on this machine, on another or in a container (`target: { kind: ssh | container |
 command }`). See [WORKFLOW_FILES.md](docs/WORKFLOW_FILES.md#parallel-lanes). In Rust there is no scheduler to learn: `rlt.fork()` gives you an
 instance in its own worktree, you run it with `rayon` or `std::thread`, and `rlt.merge(fork)` brings its work back

@@ -29,7 +29,7 @@ impl RelentlessConfig {
     pub fn resolve_step(&self, name: &str) -> Result<ResolvedStep> {
         let body = self.steps.get(name).ok_or_else(|| {
             let names: Vec<&str> = self.steps.keys().map(String::as_str).collect();
-            anyhow!("unknown step `{name}` — not a key in `steps:`. defined: {}", names.join(", "))
+            anyhow!("unknown atom `{name}` — not a key in `atoms:`. defined: {}", names.join(", "))
         })?;
         let role = if body.role_prompt.is_some() || body.role_prompt_file.is_some() {
             (&body.role_prompt, &body.role_prompt_file)
@@ -159,16 +159,18 @@ impl RelentlessConfig {
         read_agent(path, "ruler")
     }
 
-    /// Load the loop file at `path` for the project at `project` (which names it, and holds a roles file).
+    /// Load the workflow file at `path` — a term of the loop shape, lowered onto the loop engine
+    /// ([`crate::workflow::term`]) — for the project at `project` (which names it, and holds a roles file).
     pub fn load(path: &Path, project: &Path) -> Result<Self> {
         if !path.exists() {
-            anyhow::bail!("no loop file {} — `rlt init` scaffolds `rlt/loop.yaml`, `/rlt:new` writes one from your plans", path.display());
+            anyhow::bail!("no workflow file {} — `rlt init` scaffolds `rlt/loop.yaml`, `/rlt:new` writes one from your plans", path.display());
         }
         // BEFORE serde, because `deny_unknown_fields` would report `wall_hours` as merely unknown
         // and the reader would "fix" it by renaming — which is the one migration that silently
         // breaks. Checked on the RAW text so it catches the key AND the condition term in one pass.
         Self::reject_removed_keys(path)?;
-        let mut cfg: RelentlessConfig = crate::util::load_yaml(path)?;
+        let text = std::fs::read_to_string(path).map_err(|e| anyhow!("reading {}: {e}", path.display()))?;
+        let mut cfg = crate::workflow::term::loop_config(&text).map_err(|e| anyhow!("{}: {e:#}", path.display()))?;
         let problems = cfg.finish_load(project);
         if !problems.is_empty() {
             anyhow::bail!("{}: {}", path.display(), crate::problem::render(&problems));
@@ -212,7 +214,7 @@ impl RelentlessConfig {
                     (body.agent, body.model) = (Some(r.agent.name().to_string()), r.model.clone());
                     body.effort = r.effort.as_str().map(String::from);
                 }
-                None => problems.push(Problem::new(format!("steps.{name}.role"), format!("no role `{role}` under `roles:`"))),
+                None => problems.push(Problem::new(format!("atoms.{name}.role"), format!("no role `{role}` under `roles:`"))),
             }
         }
         problems
@@ -303,7 +305,7 @@ impl RelentlessConfig {
             }
         }
 
-        let mut exprs: Vec<(&str, &str)> = vec![("done_if", self.sequence.done_if.as_str())];
+        let mut exprs: Vec<(&str, &str)> = vec![("workflow.until", self.sequence.done_if.as_str())];
         for (what, e) in [("abort_if", &self.sequence.abort_if), ("notify_if", &self.sequence.notify_if)] {
             if let Some(e) = e.as_deref() {
                 exprs.push((what, e));
@@ -334,7 +336,7 @@ impl RelentlessConfig {
     }
 
     /// CI-friendly env overrides, re-homed under the new shape (§4.1). `RLT_MODEL` → the worker's model,
-    /// `RLT_COST_TOTAL` → sequence.limits.cost, `RLT_TOKEN_BUDGET` → sequence.limits.tokens.
+    /// `RLT_COST_TOTAL` → limits.cost, `RLT_TOKEN_BUDGET` → limits.tokens.
     pub(super) fn apply_env_overrides(&mut self) {
         if let Ok(v) = std::env::var("RLT_MODEL") {
             self.defaults.model = Some(v);

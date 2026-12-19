@@ -3,7 +3,7 @@
 The built-in `ssh` target does this; write it yourself when the host needs a jump host, a different shell or a queue in front.
 
 ```yaml
-parallel:
+lanes:
   max: 4
   target:
     kind: command
