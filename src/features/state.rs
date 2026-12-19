@@ -37,6 +37,8 @@ pub struct GitIso {
     pub iso_base: String,
     /// this session's branch (cut by INJECT, resolved by ATTEMPT).
     pub session_branch: Option<String>,
+    /// what this session's branch was cut off (the span tip or base): where its atom's write check starts.
+    pub session_base: Option<String>,
     /// the branch the NEXT session cuts off — the TIP of the staged span, or `None` = base (§5.7).
     pub span_tip: Option<String>,
     /// staged span branches accumulated by `stage_only` steps (for reporting on abort).

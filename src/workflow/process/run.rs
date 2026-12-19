@@ -279,11 +279,13 @@ pub(super) fn exec(p: &Proc, step: &Step, item: Option<Item>) -> Result<(), Fata
     }
     let ctx = p.ctx(step, num, item);
     p.register_constraints(&ctx)?;
+    p.register_contract(&ctx)?;
     if p.off(&ctx)? || !p.applies_to(&ctx)? {
         return Ok(());
     }
     let reached = p.reaches(&ctx);
     if reached {
+        p.precondition(&ctx)?;
         p.commands(&ctx, &step.pre)?;
     }
     let done = kind(p, &ctx);

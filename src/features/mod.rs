@@ -9,6 +9,7 @@ pub mod backoff;
 pub mod evidence;
 pub mod finalize;
 pub mod attempt;
+pub mod contract;
 pub mod gitsetup;
 pub mod inject;
 pub mod notify;

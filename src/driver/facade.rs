@@ -946,6 +946,7 @@ impl Relentless {
             readonly: step.readonly.clone(),
             writable: step.writable.clone(),
             write_deny,
+            contract: Default::default(),
             custom: match &step.agent {
                 Agent::Custom(b) => Some(CustomBackend(b.clone())),
                 _ => None,
@@ -1085,7 +1086,7 @@ impl Relentless {
             improved,
             ratchet,
             signature,
-            rejected,
+            rejected: rejected.then(|| "the driver rejected the span (rollback())".to_string()),
         };
         let attempted = crate::features::attempt::keep_or_rollback(&mut st, Some(&(tip, staged.clone())), verified, &pre_goals)?;
 

@@ -15,6 +15,7 @@ pub mod blocks;
 pub mod brief;
 pub mod cache;
 pub mod check;
+pub mod contract;
 pub mod gate;
 pub mod exec;
 pub mod declared;

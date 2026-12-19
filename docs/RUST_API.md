@@ -575,7 +575,24 @@ A **condition** is the condition language of a workflow file (`tests AND lint`, 
 the evaluators given with `.evaluators([..])`, else `rlt/evaluators/<name>.{sh,md}`; each is asked afresh where the term
 reads it, and one that cannot tell (an error) ends the term. A **contract** is `Contract::default().pre(condition).post(check)`:
 an unmet precondition ends the run before the atom runs (an `Err`); the postcondition's checks (an evaluator's name, else a
-command) are asked in order and the first unmet one decides, so cheap checks first keep the `&&` cost gate.
+command) are asked in order and the first unmet one decides, so cheap checks first keep the `&&` cost gate. The rest of the
+contract is checked after the atom's work, by the same rules as `rlt run` (`docs/WORKFLOW_FILES.md`, "Contracts at run
+time"); a broken part makes the atom unmet, like an unmet postcondition (an agent atom's next round, a `choice`'s next try,
+an `attempt` rolled back):
+
+```rust
+let contract = Contract {
+    writes: Some(vec!["src/**".into()]),            // what it changed since HEAD at its start, outside `src/`: unmet
+    invariant: Some(Invariant { conditions: vec!["lint".into()], ..Invariant::default() }),  // met at its start: stays met
+    ..Contract::default().pre("deps_ok").post("tests")
+};
+rlt.run_workflow(&agent(Atom::new("fix").prompt("Make the tests pass."), contract))?;
+```
+
+`writes` needs the project in git; a file git ignores, rlt's `rlt/`, and a file already changed when the atom started are
+not its writes. `invariant.ratchet` holds a number to its value at the atom's start; `invariant.protected` is the atom's
+`write_deny`; an atom's own `invariant.no_regression` is an `Err` (the instance's rule is `Relentless::on_regression`).
+`reads` is recorded, not enforced.
 
 A term parsed from a workflow file runs here too (`relentless::workflow::term::parse`): an agent atom's YAML keys map onto
 an `Atom`; a key only the process runner has (a role by name, a critic, a review, a gate's `owner`) is an `Err` naming it.

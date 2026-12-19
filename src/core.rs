@@ -12,6 +12,7 @@ pub mod asks;
 pub mod calls;
 pub mod clock;
 pub mod config;
+pub mod contract;
 pub mod engine;
 pub mod evidence;
 pub mod groups;

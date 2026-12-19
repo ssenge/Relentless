@@ -401,6 +401,8 @@ pub struct StepBody {
     /// MORE protected paths for this step, ADDED to `defaults.write_deny` (union). `writable:` never
     /// subtracts from these — see [`Defaults::write_deny`].
     pub write_deny: Vec<String>,
+    /// its contract beyond the run's: pre- and postcondition, reads, writes, its own invariant ([`crate::core::contract`]).
+    pub contract: crate::core::contract::StepContract,
 }
 
 /// One entry of the loop's walk — an atom's name, or `{ until, max, do: <name> }` of the workflow term
@@ -804,6 +806,9 @@ pub struct ResolvedStep {
     /// the protected paths: `defaults.write_deny ∪` this step's own, normalised
     /// ([`crate::protect::union`]). Read by the kernel layer AND by the attempt check.
     pub write_deny: Vec<String>,
+    /// the atom's contract beyond the run's, checked by the loop engine ([`crate::core::contract`]). Always empty on
+    /// the driver path, where the interpreter checks a contract itself.
+    pub contract: crate::core::contract::StepContract,
     /// a backend the DRIVER implements itself (`Agent::Custom`), consulted by [`Self::backend`]
     /// BEFORE `backend::for_name`. Always `None` on the YAML path — `agent:` is a string there and
     /// an `Arc<dyn AgentBackend>` cannot be `Deserialize`, which is the documented break in the

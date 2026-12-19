@@ -34,6 +34,10 @@ pub struct Shared {
     pub phases: RefCell<HashMap<String, String>>,
     /// key → what the repair's brief says the failed step keeps to
     pub constraints: RefCell<HashMap<String, String>>,
+    /// key → what the checks after the step hold it to ([`super::contract`])
+    pub contracts: RefCell<HashMap<String, super::contract::Registered>>,
+    /// the invariant evaluators' evaluations at the start of each step ([`super::contract`])
+    pub started: super::contract::Started,
     /// the phase the run is in
     pub phase: RefCell<Option<String>>,
     /// what this run's steps leave running (`run.leftovers`)
@@ -114,7 +118,7 @@ impl Proc {
         let hooks = spec.run.hooks.as_ref().and_then(|h| h.process.as_ref()).map(|f| hooks::read(&init.home.join(f))).unwrap_or_default();
         let shared = Rc::new(Shared { spec: init.spec.clone(), home: init.home.clone(), project: project.clone(),
             vars: init.vars, settings: init.settings.clone(), hooks, keys: RefCell::default(), ids: RefCell::default(), phases: RefCell::default(),
-            constraints: RefCell::default(), phase: RefCell::new(lane.flatten()), watch });
+            constraints: RefCell::default(), contracts: RefCell::default(), started: Default::default(), phase: RefCell::new(lane.flatten()), watch });
         let mut flow = Flow::new(rlt, run);
         if let Some(h) = &spec.run.history {
             flow = flow.history(h);
@@ -200,6 +204,7 @@ fn step_hooks(shared: &Shared, f: &Flow, name: &str, when: crate::workflow::When
     let commands = hook_commands(shared, &scope, when);
     let mut evaluators = hooks::evaluators(f, &commands, &scope, when, &|n| declared_evaluator(shared, n));
     evaluators.extend(super::builtin::evaluators(shared, &key, &id, when));
+    evaluators.extend(super::contract::evaluators(shared, &key, when));
     evaluators
 }
 

@@ -115,6 +115,8 @@ fn fail_from(flow: &Flow, name: &str, why: &str, again: Option<Again>, base: Opt
     let step = with_section(&flow.absolute(force), &brief(flow, name, why, &file, again.is_some()))?;
     flow.flush()?;
     let head = super::git::git_out(flow.project(), &["rev-parse", "HEAD"]).unwrap_or_default();
+    // best effort: without the mark, a step's write check counts the repair's work as the step's
+    let _ = super::git::git(flow.project(), &["update-ref", &super::git::repaired(&flow.key_of(name)), base.unwrap_or(head.trim())]);
     flow.run(&step)?;
     flow.attempt()?;
     let a = answer(&file);

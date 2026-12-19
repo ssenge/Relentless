@@ -10,6 +10,8 @@ use super::file::{AtomDefaults, WorkflowFile};
 use super::node::Workflow;
 use super::{foreign, not_yet, ENGINE_LOOP};
 use crate::core::config::{Defaults, RelentlessConfig, SeqStep, Sequence, StepBody};
+use crate::core::contract::StepContract;
+use crate::workflow::process::format::Check;
 use crate::problem::Problem;
 
 /// The loop engine's config for `f`, or every problem found.
@@ -93,22 +95,39 @@ fn atoms(atoms: &BTreeMap<String, AgentAtom>, p: &mut Vec<Problem>) -> BTreeMap<
 }
 
 /// The keys of an agent atom the loop engine runs.
-const LOOP_KEYS: [&str; 15] = ["role", "prompt", "prompt_file", "role_prompt", "role_prompt_file", "retry", "timeout", "worker_args",
-                               "state", "stage_only", "isolation", "image", "readonly", "writable", "invariant"];
+const LOOP_KEYS: [&str; 19] = ["role", "prompt", "prompt_file", "role_prompt", "role_prompt_file", "retry", "timeout", "worker_args",
+                               "state", "stage_only", "isolation", "image", "readonly", "writable", "invariant", "precondition",
+                               "postcondition", "reads", "writes"];
 
 /// One atom as a step body; a key the loop engine doesn't run is a problem at its path.
 fn step(at: &str, a: &AgentAtom, p: &mut Vec<Problem>) -> StepBody {
     let keys: Vec<(String, bool)> = a.keys().into_iter().map(|k| (format!("{at}.{k}"), !LOOP_KEYS.contains(&k))).collect();
     foreign(p, ENGINE_LOOP, &keys);
     let inv = a.invariant.clone().unwrap_or_default();
-    foreign(p, ENGINE_LOOP, &[(format!("{at}.invariant.conditions"), !inv.conditions.is_empty()),
-                              (format!("{at}.invariant.ratchet"), !inv.ratchet.is_empty()),
-                              (format!("{at}.invariant.no_regression"), inv.no_regression.is_some())]);
     StepBody { role: a.role.clone(), worker_args: a.worker_args.clone(), state: a.state.clone(), retry: a.retry.clone(),
                timeout: a.timeout, role_prompt: a.role_prompt.clone(), role_prompt_file: a.role_prompt_file.clone(),
                prompt: a.prompt.clone(), prompt_file: a.prompt_file.clone(), stage_only: a.stage_only, isolation: a.isolation,
-               image: a.image.clone(), readonly: a.readonly.clone(), writable: a.writable.clone(), write_deny: inv.protected,
-               ..StepBody::default() }
+               image: a.image.clone(), readonly: a.readonly.clone(), writable: a.writable.clone(), write_deny: inv.protected.clone(),
+               contract: contract(at, a, inv, p), ..StepBody::default() }
+}
+
+/// An atom's contract as the loop engine checks it: its postcondition a list of conditions (an evaluator's name or an
+/// expression), its invariant's conditions, ratchets and regression rule added to the run's. A `stage_only` atom is
+/// verified with the span it stages into, never on its own: a postcondition or `writes` on it is a problem.
+fn contract(at: &str, a: &AgentAtom, inv: Invariant, p: &mut Vec<Problem>) -> StepContract {
+    let mut post = vec![];
+    for (i, c) in a.postcondition.iter().enumerate() {
+        match c {
+            Check::Command(expr) => post.push(expr.clone()),
+            _ => p.push(not_yet(&format!("{at}.postcondition[{i}]"), "the loop engine reads a postcondition of conditions (an evaluator's name or an expression)")),
+        }
+    }
+    if a.stage_only {
+        foreign(p, "a `stage_only` atom (it is verified with the span it stages into)",
+                &[(format!("{at}.postcondition"), !post.is_empty()), (format!("{at}.writes"), a.writes.is_some())]);
+    }
+    StepContract { precondition: a.precondition.iter().map(|c| c.0.clone()).collect(), postcondition: post, reads: a.reads.clone(),
+                   writes: a.writes.clone(), stays: inv.conditions, ratchet: inv.ratchet, no_regression: inv.no_regression == Some(true) }
 }
 
 /// The walk and the run-level conditions.

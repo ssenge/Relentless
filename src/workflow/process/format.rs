@@ -462,6 +462,10 @@ pub struct Step {
     pub when: Option<OneOrMany>,
     /// write-deny entries: names of top-level `deny:` lists, or globs
     pub deny: Vec<String>,
+    /// conditions that must hold before it runs (the atom's `precondition`); one that does not halts the run
+    pub precondition: Vec<String>,
+    /// what must keep holding while it runs: the run's invariant and the atom's own, together
+    pub invariant: crate::workflow::term::Invariant,
     pub pre: Vec<String>,
     pub post: Vec<String>,
     pub settings: Option<StepSettings>,

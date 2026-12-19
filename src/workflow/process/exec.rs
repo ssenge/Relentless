@@ -204,7 +204,7 @@ mod tests {
     fn shared() -> Shared {
         let spec = super::super::format::Process::parse("workflow: { seq: [{ id: p, name: P, seq: [{ condition: { id: s, name: S } }] }] }\n").unwrap();
         Shared { spec, home: "/home".into(), project: "/proj".into(), vars: BTreeMap::new(), settings: Default::default(), hooks: Default::default(),
-                 keys: Default::default(), ids: Default::default(), phases: Default::default(), constraints: Default::default(),
+                 keys: Default::default(), ids: Default::default(), phases: Default::default(), constraints: Default::default(), contracts: Default::default(), started: Default::default(),
                  phase: Default::default(), watch: None }
     }
 

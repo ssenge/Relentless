@@ -14,7 +14,6 @@ use std::collections::BTreeMap;
 
 use super::{Fatal, Relentless};
 use crate::core::model::Evaluator;
-use crate::core::stop::StopContext;
 use crate::driver::AttemptOutcome;
 use crate::workflow::process::format::{Items, Parallel, TargetKind};
 use crate::workflow::term::node::SeqHead;
@@ -219,17 +218,16 @@ impl Relentless {
     /// Whether the condition `expr` holds now: each evaluator it names asked afresh (the world may have changed since it
     /// was last asked), then the expression read over their evaluations. An evaluator that cannot tell is an `Err`.
     fn holds(&self, expr: &str, ask: Ask) -> Result<bool, Fatal> {
-        let mut asked = Vec::new();
-        for name in crate::core::stop::evaluator_names(expr).map_err(Fatal::Other)? {
-            let mut evaluator = self.named_evaluator(&name)?;
+        crate::core::contract::holds(expr, |name| {
+            let mut evaluator = self.named_evaluator(name).map_err(|e| e.to_string())?;
             let evaluation = self.ask_afresh(&evaluator, ask);
             if let Some(error) = evaluation.error() {
-                return Err(Fatal::from_message(format!("condition `{expr}`: `{name}` can't tell: {error}")));
+                return Err(format!("`{name}` can't tell: {error}"));
             }
             evaluator.apply(evaluation);
-            asked.push(evaluator);
-        }
-        crate::core::stop::evaluate(expr, &StopContext::from_evaluators(&asked)).map_err(Fatal::Other)
+            Ok(evaluator)
+        })
+        .map_err(|e| Fatal::from_message(format!("condition `{expr}`: {e}")))
     }
 
     /// `j`'s evaluation, run again even when this window asked it already.

@@ -158,3 +158,39 @@ fn a_shape_neither_engine_runs_is_not_interpretable_yet() {
     assert_eq!(not_yet("run: { history: h }\nworkflow: { until: x, do: w }\n"), ["run"]);
     assert_eq!(not_yet(&format!("hooks: {{ on_start: [x] }}\n{}", phase("{ script: { id: s, run: r } }"))), ["hooks"]);
 }
+
+/// An atom's contract lowers onto the loop engine: its precondition and postcondition as conditions, its reads and
+/// writes, its invariant's conditions, ratchets and regression rule beside its protected paths. A postcondition that is
+/// no condition, and a postcondition or `writes` on a `stage_only` atom (never verified on its own), are refused.
+#[test]
+fn an_atoms_contract_lowers_onto_the_loop_engine() {
+    let f = parse("atoms: { w: { precondition: [ready], postcondition: [built, \"cov.value >= 80\"], reads: [in/**], writes: [src/**], \
+                   invariant: { conditions: [lint], ratchet: { cc: { direction: down } }, no_regression: true, protected: [o/**] } } }\n\
+                   workflow: { until: done, do: w }\n").unwrap();
+    let c = &to_loop(&f).unwrap().steps["w"].contract;
+    assert_eq!((c.precondition.clone(), c.postcondition.clone()), (vec!["ready".to_string()], vec!["built".to_string(), "cov.value >= 80".to_string()]));
+    assert_eq!((c.reads.clone(), c.writes.clone()), (Some(vec!["in/**".to_string()]), Some(vec!["src/**".to_string()])));
+    assert_eq!((c.stays.clone(), c.ratchet.contains_key("cc"), c.no_regression), (vec!["lint".to_string()], true, true));
+    let refused = problems("atoms: { w: { postcondition: [{ run: x.sh }] }, s: { stage_only: true, writes: [a], postcondition: [b] } }\n\
+                            workflow: { until: done, do: { seq: [w, s] } }\n");
+    let at: Vec<&str> = refused.iter().map(|(at, _)| at.as_str()).collect();
+    assert_eq!(at, ["atoms.s.postcondition", "atoms.s.writes", "atoms.w.postcondition[0]"]);
+}
+
+/// On the process runner a step carries its precondition, and its invariant is the run's with its own added (the run's
+/// protected paths and ratchets too); an atom's own regression rule and a ratchet without a direction are refused.
+#[test]
+fn a_steps_invariant_on_the_process_runner_is_the_runs_and_its_own() {
+    let p = Process::parse("invariant: { conditions: [lint], protected: [o/**] }\n\
+                            workflow: { seq: [{ id: p, seq: [{ script: { id: s, run: r, precondition: [ready], \
+                            invariant: { conditions: [types], ratchet: { cc: { direction: down } }, protected: [x] } } }, \
+                            { script: { id: t, run: r } }] }] }\n").unwrap();
+    let (s, t) = (&p.phases[0].steps[0], &p.phases[0].steps[1]);
+    assert_eq!(s.precondition, ["ready"]);
+    assert_eq!((s.invariant.conditions.clone(), s.invariant.protected.clone()), (vec!["lint".to_string(), "types".to_string()], vec!["o/**".to_string(), "x".to_string()]));
+    assert!(s.invariant.ratchet.contains_key("cc"));
+    assert_eq!((t.invariant.conditions.clone(), t.invariant.protected.clone()), (vec!["lint".to_string()], vec!["o/**".to_string()]));
+    let refused = problems("workflow: { seq: [{ id: p, seq: [{ script: { id: s, run: r, invariant: { no_regression: true, ratchet: { cc: {} } } } }] }] }\n");
+    let at: Vec<&str> = refused.iter().map(|(at, _)| at.as_str()).collect();
+    assert_eq!(at, ["workflow.seq[0].seq[0].script.invariant.no_regression", "workflow.seq[0].seq[0].script.invariant.ratchet.cc"]);
+}

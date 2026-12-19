@@ -2,7 +2,7 @@
 //! each a `seq` of atoms, `when`s around atoms, `each`es, `par`s and `choice`s of tries — becomes the runner's phases
 //! of steps. Anything else of the file the runner can't run is a located "not interpretable yet" problem.
 
-use super::atoms::{AgentAtom, ConditionAtom, Contract, ExamAtom, GateAtom, ScriptAtom, SkipAtom};
+use super::atoms::{AgentAtom, ConditionAtom, Contract, ExamAtom, GateAtom, Invariant, ScriptAtom, SkipAtom};
 use super::file::{AtomDefaults, WorkflowFile};
 use super::node::{SeqHead, Workflow};
 use super::{foreign, not_yet, ENGINE_PROCESS};
@@ -16,6 +16,7 @@ use crate::workflow::process::settings::StepSettings;
 pub fn lower(f: &WorkflowFile) -> Result<Process, Vec<Problem>> {
     let mut p = vec![];
     foreign(&mut p, ENGINE_PROCESS, &loop_keys(f));
+    undirected(&mut p, "invariant", &f.invariant);
     let mut l = Lower { f, p: vec![] };
     let phases = l.phases();
     p.append(&mut l.p);
@@ -50,9 +51,15 @@ pub fn lower(f: &WorkflowFile) -> Result<Process, Vec<Problem>> {
     }
 }
 
+/// A problem at each ratchet of `inv` without a `direction`: the process runner has no evaluator to imply one.
+fn undirected(p: &mut Vec<Problem>, at: &str, inv: &Invariant) {
+    for name in inv.ratchet.iter().filter(|(_, r)| r.direction.is_none()).map(|(n, _)| n) {
+        p.push(Problem::new(format!("{at}.ratchet.{name}"), "a ratchet on the process runner says its `direction` (`up` or `down`)"));
+    }
+}
+
 /// The keys of the loop engine `f` sets, each with whether it does.
 fn loop_keys(f: &WorkflowFile) -> Vec<(&'static str, bool)> {
-    let inv = &f.invariant;
     vec![("abort_if", f.abort_if.is_some()), ("notify_if", f.notify_if.is_some()), ("notify", f.notify.is_some()),
          ("limits", f.limits.is_some()), ("groups", !f.groups.is_empty()), ("oscillation_window", f.oscillation_window.is_some()),
          ("merge_requires_improvement", f.merge_requires_improvement), ("heartbeat_secs", f.heartbeat_secs.is_some()),
@@ -61,9 +68,7 @@ fn loop_keys(f: &WorkflowFile) -> Vec<(&'static str, bool)> {
          ("prompt_includes", !f.prompt_includes.is_empty()), ("summary", f.summary.is_some()),
          ("session_isolation", f.session_isolation.is_some()), ("instructions", f.instructions.is_some()),
          ("context", !f.context.is_empty()), ("isolation_policy", f.isolation_policy.is_some()),
-         ("evaluator.evidence_max_mb", f.evaluator.evidence_max_mb.is_some()), ("evaluator.image", f.evaluator.image.is_some()),
-         ("invariant.conditions", !inv.conditions.is_empty()), ("invariant.ratchet", !inv.ratchet.is_empty()),
-         ("invariant.protected", !inv.protected.is_empty())]
+         ("evaluator.evidence_max_mb", f.evaluator.evidence_max_mb.is_some()), ("evaluator.image", f.evaluator.image.is_some())]
 }
 
 /// Every step's settings unless its own say otherwise.
@@ -179,15 +184,28 @@ impl Lower<'_> {
             self.p.push(Problem::new(format!("{at}.id"), "an atom of a process needs an `id`"));
         }
         let id = id.clone().unwrap_or_default();
-        if !c.precondition.is_empty() {
-            self.p.push(not_yet(&format!("{at}.precondition"), "a precondition on the process runner"));
-        }
-        if c.invariant.is_some() {
-            self.p.push(not_yet(&format!("{at}.invariant"), "an atom's invariant on the process runner (name its paths in `deny:`)"));
-        }
+        let invariant = self.invariant(at, c.invariant);
         let settings = StepSettings { inputs: c.reads, outputs: c.writes, ..StepSettings::default() };
         Step { name: name.clone().unwrap_or_else(|| id.clone()), id, kind, checks: self.checks(c.postcondition),
+               precondition: c.precondition.into_iter().map(|c| c.0).collect(), invariant,
                settings: (settings != StepSettings::default()).then_some(settings), ..Step::default() }
+    }
+
+    /// The run's invariant with the atom's own added: its conditions, ratchets and protected paths. The regression rule is
+    /// the run's alone on the process runner; a ratchet says its direction.
+    fn invariant(&mut self, at: &str, own: Option<Invariant>) -> Invariant {
+        let mut inv = self.f.invariant.clone();
+        inv.no_regression = None;
+        if let Some(own) = own {
+            if own.no_regression.is_some() {
+                self.p.push(not_yet(&format!("{at}.invariant.no_regression"), "an atom's own regression rule on the process runner (it is the run's `invariant.no_regression`)"));
+            }
+            undirected(&mut self.p, &format!("{at}.invariant"), &own);
+            inv.conditions.extend(own.conditions.into_iter().filter(|c| !self.f.invariant.conditions.contains(c)));
+            inv.ratchet.extend(own.ratchet);
+            inv.protected = crate::protect::union(&inv.protected, &own.protected);
+        }
+        inv
     }
 
     /// A postcondition as the runner's checks: a string naming a declared evaluator is that evaluator.

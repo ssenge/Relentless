@@ -1,13 +1,24 @@
 //! The atoms of a term on the facade: an agent's work (`rlt.run`, repeated up to its `max` until its postcondition holds),
 //! a script (a command, met by its exit code, what it wrote committed), a gate (`rlt.gate_bool`), a condition (its
 //! postcondition read now), an exam (an examinee, a grader, a repairer), a skip, and a Rust function. Each checks its
-//! precondition first: one that does not hold ends the run with the reason.
+//! precondition first: one that does not hold ends the run with the reason. After its work, the rest of its contract
+//! ([`crate::core::contract`]): its postcondition, its write check (what it changed is inside its `writes`) and its
+//! invariant; a broken one makes it unmet, as an unmet postcondition does.
 
 use super::{Ask, Relentless};
 use crate::core::model::{CommandEvaluator, Evaluator};
 use crate::driver::{Atom, Fatal};
 use crate::workflow::process::format::Check;
-use crate::workflow::term::{AgentAtom, Condition, Contract, ExamAtom, GateAtom, ScriptAtom, Workflow};
+use crate::core::contract;
+use crate::workflow::term::{AgentAtom, Condition, Contract, ExamAtom, GateAtom, Invariant, ScriptAtom, Workflow};
+
+/// Where an atom's contract started: HEAD and the files already changed then (when it declares `writes`), and its
+/// invariant's evaluations at its start.
+#[derive(Default)]
+struct Start {
+    since: Option<(String, Vec<String>)>,
+    before: std::collections::BTreeMap<String, crate::core::model::Evaluation>,
+}
 
 /// The keys set (`on`) that this interpreter has no meaning for, as the `Err` that names them; none: `Ok`.
 fn refuse(name: &str, keys: &[(&str, bool)]) -> Result<(), Fatal> {
@@ -57,17 +68,80 @@ impl Relentless {
         }
     }
 
-    /// The precondition checked, the work done, the postcondition read: met when the work and the postcondition are.
+    /// The precondition checked, the work done, the rest of the contract read: met when the work is and the contract kept.
     fn term_contracted(&mut self, name: &str, c: &Contract, work: impl FnOnce(&mut Self) -> Result<bool, Fatal>) -> Result<bool, Fatal> {
         self.term_precondition(name, &c.precondition)?;
-        Ok(work(self)? && self.term_postcondition(&c.postcondition)?)
+        let start = self.term_start(c)?;
+        Ok(work(self)? && self.term_kept(name, c, &start)?)
+    }
+
+    /// What atom `c`'s contract is held to after its work: HEAD before it and the files changed already (when it
+    /// declares `writes`), and its invariant's evaluators as they were. An atom's own regression rule is refused: the
+    /// instance has one (`Relentless::on_regression`).
+    fn term_start(&self, c: &Contract) -> Result<Start, Fatal> {
+        let mut start = Start::default();
+        if c.writes.is_some() {
+            let (ok, sha, err) = crate::git::git(&self.dir, &["rev-parse", "HEAD"]);
+            if !ok {
+                return Err(Fatal::from_message(format!("an atom's `writes` needs the project in git: {err}")));
+            }
+            let sha = sha.trim().to_string();
+            let dirty = contract::changed(&self.dir, &sha, None).map_err(Fatal::Other)?;
+            start.since = Some((sha, dirty));
+        }
+        if let Some(inv) = &c.invariant {
+            refuse("invariant", &[("no_regression", inv.no_regression.is_some())])?;
+            for n in inv.conditions.iter().chain(inv.ratchet.keys()) {
+                start.before.insert(n.clone(), self.ask_afresh(&self.named_evaluator(n)?, Ask::Condition));
+            }
+        }
+        Ok(start)
+    }
+
+    /// Whether atom `name` kept its contract after its work: its postcondition is met, what it changed since its start
+    /// is inside its `writes`, and its invariant holds. What broke it is said.
+    fn term_kept(&self, name: &str, c: &Contract, start: &Start) -> Result<bool, Fatal> {
+        if !self.term_postcondition(&c.postcondition)? {
+            return Ok(false);
+        }
+        let mut why = None;
+        if let (Some((since, dirty)), Some(writes)) = (&start.since, &c.writes) {
+            // shortcut: a file already changed when the atom started is not its write, even when it changes it again
+            let check = contract::write_check(&self.dir, (since, None), writes, dirty);
+            why = (!check.met()).then(|| check.error().unwrap_or(check.rationale()).to_string());
+        }
+        if let (None, Some(inv)) = (&why, &c.invariant) {
+            why = self.term_invariant(inv, start)?;
+        }
+        if let Some(why) = &why {
+            self.info(&format!("{name}: {why}"));
+        }
+        Ok(why.is_none())
+    }
+
+    /// Why the invariant `inv` broke in the atom: a condition met at its start is not now, a ratcheted number got worse
+    /// than it was; none when it holds.
+    fn term_invariant(&self, inv: &Invariant, start: &Start) -> Result<Option<String>, Fatal> {
+        for c in &inv.conditions {
+            let now = self.ask_afresh(&self.named_evaluator(c)?, Ask::Evaluate);
+            if let Some(why) = contract::broken_condition(c, start.before.get(c), &now) {
+                return Ok(Some(why));
+            }
+        }
+        for (n, cfg) in &inv.ratchet {
+            let now = self.ask_afresh(&self.named_evaluator(n)?, Ask::Evaluate).value;
+            if let Some(why) = contract::broken_ratchet(n, cfg, start.before.get(n).and_then(|e| e.value), now) {
+                return Ok(Some(why));
+            }
+        }
+        Ok(None)
     }
 
     /// Every condition of `pre` holds, or the `Err` that halts the run before atom `name` runs.
     fn term_precondition(&self, name: &str, pre: &[Condition]) -> Result<(), Fatal> {
         for c in pre {
             if !self.holds(c.as_str(), Ask::Condition)? {
-                return Err(Fatal::from_message(format!("`{name}` does not run: its precondition `{}` does not hold", c.as_str())));
+                return Err(Fatal::from_message(contract::unmet_precondition(name, c.as_str())));
             }
         }
         Ok(())
@@ -142,10 +216,12 @@ impl Relentless {
     fn term_agent(&mut self, name: &str, a: &AgentAtom) -> Result<bool, Fatal> {
         let atom = to_atom(name, a)?;
         let rounds = a.max.unwrap_or(1).max(1);
+        let contract = a.contract();
+        let start = self.term_start(&contract)?;
         self.term_around(name, &a.pre, &a.post, |r| {
             for _ in 0..rounds {
                 r.run(&atom)?;
-                if r.term_postcondition(&a.postcondition)? {
+                if r.term_kept(name, &contract, &start)? {
                     return Ok(true);
                 }
             }

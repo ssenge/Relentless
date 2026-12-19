@@ -258,6 +258,11 @@ fn run_set(cfg: &RelentlessConfig, driver: bool, problems: &mut Vec<Problem>) ->
             add_names(&mut out, problems, format!("{}.until", seq.entry_path(i)), c, false, &seq.groups);
         }
     }
+    if !driver {
+        for (name, body) in &cfg.steps {
+            contract_names(&mut out, problems, &format!("atoms.{name}"), &body.contract, &seq.groups);
+        }
+    }
     // A RATCHETED evaluator joins the run-set on the same terms as an `until:` evaluator: it must EXECUTE
     // every verified step or there is no value to hold to its reference — and it stays OUT of the
     // DoD-set, because the ratchet is an attempt rule, not a goal. On the driver path evaluators are lazy
@@ -293,6 +298,32 @@ fn run_set(cfg: &RelentlessConfig, driver: bool, problems: &mut Vec<Problem>) ->
         ));
     }
     out
+}
+
+/// The evaluators an atom's contract names join the run-set on the terms of an `until:` evaluator (machinery, never a
+/// goal): they must execute every verified step for the engine to read its precondition, postcondition and invariant.
+/// An atom's ratchet must say its `direction`.
+fn contract_names(
+    out: &mut Vec<Named>,
+    problems: &mut Vec<Problem>,
+    at: &str,
+    c: &crate::core::contract::StepContract,
+    groups: &std::collections::BTreeMap<String, Vec<String>>,
+) {
+    for (key, list) in [("precondition", &c.precondition), ("postcondition", &c.postcondition), ("invariant.conditions", &c.stays)] {
+        for (i, expr) in list.iter().enumerate() {
+            add_names(out, problems, format!("{at}.{key}[{i}]"), expr, false, groups);
+        }
+    }
+    for (name, spec) in &c.ratchet {
+        let path = format!("{at}.invariant.ratchet.{name}");
+        if spec.direction.is_none() {
+            problems.push(Problem::new(path.clone(), "an atom's ratchet says its `direction` (`up` or `down`)"));
+        } else if let Err(e) = spec.validate(name) {
+            problems.push(Problem::new(path.clone(), format!("{e:#}")));
+        }
+        add_name(out, name, path, false);
+    }
 }
 
 /// Add every evaluator an expression names — bare, or as a member of a group it uses as a subset (a

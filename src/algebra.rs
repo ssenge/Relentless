@@ -17,7 +17,7 @@ use crate::driver::{Atom, Fatal, Relentless};
 use crate::workflow::process::format::Items;
 use crate::workflow::term::atoms::{ConditionAtom, GateAtom, ScriptAtom, SkipAtom};
 use crate::workflow::term::node::SeqHead;
-pub use crate::workflow::term::{Condition, Conditions, Contract, Func, Workflow};
+pub use crate::workflow::term::{Condition, Conditions, Contract, Func, Invariant, Workflow};
 
 /// The items in order: the first that is not met ends it.
 pub fn seq(items: impl IntoIterator<Item = Workflow>) -> Workflow {

@@ -83,7 +83,7 @@ workflow:                                      # THE term
 | `evaluators` | both | evaluators declared by name, or a file evaluator's settings ([Evaluator declarations](#evaluator-declarations)) |
 | `defaults` | both | inherited by every agent atom: `worker_args`, `state`, `role_prompt(_file)`, `isolation`, `image` (loop engine); `worker`, `critic`, `max`, `reads`, `writes`, `tools`, `first`, `note` (process runner); `retry`, `timeout` (both) |
 | `atoms` | both | named agent atoms (the loop's palette); a term names one by its key |
-| `invariant` | both | `conditions`, `ratchet`, `protected` (loop engine) and `no_regression` (both: on the process runner `true` rolls back, the default annotates) |
+| `invariant` | both | `conditions`, `ratchet`, `protected`, `no_regression` (on the process runner `true` rolls back, the default annotates); every atom's own `invariant` is added to it ([Contracts at run time](#contracts-at-run-time)) |
 | `abort_if`, `notify_if`, `notify`, `limits`, `groups`, `oscillation_window`, `merge_requires_improvement` | loop | [the run-level conditions and ceilings](#the-run-level-keys) |
 | `repair` | process | what looks for a failed atom's cause ([The repair, hooks, the cache](#the-repair-hooks-the-cache)) |
 | `vars`, `vars_file`, `dirs`, `settings`, `run`, `deny`, `tools`, `ui`, `user_settings`, `user_env`, `preflight` | process | [the process runner's settings](#the-file-1) |
@@ -122,11 +122,11 @@ path (`workflow.do.seq[1]: `max` doesn't go with `seq` (it takes `id`, `name`, `
 
 | key | what |
 |---|---|
-| `precondition: [conditions]` | what must hold before it runs |
-| `postcondition: [conditions]` | what holds after it: its evaluators. An entry is an evaluator's name (declared under `evaluators:`, or a script evaluator), a script with its arguments (`"evaluators/unit.sh {{ item }}"`), or `{ run \| evaluator, name, when: last, observe, yield_after, inline }` |
-| `invariant: { protected: [globs] }` | paths this atom may read and never change (added to the run's) |
+| `precondition: [conditions]` | what must hold before it runs; one that does not hold keeps it from running and ends the run |
+| `postcondition: [conditions]` | what holds after it: its evaluators. An entry is an evaluator's name (declared under `evaluators:`, or a script evaluator), a script with its arguments (`"evaluators/unit.sh {{ item }}"`), or `{ run \| evaluator, name, when: last, observe, yield_after, inline }` (the loop engine reads conditions only) |
+| `invariant: { conditions, ratchet, no_regression, protected }` | what must keep holding while it runs, added to the run's `invariant` |
 | `reads: [pathspecs]` | what it reads (absent: everything) — a refresh with none of them changed needs no session |
-| `writes: [pathspecs]` | what it writes |
+| `writes: [globs]` | what it may change (absent: everything); a change outside fails it like an unmet postcondition |
 | `max: n` | an agent's (or exam's) own bound: the rounds of work until its postcondition holds |
 
 An **agent atom** further takes `id`, `name`, `role` (a role under `roles:`), `worker: { agent, model, effort }`, `critic`
@@ -156,11 +156,37 @@ The interpreter is a lowering onto the machinery rlt already has:
 
 What is **not interpretable yet** — each a `rlt check` error at its path: `attempt`, `else`, `until` inside the process
 shape (an atom's `max` repeats it), a `seq` inside a phase, an inline atom or a combinator other than `{ until, max, do:
-<name> }` in the loop shape, a `max` on the loop's own `until`, a `precondition` and an atom's `invariant` on the process
-runner, the loop engine's agent keys (`role`, inline `prompt`, `isolation`, …) on the process runner, the process
-runner's keys (`review`, `postcondition`, `reads`, …) on the loop engine, and a `choice` other than tries of one agent
+<name> }` in the loop shape, a `max` on the loop's own `until`, an atom's own `invariant.no_regression` on the process
+runner (the run's is the rule there), a postcondition entry that is no condition and a `postcondition` or `writes` on a
+`stage_only` atom on the loop engine, the loop engine's agent keys (`role`, inline `prompt`, `isolation`, …) on the process runner, the process
+runner's keys (`review`, `critic`, `max`, …) on the loop engine, and a `choice` other than tries of one agent
 atom. A `choice` on the process runner is the step's ladder: the first item is the agent atom, each later item names the
 same `id` and sets only its `worker` and `max`.
+
+## Contracts at run time
+
+An atom's contract is checked wherever it runs — the loop engine, the process runner and the Rust interpreter
+(`Relentless::run_workflow`) — by the same rules (`src/core/contract.rs`):
+
+| part | when | unmet |
+|---|---|---|
+| `precondition` | before the atom runs; each condition read over the evaluators it names | the atom does not run and the run ends with the reason (`` `x` does not run: its precondition `ready` does not hold ``): the loop engine aborts (exit 3), the process runner halts (exit 3), the interpreter returns the `Err` |
+| `postcondition` | after the atom's work | the loop engine rolls the session back (beside the workflow's `until`, which decides when the run is done); the process runner and the interpreter send the atom to its next round (`max`), then to the repair |
+| `writes` (if declared) | after the atom's work: every file it changed since it started — new, changed and deleted files, renames as both — must be covered by a glob of `writes` (a pattern also covers what is under a directory it matches) | as an unmet postcondition, the files outside named in the reason |
+| `invariant.conditions` | an evaluator met when the atom started must still be met after it | as an unmet postcondition |
+| `invariant.ratchet` | a number may not get worse than when the atom started, beyond its tolerance (`direction` required on an atom and on the process runner) | as an unmet postcondition |
+| `invariant.no_regression` | the run's: work that makes a met evaluator unmet is rolled back; an atom's own `true` (loop engine) rolls back its regressing session even when the run's is `false` | rolled back |
+| `invariant.protected` | the paths no atom may change: the run's and the atom's together ([Protected paths](#protected-paths--invariantprotected-readonly-writable)) | restored and rolled back |
+| `reads` | recorded (for `rlt check`'s wiring and a refresh); not enforced — `deny` narrows what an agent may see | — |
+
+The write check never counts what git ignores, rlt's own folder `rlt/`, or the `.gitignore` rlt keeps; on the process
+runner the run's own records (`run.history`, `run.notes`, `run.open_points`, `run.own`) are exempt too. Where an atom
+"started": the loop engine takes the commit its session's branch was cut from; the process runner `refs/rlt/before/<key>`
+(each start of the step moves it; what a repair in place commits is the repair's, not the step's); the interpreter HEAD at the atom's start, and a file already changed then is not the
+atom's. On the process runner the write check and the invariant run with the step's after-hooks (recorded as `hook`),
+the invariant's evaluators measured by its before-hooks. On the loop engine the evaluators an atom's contract names join
+the run-set (evaluated every verified session, never goals); a `stage_only` atom is verified with the span it stages
+into, so it takes no `postcondition` or `writes`.
 
 ## Checking a file — `rlt check` · `rlt schema`
 

@@ -39,6 +39,12 @@ pub fn before(key: &str) -> String {
     format!("refs/rlt/before/{key}")
 }
 
+/// The ref that holds where the project stood before the repair in place of the step with key `key` (its first, when
+/// one failure gets several): what changed since is the repair's work, not the step's.
+pub fn repaired(key: &str) -> String {
+    format!("refs/rlt/repaired/{key}")
+}
+
 /// Whether nothing under `paths` changed between `commit` and HEAD.
 pub fn unchanged_since(dir: &Path, commit: &str, paths: &[String]) -> bool {
     let paths: Vec<&str> = paths.iter().map(String::as_str).collect();

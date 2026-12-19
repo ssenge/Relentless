@@ -27,7 +27,7 @@ impl Proc {
         s.second_opinion(&ctx.key)?;
         let roles = self.roles.as_ref().ok_or_else(|| anyhow!("{}: an agent step needs the process's `roles`", ctx.label))?;
         let mut step = roles.step("worker", &ctx.key, self.prompt_path(ctx).display().to_string());
-        step = step.write_deny(self.deny_globs(ctx, &ctx.step.deny)?);
+        step = step.write_deny(self.deny_globs(ctx, &[&ctx.step.deny[..], &ctx.step.invariant.protected[..]].concat())?);
         let (mut checks, mut extras) = (vec![], vec![]);
         for section in &ctx.step.sections {
             extras.push(self.section_text(ctx, section)?);

@@ -99,24 +99,7 @@ impl Handler for PickStep {
                 .filter(|g| g.last_evaluation.as_ref().is_some_and(|v| v.error.is_some()))
                 .map(|g| g.name.clone())
                 .collect();
-            let picked = ctx.cursor.next_step(&mut |cond| {
-                let sc = StopContext {
-                    evaluators: &eng.evaluators,
-                    evaluator_errors: &evaluator_errors,
-                    tokens_spent: rs.tokens_spent,
-                    budget_total: rs.budget_total,
-                    cost_spent: rs.cost_spent,
-                    cost_limit: rs.cost_limit,
-                    sessions_done: rs.sessions_done,
-                    max_sessions: rs.max_sessions,
-                    wall_secs: rs.wall_secs,
-                    human_wait_secs: rs.human_wait_secs,
-                    rate_limit_wait_secs: rs.rate_limit_wait_secs,
-                    attempt: Some(&eng.attempt),
-                    groups: &eng.groups,
-                };
-                stop::evaluate(cond, &sc)
-            });
+            let picked = ctx.cursor.next_step(&mut |cond| stop::evaluate(cond, &stop_context(eng, &rs, &evaluator_errors)));
             match picked {
                 Ok(n) => n,
                 Err(e) => {
@@ -136,12 +119,45 @@ impl Handler for PickStep {
             Ok(s) => s,
             Err(e) => return Ok(Flow::Stop(ctx.abort_now(&format!("{e}")))),
         };
+        if let Some(why) = unmet_precondition(ctx, &step) {
+            return Ok(Flow::Stop(ctx.abort_now(&why)));
+        }
         announce(ctx, step);
         Ok(Flow::Continue)
     }
     fn name(&self) -> &'static str {
         "PickStep"
     }
+}
+
+/// The condition language's context over the engine's evaluators as they last evaluated, and the run's counters.
+pub(crate) fn stop_context<'a>(eng: &'a crate::core::engine::Engine, rs: &crate::core::engine::RunState, evaluator_errors: &'a [String]) -> StopContext<'a> {
+    StopContext {
+        evaluators: &eng.evaluators,
+        evaluator_errors,
+        tokens_spent: rs.tokens_spent,
+        budget_total: rs.budget_total,
+        cost_spent: rs.cost_spent,
+        cost_limit: rs.cost_limit,
+        sessions_done: rs.sessions_done,
+        max_sessions: rs.max_sessions,
+        wall_secs: rs.wall_secs,
+        human_wait_secs: rs.human_wait_secs,
+        rate_limit_wait_secs: rs.rate_limit_wait_secs,
+        attempt: Some(&eng.attempt),
+        groups: &eng.groups,
+    }
+}
+
+/// Why `step` does not run: the first condition of its precondition that does not hold over the evaluators as they last
+/// evaluated (the baseline pass before the first session), or that can't be read. None: it runs.
+fn unmet_precondition(ctx: &mut LoopState, step: &ResolvedStep) -> Option<String> {
+    let rs = ctx.run_state();
+    step.contract.precondition.iter().find_map(|c| match stop::evaluate(c, &stop_context(&ctx.eng, &rs, &[])) {
+        Ok(true) => None,
+        Ok(false) => Some(crate::core::contract::unmet_precondition(&step.name, c)),
+        Err(e) => Some(format!("`{}`: its precondition `{c}` can't be read: {e:#}", step.name)),
+    })
 }
 
 /// The half of `PickStep` that runs once a step is RESOLVED, whichever path resolved it: bump the
@@ -185,7 +201,11 @@ impl Handler for SessionBranchCut {
         if let Some(step) = &ctx.cur_step {
             crate::git::note_branch_step(&ctx.dir, &br, &step.name);
         }
-        ctx.ext.get::<RLTState>().git.session_branch = Some(br);
+        // the commit, not the branch: the base branch moves when a span lands
+        let (ok, sha, _) = crate::git::git(&ctx.dir, &["rev-parse", &base_ref]);
+        let git = &mut ctx.ext.get::<RLTState>().git;
+        git.session_branch = Some(br);
+        git.session_base = ok.then(|| sha.trim().to_string());
         Ok(Flow::Continue)
     }
     fn name(&self) -> &'static str {

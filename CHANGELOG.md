@@ -61,6 +61,24 @@ Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; t
     `|` is `choice`; `Contract::default().pre(c).post(check)`.
   - **A Rust function as an atom**: `Workflow::Func` (`Func`: a name, a `Contract`, `Fn(&Relentless) -> Result<bool, Fatal>`).
   - `examples/algebra.rs`: `examples/graph.rs`'s flow as a term. `docs/RUST_API.md` covers terms.
+- **Contracts at run time (rework stage 4)**, the same rules on the loop engine, the process runner and the interpreter
+  (`src/core/contract.rs`; `docs/WORKFLOW_FILES.md`, "Contracts at run time"):
+  - `precondition` is read before an atom runs; one that does not hold keeps it from running and ends the run with the
+    reason (loop engine: abort, exit 3; process runner: halt, exit 3; interpreter: `Err`). No longer "not interpretable
+    yet" on the process runner.
+  - **The write check**: an atom that declares `writes` (globs; a pattern covers what is under a directory it matches) may
+    change nothing else since it started — new, changed and deleted files count; what git ignores, `rlt/` and `.gitignore`
+    don't (on the process runner neither do the run's records). A violation fails the atom like an unmet postcondition:
+    the loop engine rolls the session back, the process runner and the interpreter send it to its next round (the
+    process runner then to the repair). No `writes`, no check.
+  - **One invariant, per run and per atom**: an atom's own `invariant` (`conditions`, `ratchet`, `no_regression`,
+    `protected`) is added to the run's. Conditions met at an atom's start must stay met; a ratcheted number may not get
+    worse than at its start. The process runner takes the run's `invariant.conditions`, `ratchet` and `protected` too (its
+    regression rule stays the run's `no_regression`; an atom's own is refused there and in the interpreter).
+  - The loop engine runs an atom's `postcondition` (conditions, beside the workflow's `until`; unmet: the session is
+    rolled back), `writes`, `reads` (recorded) and its whole `invariant`; the evaluators they name join the run-set.
+    `postcondition` and `writes` on a `stage_only` atom are refused.
+  - `reads` are recorded, not enforced. `Invariant` is in the prelude; `Verified.rejected` carries why a span is rolled back.
 
 ## 0.8.3 (2026-12-14)
 

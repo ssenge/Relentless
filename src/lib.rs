@@ -94,5 +94,5 @@ pub mod prelude {
     pub use crate::metrics::{Combine, MetricEvaluator, Scope, ScoreEvaluator, Stat};
     pub use crate::plugin::RunOutcome;
     pub use crate::algebra::{agent, attempt, attempt_keep_if, choice, choice_until, condition, each, func, gate, named, par, script,
-                             seq, skip, until, when, when_else, Contract, Func, Workflow};
+                             seq, skip, until, when, when_else, Contract, Func, Invariant, Workflow};
 }

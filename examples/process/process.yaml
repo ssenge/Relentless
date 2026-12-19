@@ -64,7 +64,7 @@ workflow:
         postcondition: [evaluators/survey.sh, worked]
         deny: [inputs]
         reads: [task.md, gates/cp-survey-decisions.md]
-        writes: [survey.md]
+        writes: [survey.md, work.log]   # work.log: what the worker leaves behind (`worked`)
     - { gate: { id: cp-survey, name: Survey approved, prepare: scripts/doc.sh survey, doc: gates/survey.md, question: "{{ gate.cp-survey }}: approve {{ step.survey }}?", owner: survey } }
   - id: build
     name: Build

@@ -80,6 +80,7 @@ impl RelentlessConfig {
             writable: crate::isolation::normalize_paths(&body.writable),
             // UNION, never override: a step can add protected paths, never drop the default ones.
             write_deny: crate::protect::union(&self.defaults.write_deny, &body.write_deny),
+            contract: body.contract.clone(),
             // YAML cannot name a driver-supplied backend; `agent:` is a string there.
             custom: None,
         })

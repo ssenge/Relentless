@@ -333,6 +333,7 @@ mod tests {
                 readonly: vec![],
                 writable: vec![],
                 write_deny: vec![],
+                contract: Default::default(),
                 custom: None,
             }),
             live: crate::state::LiveState::new(dir, loop_start, dash.clone()),
