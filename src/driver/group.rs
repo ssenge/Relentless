@@ -1,7 +1,7 @@
 //! Evaluator GROUPS on the driver path — `sequence.groups` and `count_met(<group>)` spelled in Rust.
 //!
 //! A [`Group`] names a list of evaluators; [`crate::driver::Relentless::group`] asks every member (each through
-//! the same lazy, memoized cache as `rlt.evaluator()`) and returns a [`GroupEvaluation`] to count over. The
+//! the same lazy, memoized cache as `rlt.evaluate()`) and returns a [`GroupEvaluation`] to count over. The
 //! group carries no threshold: "two of three" is `rlt.group(&quality).at_least(2)`, written where
 //! the driver branches, exactly as the YAML path writes `count_met(quality) >= 2` in the condition.
 //!

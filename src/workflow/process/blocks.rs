@@ -82,7 +82,7 @@ impl Proc {
     /// Runs the commands of a step's `pre` or `post`, each to its end: a failure fails the step.
     pub fn commands(&self, ctx: &Ctx, list: &[String]) -> Result<(), Fatal> {
         for c in list {
-            if let Err(e) = self.run(ctx, c) {
+            if let Err(e) = self.run_command(ctx, c) {
                 self.fail(&ctx.label, &e.to_string())?;
             }
         }

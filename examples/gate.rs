@@ -123,7 +123,7 @@ fn drive(rlt: &Relentless) -> Result<(), Fatal> {
     let store = stores[rlt.gate_choose("Which store for billing? (it outlives this run)", &stores)?];
     rlt.log(&format!("store chosen: {store}"));
 
-    rlt.step(&scaffold.clone().prompt(format!(
+    rlt.run(&scaffold.clone().prompt(format!(
         "Scaffold the billing service against rlt/state/wiki/spec.md. Target store: {store}."
     )))?;
     rlt.attempt()?;
@@ -141,8 +141,8 @@ fn drive(rlt: &Relentless) -> Result<(), Fatal> {
             "{why}Which {store} instance is PROD? (host:port/db, reachable from this machine)"
         ))?;
         std::env::set_var("BILLING_DSN", &answer);      // the evaluator reads it from the env
-        if rlt.evaluator(&dsn_ok).met() { break answer; }
-        why = format!("`{}` did not answer: {}. ", answer, rlt.evaluator(&dsn_ok).rationale());
+        if rlt.evaluate(&dsn_ok).met() { break answer; }
+        why = format!("`{}` did not answer: {}. ", answer, rlt.evaluate(&dsn_ok).rationale());
     };
     rlt.log(&format!("prod DSN accepted: {dsn}"));
 
@@ -156,7 +156,7 @@ fn drive(rlt: &Relentless) -> Result<(), Fatal> {
     // So the human puts the secret where secrets go and rlt learns only THAT it is there. The rule,
     // stated once: **an answer may NAME a secret, never CONTAIN one.**
     // ═════════════════════════════════════════════════════════════════════════════════════════
-    while !rlt.evaluator(&key_ok).met() {
+    while !rlt.evaluate(&key_ok).met() {
         rlt.gate_bool("Put STRIPE_KEY (live mode) in this run's environment or ~/.billing.env. Done?")?;
         // The `while` re-runs the evaluator, so a "yes" that was not true only costs one more question.
         // A human's "done" is a CLAIM; the evaluator is what makes it a FACT. This is the shape that
@@ -171,12 +171,12 @@ fn drive(rlt: &Relentless) -> Result<(), Fatal> {
     // makes this case dangerous.
     // ═════════════════════════════════════════════════════════════════════════════════════════
     let mut attempt = 0;
-    while !rlt.evaluator(&dns_ok).met() {
+    while !rlt.evaluate(&dns_ok).met() {
         attempt += 1;
         let q = if attempt == 1 {
             "Create the A record billing.prod → the LB, and pierce the firewall for :443. Done?".to_string()
         } else {
-            format!("Still not resolving (attempt {attempt}): {}. Fixed?", rlt.evaluator(&dns_ok).rationale())
+            format!("Still not resolving (attempt {attempt}): {}. Fixed?", rlt.evaluate(&dns_ok).rationale())
         };
         rlt.gate_bool(&q)?;
     }
@@ -186,7 +186,7 @@ fn drive(rlt: &Relentless) -> Result<(), Fatal> {
     // 5 · THE WORK, and TAKE OVER when it fails (case E)
     //
     // ⚠ THE ONE PLACEMENT RULE IN THIS FILE: `attempt()` BEFORE blocking for a human who will touch
-    // the tree. `step()` only STAGES — work sits on a session branch until an attempt lands it — so a
+    // the tree. `run()` only STAGES — work sits on a session branch until an attempt lands it — so a
     // human editing the tree while a span is open is a merge conflict at 3am. rlt knows a span is
     // open and WARNS at the blocking call, but the warning is a net, not a design.
     //
@@ -196,13 +196,13 @@ fn drive(rlt: &Relentless) -> Result<(), Fatal> {
     // ═════════════════════════════════════════════════════════════════════════════════════════
     for attempt in 1..=3 {
         rlt.check_limits()?;                    // ceilings are OPT-IN — this is where they fire
-        rlt.step(&migrate)?;
-        if rlt.evaluator(&migrated).met() { break; }
-        rlt.info(&format!("migration attempt {attempt}/3 failed: {}", rlt.evaluator(&migrated).rationale()));
+        rlt.run(&migrate)?;
+        if rlt.evaluate(&migrated).met() { break; }
+        rlt.info(&format!("migration attempt {attempt}/3 failed: {}", rlt.evaluate(&migrated).rationale()));
     }
-    if !rlt.evaluator(&migrated).met() {
+    if !rlt.evaluate(&migrated).met() {
         rlt.attempt()?;                            // ← land whatever exists BEFORE a human touches it
-        while !rlt.evaluator(&migrated).met() {
+        while !rlt.evaluate(&migrated).met() {
             rlt.gate_bool("3 attempts, migration still red. Take it over and confirm when done?")?;
         }
         rlt.info("human landed the migration — resuming autonomously");
@@ -212,16 +212,16 @@ fn drive(rlt: &Relentless) -> Result<(), Fatal> {
     for c in 1..=20 {
         cycle.update(c);
         rlt.check_limits()?;
-        rlt.step(&implement)?;
+        rlt.run(&implement)?;
 
-        if rlt.evaluator(&tests).met() && rlt.evaluator(&lint).met() {
+        if rlt.evaluate(&tests).met() && rlt.evaluate(&lint).met() {
             rlt.attempt()?;
             break;
         }
         // NON-BLOCKING, deliberately: the loop has 19 more cycles of useful work, so this is `ask`,
         // not `gate_bool`. Reaching for the blocking call here is how a driver becomes an interactive
         // agent one call site at a time.
-        if !rlt.evaluator(&progressing).met() {
+        if !rlt.evaluate(&progressing).met() {
             rlt.ask("implementation has not moved in 3 cycles — a different approach worth trying?");
         }
         rlt.attempt()?;
@@ -272,7 +272,7 @@ fn drive(rlt: &Relentless) -> Result<(), Fatal> {
         rlt.info("deploy declined by a human — stopping with the work landed and nothing shipped");
         return Ok(());
     }
-    rlt.step(&deploy)?;
+    rlt.run(&deploy)?;
     rlt.attempt()?;
 
     // ═════════════════════════════════════════════════════════════════════════════════════════
@@ -306,7 +306,7 @@ fn drive(rlt: &Relentless) -> Result<(), Fatal> {
     // `&&` SHORT-CIRCUITS, and that is the cost gate: the human is the most expensive evaluator there
     // is, so nobody is paged until the cheap machine checks already pass. Same pattern
     // `examples/workflow.rs` uses to keep a 40-minute load test off the critical path.
-    if rlt.evaluator(&tests).met() && rlt.evaluator(&smoke).met() {
+    if rlt.evaluate(&tests).met() && rlt.evaluate(&smoke).met() {
         if !rlt.gate_bool("Prod smoke is green. Sign off on the release?")? {
             rlt.info("sign-off declined — the release is staged, not live");
             return Ok(());

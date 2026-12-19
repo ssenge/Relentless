@@ -141,7 +141,7 @@ pub enum Landing {
     /// merged into the base branch.
     Base,
     /// committed on the session branch and STAGED on the open span — it lands when `attempt()` says so.
-    /// On the driver path this is the normal case: `step()` always stages.
+    /// On the driver path this is the normal case: `run()` always stages.
     Span,
     /// the work was produced and then discarded by policy.
     RolledBack,
@@ -149,9 +149,9 @@ pub enum Landing {
     Nothing,
 }
 
-/// What one `rlt.step(&s)?` did.
+/// What one `rlt.run(&s)?` did.
 ///
-/// ⚠ **Not `#[must_use]`, on purpose** (BUILD.md §3.3): most `step()` call sites discard the value,
+/// ⚠ **Not `#[must_use]`, on purpose** (BUILD.md §3.3): most `run()` call sites discard the value,
 /// and the shipped tree has zero explicit `#[must_use]`. A lint that fires on the common case
 /// teaches driver authors to write `let _ =`, which is worse than no lint.
 ///
@@ -160,8 +160,8 @@ pub enum Landing {
 /// ceilings, so they are carried AS OF THIS STEP, not recomputed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AtomOutcome {
-    /// the step's name, as the driver spelled it.
-    pub step: String,
+    /// the atom's name, as the driver spelled it.
+    pub atom: String,
     /// the run's session number after this step.
     pub session: u32,
     pub landed: Landing,
@@ -169,7 +169,7 @@ pub struct AtomOutcome {
     ///
     /// ⚠ **Empty on the driver path**, and that is correct rather than a gap: nothing is declared to
     /// rlt here (no `abort_if`/`notify_if`/`invariants`), so there is no run-set to run. The evaluators
-    /// a driver asks for are LAZY — they live in `rlt.evaluator(..)`'s per-step cache, not here.
+    /// a driver asks for are LAZY — they live in `rlt.evaluate(..)`'s per-step cache, not here.
     pub evaluations: Vec<(String, Evaluation)>,
     /// cumulative output tokens spent by the run as of this step.
     pub tokens: u64,

@@ -106,16 +106,16 @@ fn driver_metric_evaluators_share_a_measurement_and_ratchet() {
     let q = Evaluator::score("q", ScoreEvaluator::new("swe-default", "2").min(50.0));
     let rlt = Relentless::open(&dir).unwrap().ratchet("cc", Ratchet::down(0.0));
 
-    assert_eq!(rlt.evaluator(&cc).value(), Some(6.0), "the pre-step ask is the baseline");
-    assert_eq!(rlt.evaluator(&dup).value(), Some(2.0));
-    let score = rlt.evaluator(&q);
+    assert_eq!(rlt.evaluate(&cc).value(), Some(6.0), "the pre-step ask is the baseline");
+    assert_eq!(rlt.evaluate(&dup).value(), Some(2.0));
+    let score = rlt.evaluate(&q);
     assert_eq!((score.value(), score.met()), (Some(77.0), true), "{}", score.rationale());
     assert_eq!(measures(&dir), 1, "three evaluators, one measurement");
 
-    rlt.step(&Atom::new("implement").model("fake").prompt("work")).unwrap();
-    let worse = rlt.evaluator(&cc);
+    rlt.run(&Atom::new("implement").model("fake").prompt("work")).unwrap();
+    let worse = rlt.evaluate(&cc);
     assert_eq!(worse.value(), Some(9.0), "{}", worse.rationale());
-    rlt.evaluator(&dup);
+    rlt.evaluate(&dup);
     assert_eq!(measures(&dir), 2, "the changed tree is measured once more");
     assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::RolledBack, "p95 6 → 9 under a zero-tolerance ratchet");
 }
@@ -129,7 +129,7 @@ fn a_score_of_changed_files_in_a_path_measures_them_alone() {
     let changed = Scope::ChangedIn { path: "work".into(), since: "HEAD".into() };
     let q = Evaluator::score("q", ScoreEvaluator::new("swe-default", "2").scope(changed).min(50.0));
     let rlt = Relentless::open(&dir).unwrap();
-    assert_eq!(rlt.evaluator(&q).value(), Some(77.0));
+    assert_eq!(rlt.evaluate(&q).value(), Some(77.0));
     let calls = fs::read_to_string(dir.join("../calls.log")).unwrap();
     assert!(calls.lines().any(|l| l.starts_with("measure") && l.contains("/work ") && l.contains("--changed-since HEAD")), "{calls}");
     assert!(!calls.contains("--baseline"), "{calls}");
@@ -137,7 +137,7 @@ fn a_score_of_changed_files_in_a_path_measures_them_alone() {
     write(&dir, "work/fake-report.json", &REPORT.replacen("\"analyzers\"", "\"subject\":{\"files\":0,\"changed_since\":\"HEAD\"},\"analyzers\"", 1));
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-qm", "nothing changed in work"]);
-    let nothing = Relentless::open(&dir).unwrap().evaluator(&Evaluator::score("q2", ScoreEvaluator::new("swe-default", "2")
+    let nothing = Relentless::open(&dir).unwrap().evaluate(&Evaluator::score("q2", ScoreEvaluator::new("swe-default", "2")
         .scope(Scope::ChangedIn { path: "work".into(), since: "HEAD".into() }).min(50.0)));
     assert!(nothing.met() && nothing.value().is_none(), "{}", nothing.rationale());
 }
@@ -150,7 +150,7 @@ fn a_score_reads_the_build_reports_its_script_writes() {
     let script = write(&dir, "../reports.sh", "#!/bin/sh\necho building >&2\ntouch \"$1/jacoco.xml\"\necho \"{\\\"jacoco\\\": \\\"$1/jacoco.xml\\\"}\"\n");
     chmod_x(&script);
     let q = Evaluator::score("q", ScoreEvaluator::new("swe-default", "2").reports(&script).min(50.0));
-    assert_eq!(Relentless::open(&dir).unwrap().evaluator(&q).value(), Some(77.0));
+    assert_eq!(Relentless::open(&dir).unwrap().evaluate(&q).value(), Some(77.0));
     let calls = fs::read_to_string(dir.join("../calls.log")).unwrap();
     assert!(calls.lines().any(|l| l.starts_with("measure") && l.contains("--report jacoco=") && l.contains("/build/jacoco.xml")), "{calls}");
 
@@ -158,6 +158,6 @@ fn a_score_reads_the_build_reports_its_script_writes() {
     chmod_x(&broken);
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-qm", "after the first score"]);
-    let v = Relentless::open(&dir).unwrap().evaluator(&Evaluator::score("q2", ScoreEvaluator::new("swe-default", "2").reports(&broken).min(50.0)));
+    let v = Relentless::open(&dir).unwrap().evaluate(&Evaluator::score("q2", ScoreEvaluator::new("swe-default", "2").reports(&broken).min(50.0)));
     assert!(!v.met() && v.rationale().contains("tests failed"), "{}", v.rationale());
 }

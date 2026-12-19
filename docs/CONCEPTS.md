@@ -60,7 +60,7 @@ and short-circuit), **recovery paths** (three flat laps: step back, try another 
 In Relentless that is the [Rust driver](RUST_API.md), and the cost lever is not rhetorical:
 
 ```rust
-if rlt.evaluator(&tests).met() && rlt.evaluator(&load).met() { rlt.attempt()?; }
+if rlt.evaluate(&tests).met() && rlt.evaluate(&load).met() { rlt.attempt()?; }
 ```
 
 `&&` short-circuits, so the 40-minute load test never runs on a red build. In a loop-shaped workflow's run-set it would execute

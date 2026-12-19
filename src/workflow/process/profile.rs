@@ -121,8 +121,8 @@ fn outcome(call: &Value) -> &Value {
 /// hook, a human answer.
 fn category(call: &Value, sessions: &mut std::collections::HashMap<String, u32>) -> (&'static str, String) {
     match call["kind"].as_str().unwrap_or_default() {
-        "step" => {
-            let name = text(outcome(call), "step");
+        "run" => {
+            let name = text(outcome(call), "atom");
             if name == "repair" {
                 return ("repair", "repair session".into());
             }
@@ -157,7 +157,7 @@ fn spans(calls: &[Value]) -> Vec<Value> {
         let (cat, label) = category(c, &mut sessions);
         let mut begin = last.unwrap_or(ts);
         let mut used = (num(c, "tokens"), num(c, "cost"));
-        if c["kind"] == "step" {
+        if c["kind"] == "run" {
             let secs = num(outcome(c), "secs");
             if ts - secs > begin {
                 out.push(json!({"cat": "driver", "label": "driver", "start": begin, "end": ts - secs}));
@@ -514,10 +514,10 @@ mod tests {
     #[test]
     fn a_sessions_span_is_its_own_seconds_and_the_rest_is_the_drivers() {
         let calls = vec![call("note", 100, json!({})),
-                         call("step", 200, json!({"outcome": {"step": "a", "secs": 60, "tokens": 10, "cost": 0.5, "session": 1}})),
+                         call("run", 200, json!({"outcome": {"atom": "a", "secs": 60, "tokens": 10, "cost": 0.5, "session": 1}})),
                          call("evaluate", 210, json!({"evaluator": "hook-x", "evaluation": {"met": true}, "tokens": 0, "cost": 0.0})),
                          call("evaluate", 220, json!({"evaluator": "hook-y", "evaluation": {"met": false, "rationale": "bad"}, "tokens": 0, "cost": 0.0})),
-                         call("step", 400, json!({"outcome": {"step": "a", "secs": 100, "tokens": 15, "cost": 0.7, "session": 2}}))];
+                         call("run", 400, json!({"outcome": {"atom": "a", "secs": 100, "tokens": 15, "cost": 0.7, "session": 2}}))];
         let s = spans(&calls);
         let cats: Vec<&str> = s.iter().map(|x| x["cat"].as_str().unwrap()).collect();
         assert_eq!(cats, ["driver", "agent", "hooks", "hooks", "driver", "round"]);

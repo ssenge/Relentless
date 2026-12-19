@@ -466,10 +466,10 @@ fn a_driver_group_counts_k_of_n_and_its_attempt_evaluators_the_group_net() {
     let before = rlt.group(&q);
     assert_eq!((before.count_met(), before.total()), (1, 3), "n=0: only `even`");
     assert!(!before.at_least(2) && before.any() && !before.all());
-    rlt.step(&work()).unwrap();
+    rlt.run(&work()).unwrap();
     assert!(rlt.group(&q).at_least(2), "n=1: odd + any");
     assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept);
-    rlt.step(&work()).unwrap();
+    rlt.run(&work()).unwrap();
     let after = rlt.group(&q);
     assert_eq!(after.count_met(), 2, "n=2: even + any — odd lost, even gained");
     assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept, "a swap inside a group is not a regression");
@@ -477,13 +477,13 @@ fn a_driver_group_counts_k_of_n_and_its_attempt_evaluators_the_group_net() {
 
     let (tmp, even, odd, _) = driver_project();
     let rlt = Relentless::open(tmp.path()).unwrap();
-    rlt.step(&work()).unwrap();
-    rlt.evaluator(&even);
-    rlt.evaluator(&odd);
+    rlt.run(&work()).unwrap();
+    rlt.evaluate(&even);
+    rlt.evaluate(&odd);
     assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept);
-    rlt.step(&work()).unwrap();
-    rlt.evaluator(&even);
-    rlt.evaluator(&odd);
+    rlt.run(&work()).unwrap();
+    rlt.evaluate(&even);
+    rlt.evaluate(&odd);
     assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::RolledBack, "asked by name, `odd` regressed on its own");
 }
 
@@ -495,26 +495,26 @@ fn a_driver_span_that_improves_nothing_is_not_merged() {
     let (tmp, _, _, any) = driver_project();
     let size = Evaluator::script("odd", "rlt/evaluators/odd.sh"); // its `value` is n — higher is better
     let rlt = Relentless::open(tmp.path()).unwrap().merge_requires_improvement(true).ratchet("odd", Ratchet::up(0.0));
-    rlt.evaluator(&size); // the baseline: 0
-    rlt.step(&work()).unwrap();
-    rlt.evaluator(&any);
+    rlt.evaluate(&size); // the baseline: 0
+    rlt.run(&work()).unwrap();
+    rlt.evaluate(&any);
     assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept, "`any` went unmet→met");
-    rlt.step(&work()).unwrap();
-    rlt.evaluator(&any);
+    rlt.run(&work()).unwrap();
+    rlt.evaluate(&any);
     assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::NoImprovement, "`any` was met and is met");
     let st = rlt.attempt_state();
     assert_eq!((st.rollbacks, st.no_improvements), (0, 1), "not a rollback");
     assert_eq!(git(tmp.path(), &["show", "main:work.log"]).lines().count(), 1, "the span did not land");
-    rlt.step(&work()).unwrap();
-    rlt.evaluator(&size);
+    rlt.run(&work()).unwrap();
+    rlt.evaluate(&size);
     assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept, "the ratchet moved the good way: 0 → 2");
     drop(rlt);
 
     let (tmp, _, _, any) = driver_project();
     let rlt = Relentless::open(tmp.path()).unwrap();
     for _ in 0..2 {
-        rlt.step(&work()).unwrap();
-        rlt.evaluator(&any);
+        rlt.run(&work()).unwrap();
+        rlt.evaluate(&any);
         assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept, "off by default");
     }
 }
@@ -528,18 +528,18 @@ fn a_driver_span_that_changes_nothing_counts_as_a_no_change_attempt() {
     let idle = Atom::new("idle").model("fake").prompt("IDLE: you are done, change nothing");
     let rlt = Relentless::open(tmp.path()).unwrap();
     // the first session also carries rlt's own `.gitignore` entries, so it is never a no-change one.
-    rlt.step(&work()).unwrap();
+    rlt.run(&work()).unwrap();
     assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept);
     for _ in 0..2 {
-        rlt.step(&idle).unwrap();
-        rlt.evaluator(&any);
+        rlt.run(&idle).unwrap();
+        rlt.evaluate(&any);
         assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Nothing, "nothing to merge");
     }
     let st = rlt.attempt_state();
     assert_eq!((st.no_changes, st.consecutive_no_changes, st.rollbacks), (2, 2, 0));
     let tags: Vec<Outcome> = rows_for(tmp.path(), "any", false).into_iter().map(|r| r.outcome).collect();
     assert_eq!(tags, [Outcome::NoChanges, Outcome::NoChanges]);
-    rlt.step(&work()).unwrap();
+    rlt.run(&work()).unwrap();
     assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept);
     assert_eq!((rlt.attempt_state().no_changes, rlt.attempt_state().consecutive_no_changes), (2, 0));
 }

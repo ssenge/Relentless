@@ -18,11 +18,11 @@ fn main() -> std::process::ExitCode {
         // fan out: three tries at once, each in a worktree of its own
         let tries = [rlt.fork()?, rlt.fork()?, rlt.fork()?];
         tries.par_iter().for_each(|t| {
-            let _ = t.step(&fix).and_then(|_| t.attempt());
+            let _ = t.run(&fix).and_then(|_| t.attempt());
         });
 
         // fan in: keep the first try that passes, drop (discard) the others
-        match tries.into_iter().find(|t| t.evaluator(&quick).met() && t.evaluator(&slow).met()) {
+        match tries.into_iter().find(|t| t.evaluate(&quick).met() && t.evaluate(&slow).met()) {
             Some(best) => {
                 rlt.merge(best)?;
             }

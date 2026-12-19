@@ -18,17 +18,17 @@
 //!
 //!   1. NO NODE MODEL. Flow is `for` / `if` / `break` / labeled `continue`. No Stage, Sequence,
 //!      Action, Loop, guard or if_else — reinventing Rust's control flow as data was backwards.
-//!   2. `rlt.step(&s)?` RETURNS the step's outcome. `rlt.evaluator(&j)` returns its evaluation.
+//!   2. `rlt.run(&s)?` RETURNS the step's outcome. `rlt.evaluate(&j)` returns its evaluation.
 //!   3. EVALUATORS ARE LAZY and memoized per step, so `&&` short-circuits into attempting for free — and
 //!      re-testing a condition costs nothing, which is what kills accumulator bools.
 //!   4. `&Relentless`, not `&mut Relentless`. Laziness means reads mutate a cache; interior mutability keeps that
 //!      out of the signature so `mut` never appears in user code.
 //!   5. THREE notification levels, because "tell me" and "I am stuck without you" are different.
-//!   6. `step()` ALWAYS STAGES; `rlt.attempt()` closes the span. The driver says WHEN a keep/rollback
-//!      decision happens, the `on_regression` policy says WHAT it decides. An attempt inside `step()`
+//!   6. `run()` ALWAYS STAGES; `rlt.attempt()` closes the span. The driver says WHEN a keep/rollback
+//!      decision happens, the `on_regression` policy says WHAT it decides. An attempt inside `run()`
 //!      could not work: lazy evaluators are consulted AFTER the step, so it had nothing to compare.
 //!
-//! The API is: `Relentless::open` · `rlt.step()` · `rlt.evaluator()` · `rlt.attempt()` · `rlt.info/ask/block()`
+//! The API is: `Relentless::open` · `rlt.run()` · `rlt.evaluate()` · `rlt.attempt()` · `rlt.info/ask/block()`
 //! · `rlt.pos()`.
 //!
 //! NARRATIVE: add rate limiting to a public HTTP API. Nobody has decided how yet.
@@ -104,7 +104,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
     // ⛔ THERE IS NO `.abort_if()` / `.notify_if()` ON THE RUST PATH. They are condition STRINGS
     // over evaluators, and this file already has evaluators and `if` — writing the same logic twice, once in
     // Rust and once in a mini-language, is the thing this API exists to delete. Want to stop when a
-    // evaluator says so? `if rlt.evaluator(&x).met() { return Ok(()); }`. Want to page a human? `rlt.ask()`.
+    // evaluator says so? `if rlt.evaluate(&x).met() { return Ok(()); }`. Want to page a human? `rlt.ask()`.
     // Both are below, in Rust, where the compiler checks them. YAML keeps both keys — it has no `if`.
 
     // ═════════════════════════════════════════════════════════════════════════════════════════
@@ -230,7 +230,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
     // faster in Rust than in a script: no subprocess, no fork per evaluator, and the compiler checks it.
     //
     // `EvaluatorCtx` offers `met/value/evaluation/previous/history` over other evaluators, plus `session()`,
-    // `step()`, `dir()`, `read()` and `diff()`. It offers NO clock, NO randomness, NO network and NO
+    // `run()`, `dir()`, `read()` and `diff()`. It offers NO clock, NO randomness, NO network and NO
     // env — deliberately. An evaluator that reads the wall clock returns a different evaluation on replay,
     // and `--resume` fast-forward would then silently diverge from the run it claims to reproduce.
     let p99 = Evaluator::native("p99_ok", |c| {
@@ -279,26 +279,26 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
             // The `?` is not about the outcome — that is discarded here. It is the error channel: a
             // hard pipeline failure (a broken worker) and, once `check_limits()` has latched, the
             // ceiling. Omitting it is a compiler warning, not silence — `Result` is `#[must_use]`.
-            rlt.step(&survey)?;
+            rlt.run(&survey)?;
             // `value()` is `Option<f64>` — a BINARY evaluator emits no number and flattening that to 0
             // is a bug rlt has already shipped once. `value_or(d)` is the ONE helper that turns it
             // into an `f64`, and it makes the default the DRIVER's stated choice rather than a
             // fabrication. Here 0.0 is right: a rubric that produced no score is not a good survey.
-            if rlt.evaluator(&survey_good).value_or(0.0) >= 85.0 {
+            if rlt.evaluate(&survey_good).value_or(0.0) >= 85.0 {
                 break;
             }
             rlt.info("survey still thin — trying a different angle");
         }
         // Re-testing is FREE — the evaluation is memoized for this step — so there is no accumulator
         // bool and no `Status::Exhausted` variant. Just ask again.
-        if rlt.evaluator(&survey_good).value_or(0.0) < 85.0 {
+        if rlt.evaluate(&survey_good).value_or(0.0) < 85.0 {
             rlt.ask("3 surveys and still thin. Any prior art you want me to start from?");
             continue 'cycle;
         }
 
         // ── DESIGN ─────────────────────────────────────────────────────────────────────────
-        rlt.step(&spec)?;
-        let v = rlt.evaluator(&spec_sound);
+        rlt.run(&spec)?;
+        let v = rlt.evaluate(&spec_sound);
         if !v.met() {
             rlt.info(&format!("spec rejected: {}", v.rationale()));
             continue 'cycle;
@@ -306,31 +306,31 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
 
         // ── BUILD — first cut, then grind to green ─────────────────────────────────────────
         // The step outcome is worth reading: it carries what the session cost and where the work
-        // ended up. On the Rust path `landed` is normally `Span` — `step()` always stages, so `Base`
+        // ended up. On the Rust path `landed` is normally `Span` — `run()` always stages, so `Base`
         // is what an `attempt()` produces, not a step — and `Nothing` means the session committed
         // nothing at all (empty or vetoed). That distinction is why `Landing` is an enum, not a bool.
-        let r = rlt.step(&implement)?;
+        let r = rlt.run(&implement)?;
         // `{:?}`, not `{}` — `Landing` is a plain data enum (Debug/Clone/Copy/Serialize, §12.3) and
         // deliberately implements no `Display`: how a landing is PHRASED is a UI decision, and the
         // dashboard, the ledger and a driver's log all want different words for `Landing::Span`.
         rlt.log(&format!("implement: {} tokens, landed={:?}", r.tokens, r.landed));
 
-        if !rlt.evaluator(&builds).met() {
+        if !rlt.evaluate(&builds).met() {
             rlt.info("implementation does not compile — starting over next cycle");
             continue 'cycle;
         }
         for _ in 0..8 {
-            rlt.step(&fix)?;
-            if rlt.evaluator(&tests).met() && rlt.evaluator(&lint).met() {
+            rlt.run(&fix)?;
+            if rlt.evaluate(&tests).met() && rlt.evaluate(&lint).met() {
                 break;
             }
         }
-        if !rlt.evaluator(&tests).met() {
+        if !rlt.evaluate(&tests).met() {
             rlt.ask(&format!("build did not converge in cycle {c} — worth a different approach?"));
             continue 'cycle;
         }
 
-        // Every `step()` above only STAGED: the work is committed on its session branch and nothing
+        // Every `run()` above only STAGED: the work is committed on its session branch and nothing
         // has merged. `attempt()` closes that span and lets rlt decide keep-or-rollback over ALL
         // evaluations consulted since the last attempt, under the `on_regression` policy set in `main`.
         // The DRIVER says WHEN, the POLICY says WHAT — which is why there is no `rlt.rollback()`:
@@ -357,8 +357,8 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         // This is what an evaluator's `attempt:` FIELD was for — and since that field is now cut from YAML
         // too, this short-circuit is the ONLY evaluator-attempting anywhere in the design. It is also the
         // sharpest reason to reach for the Rust path: a YAML project runs `load` after every step.
-        rlt.step(&harden)?;
-        if !(rlt.evaluator(&tests).met() && rlt.evaluator(&load).met() && rlt.evaluator(&p99).met()) {
+        rlt.run(&harden)?;
+        if !(rlt.evaluate(&tests).met() && rlt.evaluate(&load).met() && rlt.evaluate(&p99).met()) {
             rlt.ask("performance attempt failed — ship anyway, or keep tuning?");
             continue 'cycle;
         }
@@ -369,7 +369,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         // than hanging forever. It is opt-in and explicit; nothing else here blocks.
         rlt.block("rate limiter is green and ready to tag. Approve the release?")?;
 
-        rlt.step(&document)?;
+        rlt.run(&document)?;
         rlt.attempt()?;                       // second span: harden + document, same policy
         // `?` on an io::Error inside `fn main() -> Result<(), Fatal>` works because `Fatal` carries
         // `From<std::io::Error>` (RUST_API §4.1). And this write is IDEMPOTENT on purpose: side
@@ -386,11 +386,11 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
 //   Relentless::open(dir).limits(..).on_regression(..).instructions(..) -> Relentless
 //                                            (takes &self everywhere after the builder chain)
 //   rlt.check_limits()                    -> Err(Fatal::Ended) if a ceiling is breached; opt-in
-//   rlt.step(&step)                       -> AtomOutcome    { step, session, landed, evaluations,
+//   rlt.run(&atom)                        -> AtomOutcome    { atom, session, landed, evaluations,
 //                                                             tokens, cost, secs, exit }
-//   rlt.evaluator(&evaluator)                     -> Evaluation        { met(), value(), value_or(d), max(),
+//   rlt.evaluate(&evaluator)              -> Evaluation        { met(), value(), value_or(d), max(),
 //                                                             rationale() }
-//   rlt.attempt()                            -> AttemptOutcome    { Kept | RolledBack | Nothing |
+//   rlt.attempt() / rlt.rollback()        -> AttemptOutcome    { Kept | RolledBack | Nothing |
 //                                                             Failed(AttemptFailure) }
 //   rlt.info(msg) / ask(msg) / block(msg) -> the three notification levels
 //   rlt.pos(label, max) / .update(i)      -> the breadcrumb for a hand-written loop
@@ -399,6 +399,8 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
 //        .agent().model().effort().isolation().readonly().writable().prompt()
 //   Evaluator::rubric/script/native(..).timeout()      // no `.when()` — cut 2026-08-04 with YAML's
 //   Evaluation::binary(met).with_value(n).with_rationale(s) — CONSTRUCTION, for a native evaluator's return
+//   rlt.run_workflow(&term)               -> bool (met)       — a term of the algebra (`relentless::algebra`;
+//                                                             examples/algebra.rs), the same calls underneath
 //
 // ⚠ READER vs SETTER (corrected 2026-08-04): the reader is `value() -> Option<f64>` (a binary evaluator
 //   emits no number; a fabricated `0` is a bug rlt has shipped once); the setters carry a `with_`
@@ -439,11 +441,11 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
 //   done_if         YAML-only. On the Rust path the driver decides it is done by returning.
 //   fast-forward    OPT-IN, via `Relentless::open_with(".", Opts { resume: true })` — rlt does not own the
 //                   driver's argv, so a driver forwards its own `--resume` flag there. Completed
-//                   `rlt.step()`/`evaluator()`/`attempt()` calls then replay from the ledger at zero cost.
+//                   `rlt.run()`/`evaluate()`/`attempt()` calls then replay from the ledger at zero cost.
 //                   This is why a native evaluator gets no clock and no RNG — see `p99` above.
 //   on_regression   `.on_regression(..)`, also in Rust. `Annotate` (the default): a regressing
 //                   session still merges, and the next brief carries what regressed plus the commit
-//                   to revert to. Applied by `attempt()`, never inside `step()`.
+//                   to revert to. Applied by `attempt()`, never inside `run()`.
 //
 // IF YOU NEVER CALL `attempt()` — nothing is lost and nothing moves: every session is committed on its
 //   own branch and the span just keeps growing, so base never advances. rlt neither auto-merges (it

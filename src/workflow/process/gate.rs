@@ -74,7 +74,7 @@ impl Proc {
         }
         commit(&self.project, &["."], &format!("{} auto-approved", ctx.label))?;
         let waiting = match &self.shared.spec.run.auto_note {
-            Some(c) => self.run(ctx, c).unwrap_or_default().trim().to_string(),
+            Some(c) => self.run_command(ctx, c).unwrap_or_default().trim().to_string(),
             None => String::new(),
         };
         let waiting = if waiting.is_empty() { String::new() } else { format!("; waiting for them: {waiting}") };

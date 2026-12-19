@@ -73,7 +73,7 @@ fn real_main() -> Result<(), Fatal> {
     let rlt = Relentless::open_with(dir, Opts { resume })?
         // Declared here, ENFORCED by `rlt.check_limits()?` at the top of each generation. No
         // condition strings: there is no `.abort_if()` on the Rust path, because a driver that
-        // wants to stop on an evaluator writes `if rlt.evaluator(&x).met() { return Ok(()); }`.
+        // wants to stop on an evaluator writes `if rlt.evaluate(&x).met() { return Ok(()); }`.
         // SECONDS. `work_time` excludes time blocked on a human (`gate_*`); this driver has no
         // human calls, so a plain e2e deadline is the honest ceiling here.
         .limits(Limits { tokens: Some(60_000_000), cost: None, sessions: Some(300),
@@ -224,7 +224,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
     // more than a script: script evaluators already get `RLT_SESSION`/`RLT_STEP` (core/evaluator.rs:88) and
     // can be handed whatever else they need.
     // `EvaluatorCtx` gives a native evaluator the other evaluators (`met/value/evaluation/previous/history`) plus
-    // `session()`, `step()`, `dir()`, `read()` and `diff()` — and NO clock, NO RNG, NO network, NO
+    // `session()`, `run()`, `dir()`, `read()` and `diff()` — and NO clock, NO RNG, NO network, NO
     // env. That exclusion is the point: an evaluator that reads the wall clock returns a different
     // evaluation on replay, and `--resume` would fast-forward past a divergence it cannot see.
     // ⚠ THIS IS AN ORDINARY EVALUATOR, ASKED IN THE FLOW (see EVALUATE below). There is no `.invariants()`
@@ -280,13 +280,13 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         rlt.check_limits()?;
 
         // ── SELECT + DESIGN — do not build against a vague contract ────────────────────────
-        rlt.step(&select)?;
+        rlt.run(&select)?;
         for _ in 0..3 {
-            rlt.step(&design)?;
+            rlt.run(&design)?;
             // `value_or(d)`, not `value()`: the reader is `Option<f64>` (a binary evaluator emits no
             // number — see `no_shrink` below, which depends on exactly that), so a comparison needs
             // the driver to STATE its default rather than have rlt fabricate a 0.
-            if rlt.evaluator(&design_sound).value_or(0.0) >= 85.0 {
+            if rlt.evaluate(&design_sound).value_or(0.0) >= 85.0 {
                 break;
             }
             rlt.info("design still vague — redrafting");
@@ -294,15 +294,15 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         // Re-testing is free (memoized for this step), so there is no `drafted_ok` bool and no
         // `Status::Exhausted` to match on. Three vague drafts means the ROADMAP item was
         // underspecified, so the right move is a different item — not implementing from a fog.
-        if rlt.evaluator(&design_sound).value_or(0.0) < 85.0 {
+        if rlt.evaluate(&design_sound).value_or(0.0) < 85.0 {
             rlt.info("3 drafts and still vague — picking a different roadmap item next cycle");
             continue 'cycle;
         }
 
         // ── BUILD — first cut, then grind to green ─────────────────────────────────────────
-        let r = rlt.step(&implement)?;
+        let r = rlt.run(&implement)?;
         rlt.log(&format!("implement: {} tokens, landed={:?}", r.tokens, r.landed));   // Debug: no Display on `Landing`
-        if !rlt.evaluator(&builds).met() {
+        if !rlt.evaluate(&builds).met() {
             rlt.info("first cut does not compile — starting over next cycle");
             continue 'cycle;
         }
@@ -319,12 +319,12 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         for _ in 0..15 {
             // A different vendor gets the step-back; the same one gets the routine fix.
             if flat_laps >= 2 {
-                rlt.step(&reconsider)?;
+                rlt.run(&reconsider)?;
                 flat_laps = 0;
             } else {
-                rlt.step(&repair)?;
+                rlt.run(&repair)?;
             }
-            let green = [&builds, &lint, &tests].iter().filter(|j| rlt.evaluator(j).met()).count();
+            let green = [&builds, &lint, &tests].iter().filter(|j| rlt.evaluate(j).met()).count();
             if green == 3 {
                 break;
             }
@@ -332,15 +332,15 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
             if green <= last_green { flat_laps += 1; } else { flat_laps = 0; }
             last_green = green;
         }
-        if !(rlt.evaluator(&tests).met() && rlt.evaluator(&lint).met()) {
+        if !(rlt.evaluate(&tests).met() && rlt.evaluate(&lint).met()) {
             // The work is NOT lost by leaving without an attempt: every session is committed on its own
             // branch and session N+1 branches off session N, so the next cycle's worker still opens
             // the partial implementation. What has not happened is a merge to base.
             rlt.ask(&format!("cycle {c} did not converge in 15 laps — different approach?"));
             continue 'cycle;
         }
-        if !rlt.evaluator(&no_shrink).met() {
-            rlt.ask(rlt.evaluator(&no_shrink).rationale());   // memoized: the second ask is free
+        if !rlt.evaluate(&no_shrink).met() {
+            rlt.ask(rlt.evaluate(&no_shrink).rationale());   // memoized: the second ask is free
             continue 'cycle;
         }
 
@@ -350,16 +350,16 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         // green. Across a 60-step run that is ~20 minutes of e2e instead of ~10 hours. There is no
         // `attempt:` field, no `when:` on the evaluator and no run-set to declare — the flow already says
         // it, in the language the reader already knows.
-        if !(rlt.evaluator(&builds).met()
-            && rlt.evaluator(&lint).met()
-            && rlt.evaluator(&tests).met()
-            && rlt.evaluator(&e2e).met())
+        if !(rlt.evaluate(&builds).met()
+            && rlt.evaluate(&lint).met()
+            && rlt.evaluate(&tests).met()
+            && rlt.evaluate(&e2e).met())
         {
             rlt.info("e2e red after a green cheap ladder — not landable this cycle");
             continue 'cycle;
         }
 
-        // Every `step()` above only STAGED — work committed on the session branch, nothing merged.
+        // Every `run()` above only STAGED — work committed on the session branch, nothing merged.
         // `attempt()` closes the span and hands rlt the keep/rollback call over every evaluation consulted
         // since the last attempt, under the `on_regression` set in `main`. The driver says WHEN, the
         // policy says WHAT — an `rlt.rollback()` was proposed and rejected for inverting exactly
@@ -380,7 +380,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
 
         // ── LAND — merge and tag. NOT restart. ─────────────────────────────────────────────
         // The new evaluator grades the NEXT run, never this one: this driver is already compiled.
-        rlt.step(&author_evaluator)?;
+        rlt.run(&author_evaluator)?;
 
         // The one human gate, and the only one. Landing is autonomous; deciding that a generation
         // is the one the next run picks up is not. `block` is USER-driven — the worker can never
@@ -388,7 +388,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         // than hanging until morning.
         rlt.block("generation is green end-to-end. Tag it as the next rlt?")?;
 
-        rlt.step(&land)?;
+        rlt.run(&land)?;
 
         // GRADE THE SECOND SPAN BEFORE IT LANDS. This span writes a NEW EVALUATOR and the tag the next
         // generation boots from — the one merge in the whole driver that must never go in unverified.
@@ -398,7 +398,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Result<(), Fatal> {
         // `OnRegression::Rollback` can fire in this driver — `builds`/`tests` were landed-met one
         // attempt ago, so a generation that breaks its own build is DISCARDED here rather than tagged
         // as the next rlt. The policy does the discarding; this `if` only names the reason.
-        if !(rlt.evaluator(&builds).met() && rlt.evaluator(&tests).met()) {
+        if !(rlt.evaluate(&builds).met() && rlt.evaluate(&tests).met()) {
             rlt.info("authoring the evaluator or tagging broke the tree — this generation is not landable");
         }
         rlt.attempt()?;                       // second span: author_evaluator + land, same policy

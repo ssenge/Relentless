@@ -9,6 +9,7 @@
 
 pub mod atoms;
 pub mod file;
+pub mod func;
 pub mod node;
 mod to_loop;
 mod to_process;
@@ -18,6 +19,7 @@ mod tests;
 
 pub use atoms::{AgentAtom, ConditionAtom, Contract, ExamAtom, GateAtom, Invariant, ScriptAtom, SkipAtom};
 pub use file::WorkflowFile;
+pub use func::{Func, FuncBody};
 pub use node::{Condition, Conditions, Workflow};
 
 use crate::core::config::RelentlessConfig;

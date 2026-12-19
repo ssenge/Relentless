@@ -2,7 +2,7 @@
 //!
 //! # The load-bearing premise
 //!
-//! `rlt.step(&s)?` **IS** one iteration of `rlt run`'s loop body — the same hook dispatch, in the
+//! `rlt.run(&s)?` **IS** one iteration of `rlt run`'s loop body — the same hook dispatch, in the
 //! same order, hooks and all. It calls [`crate::loop_::step_once`]; it does not re-implement a loop.
 //! Any other answer would mean re-plumbing git session isolation, keep/rollback, memory, the
 //! summariser, notify, rate-limit backoff, per-agent accounting, `evaluations.jsonl`, `state.json`, the
@@ -15,6 +15,7 @@
 //! the interior mutability below (`Slot`/`Locked`/`OnceLock`, locks that are never contended) is free and invisible.
 
 mod fork;
+mod interpret;
 
 use crate::core::asks::AskCase;
 use super::locked::{Locked, Slot};
@@ -63,11 +64,11 @@ pub struct Relentless {
     ended: Slot<Option<RunOutcome>>,
     /// the ledger cursor (Phase 1).
     ord: Slot<u64>,
-    /// the per-STEP lazy evaluation cache — what makes `rlt.evaluator(&x)` memoized and `&&` an attempt.
+    /// the per-STEP lazy evaluation cache — what makes `rlt.evaluate(&x)` memoized and `&&` an attempt.
     evaluations: Locked<HashMap<String, Evaluation>>,
     /// every evaluation consulted since the last `attempt()`; `attempt()` reads and clears it.
     span: Locked<HashMap<String, Evaluation>>,
-    /// the evaluators the driver asked BY NAME (`evaluator()`) since the last attempt — held one by one there.
+    /// the evaluators the driver asked BY NAME (`evaluate()`) since the last attempt — held one by one there.
     span_direct: Locked<HashSet<String>>,
     /// the inline evaluators of the steps since the last attempt (`Atom::inline`): an inline evaluator no attempt asks for is only a nudge.
     span_inline: Locked<HashSet<String>>,
@@ -115,6 +116,8 @@ pub struct Relentless {
     forks: OnceLock<std::sync::Arc<crate::lanes::Shared>>,
     /// paths the worktrees of this instance's forks are given — see [`Relentless::fork_seed`]
     fork_seed: Vec<String>,
+    /// the atoms and evaluators a term names, beside the project's files — see [`Relentless::run_workflow`]
+    named: interpret::Named,
     /// the end of the run was written (a merge writes a fork's before its work is merged; the drop writes the rest once)
     wound: std::sync::atomic::AtomicBool,
 }
@@ -183,7 +186,7 @@ impl Drop for Entered<'_> {
 impl Relentless {
     /// Open `dir` as a driver project. Validates the directory and nothing else — the config is
     /// filled by the chain that follows, and the run-level setup is deferred to the first
-    /// `step()`/`evaluator()`/`attempt()`/`check_limits()`.
+    /// `run()`/`evaluate()`/`attempt()`/`check_limits()`.
     pub fn open(dir: impl AsRef<Path>) -> Result<Relentless, Fatal> {
         Relentless::open_with(dir, Opts::default())
     }
@@ -238,6 +241,7 @@ impl Relentless {
             fork_of: None,
             forks: OnceLock::new(),
             fork_seed: Vec::new(),
+            named: interpret::Named::default(),
             wound: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -260,7 +264,7 @@ impl Relentless {
     /// [`OnRegression::Rollback`], discards the span).
     ///
     /// The reference before the first keep is the [`Ratchet::baseline`] seed, else the first value
-    /// the driver asks for BEFORE its first `step()` — the driver's baseline pass. Like the boolean
+    /// the driver asks for BEFORE its first `run()` — the driver's baseline pass. Like the boolean
     /// rule, it applies to the evaluators asked since the last attempt; a ratcheted evaluator that errored or
     /// emitted no number never passes.
     pub fn ratchet(mut self, evaluator: impl Into<String>, spec: crate::core::ratchet::Ratchet) -> Relentless {
@@ -368,7 +372,7 @@ impl Relentless {
     /// The RULER — the backend that runs the rubric evaluators and the summarizer. YAML's `evaluator.agent`;
     /// default [`Agent::Claude`]. Its CLI is preflighted at boot like every step's.
     ///
-    /// ⛔ [`Agent::Custom`] is REFUSED when the run boots (the first `step()`/`evaluator()`/`attempt()`/
+    /// ⛔ [`Agent::Custom`] is REFUSED when the run boots (the first `run()`/`evaluate()`/`attempt()`/
     /// `check_limits()` returns the error): the ruler is resolved by NAME, exactly as YAML's
     /// `evaluator.agent` is, and a custom backend has no name rlt could resolve — a custom backend
     /// that called itself `claude` would otherwise silently become the real Claude.
@@ -475,7 +479,7 @@ impl Relentless {
     /// The run's network EGRESS policy — YAML's `isolation_policy.network`. `Network::Allow(hosts)`
     /// confines every confined process to those `host[:port]` destinations through rlt's proxy;
     /// every step must then run on a tier that enforces it, and its agent's endpoint must be listed
-    /// (`step()` refuses otherwise).
+    /// (`run()` refuses otherwise).
     pub fn network(mut self, network: crate::isolation::egress::Network) -> Relentless {
         self.cfg.isolation_policy.network = network;
         self
@@ -485,7 +489,7 @@ impl Relentless {
     /// run — the driver's spelling of a YAML `context:` entry. `path` is absolute, `~/`-relative or
     /// relative to the project; `name` is the short `as:` (`/context/<name>` in a container,
     /// `RLT_CONTEXT_<NAME>` everywhere). Validated when the run boots; every step must then be
-    /// confined (`Isolation::Sandbox` or `Container`), or `step()` refuses it.
+    /// confined (`Isolation::Sandbox` or `Container`), or `run()` refuses it.
     pub fn context(mut self, path: impl Into<String>, name: impl Into<String>) -> Relentless {
         self.cfg.context.push(crate::core::config::ContextDir {
             path: path.into(),
@@ -755,7 +759,7 @@ impl Relentless {
     ///
     /// The work is COMMITTED on the session branch and STAGED on the open span; nothing merges
     /// until `attempt()` says so.
-    pub fn step(&self, step: &Atom) -> Result<AtomOutcome, Fatal> {
+    pub fn run(&self, step: &Atom) -> Result<AtomOutcome, Fatal> {
         let _call = self.enter();
         // 1. the latch, before anything else.
         if let Some(o) = self.ended.get() {
@@ -772,7 +776,7 @@ impl Relentless {
 
         // 3. THE FAST-FORWARD. A recorded step returns its recorded outcome with no worker launched,
         //    no git touched and no tokens spent.
-        if let Some(CallRecord::Step { outcome, .. }) = self.replayed(started, &body.name)? {
+        if let Some(CallRecord::Run { outcome, .. }) = self.replayed(started, &body.name)? {
             {
                 let mut st = started.st.borrow_mut();
                 // ⛔ COUNTER RESTORATION, and it is not optional: a resume that launders the ceilings
@@ -791,13 +795,13 @@ impl Relentless {
         }
 
         let mut st = started.st.borrow_mut();
-        // Between two `step()` calls the DRIVER ran — its own code, trusted, writing its history and reports.
+        // Between two `run()` calls the DRIVER ran — its own code, trusted, writing its history and reports.
         // The protected-path check's "between sessions" reference can't tell that from a process a worker left
         // running, and would put the driver's writes back; a new step starts from the world the driver left.
         // Between the sessions of ONE step (the `NextSession` retry below) the check still applies.
         st.ext.get::<RLTState>().protect.last = None;
         // The breadcrumb, stamped where the driver's flow ENTERS rlt. rlt cannot observe the
-        // hand-written `for` between two `step()` calls, so this is the only moment the live
+        // hand-written `for` between two `run()` calls, so this is the only moment the live
         // `PosFrame` stack and the snapshot are in the same place at the same time. `step_once`
         // publishes several times below and every one of them carries it.
         st.dash.pos = self.label_path();
@@ -820,7 +824,7 @@ impl Relentless {
                     // did not finish, which is exactly right — it must re-execute.
                     let label = self.label_path();
                     drop(st);
-                    self.record(CallRecord::Step {
+                    self.record(CallRecord::Run {
                         ord: self.ord.get(),
                         label,
                         outcome: outcome.clone(),
@@ -836,7 +840,7 @@ impl Relentless {
     fn resolve(&self, step: &Atom) -> Result<ResolvedStep, Fatal> {
         let Some(name) = step.name.clone() else {
             return Err(Fatal::Other(anyhow::anyhow!(
-                "rlt.step() was handed a TEMPLATE (an unnamed Atom). Name it first: \
+                "rlt.run() was handed a TEMPLATE (an unnamed Atom). Name it first: \
                  `template.create(\"implement\")`"
             )));
         };
@@ -927,7 +931,7 @@ impl Relentless {
             prompt: step.prompt.clone(),
             role_prompt_file: role.1.clone(),
             prompt_file: step.prompt_file.clone(),
-            // ⛔ ALWAYS. `step()` STAGES and `attempt()` decides, so the driver path takes today's
+            // ⛔ ALWAYS. `run()` STAGES and `attempt()` decides, so the driver path takes today's
             // `stage_only` route unconditionally: `StageSpan` keeps the branch and extends the
             // span, while `StageMerge`/`RunEvaluators`/`AttemptKeepRollback` become no-ops. There is no
             // run-set to run here — evaluators are lazy and the driver asks.
@@ -955,10 +959,10 @@ impl Relentless {
 // ---------------------------------------------------------------------------------------------
 
 impl Relentless {
-    /// CLOSE the open span: merge everything `step()` staged since the last attempt into the base
+    /// CLOSE the open span: merge everything `run()` staged since the last attempt into the base
     /// branch, or discard it, according to [`OnRegression`].
     ///
-    /// This is where the design's split lands. `step()` says WHEN work is produced; `attempt()` says
+    /// This is where the design's split lands. `run()` says WHEN work is produced; `attempt()` says
     /// when it may LAND; and the project's `on_regression` policy says what a regression means. A
     /// driver that never attempts loses nothing — every session is committed on its own branch and the
     /// span tip holds them all — but base is never touched either.
@@ -972,9 +976,21 @@ impl Relentless {
     /// (met-when-bad) must be inverted before it is used as a driver evaluator.
     ///
     /// Because evaluators are LAZY, the evaluations that count are the ones the driver actually asked for —
-    /// including one asked for the first time long after the steps it evaluators. An attempt inside `step()`
+    /// including one asked for the first time long after the steps it evaluators. An attempt inside `run()`
     /// could not see those, which is the reason `attempt()` is a separate call at all.
     pub fn attempt(&self) -> Result<AttemptOutcome, Fatal> {
+        self.close_span(false)
+    }
+
+    /// CLOSE the open span by DISCARDING it, whatever the evaluators say: the work staged since the last attempt never
+    /// reaches base (`RolledBack`, and it counts for `rollbacks`). What an attempt whose own condition does not hold
+    /// needs: a `choice`'s try that failed, an `attempt` whose `keep_if` is unmet. Recorded and replayed like `attempt()`.
+    pub fn rollback(&self) -> Result<AttemptOutcome, Fatal> {
+        self.close_span(true)
+    }
+
+    /// The body of [`Self::attempt`] and [`Self::rollback`]: `rejected` rolls the span back outright.
+    fn close_span(&self, rejected: bool) -> Result<AttemptOutcome, Fatal> {
         let _call = self.enter();
         // 1. the latch, before anything else.
         if let Some(o) = self.ended.get() {
@@ -1069,6 +1085,7 @@ impl Relentless {
             improved,
             ratchet,
             signature,
+            rejected,
         };
         let attempted = crate::features::attempt::keep_or_rollback(&mut st, Some(&(tip, staged.clone())), verified, &pre_goals)?;
 
@@ -1118,7 +1135,7 @@ impl Relentless {
         }
     }
 
-    /// The driver's baseline pass: a ratcheted evaluator asked before the first `step()` sets its
+    /// The driver's baseline pass: a ratcheted evaluator asked before the first `run()` sets its
     /// reference (or is checked against its seed). Replayed asks take the same path, so a resume
     /// re-derives the same reference.
     fn observe_pre_step(&self, name: &str, v: &Evaluation) {
@@ -1141,14 +1158,14 @@ impl Relentless {
     /// This step's evaluation for `j`, running it if this step has not asked for it yet.
     ///
     /// Memoized per step, which is what makes `&&` a cost gate:
-    /// `rlt.evaluator(&build).met() && rlt.evaluator(&load_test).met()` never reaches the 40-minute load
+    /// `rlt.evaluate(&build).met() && rlt.evaluate(&load_test).met()` never reaches the 40-minute load
     /// test on a cycle where the build is red.
     ///
     /// ⚠ Returns a [`Evaluation`], not a `Result` — deliberately. `Result` is `#[must_use]`, so
-    /// `if rlt.evaluator(&x).met()` would become `if rlt.evaluator(&x)?.met()` at every site in every
+    /// `if rlt.evaluate(&x).met()` would become `if rlt.evaluate(&x)?.met()` at every site in every
     /// driver. After the latch this returns a NOT-MET evaluation naming the outcome; never a
     /// fabricated `met: true`.
-    pub fn evaluator(&self, j: &Evaluator) -> Evaluation {
+    pub fn evaluate(&self, j: &Evaluator) -> Evaluation {
         let _call = self.enter();
         self.consult(j, true)
     }
@@ -1184,7 +1201,7 @@ impl Relentless {
         GroupEvaluation { name: g.name.clone(), evaluations }
     }
 
-    /// One ask, by name (`evaluator()`) or as a group member (`group()`): the latch, the span's by-name
+    /// One ask, by name (`evaluate()`) or as a group member (`group()`): the latch, the span's by-name
     /// mark, then the lazy, memoized evaluation.
     fn consult(&self, j: &Evaluator, by_name: bool) -> Evaluation {
         if let Some(o) = self.ended.get() {
@@ -1204,7 +1221,7 @@ impl Relentless {
         let mut names: Vec<String> = self.span_inline.borrow().iter().filter(|n| !asked.iter().any(|(a, _)| a == *n)).cloned().collect();
         names.sort();
         for name in names {
-            eprintln!("  ⚠ `{name}` ran inline in a step, but this attempt never asked it: nothing holds the work to it (ask it with `rlt.evaluator(..)` before `rlt.attempt()`)");
+            eprintln!("  ⚠ `{name}` ran inline in a step, but this attempt never asked it: nothing holds the work to it (ask it with `rlt.evaluate(..)` before `rlt.attempt()`)");
         }
     }
 
@@ -1392,7 +1409,7 @@ impl Relentless {
     }
 }
 
-/// The lazy per-step evaluation store, shared by `Relentless::evaluator()` and by every `EvaluatorCtx` a native evaluator
+/// The lazy per-step evaluation store, shared by `Relentless::evaluate()` and by every `EvaluatorCtx` a native evaluator
 /// receives — one memoization, one answer.
 ///
 /// It owns the recursion stack rather than `Relentless` because a nested ask goes through the SAME
@@ -1425,7 +1442,7 @@ impl EvaluatorSource for Lazy<'_> {
         // one. Memoization and the ledger have to agree on what counts as ONE call.
         self.rlt.evaluations.borrow_mut().insert(j.name.clone(), evaluation.clone());
         // …and into the span, so `attempt()` sees every evaluation asked for since the last attempt — which
-        // is the whole reason `attempt()` exists (an attempt inside `step()` could not see a lazy ask).
+        // is the whole reason `attempt()` exists (an attempt inside `run()` could not see a lazy ask).
         self.rlt.span.borrow_mut().insert(j.name.clone(), evaluation.clone());
         evaluation
     }
@@ -1573,7 +1590,7 @@ impl Relentless {
     /// delivery.
     ///
     /// ⚠ These return `()`, so they can SET the latch but cannot RETURN the ceiling: the stop lands
-    /// at the next `step()`/`attempt()`/`check_limits()`/`block()`. That is still strictly better than
+    /// at the next `run()`/`attempt()`/`check_limits()`/`block()`. That is still strictly better than
     /// nothing — the bus is drained and `rlt stop` is *seen* — but it does not interrupt a driver
     /// that logs and then sleeps for an hour. Only a returning call could.
     fn note(&self, level: &str, msg: &str) {
@@ -1746,7 +1763,7 @@ impl Relentless {
             crate::core::asks::emit_to_operator(self.asks_dir(), &a);
         }
 
-        // ⚠ THE ONE PLACEMENT RULE. `step()` only STAGES — work sits on a session branch until a
+        // ⚠ THE ONE PLACEMENT RULE. `run()` only STAGES — work sits on a session branch until a
         // attempt lands it — so a human who edits the tree while a span is open collides with staged
         // work. rlt knows when that is, so it warns; it does not refuse, because most asks (a
         // decision, a choice) touch nothing at all.
@@ -1935,7 +1952,7 @@ impl Relentless {
     ///
     /// ⚠ It also enforces the CONSISTENCY CHECK, which is the whole reason a record carries a label
     /// path. Fast-forward is sound only if the resumed driver is the same driver in the same place:
-    /// ordinals alone would happily answer `rlt.evaluator(&security)` with a recorded `rlt.evaluator(&lint)`
+    /// ordinals alone would happily answer `rlt.evaluate(&security)` with a recorded `rlt.evaluate(&lint)`
     /// evaluation if the flow had changed, and the run would proceed on a fabricated result. A mismatch
     /// is therefore a HARD error naming both sides — never a silent re-execution, because "the
     /// driver changed" and "the ledger is stale" are the operator's call, not rlt's.
@@ -1964,10 +1981,10 @@ impl Relentless {
 
     /// Whether a resume's next recorded call is step `name`'s: the run replays what the step did then instead of
     /// deciding again on today's files (a refresh that finds its inputs unchanged now ran a session then).
-    pub fn replays_step(&self, name: &str) -> bool {
+    pub fn replays_run(&self, name: &str) -> bool {
         let _call = self.enter();
         self.resume && self.ready().is_ok_and(|s| matches!(s.replay.get(self.ord.get() as usize),
-            Some(rec @ CallRecord::Step { .. }) if rec.what() == name))
+            Some(rec @ CallRecord::Run { .. }) if rec.what() == name))
     }
 
     /// Append a completed call and advance the ordinal. **Not called on a fast-forward** — the
@@ -2073,7 +2090,7 @@ impl Relentless {
         self.ended.set(Some(outcome));
     }
 
-    /// How many worker sessions this run has launched. `0` before the first `step()`.
+    /// How many worker sessions this run has launched. `0` before the first `run()`.
     ///
     /// Deliberately NOT one of the eleven calls: a driver reads per-step numbers off
     /// [`AtomOutcome`] and the run's own view off [`Relentless::summary`]. It exists because "did the latch

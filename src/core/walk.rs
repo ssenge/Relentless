@@ -9,7 +9,7 @@
 //! ```
 //!
 //! This is the ONLY execution model in the tree: it dispatches through the SAME primitive a Rust
-//! driver's `rlt.step()` calls — one primitive, two drivers over it. The hand-written lexer +
+//! driver's `rlt.run()` calls — one primitive, two drivers over it. The hand-written lexer +
 //! parser + branching cursor that used to read the terse line syntax is gone (BUILD.md §4 row 13).
 //! There is no `if:` either (owner simplification, 2026-08-04, §14.14), so a lap ALWAYS dispatches:
 //! the old "a lap ended with every branch false" refusal is unrepresentable here rather than

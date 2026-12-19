@@ -179,7 +179,7 @@ fn seed_landed_met(dir: &Path, name: &str) {
 /// THE PIPELINE IS SHARED. A driver step runs the same hook dispatch a YAML lap does, so rlt's own
 /// artefacts appear without the facade writing any of them itself.
 ///
-/// ⚠ `evaluations.jsonl` is asserted NOWHERE here: with `step()` always staging, `evaluations::append` is
+/// ⚠ `evaluations.jsonl` is asserted NOWHERE here: with `run()` always staging, `evaluations::append` is
 /// not called by a step — it is called by an attempt.
 #[test]
 fn a_driver_step_runs_the_real_pipeline() {
@@ -187,11 +187,11 @@ fn a_driver_step_runs_the_real_pipeline() {
     let dir = tmp.path();
 
     let rlt = Relentless::open(dir).unwrap();
-    let out = rlt.step(&work()).unwrap();
+    let out = rlt.run(&work()).unwrap();
 
     assert_eq!(out.session, 1);
-    assert_eq!(out.step, "implement");
-    assert_eq!(out.landed, Landing::Span, "step() STAGES; nothing merges until attempt()");
+    assert_eq!(out.atom, "implement");
+    assert_eq!(out.landed, Landing::Span, "run() STAGES; nothing merges until attempt()");
     assert!(out.tokens >= 1, "the worker's reported tokens reached the run counters: {out:?}");
     assert!(out.evaluations.is_empty(), "the run-set is EMPTY on the driver path — evaluators are lazy");
 
@@ -212,15 +212,15 @@ fn a_session_that_changes_nothing_lands_nothing() {
     let dir = tmp.path();
     let rlt = Relentless::open(dir).unwrap();
 
-    assert_eq!(rlt.step(&work()).unwrap().landed, Landing::Span);
+    assert_eq!(rlt.run(&work()).unwrap().landed, Landing::Span);
     std::fs::write(dir.join(".git/rlt-idle"), "").unwrap();
-    assert_eq!(rlt.step(&work()).unwrap().landed, Landing::Nothing, "the idle session staged nothing");
+    assert_eq!(rlt.run(&work()).unwrap().landed, Landing::Nothing, "the idle session staged nothing");
 
     rlt.attempt().unwrap();
     assert_eq!(work_landed_on_main(dir), 1, "the first session's work landed");
 }
 
-/// THE LATCH. A driver that ignores every `Err` and keeps calling `step()` after a ceiling fired
+/// THE LATCH. A driver that ignores every `Err` and keeps calling `run()` after a ceiling fired
 /// launches **zero** further workers.
 ///
 /// Asserted on the SESSION COUNTER, not on the error: an `Err` that is returned while the pipeline
@@ -230,7 +230,7 @@ fn after_a_ceiling_every_further_step_launches_no_worker() {
     let tmp = project();
     let rlt = Relentless::open(tmp.path()).unwrap().limits(Limits { sessions: Some(1), ..Limits::default() });
 
-    rlt.step(&work()).expect("the first step is under the ceiling");
+    rlt.run(&work()).expect("the first step is under the ceiling");
     assert_eq!(rlt.sessions(), 1);
 
     let breach = rlt.check_limits().expect_err("session 1 of 1 is the ceiling");
@@ -238,14 +238,14 @@ fn after_a_ceiling_every_further_step_launches_no_worker() {
 
     // the driver ignores it and ploughs on, exactly as a careless one would.
     for _ in 0..5 {
-        let _ = rlt.step(&work());
+        let _ = rlt.run(&work());
     }
     assert_eq!(rlt.sessions(), 1, "the latch must make every later call a no-op that spends nothing");
     assert_eq!(rlt.ended(), Some(RunOutcome::MaxSessions));
 
     // …and an evaluator asked after the latch reports NOT MET with no number — never a fabricated pass.
     let j = marker_evaluator(tmp.path(), "always", true);
-    let v = rlt.evaluator(&j);
+    let v = rlt.evaluate(&j);
     assert!(!v.met() && v.value().is_none(), "a latched evaluator is not-met and numberless: {v:?}");
     assert_eq!(runs(tmp.path(), "always"), 0, "…and it did not RUN");
 }
@@ -259,14 +259,14 @@ fn an_evaluator_asked_twice_in_one_step_runs_once_and_again_next_step() {
     let tests = marker_evaluator(dir, "tests_pass", true);
 
     let rlt = Relentless::open(dir).unwrap();
-    rlt.step(&work()).unwrap();
+    rlt.run(&work()).unwrap();
 
-    assert!(rlt.evaluator(&tests).met());
-    assert!(rlt.evaluator(&tests).met());
+    assert!(rlt.evaluate(&tests).met());
+    assert!(rlt.evaluate(&tests).met());
     assert_eq!(runs(dir, "tests_pass"), 1, "memoized for the step — two asks, one execution");
 
-    rlt.step(&work()).unwrap();
-    assert!(rlt.evaluator(&tests).met());
+    rlt.run(&work()).unwrap();
+    assert!(rlt.evaluate(&tests).met());
     assert_eq!(runs(dir, "tests_pass"), 2, "a new step clears the cache — the evaluator runs again");
 }
 
@@ -280,15 +280,15 @@ fn a_failed_first_evaluator_short_circuits_the_expensive_one() {
     let load = marker_evaluator(dir, "load_test", true);
 
     let rlt = Relentless::open(dir).unwrap();
-    rlt.step(&work()).unwrap();
+    rlt.run(&work()).unwrap();
 
-    assert!(!(rlt.evaluator(&build).met() && rlt.evaluator(&load).met()));
+    assert!(!(rlt.evaluate(&build).met() && rlt.evaluate(&load).met()));
     assert_eq!(runs(dir, "builds"), 1);
     assert_eq!(runs(dir, "load_test"), 0, "Rust's `&&` never reached the 40-minute evaluator");
 
     // …and it is genuinely reachable — the same expression with a passing first evaluator runs both.
     let ok = marker_evaluator(dir, "lint_clean", true);
-    assert!(rlt.evaluator(&ok).met() && rlt.evaluator(&load).met());
+    assert!(rlt.evaluate(&ok).met() && rlt.evaluate(&load).met());
     assert_eq!(runs(dir, "load_test"), 1);
 }
 
@@ -303,7 +303,7 @@ fn check_limits_is_opt_in_in_both_directions() {
         .unwrap()
         .limits(Limits { sessions: Some(2), ..Limits::default() });
     for _ in 0..4 {
-        rlt.step(&work()).expect("a driver that never checks has no ceilings");
+        rlt.run(&work()).expect("a driver that never checks has no ceilings");
     }
     assert_eq!(rlt.sessions(), 4, "limits.sessions must not be enforced from the step path");
     assert_eq!(rlt.ended(), None);
@@ -318,7 +318,7 @@ fn check_limits_is_opt_in_in_both_directions() {
         if rlt.check_limits().is_err() {
             break;
         }
-        rlt.step(&work()).unwrap();
+        rlt.run(&work()).unwrap();
         done += 1;
     }
     assert_eq!(done, 2, "the same limits, checked, stop the run at the ceiling");
@@ -352,7 +352,7 @@ fn a_stray_and_even_malformed_rlt_yaml_changes_nothing() {
     let mut last = None;
     for _ in 0..3 {
         rlt.check_limits().expect("the RUST ceiling is 1,000,000 tokens — nowhere near");
-        last = Some(rlt.step(&work()).unwrap());
+        last = Some(rlt.run(&work()).unwrap());
     }
     let last = last.unwrap();
     assert_eq!(rlt.sessions(), 3, "the YAML `limits.tokens: 1` never applied");
@@ -364,8 +364,8 @@ fn a_stray_and_even_malformed_rlt_yaml_changes_nothing() {
 
 /// `attempt()` SEES A EVALUATION ASKED FOR THE FIRST TIME AFTER EVERY STEP — under both policies.
 ///
-/// This is the test the pre-D2 design (an attempt inside `step()`) passes neither half of: the evaluator is
-/// never consulted while a step is running, so an attempt that closed inside `step()` would have had
+/// This is the test the pre-D2 design (an attempt inside `run()`) passes neither half of: the evaluator is
+/// never consulted while a step is running, so an attempt that closed inside `run()` would have had
 /// nothing to weigh. Both halves run the SAME script evaluator against the same seeded history and
 /// differ only in `on_regression`, so the policy is the only variable.
 #[test]
@@ -380,11 +380,11 @@ fn attempt_weighs_a_lazily_asked_evaluation_under_both_policies() {
         seed_landed_met(dir, "builds"); // it WAS met as of the last attempt — so this is a regression.
 
         let rlt = Relentless::open(dir).unwrap().on_regression(policy);
-        rlt.step(&work()).unwrap();
-        rlt.step(&work()).unwrap();
+        rlt.run(&work()).unwrap();
+        rlt.run(&work()).unwrap();
         assert_eq!(runs(dir, "builds"), 0, "{policy:?}: nothing asked yet — evaluators are LAZY");
 
-        assert!(!rlt.evaluator(&build).met(), "{policy:?}: the evaluator is red");
+        assert!(!rlt.evaluate(&build).met(), "{policy:?}: the evaluator is red");
         assert_eq!(rlt.attempt().unwrap(), expected, "{policy:?}");
         assert_eq!(work_landed_on_main(dir), landed, "{policy:?}: sessions on `main`");
     }
@@ -403,7 +403,7 @@ fn attempt_lands_the_whole_span_and_the_rollback_twin_clears_every_branch() {
     let dir = tmp.path();
     let rlt = Relentless::open(dir).unwrap();
     for _ in 0..3 {
-        rlt.step(&work()).unwrap();
+        rlt.run(&work()).unwrap();
     }
     assert_eq!(work_landed_on_main(dir), 0, "nothing lands until the attempt says so");
 
@@ -418,9 +418,9 @@ fn attempt_lands_the_whole_span_and_the_rollback_twin_clears_every_branch() {
     let build = marker_evaluator(dir, "builds", false);
     seed_landed_met(dir, "builds");
     let rlt = Relentless::open(dir).unwrap().on_regression(OnRegression::Rollback);
-    rlt.step(&work()).unwrap();
-    rlt.step(&work()).unwrap();
-    assert!(!rlt.evaluator(&build).met());
+    rlt.run(&work()).unwrap();
+    rlt.run(&work()).unwrap();
+    assert!(!rlt.evaluate(&build).met());
 
     assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::RolledBack);
     assert_eq!(work_landed_on_main(dir), 0, "`main` is untouched");
@@ -448,10 +448,10 @@ fn a_protected_path_violation_rolls_the_whole_span_back() {
 
     let rlt = Relentless::open(dir).unwrap().on_regression(OnRegression::Annotate);
     let guarded = Atom::template().model("fake").prompt("do a chunk").write_deny(["oracles/"]);
-    rlt.step(&guarded.create("honest")).unwrap();
+    rlt.run(&guarded.create("honest")).unwrap();
     // the fake agent runs `attack.sh` if it finds one — the next session tampers.
     std::fs::write(dir.join("attack.sh"), "echo evil > oracles/x.json\n").unwrap();
-    rlt.step(&guarded.create("tamper")).unwrap();
+    rlt.run(&guarded.create("tamper")).unwrap();
     assert_eq!(std::fs::read_to_string(dir.join("oracles/x.json")).unwrap(), "orig", "restored at once");
 
     assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::RolledBack, "even under `Annotate`");
@@ -461,7 +461,7 @@ fn a_protected_path_violation_rolls_the_whole_span_back() {
     assert_eq!((rows[0].step.as_str(), rows[0].paths.as_slice()), ("tamper", ["oracles/x.json".to_string()].as_slice()));
     // the violation belonged to that span: the next one is attempted on its own merits.
     std::fs::remove_file(dir.join("attack.sh")).ok();
-    rlt.step(&guarded.create("honest_again")).unwrap();
+    rlt.run(&guarded.create("honest_again")).unwrap();
     assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept);
 }
 
@@ -471,7 +471,7 @@ fn a_protected_path_violation_rolls_the_whole_span_back() {
 fn a_driver_step_with_an_unparseable_write_deny_is_refused() {
     let tmp = project();
     let rlt = Relentless::open(tmp.path()).unwrap();
-    let err = rlt.step(&work().write_deny(["../outside"])).unwrap_err();
+    let err = rlt.run(&work().write_deny(["../outside"])).unwrap_err();
     assert!(format!("{err:?}").contains(".."), "{err:?}");
 }
 
@@ -501,7 +501,7 @@ fn a_conflicted_span_fails_without_discarding_it() {
     let tmp = project();
     let dir = tmp.path();
     let rlt = Relentless::open(dir).unwrap();
-    rlt.step(&work()).unwrap();
+    rlt.run(&work()).unwrap();
 
     // Move base under the span, in a SEPARATE worktree — the primary tree must stay where the run
     // left it (on the span tip), or the test would be measuring its own `git checkout`.
@@ -543,8 +543,8 @@ fn a_previous_runs_stranded_span_is_parked_aside_not_deleted() {
     // run 1: two sessions, never attempted. The `Relentless` is dropped, which is the whole of "run 1 ended".
     {
         let rlt = Relentless::open(dir).unwrap();
-        rlt.step(&work()).unwrap();
-        rlt.step(&work()).unwrap();
+        rlt.run(&work()).unwrap();
+        rlt.run(&work()).unwrap();
     }
     let after_run_1 = rlt_branches(dir);
     assert_eq!(after_run_1.len(), 2, "run 1 left its span: {after_run_1:?}");
@@ -553,7 +553,7 @@ fn a_previous_runs_stranded_span_is_parked_aside_not_deleted() {
 
     // run 2 starts in exactly the state run 1 left behind.
     let rlt = Relentless::open(dir).unwrap();
-    rlt.step(&work()).unwrap();
+    rlt.run(&work()).unwrap();
 
     let parked: Vec<String> = rlt_branches(dir).into_iter().filter(|b| b.contains("/orphaned-")).collect();
     assert_eq!(parked.len(), 2, "run 1's whole span was parked, not eaten: {parked:?}");
@@ -581,7 +581,7 @@ fn a_crashed_head_on_a_session_branch_never_becomes_the_base() {
     let dir = tmp.path();
     {
         let rlt = Relentless::open(dir).unwrap();
-        rlt.step(&work()).unwrap();
+        rlt.run(&work()).unwrap();
     }
     let head = git(dir, &["rev-parse", "--abbrev-ref", "HEAD"]);
     assert_eq!(head, "main", "a run that ends normally goes back to its base");
@@ -590,7 +590,7 @@ fn a_crashed_head_on_a_session_branch_never_becomes_the_base() {
     git(dir, &["checkout", "-q", &span]);
 
     let rlt = Relentless::open(dir).unwrap();
-    rlt.step(&work()).unwrap();
+    rlt.run(&work()).unwrap();
     assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept);
 
     assert_eq!(
@@ -615,7 +615,7 @@ fn a_run_that_never_attempts_names_the_branch_and_the_merge_that_lands_it() {
     let dir = tmp.path();
     let rlt = Relentless::open(dir).unwrap();
     for _ in 0..3 {
-        rlt.step(&work()).unwrap();
+        rlt.run(&work()).unwrap();
     }
     let tip = rlt_branches(dir).into_iter().find(|b| b.ends_with("session-3")).unwrap();
 
@@ -648,13 +648,13 @@ fn a_dirty_tree_refuses_a_fresh_start_and_is_set_aside_on_a_resume() {
     let dirty = || std::fs::write(dir.join("seed.txt"), "a crashed worker's half-finished edit\n").unwrap();
 
     dirty();
-    let refused = Relentless::open(dir).unwrap().step(&work()).expect_err("a fresh start must refuse a dirty tree");
+    let refused = Relentless::open(dir).unwrap().run(&work()).expect_err("a fresh start must refuse a dirty tree");
     assert!(format!("{refused}").contains("uncommitted tracked changes"), "got {refused:?}");
     assert_eq!(std::fs::read_to_string(dir.join("seed.txt")).unwrap(), "a crashed worker's half-finished edit\n");
 
     dirty();
     let rlt = Relentless::open_with(dir, Opts { resume: true }).unwrap();
-    rlt.step(&work()).expect("a resume starts, and says loudly what it discarded");
+    rlt.run(&work()).expect("a resume starts, and says loudly what it discarded");
     assert_eq!(
         std::fs::read_to_string(dir.join("seed.txt")).unwrap(),
         "committed\n",
@@ -735,9 +735,9 @@ fn sample_driver(rlt: &Relentless, dir: &Path, cycles: u64, check: bool, land: b
         let attempt = rlt.pos("attempt", 2);
         for a in 0..2 {
             attempt.update(a);
-            rlt.step(&survey)?;
+            rlt.run(&survey)?;
             assert_eq!(rlt.label_path(), format!("cycle {c}/{cycles} › attempt {a}/2"));
-            if rlt.evaluator(&builds).met() {
+            if rlt.evaluate(&builds).met() {
                 break;
             }
             rlt.info("survey still thin — trying a different angle");
@@ -745,9 +745,9 @@ fn sample_driver(rlt: &Relentless, dir: &Path, cycles: u64, check: bool, land: b
         drop(attempt);
 
         // ── BUILD ──
-        let r = rlt.step(&implement)?;
+        let r = rlt.run(&implement)?;
         rlt.log(&format!("implement: {} tokens, landed={:?}", r.tokens, r.landed));
-        assert_eq!(r.landed, Landing::Span, "step() STAGES; only attempt() lands anything");
+        assert_eq!(r.landed, Landing::Span, "run() STAGES; only attempt() lands anything");
         assert_eq!(
             work_landed_on_main(dir),
             attempted * 2,
@@ -755,7 +755,7 @@ fn sample_driver(rlt: &Relentless, dir: &Path, cycles: u64, check: bool, land: b
         );
 
         // ── HARDEN — `&&` short-circuits, and it is the only evaluator deciding in the design ──
-        if !(rlt.evaluator(&tests).met() && rlt.evaluator(&load).met() && rlt.evaluator(&worked).met()) {
+        if !(rlt.evaluate(&tests).met() && rlt.evaluate(&load).met() && rlt.evaluate(&worked).met()) {
             rlt.ask("performance check failed — ship anyway, or keep tuning?");
             continue;
         }
@@ -917,7 +917,7 @@ fn the_pos_breadcrumb_is_published_where_the_readers_look() {
     let attempt = rlt.pos("attempt", 3);
     attempt.update(1);
     // a real step: `Relentless` boots LAZILY, so nothing is published at all until work happens.
-    rlt.step(&Atom::new("worker").prompt("work")).unwrap();
+    rlt.run(&Atom::new("worker").prompt("work")).unwrap();
 
     let snap: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(relentless::paths::state_json(dir)).unwrap()).unwrap();
@@ -973,10 +973,10 @@ fn a_resumed_driver_fast_forwards_recorded_calls_and_re_executes_the_rest() {
     let sessions_run1 = {
         let rlt = Relentless::open(dir).unwrap().limits(lim());
         let j = resume_marker_evaluator(dir, "checked", &tally);
-        rlt.step(&work()).unwrap();
-        assert!(rlt.evaluator(&j).met());
+        rlt.run(&work()).unwrap();
+        assert!(rlt.evaluate(&j).met());
         assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept);
-        rlt.step(&work()).unwrap(); // ← after the boundary
+        rlt.run(&work()).unwrap(); // ← after the boundary
         rlt.sessions()
     };
     assert_eq!(sessions_run1, 2, "two real worker sessions ran");
@@ -991,16 +991,16 @@ fn a_resumed_driver_fast_forwards_recorded_calls_and_re_executes_the_rest() {
 
         // ord 0 — recorded: no worker launches, and the session counter is RESTORED rather than
         // restarted. A resume that reset it would hand `over_iterations` the whole budget again.
-        rlt.step(&work()).unwrap();
+        rlt.run(&work()).unwrap();
         assert_eq!(rlt.sessions(), 1, "the recorded step restored its counter, it did not re-run");
 
         // ord 1 — recorded: the evaluator is answered from the ledger, so its marker does NOT grow.
-        assert!(rlt.evaluator(&j).met());
+        assert!(rlt.evaluate(&j).met());
         assert_eq!(tally_of(&tally), 1, "a fast-forwarded evaluator must not EXECUTE");
 
         // …and asking a SECOND time in the same step still costs nothing and, crucially, consumes no
         // second ordinal — memoization and the ledger have to agree on what counts as one call.
-        assert!(rlt.evaluator(&j).met());
+        assert!(rlt.evaluate(&j).met());
         assert_eq!(tally_of(&tally), 1);
 
         // ord 2 — recorded: the attempt returns its recorded outcome WITHOUT performing the merge
@@ -1009,7 +1009,7 @@ fn a_resumed_driver_fast_forwards_recorded_calls_and_re_executes_the_rest() {
 
         // ord 3 — the ledger is exhausted here: the post-attempt step was truncated by OD-12, so this
         // is REAL work again, and the counter continues from the restored value.
-        rlt.step(&work()).unwrap();
+        rlt.run(&work()).unwrap();
         assert_eq!(rlt.sessions(), 2, "the truncated step re-executed");
     }
 
@@ -1030,8 +1030,8 @@ fn a_non_resume_run_starts_from_an_empty_ledger() {
     {
         let rlt = Relentless::open(dir).unwrap().limits(lim());
         let j = marker_evaluator(dir, "fresh", true);
-        rlt.step(&work()).unwrap();
-        assert!(rlt.evaluator(&j).met());
+        rlt.run(&work()).unwrap();
+        assert!(rlt.evaluate(&j).met());
         assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept);
     }
     assert_eq!(runs(dir, "fresh"), 1);
@@ -1039,8 +1039,8 @@ fn a_non_resume_run_starts_from_an_empty_ledger() {
     {
         let rlt = Relentless::open(dir).unwrap().limits(lim()); // NOT a resume
         let j = marker_evaluator(dir, "fresh", true);
-        rlt.step(&work()).unwrap();
-        assert!(rlt.evaluator(&j).met());
+        rlt.run(&work()).unwrap();
+        assert!(rlt.evaluate(&j).met());
         assert_eq!(rlt.sessions(), 1, "a fresh run counts its OWN sessions from zero");
     }
     assert_eq!(runs(dir, "fresh"), 2, "the evaluator really ran again — nothing was fast-forwarded");
@@ -1048,7 +1048,7 @@ fn a_non_resume_run_starts_from_an_empty_ledger() {
 
 /// A RESUME WHOSE DRIVER HAS CHANGED IS A HARD ERROR, NEVER A WRONG ANSWER.
 ///
-/// Ordinals alone would happily answer `rlt.evaluator(&security)` with a recorded `rlt.evaluator(&lint)`
+/// Ordinals alone would happily answer `rlt.evaluate(&security)` with a recorded `rlt.evaluate(&lint)`
 /// evaluation, and the run would proceed on a fabricated result. The label path plus the call's own
 /// name is the consistency check that makes that impossible.
 #[test]
@@ -1060,16 +1060,16 @@ fn a_resume_that_diverges_from_the_ledger_refuses_to_guess() {
     {
         let rlt = Relentless::open(dir).unwrap().limits(lim());
         let a = marker_evaluator(dir, "alpha", true);
-        rlt.step(&work()).unwrap();
-        assert!(rlt.evaluator(&a).met());
+        rlt.run(&work()).unwrap();
+        assert!(rlt.evaluate(&a).met());
         assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept);
     }
 
     // the resumed driver asks for a DIFFERENT evaluator at the same ordinal.
     let rlt = Relentless::open_with(dir, Opts { resume: true }).unwrap().limits(lim());
     let b = marker_evaluator(dir, "beta", true);
-    rlt.step(&work()).unwrap();
-    let v = rlt.evaluator(&b);
+    rlt.run(&work()).unwrap();
+    let v = rlt.evaluate(&b);
     assert!(!v.met(), "a divergent resume must not report a fabricated met");
     assert!(v.rationale().contains("DIVERGED"), "…and must say so plainly: {}", v.rationale());
     assert_eq!(runs(dir, "beta"), 0, "…without running the evaluator it could not answer");
@@ -1093,7 +1093,7 @@ fn opening_a_driver_does_not_touch_the_call_ledger() {
     let dir = tmp.path();
 
     let a = Relentless::open(dir).unwrap();
-    a.step(&work()).unwrap();
+    a.run(&work()).unwrap();
     assert_eq!(a.attempt().unwrap(), AttemptOutcome::Kept);
     let ledger = relentless::paths::calls_jsonl(dir);
     let before = std::fs::read_to_string(&ledger).unwrap();
@@ -1142,8 +1142,8 @@ fn a_drivers_evaluators_are_confined_when_a_step_declared_a_tier() {
 
     let rlt = Relentless::open(dir).unwrap();
     // a SANDBOXED step — the driver's declaration of the tier this run works at.
-    rlt.step(&Atom::new("implement").model("fake").isolation(Isolation::Sandbox).prompt("go")).unwrap();
-    assert!(rlt.evaluator(&Evaluator::script("escaper", rel)).met(), "the evaluator still runs and returns its evaluation");
+    rlt.run(&Atom::new("implement").model("fake").isolation(Isolation::Sandbox).prompt("go")).unwrap();
+    assert!(rlt.evaluate(&Evaluator::script("escaper", rel)).met(), "the evaluator still runs and returns its evaluation");
 
     let escaped = escape.exists();
     let _ = std::fs::remove_file(&escape);
@@ -1353,7 +1353,7 @@ fn stop_after(dir: &Path, secs: u64) -> std::thread::JoinHandle<()> {
 
 /// A resumed run must not ask a human the same question twice: the recorded answer replays.
 ///
-/// ⚠ The `step()` + `attempt()` is REQUIRED, not scenery. `truncate_to_base` drops every record after
+/// ⚠ The `run()` + `attempt()` is REQUIRED, not scenery. `truncate_to_base` drops every record after
 /// the last attempt that KEPT, so an ask with no kept attempt behind it is dropped on resume and asked
 /// again — the documented cost in `docs/RUST_API.md`, and the reason `internal/HUMAN_LOOP.md` §4.7
 /// says to attempt before a `gate_*` call whose answer you cannot afford to lose. This test pins the
@@ -1368,7 +1368,7 @@ fn a_resumed_run_replays_an_answer_recorded_before_a_kept_attempt() {
         assert_eq!(rlt.gate_input("which region?").unwrap(), "eu-west-1");
         h.join().unwrap();
         // Land a span so the ask is BEHIND a kept attempt and survives truncation.
-        rlt.step(&work()).unwrap();
+        rlt.run(&work()).unwrap();
         assert!(matches!(rlt.attempt().unwrap(), AttemptOutcome::Kept), "the ask needs a kept attempt behind it");
     }
 
@@ -1450,9 +1450,9 @@ fn a_driver_run_leaves_a_report_and_driver_run_corrects_an_err() {
     let dir = tmp.path();
     {
         let rlt = Relentless::open(dir).unwrap();
-        rlt.step(&work()).unwrap();
+        rlt.run(&work()).unwrap();
         assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept);
-        rlt.step(&work()).unwrap(); // staged, never attempted
+        rlt.run(&work()).unwrap(); // staged, never attempted
     }
     let r = read_report(dir);
     assert_eq!((r["outcome"].as_str(), r["exit_code"].as_u64()), (Some("done"), Some(0)));
@@ -1464,7 +1464,7 @@ fn a_driver_run_leaves_a_report_and_driver_run_corrects_an_err() {
 
     let code = relentless::driver::run(|| {
         let rlt = Relentless::open(dir)?;
-        rlt.step(&work())?;
+        rlt.run(&work())?;
         Err(Fatal::Other(anyhow::anyhow!("driver bug")))
     });
     assert_eq!(code, std::process::ExitCode::from(1));
@@ -1487,9 +1487,9 @@ fn a_driver_evaluator_evidence_is_kept_when_verified_and_named_at_the_attempt() 
         Evaluation::binary(true).with_evidence(["bench.json"])
     });
     let rlt = Relentless::open(dir).unwrap();
-    rlt.step(&work()).unwrap();
-    assert!(rlt.evaluator(&bench).met());
-    rlt.step(&work()).unwrap();
+    rlt.run(&work()).unwrap();
+    assert!(rlt.evaluate(&bench).met());
+    rlt.run(&work()).unwrap();
     assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept);
     drop(rlt);
 
@@ -1516,12 +1516,12 @@ fn a_driver_step_prompt_file_is_read_hashed_and_checked() {
 
     let mut both = Atom::new("implement").model("fake").prompt_file("steps/impl.md");
     both.prompt = Some("inline too".into());
-    let err = rlt.step(&both).unwrap_err().to_string();
+    let err = rlt.run(&both).unwrap_err().to_string();
     assert!(err.contains("are alternatives"), "{err}");
     let missing = Atom::new("implement").model("fake").prompt_file("steps/gone.md");
-    assert!(rlt.step(&missing).unwrap_err().to_string().contains("cannot read"));
+    assert!(rlt.run(&missing).unwrap_err().to_string().contains("cannot read"));
 
-    rlt.step(&Atom::new("implement").model("fake").prompt_file("steps/impl.md")).unwrap();
+    rlt.run(&Atom::new("implement").model("fake").prompt_file("steps/impl.md")).unwrap();
     let brief = std::fs::read_to_string(relentless::paths::instructions_md(dir)).unwrap();
     assert!(brief.contains("Implement the parser from the file."), "{brief}");
     let rows = relentless::core::prompts::read_ledger(dir);
@@ -1537,9 +1537,9 @@ fn finish_with_names_the_drivers_stop_condition_in_the_report_and_the_ledger() {
     let dir = tmp.path();
     {
         let rlt = Relentless::open(dir).unwrap();
-        rlt.step(&work()).unwrap();
+        rlt.run(&work()).unwrap();
         rlt.finish_with(RunOutcome::Halt, "rollbacks >= 2");
-        assert!(matches!(rlt.step(&work()), Err(Fatal::Ended(RunOutcome::Halt))), "the latch holds");
+        assert!(matches!(rlt.run(&work()), Err(Fatal::Ended(RunOutcome::Halt))), "the latch holds");
     }
     let r = read_report(dir);
     assert_eq!((r["outcome"].as_str(), r["exit_code"].as_u64()), (Some("aborted"), Some(3)));
@@ -1557,7 +1557,7 @@ fn a_driver_step_role_prompt_file_reaches_the_brief() {
     std::fs::create_dir_all(dir.join("rlt/roles")).unwrap();
     std::fs::write(dir.join("rlt/roles/tester.md"), "You are the tester of this parser.\n").unwrap();
     let rlt = Relentless::open(dir).unwrap();
-    rlt.step(&work().role_prompt_file("roles/tester.md")).unwrap();
+    rlt.run(&work().role_prompt_file("roles/tester.md")).unwrap();
     let brief = std::fs::read_to_string(relentless::paths::instructions_md(dir)).unwrap();
     assert!(brief.contains("You are the tester of this parser."), "{brief}");
     let rows = relentless::core::prompts::read_ledger(dir);
@@ -1576,14 +1576,14 @@ fn a_driver_step_without_memory_gets_no_state_wiki_or_fold() {
     let log = dir.join("rlt/private/LOG.md");
     let rlt = Relentless::open(dir).unwrap();
 
-    rlt.step(&work().memory(false)).unwrap();
+    rlt.run(&work().memory(false)).unwrap();
     let brief = std::fs::read_to_string(relentless::paths::instructions_md(dir)).unwrap();
     assert!(!brief.contains("STATE.md") && !brief.contains("wiki/"), "{brief}");
     assert!(brief.contains("keeps no working memory"), "{brief}");
     assert!(!log.exists(), "no memory fold after a step without memory");
     assert_eq!(std::fs::read_to_string(dir.join("rlt/state/STATE.md")).unwrap(), "advice from before\n");
 
-    rlt.step(&work()).unwrap();
+    rlt.run(&work()).unwrap();
     let brief = std::fs::read_to_string(relentless::paths::instructions_md(dir)).unwrap();
     assert!(brief.contains("rlt/state/STATE.md") && brief.contains("wiki/index.md"), "{brief}");
     assert!(log.exists(), "the memory fold runs again");
@@ -1597,9 +1597,9 @@ fn the_runs_memory_default_yields_to_the_steps_own() {
     std::fs::create_dir_all(dir.join("rlt/state")).unwrap();
     std::fs::write(dir.join("rlt/state/STATE.md"), "advice\n").unwrap();
     let rlt = Relentless::open(dir).unwrap().memory(false);
-    rlt.step(&work()).unwrap();
+    rlt.run(&work()).unwrap();
     assert!(!std::fs::read_to_string(relentless::paths::instructions_md(dir)).unwrap().contains("STATE.md"));
-    rlt.step(&work().memory(true)).unwrap();
+    rlt.run(&work().memory(true)).unwrap();
     assert!(std::fs::read_to_string(relentless::paths::instructions_md(dir)).unwrap().contains("rlt/state/STATE.md"));
 }
 
@@ -1612,9 +1612,9 @@ fn an_llm_evaluator_asks_its_own_agent_with_its_model_and_effort() {
     std::fs::create_dir_all(dir.join("rlt/evaluators")).unwrap();
     std::fs::write(dir.join("rlt/evaluators/review.md"), "Review the work; list every point to fix.\n").unwrap();
     let rlt = Relentless::open(dir).unwrap();
-    rlt.step(&work()).unwrap();
+    rlt.run(&work()).unwrap();
     let review = Evaluator::rubric("review", "rlt/evaluators/review.md").agent(Agent::Codex).model("m-review").effort(Effort::Low);
-    let evaluation = rlt.evaluator(&review);
+    let evaluation = rlt.evaluate(&review);
     assert!(!evaluation.met());
     assert_eq!(evaluation.rationale(), "fix A; fix B");
     let args: Vec<String> = std::fs::read_to_string(dir.join("codex.args")).unwrap().lines().map(String::from).collect();
@@ -1633,24 +1633,24 @@ fn a_step_resumes_or_forks_an_earlier_steps_agent_session() {
     let tmp = project();
     let dir = tmp.path();
     let rlt = Relentless::open(dir).unwrap().limits(Limits { sessions: Some(9), ..Limits::default() });
-    let first = rlt.step(&work()).unwrap();
+    let first = rlt.run(&work()).unwrap();
     let session = first.agent_session.clone().expect("the fake claude reports its session");
     assert_eq!(session.agent, "claude");
     assert!(session.id.starts_with("fake-"), "got {}", session.id);
     assert!(!worker_args(dir).contains("--resume"), "the first step starts fresh");
 
-    rlt.step(&work().resume(&session)).unwrap();
+    rlt.run(&work().resume(&session)).unwrap();
     let args = worker_args(dir);
     assert!(args.contains(&format!("--resume\n{}\n", session.id)), "{args}");
     assert!(!args.contains("--fork-session"), "a resume appends to the session");
 
-    rlt.step(&work().fork(&session)).unwrap();
+    rlt.run(&work().fork(&session)).unwrap();
     assert!(worker_args(dir).contains("--fork-session"));
 
     // a session another agent ran is not this agent's to continue
     std::fs::remove_file(dir.join(".git/rlt-worker.args")).unwrap();
     let foreign = AgentSession { agent: "codex".into(), id: "t-1".into() };
-    rlt.step(&work().resume(&foreign)).unwrap();
+    rlt.run(&work().resume(&foreign)).unwrap();
     assert!(!worker_args(dir).contains("--resume"), "a foreign session starts fresh");
 }
 
@@ -1661,7 +1661,7 @@ fn a_session_the_agent_no_longer_has_starts_the_step_fresh() {
     let dir = tmp.path();
     let rlt = Relentless::open(dir).unwrap().limits(Limits { sessions: Some(9), ..Limits::default() });
     let gone = AgentSession { agent: "claude".into(), id: "gone".into() };
-    let outcome = rlt.step(&work().resume(&gone)).unwrap();
+    let outcome = rlt.run(&work().resume(&gone)).unwrap();
     assert_eq!(outcome.exit, 0, "the fresh session ran");
     assert!(outcome.agent_session.is_some_and(|s| s.id != "gone"));
     assert_eq!(std::fs::read_to_string(dir.join("work.log")).unwrap().lines().count(), 1);
@@ -1673,13 +1673,13 @@ fn a_run_without_user_settings_starts_workers_on_the_projects_settings_only() {
     let tmp = project();
     let dir = tmp.path();
     let rlt = Relentless::open(dir).unwrap().limits(Limits { sessions: Some(9), ..Limits::default() });
-    rlt.step(&work()).unwrap();
+    rlt.run(&work()).unwrap();
     assert!(!worker_args(dir).contains("--setting-sources"), "on by default: the operator's settings load");
     drop(rlt);
     let tmp = project();
     let dir = tmp.path();
     let rlt = Relentless::open(dir).unwrap().limits(Limits { sessions: Some(9), ..Limits::default() }).user_settings(false);
-    rlt.step(&work()).unwrap();
+    rlt.run(&work()).unwrap();
     assert!(worker_args(dir).contains("--setting-sources\nproject,local\n"), "{}", worker_args(dir));
 }
 
@@ -1689,9 +1689,9 @@ fn a_steps_tools_limit_its_worker() {
     let tmp = project();
     let dir = tmp.path();
     let rlt = Relentless::open(dir).unwrap().limits(Limits { sessions: Some(9), ..Limits::default() });
-    rlt.step(&work()).unwrap();
+    rlt.run(&work()).unwrap();
     assert!(!worker_args(dir).contains("--tools"), "every tool by default");
-    rlt.step(&work().tools(["Bash", "Read"])).unwrap();
+    rlt.run(&work().tools(["Bash", "Read"])).unwrap();
     assert!(worker_args(dir).contains("--tools\nBash,Read\n"), "{}", worker_args(dir));
 }
 
@@ -1701,14 +1701,14 @@ fn a_system_prompt_reaches_the_worker_as_its_own_flag() {
     let tmp = project();
     let dir = tmp.path();
     let rlt = Relentless::open(dir).unwrap().limits(Limits { sessions: Some(9), ..Limits::default() });
-    rlt.step(&work()).unwrap();
+    rlt.run(&work()).unwrap();
     assert!(!worker_args(dir).contains("--append-system-prompt"), "none by default");
     drop(rlt);
     let tmp = project();
     let dir = tmp.path();
     let rlt = Relentless::open(dir).unwrap().limits(Limits { sessions: Some(9), ..Limits::default() })
         .system_prompt("End with one line.");
-    rlt.step(&work()).unwrap();
+    rlt.run(&work()).unwrap();
     assert!(worker_args(dir).contains("--append-system-prompt\nEnd with one line.\n"), "{}", worker_args(dir));
 }
 
@@ -1726,7 +1726,7 @@ fn a_second_thread_on_a_busy_instance_panics_and_says_to_fork() {
         Evaluation::binary(true)
     });
     std::thread::scope(|s| {
-        let first = s.spawn(|| rlt.evaluator(&slow).met());
+        let first = s.spawn(|| rlt.evaluate(&slow).met());
         started.recv().unwrap();
         let second = s.spawn(|| rlt.info("a second thread")).join().unwrap_err();
         let said = second.downcast_ref::<String>().cloned().or_else(|| second.downcast_ref::<&str>().map(|m| m.to_string())).unwrap();
@@ -1748,7 +1748,7 @@ fn the_variables_of_an_instance_reach_the_thread_that_calls_it() {
     });
     std::thread::scope(|s| {
         s.spawn(|| {
-            assert!(rlt.evaluator(&probe).met());
+            assert!(rlt.evaluate(&probe).met());
             // and the thread has what it had before the call
             assert_eq!(relentless::core::vars::apply("hello {{ who }}").unwrap(), "hello {{ who }}");
         })

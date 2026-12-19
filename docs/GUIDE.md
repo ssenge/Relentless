@@ -252,7 +252,7 @@ The high-level capabilities at a glance — deeper detail lives in the linked se
 - **Evaluators built on swe-metrics** *(`evaluators.<name>.metric` / `.score`, optional)* — declare an evaluator as one number of a [swe-metrics](https://github.com/ssenge/swe-metrics) report (cyclomatic complexity p95 from lizard, duplication %, critical+high vulnerabilities) or as its 0–100 quality score, with a `max:`/`min:` threshold — no script to write. Every such evaluator of a session shares **one** measurement; a skipped or failed analyzer makes the evaluator error, never pass; several tools are merged with `combine: strictest | all | majority`; `scope: changed` evaluators only new code (and is vacuously met when there is none); the score is computed against the incumbent's report. Works with the ratchet without a `direction:`. rlt works without swe-metrics; declaring such an evaluator without it is refused at startup — checked where it will run: the host, or `evaluator.image` on a container run, which needs no swe-metrics on the host (reference image `docker/swe-metrics`) ([details](WORKFLOW_FILES.md#evaluators-built-on-swe-metrics--metric-and-score)).
 - **Merge only on improvement** *(`merge_requires_improvement`, opt-in)* — a session that regressed nothing but improved nothing either (a reformat) is not merged and is recorded `no_improvement`; not a rollback, but it counts for `stalled` and `consecutive_no_improvements` ([details](WORKFLOW_FILES.md#merge-only-on-improvement--merge_requires_improvement)).
 - **Damage, oscillation and idle stops** — `rollbacks`, `consecutive_rollbacks`, `oscillating` (fix A, break B, fix B, break A) and `consecutive_no_changes` (the worker thinks it is done while an evaluator is unmet, and changes nothing) are built-in condition terms computed by the attempt itself, so they are unfakeable and safe in `abort_if` ([details](WORKFLOW_FILES.md#rollbacks-and-oscillation--the-attempts-own-detectors)). A session that changes nothing is recorded `no_changes` and counts for `stalled` too ([details](WORKFLOW_FILES.md#a-session-that-changes-nothing--no_changes)).
-- **Workflows in Rust** — a workflow is a Rust program on the engine's calls (`rlt.step()` / `rlt.evaluator()` / `rlt.attempt()`) and the `relentless::workflow` blocks, with any control flow: branch on an evaluation's number, step back only when stalled, best of N, forks, or short-circuit a 40-minute evaluator behind three cheap ones with `&&`. A YAML loop and a YAML process are the two simple cases that need no program; same engine, same evaluators ([workflows in Rust](#workflows-in-rust-the-driver-api)).
+- **Workflows in Rust** — a workflow is a Rust program on the engine's calls (`rlt.run()` / `rlt.evaluate()` / `rlt.attempt()`) and the `relentless::workflow` blocks, with any control flow: branch on an evaluation's number, step back only when stalled, best of N, forks, or short-circuit a 40-minute evaluator behind three cheap ones with `&&`. A YAML loop and a YAML process are the two simple cases that need no program; same engine, same evaluators ([workflows in Rust](#workflows-in-rust-the-driver-api)).
 - **Crash-resumable driver runs** — every completed `rlt.*` call is recorded, so a driver that dies at hour six replays its finished work in seconds and spends nothing on it. Your loop is never serialized: it runs from the top and its own `if`/`for` walk it back. Fast-forward reaches back to the last attempt that landed on base — never past it, because staged work lives on a branch the ledger cannot describe ([details](#workflows-in-rust-the-driver-api)).
 
 **Guardrails for unattended runs**
@@ -612,8 +612,8 @@ for the complete grammar.
 
 ## Workflows in Rust: the driver API
 
-Relentless is Rust. A workflow is a Rust program on the engine's calls (`step`, `evaluator`, `attempt`,
-`fork`, `merge`, `block`) and the `relentless::workflow` blocks, with any control flow: `if`, best of N,
+Relentless is Rust. A workflow is a Rust program on the engine's calls (`run`, `evaluate`, `attempt`,
+`rollback`, `gate_*`, `fork`, `merge`, `block`) and the `relentless::workflow` blocks, with any control flow: `if`, best of N,
 cycles, forks. A workflow file is the same as data, one form whose term rlt lowers onto two engines: the
 **loop shape** (the section above: one job, repeated until verified, a list that laps with bounded repetition)
 and the **process shape** (phases of atoms, gates, lists, choices;
@@ -622,15 +622,15 @@ is an `if` or a `for` in Rust:
 
 | you want | YAML loop | Rust |
 |---|---|---|
-| skip a step based on an evaluation | ✗ — a lap runs every entry | `if rlt.evaluator(&x).met() { continue }` |
-| **not run** an expensive evaluator unless cheap ones pass | ✗ — every run-set evaluator runs after every verified step | `rlt.evaluator(&cheap).met() && rlt.evaluator(&slow).met()` |
+| skip a step based on an evaluation | ✗ — a lap runs every entry | `if rlt.evaluate(&x).met() { continue }` |
+| **not run** an expensive evaluator unless cheap ones pass | ✗ — every run-set evaluator runs after every verified step | `rlt.evaluate(&cheap).met() && rlt.evaluate(&slow).met()` |
 | a bound that changes with what the run learned | ✗ — `max:` is a literal | any expression |
 | state that changes *within* a cycle | ✗ — evaluation rows land per attempt | a local variable |
 
 The second row is the one that costs money: a 40-minute load test in a YAML run-set executes after
 **every** verified step; in a driver, `&&` short-circuits and it runs only where it matters.
 
-It is the **same engine** — `rlt.step()` dispatches through the identical primitive the YAML walk
+It is the **same engine** — `rlt.run()` dispatches through the identical primitive the YAML walk
 does, so session isolation, the keep/rollback attempt, memory, evaluators and the ledger all behave
 identically. A driver is a compiled program; a YAML file is data that `rlt check`, `rlt show` and
 scenarios can read.
@@ -646,8 +646,8 @@ for c in 1..=20 {
     cycle.update(c);
     rlt.check_limits()?;                       // ceilings are OPT-IN — they fire here
 
-    rlt.step(&implement)?;                     // stages on a session branch; nothing merged yet
-    if !(rlt.evaluator(&tests).met() && rlt.evaluator(&load).met()) {
+    rlt.run(&implement)?;                     // stages on a session branch; nothing merged yet
+    if !(rlt.evaluate(&tests).met() && rlt.evaluate(&load).met()) {
         continue;                              // `&&` IS the cost gate: `load` never runs when red
     }
     rlt.attempt()?;                               // land the whole span, or discard it per policy
@@ -659,7 +659,7 @@ accumulates down the template chain like `readonly`, but nothing — not `.writa
 it. A step that changed a protected path makes the next `attempt()` return `RolledBack`, whatever the
 evaluators and `on_regression` say.
 
-Eleven calls in total. **`step()` stages, `attempt()` lands** — a driver that never attempts loses nothing
+Eleven calls in total. **`run()` stages, `attempt()` lands** — a driver that never attempts loses nothing
 (every session is committed on its own branch) but never advances the base branch either. Evaluators are
 **lazy and memoized per step**, which is what makes `&&` a real cost gate rather than a style choice.
 

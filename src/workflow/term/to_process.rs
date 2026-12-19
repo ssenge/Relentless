@@ -143,6 +143,7 @@ impl Lower<'_> {
             Workflow::Seq { .. } => self.none(at, "a `seq` inside a phase (list its atoms in the phase, or make it an `each` or a `par`)"),
             Workflow::Until { .. } => self.none(at, "`until` on the process runner (an atom's `max` repeats it until its postcondition holds)"),
             Workflow::Attempt { .. } => self.none(at, "`attempt` on the process runner"),
+            Workflow::Func(f) => self.none(at, &format!("the Rust function `{}` (it runs on `Relentless::run_workflow`)", f.name)),
         }
     }
 

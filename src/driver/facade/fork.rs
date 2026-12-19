@@ -6,7 +6,7 @@
 //! ```ignore
 //! let mut rlt = Relentless::open(".")?;
 //! let (guide, slides) = (rlt.fork()?, rlt.fork()?);
-//! let (a, b) = rayon::join(|| guide.step(&write_guide), || slides.step(&write_slides));
+//! let (a, b) = rayon::join(|| guide.run(&write_guide), || slides.run(&write_slides));
 //! a?; b?;
 //! rlt.merge(guide)?;
 //! rlt.merge(slides)?;
@@ -215,6 +215,7 @@ impl Relentless {
         fork.system_prompt = self.system_prompt.clone();
         fork.vars = self.vars.clone();
         fork.fork_seed = self.fork_seed.clone();
+        fork.named = self.named.clone();
         fork.lane = Some((services, name.clone()));
         fork.fork_of = Some(ForkOf {
             root, root_project: project, name, lane, base, parent_dir: parent, seed: self.fork_seed.clone(),

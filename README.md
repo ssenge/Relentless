@@ -76,11 +76,12 @@ release), a gate waits for an answer. Steps chain into a workflow, and the workf
 
 ## Workflows: in Rust, or in YAML
 
-Relentless is Rust. A workflow is a Rust program on the engine's calls (`step`, `evaluator`, `attempt`, `fork`, `merge`, `block`)
+Relentless is Rust. A workflow is a Rust program on the engine's calls (`run`, `evaluate`, `attempt`, `rollback`, `gate_*`, `fork`, `merge`, `block`)
 and its building blocks, with any control flow: `if`, best of N, cycles, work in parallel. A YAML **workflow file** says it as
 data, in one form: its `workflow:` is a **term** — atoms (an agent's work, a script, a human's gate, …) combined by `seq`,
-`until`, `when`, `choice`, `par`, `each` — and `rlt run <file>` runs it. Everything a workflow file says, Rust can say too;
-the reverse is not true.
+`until`, `when`, `choice`, `par`, `each` — and `rlt run <file>` runs it. In Rust the same term is a value too
+(`relentless::algebra`: `seq`, `until`, `choice`, `>>`, `|`, any Rust function as an atom), run by `rlt.run_workflow(&term)`.
+Everything a workflow file says, Rust can say too; the reverse is not true.
 
 | | **Rust** | **YAML: the loop shape** | **YAML: the process shape** |
 |---|---|---|---|
@@ -135,11 +136,11 @@ fn main() -> std::process::ExitCode {
         // fan out: three tries at once, each in a worktree of its own
         let tries = [rlt.fork()?, rlt.fork()?, rlt.fork()?];
         tries.par_iter().for_each(|t| {
-            let _ = t.step(&fix).and_then(|_| t.attempt());
+            let _ = t.run(&fix).and_then(|_| t.attempt());
         });
 
         // fan in: keep the first try that passes, drop (discard) the others
-        match tries.into_iter().find(|t| t.evaluator(&quick).met() && t.evaluator(&slow).met()) {
+        match tries.into_iter().find(|t| t.evaluate(&quick).met() && t.evaluate(&slow).met()) {
             Some(best) => {
                 rlt.merge(best)?;
             }
@@ -188,8 +189,8 @@ fn main() -> std::process::ExitCode {
         let mut news = "This is the first attempt.".to_string();
         for attempt in 1..=5 {
             rlt.check_limits()?;
-            rlt.step(&fix.clone().news(news))?;      // a fresh agent session, staged on its own branch
-            let evaluation = rlt.evaluator(&tests);      // Relentless runs the evaluator, never the agent
+            rlt.run(&fix.clone().news(news))?;      // a fresh agent session, staged on its own branch
+            let evaluation = rlt.evaluate(&tests);      // Relentless runs the evaluator, never the agent
             if evaluation.met() {
                 rlt.attempt()?;                         // the attempt: the work is kept (the branch is merged)
                 return Ok(());

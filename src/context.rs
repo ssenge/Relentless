@@ -40,7 +40,7 @@ pub struct LoopState {
     pub cursor: Walk,
     /// the step being run THIS cycle (set by INJECT).
     pub cur_step: Option<ResolvedStep>,
-    /// the step a Rust DRIVER handed to `rlt.step(&s)`. `PickStep` `take()`s it BEFORE it consults
+    /// the step a Rust DRIVER handed to `rlt.run(&s)`. `PickStep` `take()`s it BEFORE it consults
     /// anything else, which is how a driver's flow replaces the `sequence:` list without a second
     /// dispatch path existing anywhere. Always `None` on the YAML path.
     ///
@@ -180,7 +180,7 @@ impl LoopState {
         self.dash.goals = DashboardState::goals_from_engine(&self.eng, &self.dash.goals);
         // ⚠ ONLY when the engine HAS evaluators. On the DRIVER path `eng.evaluators` is empty by construction
         // — the run-set is built solely from YAML expressions (`assembly.rs`), and a driver's evaluators
-        // are `Evaluator` VALUES in its own binary that it hands to `rlt.evaluator(&j)` one at a time.
+        // are `Evaluator` VALUES in its own binary that it hands to `rlt.evaluate(&j)` one at a time.
         // Rebuilding unconditionally here overwrote what the facade had just written with an empty
         // vec, so the TUI rendered `(no evaluators in snapshot)`, the web BFF served `evaluators: []` and
         // Progress read `0/0 · 0%` — all while the evaluators were demonstrably running and their

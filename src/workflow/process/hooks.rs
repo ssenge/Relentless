@@ -144,7 +144,7 @@ pub fn check(flow: &Flow, name: &str, commands: &[String], scope: &Scope, when: 
         Scope::Step { .. } => which.to_string(),
     };
     let failed: Vec<String> = evaluators(flow, commands, scope, when, declared).iter().filter_map(|j| {
-        let evaluation = flow.evaluator(j);
+        let evaluation = flow.evaluate(j);
         flow.record(name, "hook", evaluation.met(), &format!("{which} {}: {}", j.name, evaluation.rationale()));
         (!evaluation.met()).then(|| format!("{}: {}", j.name, evaluation.rationale()))
     }).collect();

@@ -15,8 +15,9 @@ Loop: **INJECT** (compose the worker's brief) → **RUN** (one fresh worker on i
 roll back). Repeat until the workflow's `until` holds (exit 0) or `abort_if` (exit 3).
 
 **Workflows: in Rust, or in YAML as a term.** Relentless is Rust: a workflow is a Rust program on
-the engine's calls (`step`, `evaluator`, `attempt`, `fork`, `merge`, `block`) and the `relentless::workflow`
-blocks, with any control flow (`if`, best of N, cycles, forks). A YAML **workflow file** is ONE form: run-level
+the engine's calls (`run`, `evaluate`, `attempt`, `rollback`, `gate_*`, `fork`, `merge`, `block`) and the `relentless::workflow`
+blocks, with any control flow (`if`, best of N, cycles, forks); the same term as a Rust value (`relentless::algebra`:
+`seq`, `until`, `choice`, `>>`, `|`, `func`) runs on `rlt.run_workflow(&term)`. A YAML **workflow file** is ONE form: run-level
 settings + `workflow:`, a TERM of atoms (`agent`, `script`, `gate`, `condition`, `exam`, `skip`, or an atom's name)
 combined by `seq`, `until`, `when`, `choice`, `par`, `each`, `attempt` (`src/workflow/term/`). rlt LOWERS the term
 onto the machinery it has: a top-level `until` over atom names → the loop engine; a `seq` of phases → the process
@@ -31,7 +32,7 @@ change violates one, it is the CHANGE that is wrong:
 - **Graph Engineering.** A loop laps in a FIXED order; a graph CHOOSES — a loop is the degenerate
   graph (one node, one back-edge). Generalising it buys conditional work, cost control (order checks
   cheap-to-expensive and short-circuit), recovery paths, and bounds that respond to what the run
-  learned. In rlt that is the RUST DRIVER: `rlt.evaluator(&cheap).met() && rlt.evaluator(&slow).met()` is a
+  learned. In rlt that is the RUST DRIVER: `rlt.evaluate(&cheap).met() && rlt.evaluate(&slow).met()` is a
   real cost gate, not a style choice. ⚠ It is about TOPOLOGY, not memory.
   · **Second sense, different level:** durable knowledge is a graph too — `rlt/state/wiki/` is an OKF
   wiki (one concept per file, typed frontmatter, cross-linked), so a fresh session enters at the right
@@ -317,12 +318,15 @@ moment it exits — a difference is restored before verifying, recorded as `prot
 Code: `src/protect/` (glob, snapshot, sha256, the matrix), `src/features/protect.rs` (the bracket).
 
 ## The two ways to drive the loop (`src/` map)
-One engine, two front ends. `rlt.step()` and the loop shape's walk dispatch through the **same** primitive —
+One engine, two front ends. `rlt.run()` and the loop shape's walk dispatch through the **same** primitive —
 there is no second execution model, and adding one is the thing to refuse. The process shape runs on the
 `relentless::workflow` blocks (`src/workflow/`), which are Rust on the same calls. A workflow file is parsed and lowered in
 `src/workflow/term/` (`node.rs` the term and its parser, `atoms.rs` the atoms and their contract, `file.rs` the top-level
 keys, `to_loop.rs` / `to_process.rs` the lowerings onto `core::config::RelentlessConfig` and `workflow::process::format::Process`,
 which are lowering targets now, not file formats). A new shape the engines can't run is a located `not interpretable yet`.
+The Rust interpreter of a term is `src/driver/facade/interpret.rs` (+ `interpret/atoms.rs`): `rlt.run_workflow(&term)` runs
+every shape on the facade's calls (`run`, `evaluate`, `attempt`/`rollback`, `fork`/`merge`, `gate_bool`); `src/algebra.rs`
+builds terms in Rust (`Workflow::Func` is a Rust function as an atom). `rlt run` does not use it yet: the file is still lowered.
 
 ```
 src/core/walk.rs      the WHOLE of the loop shape's flow (~30 lines): lap the entries, honour until+max.

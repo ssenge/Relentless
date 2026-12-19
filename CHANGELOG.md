@@ -23,7 +23,7 @@ Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; t
     A step's own fix round, which shared the word, is a **round** (stage 2; stage 1 called it a retry, which is the policy
     for re-running a session that failed for an infrastructure reason): history kind `round`, `rounds`, `why_rounds`,
     `round_at` and the state `after_rounds` in the process report, the `round` category and part of the profile.
-  - the driver's `Step` → **`Atom`**, `StepOutcome` → **`AtomOutcome`** (`rlt.step(&atom)` keeps its name).
+  - the driver's `Step` → **`Atom`**, `StepOutcome` → **`AtomOutcome`**.
   - Schemas: `docs/schemas/report.v5.json` and `status.v3.json`; the older report and status schemas are deleted.
 - **One workflow-file form (rework stage 2): `workflow:` is a TERM of the algebra.** The loop file (`steps:` + `sequence:`)
   and the process file (`phases:` of `kind:` steps) are gone, not aliased; a file in either old form is refused.
@@ -45,6 +45,22 @@ Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; t
     `rlt check` problem at its dotted path: `not interpretable yet: …`.
   - `rlt schema workflow` (was `rlt schema loop|process`); `rlt check` paths are the new keys (`atoms.w.isolation`,
     `workflow.do.seq[1].until`, `invariant.ratchet.cc`); `rlt init` writes the new form.
+- **The Rust API speaks the algebra (rework stage 3).** Direct style stays the general case; old names are removed:
+  - `rlt.step(&atom)` → **`rlt.run(&atom)`**, `rlt.evaluator(&e)` → **`rlt.evaluate(&e)`** (an `Evaluation`),
+    `AtomOutcome.step` → `atom`, `rlt.replays_step` → `replays_run`, the ledger record `kind: step` → **`kind: run`**
+    (`CallRecord::Run`; a `calls.jsonl` written before is not replayed). The process runner's `Proc::run(ctx, cmd)` is
+    `run_command`.
+  - **`rlt.rollback()`**: closes the span by discarding it whatever the evaluators say (counts as a rollback).
+  - **`rlt.run_workflow(&term)`**: a direct interpreter of a `Workflow` term on the facade's calls, every shape: `seq`,
+    `until`, `when`/`else`, `choice` (each try an attempt, an unmet one rolled back), `attempt` + `keep_if`, `par` (forks,
+    merged in order), `each`, and the atoms (an agent atom's YAML keys mapped onto an `Atom`; a key only the process runner
+    has is an error naming it). Names resolve through `.evaluators([..])` (else `rlt/evaluators/<name>.{sh,md}`) and
+    `.atoms([(name, term)])`. A workflow file is still lowered onto the loop engine and the process runner.
+  - **`relentless::algebra`** (in the prelude): `seq`, `until`, `when`, `when_else`, `choice`, `choice_until`, `par`,
+    `each`, `attempt`, `attempt_keep_if`, `agent`, `script`, `gate`, `condition`, `skip`, `named`, `func`; `>>` is `seq`,
+    `|` is `choice`; `Contract::default().pre(c).post(check)`.
+  - **A Rust function as an atom**: `Workflow::Func` (`Func`: a name, a `Contract`, `Fn(&Relentless) -> Result<bool, Fatal>`).
+  - `examples/algebra.rs`: `examples/graph.rs`'s flow as a term. `docs/RUST_API.md` covers terms.
 
 ## 0.8.3 (2026-12-14)
 

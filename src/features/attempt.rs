@@ -98,6 +98,7 @@ impl Handler for AttemptKeepRollback {
             improved,
             ratchet,
             signature,
+            rejected: false,
         };
 
         let attempted = keep_or_rollback(ctx, staged.as_ref(), verified, &pre_cycle_goals)?;
@@ -146,6 +147,8 @@ pub(crate) struct Verified<'a> {
     pub ratchet: Vec<RatchetRegression>,
     /// this attempt's evaluator-state signature, for `oscillating`.
     pub signature: Vec<String>,
+    /// the caller rejected the span outright (the driver's `rollback()`): it is rolled back whatever the policy says.
+    pub rejected: bool,
 }
 
 /// What [`keep_or_rollback`] did with the span.
@@ -184,7 +187,7 @@ pub(crate) fn keep_or_rollback(
     verified: Verified<'_>,
     pre_goals: &[GoalRuntime],
 ) -> Result<Attempted> {
-    let Verified { fresh, regressed, improved, ratchet, signature } = verified;
+    let Verified { fresh, regressed, improved, ratchet, signature, rejected } = verified;
     let step_name = ctx.cur_step.as_ref().map(|s| s.name.clone()).unwrap_or_default();
     // ⛔ A protected-path violation anywhere in the span vetoes the merge — before the regression
     // policy, and regardless of it: `gate_regressions: false` relaxes what a REGRESSION means, it
@@ -200,7 +203,7 @@ pub(crate) fn keep_or_rollback(
             // THE PRECEDENCE: a protected-path violation, then a regression under
             // `gate_regressions`, then `merge_requires_improvement`. A session that both regressed
             // and improved nothing is a ROLLBACK (it counts for `rollbacks`), never a no_improvement.
-            let fate = if !violated.is_empty() || (ctx.gate_regressions && regressed) {
+            let fate = if rejected || !violated.is_empty() || (ctx.gate_regressions && regressed) {
                 Attempted::RolledBack
             } else if ctx.cfg.sequence.merge_requires_improvement && !improved {
                 Attempted::NoImprovement
@@ -208,6 +211,9 @@ pub(crate) fn keep_or_rollback(
                 Attempted::Merged
             };
             let keep = fate == Attempted::Merged;
+            if rejected {
+                eprintln!("  [attempt] ROLLED BACK — the driver rejected the span (rollback())");
+            }
             if !violated.is_empty() {
                 eprintln!(
                     "  [attempt] ROLLED BACK — {}: {}",

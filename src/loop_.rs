@@ -501,7 +501,7 @@ fn drive(st: &mut LoopState, lifecycle: &Lifecycle, resume: Option<&crate::featu
 /// ONE iteration of the loop body — the whole hook dispatch for a single step, in order.
 ///
 /// It exists as a named fn because the Rust driver API replaces exactly this and nothing else: a
-/// driver's `step()` must be the SAME dispatch the YAML path runs, or every feature that hangs off
+/// driver's `run()` must be the SAME dispatch the YAML path runs, or every feature that hangs off
 /// these hooks (git isolation, keep/rollback, memory, notify, accounting, the watchdog) would have to
 /// be re-plumbed correctly in a second place and would rot out of sync.
 ///
@@ -550,7 +550,7 @@ pub(crate) fn step_once(st: &mut LoopState, lc: &Lifecycle) -> Result<StepEnd> {
 /// What one [`step_once`] produced: the loop-control answer, and — when the step got far enough to
 /// have one — what it DID.
 ///
-/// The `outcome` exists for the Rust driver (`rlt.step(&s)?` returns it). The YAML path ignores it;
+/// The `outcome` exists for the Rust driver (`rlt.run(&s)?` returns it). The YAML path ignores it;
 /// it is built regardless because building it costs a handful of field copies and making it
 /// conditional would mean a second code path through the one function this design says there is
 /// only one of.
@@ -633,7 +633,7 @@ impl StepStaging {
             None => Landing::Nothing,
         };
         crate::driver::AtomOutcome {
-            step: self.step,
+            atom: self.step,
             session: self.session,
             landed,
             evaluations: self.evaluations,

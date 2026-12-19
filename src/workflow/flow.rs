@@ -300,7 +300,7 @@ impl Flow {
         let which = if when == When::Before { "before" } else { "after" };
         let evaluators = self.hook_evaluators(name, when);
         let failed: Vec<String> = evaluators.iter().filter_map(|j| {
-            let evaluation = self.rlt.evaluator(j);
+            let evaluation = self.rlt.evaluate(j);
             self.record(name, "hook", evaluation.met(), &format!("{which} {}: {}", j.name, evaluation.rationale()));
             (!evaluation.met()).then(|| format!("{}: {}", j.name, evaluation.rationale()))
         }).collect();
@@ -389,7 +389,7 @@ impl Flow {
         }
         let said = RefCell::new(String::new());
         let attempt = || {
-            let evaluation = self.rlt.evaluator(script);
+            let evaluation = self.rlt.evaluate(script);
             said.replace(evaluation.rationale().to_string());
             if evaluation.met() { self.check(name, When::After).err() } else { Some(evaluation.rationale().into()) }
         };

@@ -2194,8 +2194,8 @@ fn step_attempts(dir: &Path) -> Vec<(String, u64)> {
     let text = fs::read_to_string(dir.join("rlt/private/calls.jsonl")).unwrap();
     text.lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .filter(|v| v["kind"] == "step")
-        .map(|v| (v["outcome"]["step"].as_str().unwrap().to_string(), v["outcome"]["attempts"].as_u64().unwrap_or(1)))
+        .filter(|v| v["kind"] == "run")
+        .map(|v| (v["outcome"]["atom"].as_str().unwrap().to_string(), v["outcome"]["attempts"].as_u64().unwrap_or(1)))
         .collect()
 }
 

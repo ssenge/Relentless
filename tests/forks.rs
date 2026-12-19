@@ -147,7 +147,7 @@ fn the_best_of_three_tries_is_merged_and_the_others_are_discarded() {
             s.spawn(move || make(t, if i == 1 { "ok.txt" } else { "no.txt" }));
         }
     });
-    let best = tries.into_iter().find(|t| t.evaluator(&ok).met()).expect("one try passes");
+    let best = tries.into_iter().find(|t| t.evaluate(&ok).met()).expect("one try passes");
     rlt.merge(best).unwrap();
     assert!(d.path().join("ok.txt").is_file() && !d.path().join("no.txt").exists());
     assert_eq!(merges(d.path()), ["rlt: merge fork 1"]);
@@ -198,12 +198,12 @@ fn a_conflict_is_an_error_that_names_the_files_and_the_branch() {
 fn fork_and_merge_refuse_what_the_worktree_would_not_hold() {
     let d = project();
     let mut rlt = Relentless::open(d.path()).unwrap();
-    rlt.step(&work()).unwrap();
+    rlt.run(&work()).unwrap();
     let said = rlt.fork().err().unwrap().to_string();
     assert!(said.contains("unattempted") && said.contains("attempt()"), "{said}");
     rlt.attempt().unwrap();
     let fork = rlt.fork().unwrap();
-    fork.step(&work()).unwrap();
+    fork.run(&work()).unwrap();
     let said = rlt.merge(fork).err().unwrap().to_string();
     assert!(said.contains("fork `2` has unattempted work"), "{said}");
 
@@ -230,7 +230,7 @@ fn a_fork_renders_the_variables_of_its_parent_on_its_own_thread() {
         Evaluation::binary(true)
     });
     std::thread::scope(|s| {
-        s.spawn(|| assert!(fork.evaluator(&probe).met()));
+        s.spawn(|| assert!(fork.evaluate(&probe).met()));
     });
     assert_eq!(*seen.lock().unwrap(), "hello world");
 }
@@ -244,10 +244,10 @@ fn a_resume_replays_the_merged_fork_and_continues_the_running_one() {
     {
         let mut rlt = Relentless::open(d.path()).unwrap();
         let (a, b) = (rlt.fork().unwrap(), rlt.fork().unwrap());
-        a.step(&work()).unwrap();
+        a.run(&work()).unwrap();
         a.attempt().unwrap();
         rlt.merge(a).unwrap();
-        b.step(&work()).unwrap();
+        b.run(&work()).unwrap();
         // the process dies here: nothing is dropped, nothing is written
         std::mem::forget(b);
         std::mem::forget(rlt);
@@ -256,10 +256,10 @@ fn a_resume_replays_the_merged_fork_and_continues_the_running_one() {
     assert_eq!((a_runs, b_runs), (1, 1));
     let mut rlt = Relentless::open_with(d.path(), Opts { resume: true }).unwrap();
     let (a, b) = (rlt.fork().unwrap(), rlt.fork().unwrap());
-    a.step(&work()).unwrap();
+    a.run(&work()).unwrap();
     a.attempt().unwrap();
     rlt.merge(a).unwrap();
-    b.step(&work()).unwrap();
+    b.run(&work()).unwrap();
     b.attempt().unwrap();
     rlt.merge(b).unwrap();
     assert_eq!(sessions_in(d.path(), "0"), 1, "fork a replayed: no agent call");
@@ -277,13 +277,13 @@ fn a_resume_replays_the_discarded_tries_without_an_agent_call() {
         let tries = [rlt.fork().unwrap(), rlt.fork().unwrap(), rlt.fork().unwrap()];
         let ok = Evaluator::native("ok", |c| Evaluation::binary(c.read("ok.txt").is_ok()));
         for (i, t) in tries.iter().enumerate() {
-            t.step(&work()).unwrap();
+            t.run(&work()).unwrap();
             if i == 1 {
                 make(t, "ok.txt");
             }
             t.attempt().unwrap();
         }
-        let best = tries.into_iter().find(|t| t.evaluator(&ok).met()).expect("one passes");
+        let best = tries.into_iter().find(|t| t.evaluate(&ok).met()).expect("one passes");
         rlt.merge(best).unwrap();
     };
     {
@@ -412,8 +412,8 @@ fn one_forks_spend_counts_for_the_whole_run() {
     let d = project();
     let mut rlt = Relentless::open(d.path()).unwrap().limits(Limits { cost: Some(0.015), ..Limits::default() });
     let (a, b) = (rlt.fork().unwrap(), rlt.fork().unwrap());
-    a.step(&work()).unwrap();
-    let _ = b.step(&work());
+    a.run(&work()).unwrap();
+    let _ = b.run(&work());
     assert!(matches!(a.check_limits(), Err(Fatal::Ended(RunOutcome::Halt))), "the other fork's next call ends");
     assert!(matches!(rlt.check_limits(), Err(Fatal::Ended(RunOutcome::Halt))), "so does the run's own");
 }
@@ -425,7 +425,7 @@ fn a_resumed_run_counts_what_its_forks_spent_before() {
     {
         let mut rlt = Relentless::open(d.path()).unwrap();
         let a = rlt.fork().unwrap();
-        a.step(&work()).unwrap();
+        a.run(&work()).unwrap();
         std::mem::forget(a);
         std::mem::forget(rlt);
     }
@@ -442,9 +442,9 @@ fn the_runs_report_adds_up_what_its_forks_reported() {
     {
         let mut rlt = Relentless::open(d.path()).unwrap();
         let (a, b) = (rlt.fork().unwrap(), rlt.fork().unwrap());
-        a.step(&work()).unwrap();
+        a.run(&work()).unwrap();
         a.attempt().unwrap();
-        b.step(&work()).unwrap();
+        b.run(&work()).unwrap();
         b.attempt().unwrap();
         rlt.merge(a).unwrap();
         rlt.merge(b).unwrap();

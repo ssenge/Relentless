@@ -148,7 +148,7 @@ impl Proc {
             return self.render(ctx, &text);
         }
         match &s.run {
-            Some(c) => self.run(ctx, c),
+            Some(c) => self.run_command(ctx, c),
             None => Ok(String::new()),
         }
     }

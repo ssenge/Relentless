@@ -57,7 +57,7 @@ impl NoteLevel {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CallRecord {
-    Step { ord: u64, label: String, outcome: AtomOutcome, ts: u64 },
+    Run { ord: u64, label: String, outcome: AtomOutcome, ts: u64 },
     /// ⛔ `tokens`/`cost` are on Evaluator as well as on Step, and that is NOT redundancy. Evaluators spend:
     /// an LLM rubric is a real ruler call charged to the run counters. Restoring counters from the
     /// last `Step` record alone would drop every evaluator's bill on the floor, and `over_budget` would
@@ -102,7 +102,7 @@ pub enum CallRecord {
 impl CallRecord {
     pub fn ord(&self) -> u64 {
         match self {
-            CallRecord::Step { ord, .. }
+            CallRecord::Run { ord, .. }
             | CallRecord::Evaluate { ord, .. }
             | CallRecord::Attempt { ord, .. }
             | CallRecord::Note { ord, .. }
@@ -115,7 +115,7 @@ impl CallRecord {
 
     pub fn label(&self) -> &str {
         match self {
-            CallRecord::Step { label, .. }
+            CallRecord::Run { label, .. }
             | CallRecord::Evaluate { label, .. }
             | CallRecord::Attempt { label, .. }
             | CallRecord::Note { label, .. }
@@ -134,7 +134,7 @@ impl CallRecord {
     /// no-op without ever asking the human.
     pub fn what(&self) -> String {
         match self {
-            CallRecord::Step { outcome, .. } => outcome.step.clone(),
+            CallRecord::Run { outcome, .. } => outcome.atom.clone(),
             CallRecord::Evaluate { evaluator, .. } => evaluator.clone(),
             CallRecord::Attempt { .. } => "attempt".into(),
             CallRecord::Note { level, .. } => format!("note:{}", level.tag()),
@@ -223,7 +223,7 @@ pub fn truncate(dir: &Path) -> Result<()> {
 /// [`AttemptOutcome::Kept`], and return what survives.
 ///
 /// # Why the boundary is a kept attempt and nothing else
-/// Fast-forward is sound only for a call whose effect LANDED ON BASE. Since `step()` always stages,
+/// Fast-forward is sound only for a call whose effect LANDED ON BASE. Since `run()` always stages,
 /// every step's work sits on a per-run span branch until an attempt lands it — and span state is per-run
 /// and rebuilt empty, so the ledger does not carry it. Replaying a staged step as "done" tells the
 /// next session that work exists which is in fact an orphaned ref: the exploration is silently gone,
@@ -293,7 +293,7 @@ fn aside(path: &Path) -> std::path::PathBuf {
 
 fn kind_of(r: &CallRecord) -> &'static str {
     match r {
-        CallRecord::Step { .. } => "step",
+        CallRecord::Run { .. } => "run",
         CallRecord::Evaluate { .. } => "evaluate",
         CallRecord::Attempt { .. } => "attempt",
         CallRecord::Note { .. } => "note",
@@ -334,11 +334,11 @@ mod tests {
     }
 
     fn step(ord: u64, name: &str) -> CallRecord {
-        CallRecord::Step {
+        CallRecord::Run {
             ord,
             label: format!("cycle {ord}/9"),
             outcome: AtomOutcome {
-                step: name.into(),
+                atom: name.into(),
                 session: ord as u32,
                 landed: Landing::Span,
                 evaluations: vec![],
@@ -435,7 +435,7 @@ mod tests {
     }
 
     /// ⛔ THE OD-12 RULE. Fast-forward is sound only for a call whose effect LANDED ON BASE, and
-    /// since `step()` always stages, that boundary is the last attempt that KEPT. Everything after it
+    /// since `run()` always stages, that boundary is the last attempt that KEPT. Everything after it
     /// describes work parked on per-run span branches the ledger cannot carry — replaying it as
     /// "done" would tell the next session that orphaned refs are real work.
     #[test]

@@ -112,7 +112,7 @@ impl Proc {
     }
 
     /// Runs `command` for `ctx` to its end in the project; its stdout, or why it failed.
-    pub fn run(&self, ctx: &Ctx, command: &str) -> Result<String, Fatal> {
+    pub fn run_command(&self, ctx: &Ctx, command: &str) -> Result<String, Fatal> {
         let command = self.command(ctx, command)?;
         let mut sh = Command::new("sh");
         sh.arg("-c").arg(format!("env {} {command}", self.env(ctx))).current_dir(&self.project);

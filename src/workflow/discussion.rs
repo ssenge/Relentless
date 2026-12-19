@@ -57,7 +57,7 @@ impl Flow {
                     revised(i + 1, &file, own, &others)
                 }
             };
-            self.step(&as_voice(&with_lead(step, &lead)?, voice, format!("{name}: voice {} round {round}", i + 1)))?;
+            self.run(&as_voice(&with_lead(step, &lead)?, voice, format!("{name}: voice {} round {round}", i + 1)))?;
             if !file.exists() {
                 self.fail(name, &format!("voice {} wrote no position in round {round}", i + 1))?;
             }

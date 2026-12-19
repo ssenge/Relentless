@@ -50,7 +50,7 @@ pub struct RelentlessConfig {
 
     /// The repeating list of steps + the run-level ceilings/DoD. `#[serde(default)]` because a
     /// workflow file may legitimately declare no term at all — that is a Rust-DRIVER project, whose
-    /// steps are `rlt.step(&s)` calls (BUILD.md §3.6).
+    /// steps are `rlt.run(&s)` calls (BUILD.md §3.6).
     pub sequence: Sequence,
 
     // ---- top-level survivors (unchanged, §4.1) ----

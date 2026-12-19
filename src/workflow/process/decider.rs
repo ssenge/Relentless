@@ -52,7 +52,7 @@ pub fn pick(p: &Proc, l: &Ladder, ok: &Allowed, last: &str) -> Result<Option<(Ti
     if let Some(size) = ok.models.iter().find(|m| *m == "small").or(ok.models.first()) {
         step = step.model(p.settings.model(size).as_str());
     }
-    p.step(&step)?;
+    p.run(&step)?;
     p.attempt()?;
     let text = std::fs::read_to_string(&file).unwrap_or_default();
     let answer: Answer = serde_yaml::from_str(&text).unwrap_or_default();

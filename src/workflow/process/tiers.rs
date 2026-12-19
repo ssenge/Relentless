@@ -155,7 +155,7 @@ impl Proc {
 
     /// rlt's evaluator call on an evaluator (the flow derefs to it; named apart from a step's own `evaluator` here).
     pub(super) fn evaluator_now(&self, j: &Evaluator) -> Evaluation {
-        crate::driver::Relentless::evaluator(self, j)
+        crate::driver::Relentless::evaluate(self, j)
     }
 
     /// The tools' result, its checks met, before the step's critic too: a task with a script first that leaves nothing

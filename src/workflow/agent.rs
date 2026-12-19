@@ -32,7 +32,7 @@ impl Evaluators<'_> {
         }
         let mut last = None;
         for check in self.checks {
-            let evaluation = self.flow.evaluator(check);
+            let evaluation = self.flow.evaluate(check);
             if !evaluation.met() {
                 return Ok((evaluation, false));
             }
@@ -46,7 +46,7 @@ impl Evaluators<'_> {
             Some(e) => focused(self.flow, critic, e)?,
             None => critic.clone(),
         };
-        let evaluation = self.flow.evaluator(&critic);
+        let evaluation = self.flow.evaluate(&critic);
         // a critic that failed to run has no point to keep for the next approval: the result is not graded
         let by_critic = evaluation.error().is_none();
         Ok((evaluation, by_critic))
@@ -88,7 +88,7 @@ impl Flow {
         }
         // only a step that names what it reads can tell a refresh from a new task: one without inputs runs it whole
         let since = t.inputs.as_ref().and_then(|_| self.refreshing(&name));
-        let fresh = changed.is_none() && !self.replays_step(t.step.name.as_deref().unwrap_or(&name));
+        let fresh = changed.is_none() && !self.replays_run(t.step.name.as_deref().unwrap_or(&name));
         if let Some(why) = since.as_deref().filter(|_| fresh).and_then(|c| untouched(self, t, c)) {
             self.record(&name, "unchanged", true, &why);
             return Ok(Outcome::Unchanged);
@@ -113,7 +113,7 @@ impl Flow {
         let step = self.briefed(&name, &base, t, rubric.as_ref(), &cannot)?;
         // the checks marked `inline` also run at the worker's own stop (the attempt still holds them)
         let step = t.checks.iter().filter(|c| c.inline.is_some()).fold(step, |s, c| s.inline(&self.absolute_evaluator(c)));
-        let landed = self.step(&step)?.landed;
+        let landed = self.run(&step)?.landed;
         if landed == Landing::Nothing && since.is_some() {
             self.attempt()?;
             self.record(&name, "unchanged", true, "refreshed: the changes since its last result didn't concern it");
@@ -183,7 +183,7 @@ impl Flow {
     /// met, the step is done without a session; otherwise the worker gets what is left.
     fn first(&self, name: &str, t: &Task, evaluators: &Evaluators) -> Result<First, Fatal> {
         let Some(script) = &t.first else { return Ok(First::None) };
-        let evaluation = self.evaluator(script);
+        let evaluation = self.evaluate(script);
         super::git::commit(self.project(), &["."], &format!("{name}: its script"))?;
         let rest = |said: &str| First::Rest(format!(
             "## What a script did\n\nA script did what it could and wrote it into this step's results: keep it, \
@@ -265,7 +265,7 @@ impl Flow {
               -> Result<(Evaluation, bool), Fatal> {
         self.record(name, "round", false, evaluation.rationale());
         let disputed = self.scratch(&format!("{}-disputes-{round}.md", self.key_of(name)))?;
-        self.step(&with_lead(step, &format!(
+        self.run(&with_lead(step, &format!(
             "## Review to address\n\nYou already did this task; a reviewer checked your result and found the \
              points below. Fix each point that is right, and change nothing else. If you are sure a point is \
              wrong, leave it unchanged and write the point with your reason, in one sentence, to {}. A point \

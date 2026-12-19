@@ -16,8 +16,8 @@ fn main() -> std::process::ExitCode {
         let mut news = "This is the first attempt.".to_string();
         for attempt in 1..=5 {
             rlt.check_limits()?;
-            rlt.step(&fix.clone().news(news))?;      // a fresh agent session, staged on its own branch
-            let evaluation = rlt.evaluator(&tests);      // Relentless runs the evaluator, never the agent
+            rlt.run(&fix.clone().news(news))?;      // a fresh agent session, staged on its own branch
+            let evaluation = rlt.evaluate(&tests);      // Relentless runs the evaluator, never the agent
             if evaluation.met() {
                 rlt.attempt()?;                         // the attempt: the work is kept (the branch is merged)
                 return Ok(());

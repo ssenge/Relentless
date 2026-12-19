@@ -1,6 +1,6 @@
 # Workflow files
 
-Relentless is Rust: a workflow is a Rust program on the engine's calls (`step`, `evaluator`, `attempt`, …) and the
+Relentless is Rust: a workflow is a Rust program on the engine's calls (`run`, `evaluate`, `attempt`, …) and the
 [`relentless::workflow`](RUST_API.md#workflow-building-blocks-relentlessworkflow) blocks, with any control flow: `if`, the
 best of several tries, cycles, forks ([RUST_API.md](RUST_API.md)). A **workflow file** is the same thing as data: ONE
 form, whose `workflow:` key is a **term** of the algebra — atoms (an agent's work, a script, a human's gate, …) combined by
@@ -326,7 +326,7 @@ A timeout is not flow and not attempting: an evaluator slower than the run's `ev
 
 ⚠ It does not make an expensive evaluator cheap — in a loop every run-set evaluator runs after every verified
 step, so a 45-minute evaluator costs 45 minutes per step. Short-circuiting an expensive evaluator behind
-cheap ones is control flow, a Rust program's (`rlt.evaluator(&tests).met() && rlt.evaluator(&load).met()`); see
+cheap ones is control flow, a Rust program's (`rlt.evaluate(&tests).met() && rlt.evaluate(&load).met()`); see
 `examples/workflow.yaml`, which spells out that trade in full.
 
 ### Observe-only evaluators — `observe:`
@@ -1048,7 +1048,7 @@ trivy resolving a Maven `pom.xml`'s remote parents (`repo.maven.apache.org`). Re
 fails and its evaluators fail closed; list those hosts, or keep the run open, if you measure such projects.
 
 **The agent's own endpoint must be listed** — a worker that cannot reach its model is not confined, it
-is broken. rlt checks at startup (and the driver at `step()`) that every step's agent, and the ruler
+is broken. rlt checks at startup (and the driver at `run()`) that every step's agent, and the ruler
 when the run has rubric evaluators, can reach: Claude `api.anthropic.com` (or `ANTHROPIC_BASE_URL`'s host);
 Codex `api.openai.com` with an API key in the environment, `chatgpt.com` with a ChatGPT login (or
 `OPENAI_BASE_URL`'s host); Copilot `api.githubcopilot.com` and `api.github.com`. Missing ⇒ refused at
@@ -1207,7 +1207,7 @@ What each process sees:
   missing path, a file, an overlap with the project, a malformed or duplicate `as` (two names that map
   to the same variable count as duplicates), a `mode` other than `ro`, and an unconfined step.
 
-A Rust driver adds one with `Relentless::open(dir)?.context("~/kb/brain", "brain")`; `step()` then refuses an
+A Rust driver adds one with `Relentless::open(dir)?.context("~/kb/brain", "brain")`; `run()` then refuses an
 `Isolation::None` step.
 
 ### `workflow` — the term of the loop shape
@@ -1712,7 +1712,7 @@ A human's answer unblocks the **step**; an **evaluator** still owns the **evalua
 satisfy a goal directly — re-run the check that looks at the world:
 
 ```rust
-while !rlt.evaluator(&dns_ok).met() {
+while !rlt.evaluate(&dns_ok).met() {
     rlt.gate_bool("Create the A record for billing.prod. Done?")?;
 }
 ```
@@ -2068,7 +2068,7 @@ the sandbox works identically either way.
 
 The scratch does not last, so a file an evaluation cites there would be gone by the time someone asks
 why the attempt passed. After every verifying pass (the baseline, each verified session, each driver
-`rlt.evaluator()`), rlt **copies** each file in an evaluation's `evidence` list to
+`rlt.evaluate()`), rlt **copies** each file in an evaluation's `evidence` list to
 
 ```
 rlt/private/evidence/<run_id>/<session>/<evaluator>/<path>      # <session> is `baseline` for the baseline pass

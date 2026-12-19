@@ -1,4 +1,4 @@
-//! [`Atom`] — what a driver hands to `rlt.step(&s)`, and the TEMPLATE mechanism that keeps a
+//! [`Atom`] — what a driver hands to `rlt.run(&s)`, and the TEMPLATE mechanism that keeps a
 //! family of steps from repeating its own protections.
 //!
 //! # The merge rules, in one place
@@ -98,7 +98,7 @@ impl Atom {
     /// An UNNAMED step — a family's shared shape. This is YAML's `defaults:` block, except YAML has
     /// exactly one and a driver can have as many families as its workflow has kinds of step.
     ///
-    /// A template is never runnable: `rlt.step()` takes a named step, and the way to name one is
+    /// A template is never runnable: `rlt.run()` takes a named step, and the way to name one is
     /// [`Atom::create`].
     pub fn template() -> Atom {
         Atom::default()
@@ -164,7 +164,7 @@ impl Atom {
     /// The step's role text, from a FILE (relative to `rlt/`, or absolute) — the twin of YAML's
     /// per-step `role_prompt_file:`. Read at EVERY session start and hashed into
     /// `rlt/private/prompts.jsonl`, like [`Atom::prompt_file`]. Replaces a [`Atom::role_prompt`]
-    /// the template set; `rlt.step()` refuses a step with both, or an unreadable file.
+    /// the template set; `rlt.run()` refuses a step with both, or an unreadable file.
     pub fn role_prompt_file(mut self, rel: impl Into<String>) -> Atom {
         self.role_prompt_file = Some(rel.into());
         self.role_prompt = None;
@@ -181,7 +181,7 @@ impl Atom {
     /// The step's task text, from a FILE (relative to `rlt/`, or absolute) — the twin of YAML's
     /// `prompt_file:`. Read at EVERY session start, so an edit applies from the next session, and
     /// its SHA-256 is recorded per session in `rlt/private/prompts.jsonl`. Replaces a
-    /// [`Atom::prompt`] the template set; `rlt.step()` refuses a step with both, or an unreadable file.
+    /// [`Atom::prompt`] the template set; `rlt.run()` refuses a step with both, or an unreadable file.
     pub fn prompt_file(mut self, rel: impl Into<String>) -> Atom {
         self.prompt_file = Some(rel.into());
         self.prompt = None;
@@ -241,7 +241,7 @@ impl Atom {
     /// [`Evaluator::max_blocks`] says). A script or a command evaluator, with Claude Code as the agent; any other agent runs
     /// without it, and the step says so.
     ///
-    /// An inline evaluator is a nudge, not the contract: ask the same evaluator at the attempt (`rlt.evaluator(&v)` before `rlt.attempt()`), which
+    /// An inline evaluator is a nudge, not the contract: ask the same evaluator at the attempt (`rlt.evaluate(&v)` before `rlt.attempt()`), which
     /// is where work is kept or rolled back.
     pub fn inline(mut self, evaluator: &Evaluator) -> Atom {
         self.inline.push(evaluator.clone().inline());

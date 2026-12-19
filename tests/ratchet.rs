@@ -339,10 +339,10 @@ fn a_driver_ratchet_keeps_improvements_and_rolls_back_regressions() {
     // higher is better: every session's work is an improvement.
     let (tmp, size) = driver_project();
     let rlt = Relentless::open(tmp.path()).unwrap().ratchet("size", Ratchet::up(0.0));
-    assert_eq!(rlt.evaluator(&size).value(), Some(0.0), "the pre-step ask IS the baseline");
+    assert_eq!(rlt.evaluate(&size).value(), Some(0.0), "the pre-step ask IS the baseline");
     assert_eq!(rlt.attempt_state().reference("size"), Some(0.0));
-    rlt.step(&work()).unwrap();
-    rlt.evaluator(&size);
+    rlt.run(&work()).unwrap();
+    rlt.evaluate(&size);
     assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept);
     assert_eq!(rlt.attempt_state().reference("size"), Some(1.0), "the improvement is the new reference");
     drop(rlt);
@@ -350,9 +350,9 @@ fn a_driver_ratchet_keeps_improvements_and_rolls_back_regressions() {
     // lower is better: the same work is a regression beyond tolerance 0 …
     let (tmp, size) = driver_project();
     let rlt = Relentless::open(tmp.path()).unwrap().ratchet("size", Ratchet::down(0.0));
-    rlt.evaluator(&size);
-    rlt.step(&work()).unwrap();
-    rlt.evaluator(&size);
+    rlt.evaluate(&size);
+    rlt.run(&work()).unwrap();
+    rlt.evaluate(&size);
     assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::RolledBack);
     let st = rlt.attempt_state();
     assert_eq!((st.rollbacks, st.consecutive_rollbacks, st.reference("size")), (1, 1, Some(0.0)));
@@ -364,9 +364,9 @@ fn a_driver_ratchet_keeps_improvements_and_rolls_back_regressions() {
     // … and within tolerance 1 it is kept.
     let (tmp, size) = driver_project();
     let rlt = Relentless::open(tmp.path()).unwrap().ratchet("size", Ratchet::down(1.0));
-    rlt.evaluator(&size);
-    rlt.step(&work()).unwrap();
-    rlt.evaluator(&size);
+    rlt.evaluate(&size);
+    rlt.run(&work()).unwrap();
+    rlt.evaluate(&size);
     assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept);
 }
 
@@ -376,8 +376,8 @@ fn a_driver_seed_holds_the_first_attempt() {
     let (tmp, size) = driver_project();
     let rlt = Relentless::open(tmp.path()).unwrap().ratchet("size", Ratchet::up(0.0).baseline(5.0));
     assert_eq!(rlt.attempt_state().reference("size"), Some(5.0), "seeded before the run even started");
-    rlt.step(&work()).unwrap();
-    assert_eq!(rlt.evaluator(&size).value(), Some(1.0));
+    rlt.run(&work()).unwrap();
+    assert_eq!(rlt.evaluate(&size).value(), Some(1.0));
     assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::RolledBack, "1 is below the seeded 5");
 }
 
@@ -390,15 +390,15 @@ fn a_resumed_driver_restores_the_reference_as_of_the_last_kept_attempt() {
     let dir = tmp.path();
     let open = |resume: bool| Relentless::open_with(dir, Opts { resume }).unwrap().ratchet("size", Ratchet::down(1.0));
     let flow_to_kept = |rlt: &Relentless| {
-        rlt.evaluator(&size);
-        rlt.step(&work()).unwrap();
-        rlt.evaluator(&size);
+        rlt.evaluate(&size);
+        rlt.run(&work()).unwrap();
+        rlt.evaluate(&size);
         assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::Kept, "1 is within tolerance 1 of 0");
     };
     let regress = |rlt: &Relentless| {
-        rlt.step(&work()).unwrap();
-        rlt.step(&work()).unwrap();
-        rlt.evaluator(&size);
+        rlt.run(&work()).unwrap();
+        rlt.run(&work()).unwrap();
+        rlt.evaluate(&size);
         assert_eq!(rlt.attempt().unwrap(), AttemptOutcome::RolledBack, "3 is 2 worse than 1");
     };
 

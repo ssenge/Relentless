@@ -85,11 +85,11 @@ fn second_attempt(evaluator: &Evaluator) -> (Evaluation, AttemptOutcome) {
     let d = project();
     script(d.path(), "lint.sh", AT_MOST_ONE);
     let rlt = Relentless::open(d.path()).unwrap();
-    rlt.step(&work()).unwrap();
-    assert!(rlt.evaluator(evaluator).met());
+    rlt.run(&work()).unwrap();
+    assert!(rlt.evaluate(evaluator).met());
     assert!(matches!(rlt.attempt().unwrap(), AttemptOutcome::Kept));
-    rlt.step(&work()).unwrap();
-    let evaluation = rlt.evaluator(evaluator);
+    rlt.run(&work()).unwrap();
+    let evaluation = rlt.evaluate(evaluator);
     (evaluation, rlt.attempt().unwrap())
 }
 
@@ -117,7 +117,7 @@ fn an_observed_pass_is_recorded_as_met() {
     let d = project();
     script(d.path(), "ok.sh", "#!/bin/sh\necho '{\"met\": true, \"rationale\": \"fine\"}'\n");
     let rlt = Relentless::open(d.path()).unwrap();
-    let evaluation = rlt.evaluator(&Evaluator::script("ok", "ok.sh").observe());
+    let evaluation = rlt.evaluate(&Evaluator::script("ok", "ok.sh").observe());
     assert_eq!((evaluation.met(), evaluation.observed), (true, Some(true)));
     let ledger = std::fs::read_to_string(relentless::paths::calls_jsonl(d.path())).unwrap();
     assert!(ledger.contains("\"observed\":true"), "the ledger records the observation:\n{ledger}");
@@ -156,7 +156,7 @@ fn an_inline_evaluated_step_gets_a_stop_hook_that_blocks_a_limited_number_of_tim
     script(d.path(), "tests.sh", NOT_YET);
     let rlt = Relentless::open(d.path()).unwrap();
     let tests = Evaluator::script("tests", "tests.sh").max_blocks(2);
-    rlt.step(&work().inline(&tests)).unwrap();
+    rlt.run(&work().inline(&tests)).unwrap();
     let command = hook_command(d.path());
     assert!(command.contains(" inline-hook --spec "), "{command}");
     for _ in 0..2 {
@@ -173,10 +173,10 @@ fn a_met_inline_evaluator_blocks_nothing_and_a_step_without_one_has_no_hook() {
     let d = project();
     script(d.path(), "tests.sh", "#!/bin/sh\necho '{\"met\": true, \"rationale\": \"ok\"}'\n");
     let rlt = Relentless::open(d.path()).unwrap();
-    rlt.step(&work().inline(&Evaluator::script("tests", "tests.sh"))).unwrap();
+    rlt.run(&work().inline(&Evaluator::script("tests", "tests.sh"))).unwrap();
     assert_eq!(stop(&hook_command(d.path()), d.path()), "");
     let _ = std::fs::remove_file(args_log(d.path()));
-    rlt.step(&work()).unwrap();
+    rlt.run(&work()).unwrap();
     let args = std::fs::read_to_string(args_log(d.path())).unwrap();
     assert!(!args.contains("--settings"), "no inline evaluator, no hook:\n{args}");
 }
@@ -189,7 +189,7 @@ fn a_rubric_and_a_metric_inline_evaluator_travel_in_the_spec() {
     let rlt = Relentless::open(d.path()).unwrap();
     let rubric = Evaluator::rubric("spec", "spec.md").inline();
     let metric = Evaluator::metric("cc", relentless::metrics::MetricEvaluator::new("complexity.cyclomatic").max(10.0)).max_blocks(1);
-    rlt.step(&work().inline(&rubric).inline(&metric)).unwrap();
+    rlt.run(&work().inline(&rubric).inline(&metric)).unwrap();
     let args = std::fs::read_to_string(args_log(d.path())).unwrap();
     let settings = args.lines().skip_while(|l| *l != "--settings").nth(1).unwrap_or_else(|| panic!("no --settings:\n{args}"));
     let command = hook_command(d.path());
@@ -206,7 +206,7 @@ fn a_rubric_and_a_metric_inline_evaluator_travel_in_the_spec() {
 fn an_evaluator_that_cannot_run_inline_leaves_the_step_without_it() {
     let d = project();
     let rlt = Relentless::open(d.path()).unwrap();
-    rlt.step(&work().inline(&Evaluator::native("n", |_| Evaluation::binary(true)))).unwrap();
+    rlt.run(&work().inline(&Evaluator::native("n", |_| Evaluation::binary(true)))).unwrap();
     let args = std::fs::read_to_string(args_log(d.path())).unwrap();
     assert!(!args.contains("--settings"), "{args}");
 }

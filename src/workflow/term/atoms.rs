@@ -23,6 +23,21 @@ pub struct Contract {
     pub writes: Option<Vec<String>>,
 }
 
+impl Contract {
+    /// This contract with `condition` (the condition language: `tests_pass AND lint_clean`) added to its precondition.
+    pub fn pre(mut self, condition: impl Into<String>) -> Contract {
+        self.precondition.push(Condition(condition.into()));
+        self
+    }
+
+    /// This contract with `check` added to its postcondition: an evaluator's name (one given to the run, or a file of
+    /// `rlt/evaluators/`), else a command that is met when it exits 0.
+    pub fn post(mut self, check: impl Into<String>) -> Contract {
+        self.postcondition.push(Check::Command(check.into()));
+        self
+    }
+}
+
 /// What must keep holding: evaluators that stay met, numbers that must not get worse, no regression of what was met,
 /// and paths nobody changes.
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]

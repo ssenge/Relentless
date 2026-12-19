@@ -289,7 +289,7 @@ pub(super) fn exec(p: &Proc, step: &Step, item: Option<Item>) -> Result<(), Fata
     let done = kind(p, &ctx);
     if let (Err(_), Some(command)) = (&done, &step.on_fail) {
         // the step ends the run unmet: what it left up (a deployment) is taken down before the error goes on
-        let said = p.run(&ctx, command).map_or_else(|e| e.to_string(), |o| o.lines().last().unwrap_or_default().to_string());
+        let said = p.run_command(&ctx, command).map_or_else(|e| e.to_string(), |o| o.lines().last().unwrap_or_default().to_string());
         eprintln!("{}: on_fail: {said}", ctx.label);
     }
     done?;
@@ -338,8 +338,13 @@ fn items_file(p: &Proc, step: &Step) -> Option<String> {
 pub(super) fn items(p: &Proc, step: &Step) -> Result<Vec<Item>, Fatal> {
     let spec = step.items.as_ref().ok_or_else(|| anyhow!("step `{}`: an `each` needs `items`", step.id))?;
     let file = template::render(&spec.file, &p.shared.vars).map_err(|e| anyhow!("step `{}`: {e}", step.id))?;
-    let text = std::fs::read_to_string(p.project.join(&file)).map_err(|e| anyhow!("step `{}`: {file}: {e}", step.id))?;
-    let doc: serde_yaml::Value = serde_yaml::from_str(&text).map_err(|e| anyhow!("step `{}`: {file}: {e}", step.id))?;
+    items_in(&p.project, &file, spec).map_err(|e| anyhow!("step `{}`: {e}", step.id).into())
+}
+
+/// The items `spec` names in `file` (relative to `project`): in the order its `list` gives, else in file order.
+pub fn items_in(project: &std::path::Path, file: &str, spec: &crate::workflow::process::format::Items) -> Result<Vec<Item>, String> {
+    let text = std::fs::read_to_string(project.join(file)).map_err(|e| format!("{file}: {e}"))?;
+    let doc: serde_yaml::Value = serde_yaml::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
     let (list_key, items_key, id_key) = (spec.list.as_deref(), spec.items.as_deref().unwrap_or("units"), spec.key.as_deref().unwrap_or("id"));
     let all: Vec<&serde_yaml::Value> = doc.get(items_key).and_then(|v| v.as_sequence()).into_iter().flatten().collect();
     let id_of = |v: &serde_yaml::Value| v.get(id_key).and_then(|i| i.as_str()).map(String::from);
@@ -349,8 +354,7 @@ pub(super) fn items(p: &Proc, step: &Step) -> Result<Vec<Item>, Fatal> {
     };
     let mut out = vec![];
     for (i, key) in order.iter().enumerate() {
-        let value = all.iter().find(|v| id_of(v).as_deref() == Some(key.as_str()))
-            .ok_or_else(|| anyhow!("step `{}`: {file}: no item `{key}`", step.id))?;
+        let value = all.iter().find(|v| id_of(v).as_deref() == Some(key.as_str())).ok_or_else(|| format!("{file}: no item `{key}`"))?;
         out.push(Item { key: key.clone(), vars: item_vars(key, value), last: i + 1 == order.len() });
     }
     Ok(out)

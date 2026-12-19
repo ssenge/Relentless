@@ -113,7 +113,7 @@ impl Proc {
     fn examined(&self, ctx: &Ctx) -> Result<Option<String>, Fatal> {
         let examinee = self.worker_of(ctx, "examinee", ctx.step.examinee.as_ref())?;
         let run = |step: &crate::driver::Atom| -> Result<Option<String>, Fatal> {
-            self.step(&self.standing(ctx, step)?)?;
+            self.run(&self.standing(ctx, step)?)?;
             self.attempt()?;
             Ok(self.check(&ctx.label, When::After).err())
         };
@@ -139,7 +139,7 @@ impl Proc {
         let step = with_lead(&repairer, &format!("## What the exam found\n\n{found}\n\n## The checks\n\nEach prints its \
             evaluation as its last line; the last one reruns the examinee's task commands, so you can see a failure for \
             yourself. Run them before you finish:\n\n{}\n\nThe disputes file: `{}`.", listed.join("\n"), disputes.display()))?;
-        self.step(&self.standing(ctx, &step)?)?;
+        self.run(&self.standing(ctx, &step)?)?;
         let kept = matches!(self.attempt()?, AttemptOutcome::Kept);
         let disputed = std::fs::read_to_string(&disputes).unwrap_or_default();
         Ok(match (disputed.trim(), kept) {

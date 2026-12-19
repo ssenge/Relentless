@@ -115,7 +115,7 @@ fn fail_from(flow: &Flow, name: &str, why: &str, again: Option<Again>, base: Opt
     let step = with_section(&flow.absolute(force), &brief(flow, name, why, &file, again.is_some()))?;
     flow.flush()?;
     let head = super::git::git_out(flow.project(), &["rev-parse", "HEAD"]).unwrap_or_default();
-    flow.step(&step)?;
+    flow.run(&step)?;
     flow.attempt()?;
     let a = answer(&file);
     match (a.outcome.as_str(), again) {

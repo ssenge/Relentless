@@ -75,6 +75,8 @@ pub enum Workflow {
     Each { id: Option<String>, name: Option<String>, lanes: Option<Parallel>, items_source: Items, body: Box<Workflow> },
     /// the body as one attempt: kept when `keep_if` holds, else rolled back
     Attempt { body: Box<Workflow>, keep_if: Option<Condition> },
+    /// a Rust function with its contract (built in Rust only: a workflow file cannot name one)
+    Func(Box<super::func::Func>),
 }
 
 /// A term node as a mapping: every key any head takes; [`Workflow::from_map`] checks which go together.

@@ -78,9 +78,9 @@ pub fn load(dir: &Path) -> Result<Resume> {
 
 /// The walk position a `step` record carries in its label.
 fn walk_of(r: &CallRecord) -> Option<(usize, u32, String)> {
-    let CallRecord::Step { label, outcome, .. } = r else { return None };
+    let CallRecord::Run { label, outcome, .. } = r else { return None };
     let (idx, reps) = parse_label(label)?;
-    Some((idx, reps, outcome.step.clone()))
+    Some((idx, reps, outcome.atom.clone()))
 }
 
 /// The label a YAML `step` record carries: where the walk stood after dispatching it.
@@ -132,7 +132,7 @@ pub fn record(st: &mut LoopState, outcome: &AtomOutcome) -> Result<()> {
     let (idx, reps) = st.cursor.position();
     let ts = crate::util::now_epoch();
     let mut ord = st.ext.get::<Ledger>().ord;
-    let step = CallRecord::Step { ord, label: label(idx, reps), outcome: outcome.clone(), ts };
+    let step = CallRecord::Run { ord, label: label(idx, reps), outcome: outcome.clone(), ts };
     crate::core::calls::append(&st.dir, &step)?;
     ord += 1;
     if verified {
@@ -162,7 +162,7 @@ mod tests {
 
     fn step(ord: u64, name: &str, label: &str, session: u32) -> CallRecord {
         let outcome = AtomOutcome {
-            step: name.into(),
+            atom: name.into(),
             session,
             landed: Landing::Base,
             evaluations: vec![],
@@ -173,7 +173,7 @@ mod tests {
             agent_session: None,
             attempts: 1,
         };
-        CallRecord::Step { ord, label: label.into(), outcome, ts: 0 }
+        CallRecord::Run { ord, label: label.into(), outcome, ts: 0 }
     }
 
     /// The walk resumes from the last step BEFORE the truncation point, and the attempt state from

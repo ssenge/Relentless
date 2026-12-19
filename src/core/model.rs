@@ -178,7 +178,7 @@ impl Evaluation {
     // ---- readers ----
     //
     // The fields are `pub` and stay `pub` (this crate has no facade); these exist because a driver
-    // reads an evaluation inline — `if rlt.evaluator(&x).met()` — where a field access on a temporary reads
+    // reads an evaluation inline — `if rlt.evaluate(&x).met()` — where a field access on a temporary reads
     // worse, and because `value_or` has no field twin.
 
     /// Did the evaluator say GOOD? On the driver path `met` ALWAYS means good — `attempt()`'s regression
@@ -195,7 +195,7 @@ impl Evaluation {
     }
 
     /// The ONE flattening helper. `d` is the DRIVER's stated fallback, at the call site, instead of
-    /// a fabrication buried in the library: `if rlt.evaluator(&survey).value_or(0.0) >= 85.0 { … }`.
+    /// a fabrication buried in the library: `if rlt.evaluate(&survey).value_or(0.0) >= 85.0 { … }`.
     pub fn value_or(&self, d: f64) -> f64 {
         self.value.unwrap_or(d)
     }
@@ -230,7 +230,7 @@ impl Evaluation {
 /// # What it can reach
 ///
 /// Committed repo state (`dir`, `read`, `diff`) and rlt's own ledger (`previous`, `history`), plus
-/// the other evaluators — through the SAME lazy per-step cache `rlt.evaluator()` uses, so asking for an
+/// the other evaluators — through the SAME lazy per-step cache `rlt.evaluate()` uses, so asking for an
 /// unconsulted evaluator RUNS it, memoized, with its spend charged exactly as a direct ask would be.
 /// That is the price of `met`/`evaluation` returning non-`Option` values, and it is the right price:
 /// the alternative is fabricating an evaluation. Recursion (an evaluator asking for itself, directly or
