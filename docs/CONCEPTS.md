@@ -53,16 +53,15 @@ workflow, so it can be named, imported, and combined again.
 | **condition** | a condition a human makes true outside the run (the run records it and goes on; its contract is still checked) |
 | **exam** | an examinee, a grader and a repairer, in rounds |
 | **skip** | a place kept in the order, not run (planned work) |
-| **Rust function** | any `Fn(&Relentless) -> Result<bool, Fatal>` with a contract (Rust only) |
 
 ### Combinators
 
 | Combinator | Meaning |
 |---|---|
-| `seq` | the terms in order; with an `id` and a `name`, a phase |
+| `seq` | the terms in order; with an `id` and a `name`, a phase; its `reads`, at the top, are what the workflow reads from outside |
 | `choice` | **ordered**: each term an attempt, tried first to last until one meets its condition (a cheap agent first, a stronger one when it fails) |
 | `until` | the term again and again until a condition holds, at most `max` times |
-| `when` | the term only when a condition holds (`else`: another term) |
+| `when` | the term only when a condition holds (`otherwise`: another term) |
 | `par` | different terms at once, each as a lane in a worktree of its own |
 | `each` | the same term once per item of a list (at once with `lanes`) |
 | `attempt` | the term as one attempt: **kept** when `keep_if` holds, else **rolled back** |
@@ -87,14 +86,15 @@ Each atom carries a **contract**, checked by rlt wherever the atom runs, never l
 
 An **evaluator** measures one thing: a script, a rubric an agent grades against, a metric of the code, a command. Run,
 it gives an **evaluation** (`met`, a `value`, a `rationale`, evidence). A **condition** is an expression over
-evaluations (`tests AND docs`, `coverage.value >= 80`, `count_met(quality) >= 2`, `over_budget`); `until`, `when`,
+evaluations (`tests AND docs`, `coverage >= 80`, `count_met(quality) >= 2`, `over_budget`); `until`, `when`,
 `keep_if`, postconditions and `abort_if` are all conditions. Good evaluators are built on quantifiable goals: "`solve(Y)`
 returns `X`", "18 of 28 benchmarks pass", "`f(x)` runs in under 200 ms". A vague Definition of Done such as "make the code
 nicer" gives an LLM-based assessment far too much slack, and is easily gamed.
 
 ### Attempt, repair, round
 
-An **attempt** is the unit of keep or roll back: the work of a span sits on its own git branch until its conditions
+An **attempt** is the unit of keep or roll back; every atom is one of its own, and `attempt` makes one of several. The
+work of a span sits on its own git branch until its conditions
 decide; met, it is merged, unmet, it is discarded and the reason goes back. An agent atom's own fix **round** is the next
 session of the same atom with that reason. When an atom's rounds are spent, the **repair** finds the cause: it repairs in
 place, re-enters an earlier atom with a note, or asks a human.
@@ -131,7 +131,7 @@ respond to what the run learned** rather than constants chosen up front.
 In Relentless that is Rust, the general case ([the Rust API](RUST_API.md)), and the cost lever is not rhetorical:
 
 ```rust
-if rlt.evaluate(&tests).met() && rlt.evaluate(&load).met() { rlt.attempt()?; }
+if tests.met()? && load.met()? { ship.run()?; }
 ```
 
 `&&` short-circuits, so the 40-minute load test never runs on a red build. A postcondition does the same: it asks its
@@ -150,7 +150,8 @@ syntax, then variables, and arrives at a bad programming language with no type c
 for control flow already exist.
 
 So the whole orchestration (atoms, combinators, contracts, the Definition of Done) is **committed source**: a **Rust
-program you can unit-test**, in direct style (`a(); b();`) with any control flow or as a term of `relentless::algebra`; or a
+program you can unit-test**, on one type, `Workflow`: in direct style (`a.run()?; b.run()?;`) with any control flow, or as a
+term (`a >> b`, `a | b`); or a
 **workflow file**, the same term in YAML, which is the special case for workflows that need no Rust. A prompt in someone's
 terminal history is not reproducible; this is. It is also why the evaluators are incorruptible: they are committed, so a
 run that tampers with one is rolled back to the version in git.

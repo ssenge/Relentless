@@ -34,10 +34,10 @@ the special case; both are the same thing: a **term** of atoms and combinators.
 
 | | |
 |---|---|
-| **Atoms** | `agent` (an agent's work, with its own fix rounds) · `script` (a command) · `gate` (a human decision) · `condition` (made true by a human outside the run) · `exam` · `skip` · a Rust function |
+| **Atoms** | `agent` (an agent's work, with its own fix rounds) · `script` (a command) · `gate` (a human decision) · `condition` (made true by a human outside the run) · `exam` · `skip` |
 | **Combinators** | `seq` (in order) · `choice` (ordered tries until one holds) · `until` (again until a condition holds) · `when` (only if) · `par` (at once, in lanes) · `each` (once per item) · `attempt` (keep or roll back) · `import` (an export of a module) |
 | **Contract** | per atom: `precondition`, `postcondition`, `invariant`, and its frame: `reads`, `writes` |
-| **Conditions** | evaluator → evaluation (`met`, `value`, `rationale`) → condition: `"tests AND docs"`, `coverage.value >= 80`, `over_budget` |
+| **Conditions** | evaluator → evaluation (`met`, `value`, `rationale`) → condition: `"tests AND docs"`, `coverage >= 80` (its value), `over_budget` |
 
 A term is a workflow, so a term can be named, exported by a module, imported and combined again. The concepts:
 [docs/CONCEPTS.md](docs/CONCEPTS.md).
@@ -57,64 +57,50 @@ else
 fi
 ```
 
-Rust in direct style: run the agent atom, evaluate, keep the attempt or send the reason back (`examples/fix_add.rs`):
+Rust in direct style: one type, `Workflow`, for an atom and for a term of atoms; `.run()` runs any of them on the project
+in the current directory, `?` passes an ending on (`examples/fix_add.rs`):
 
 <!-- example: examples/fix_add.rs -->
 ```rust
 use relentless::prelude::*;
 
-fn main() -> std::process::ExitCode {
-    relentless::driver::run(|| {
-        let rlt = Relentless::open(".")?;
-        let tests = Evaluator::script("tests", "rlt/evaluators/tests.sh");
-        let fix = Atom::new("fix").prompt("Fix add.py so that `python3 add.py` prints 3. Change only add.py.");
-
-        let mut news = "This is the first attempt.".to_string();
-        for attempt in 1..=5 {
-            rlt.check_limits()?;
-            rlt.run(&fix.clone().news(news))?;      // a fresh agent session, staged on its own branch
-            let evaluation = rlt.evaluate(&tests);      // Relentless runs the evaluator, never the agent
-            if evaluation.met() {
-                rlt.attempt()?;                         // the attempt: the work is kept (the branch is merged)
-                return Ok(());
-            }
-            news = format!("Attempt {attempt} did not pass: {}", evaluation.rationale);   // the reason goes back
-        }
-        rlt.block("add.py is still wrong after five attempts: a human is needed")?;
-        Ok(())
-    })
+#[relentless::main]
+fn main() -> Outcome {
+    let fix = agent("Fix add.py so that `python3 add.py` prints 3. Change only add.py.").id("fix");
+    match fix.until("tests").max(5).run() {
+        Err(Fatal::Unmet(_)) => block("add.py is still wrong after five rounds: a human is needed"),
+        done => done,
+    }
 }
 ```
 
-Any Rust control flow works: `if`, best of N, cycles, `fork()`/`merge()` with rayon ([`examples/graph.rs`](examples/graph.rs),
-[`examples/forks.rs`](examples/forks.rs)). The same workflows can also be built as a term with `relentless::algebra`
-(`>>` is `seq`, `|` is `choice`) and run by `rlt.run_workflow(&term)`: three tries, each an attempt, the first that
-meets both evaluators kept, then a human (`examples/algebra.rs`):
+The agent runs again until `tests` is met, at most five rounds, each round an attempt of its own: kept when nothing
+regressed, else rolled back. Any Rust control flow works: `if`, best of N, cycles, `evaluator("tests").met()?`
+([`examples/graph.rs`](examples/graph.rs)), forks ([`examples/forks.rs`](examples/forks.rs)). The same workflows are terms
+too (`>>` is `seq`, `|` is `choice`): three tries, each an attempt, the first that meets both evaluators kept, then a
+human (`examples/algebra.rs`):
 
 <!-- example: examples/algebra.rs -->
 ```rust
 use relentless::prelude::*;
 
-fn main() -> std::process::ExitCode {
-    relentless::driver::run(|| {
-        let quick = Evaluator::script("tests", "rlt/evaluators/tests.sh");
-        let slow = Evaluator::script("no-literal", "rlt/evaluators/no_literal.sh");   // in a real project: the full suite
-        let mut rlt = Relentless::open(".")?.evaluators([quick, slow]);
-        let fix = Atom::new("fix").prompt("Fix add.py so that `python3 add.py` prints 3 by adding the numbers. Change only add.py.");
-        let passes = Contract::default().post("tests").post("no-literal");
-        let try_fix = || agent(fix.clone(), passes.clone());
-        let human = func("human", Contract::default(), |rlt| rlt.block("none of three tries passed: a human is needed").map(|_| true));
-
-        let workflow = try_fix() | try_fix() | try_fix() | human;
-        rlt.run_workflow(&workflow)?;
-        Ok(())
-    })
+#[relentless::main]
+fn main() -> Outcome {
+    let try_fix = || {
+        agent("Fix add.py so that `python3 add.py` prints 3 by adding the numbers. Change only add.py.")
+            .id("fix").postcondition("tests").postcondition("no_literal")
+    };
+    match (try_fix() | try_fix() | try_fix()).run() {
+        Err(Fatal::Unmet(_)) => block("none of three tries passed: a human is needed"),
+        done => done,
+    }
 }
 ```
 
 ## The same in YAML
 
-A workflow file is run-level settings plus `workflow:`, the term. The fix as a loop, in a file of any name
+A workflow file is `workflow:`, the term, plus run-level settings where they are wanted; every key is a word of Rust's
+too. The fix as a loop, in a file of any name
 (`rlt/loop.yaml`, its evaluator next to it in `rlt/evaluators/tests.sh`):
 
 ```yaml
@@ -127,6 +113,19 @@ workflow:
 
 ```bash
 rlt run rlt/loop.yaml
+```
+
+The demo, in both forms: an agent fixes `add.py` until the tests pass and it reads well, then a human approves
+(`examples/demo.rs`, `examples/demo/workflow.yaml`, no `roles`, no history, nothing but the workflow):
+
+```yaml
+workflow:
+  seq:
+  - until: "tests AND readability >= 80"
+    max: 3
+    do:
+      agent: { prompt_file: "prompts/fix.md", writes: ["add.py"] }
+  - gate: { question: "Approve the change to add.py?" }
 ```
 
 A named `seq` (a phase) of an agent atom with its postcondition and a review by a second agent, then a gate where a
@@ -181,7 +180,7 @@ workflow:
     - import: app.sign
 ```
 
-In Rust: `rlt.modules([..])` and `import("greet.hello")`. A module imports only from its declared dependencies, and
+In Rust: `Relentless::modules([..])` and `import("greet.hello")`. A module imports only from its declared dependencies, and
 there are no cycles; `rlt check` enforces both.
 
 ## Install
@@ -219,7 +218,7 @@ You need `git` and one coding agent CLI that can run headless: [Claude Code](htt
 |---|---|
 | [docs/CONCEPTS.md](docs/CONCEPTS.md) | the algebra and the ideas behind it |
 | [docs/GUIDE.md](docs/GUIDE.md) | the full walkthrough |
-| [docs/RUST_API.md](docs/RUST_API.md) | the Rust API: atoms, evaluators, terms, forks, gates, modules, resume |
+| [docs/RUST_API.md](docs/RUST_API.md) | the Rust API: `Workflow`, evaluators, gates, run settings, forks, modules, resume |
 | [docs/WORKFLOW_FILES.md](docs/WORKFLOW_FILES.md) | workflow files: every key, atoms, combinators, contracts, the repair, scenarios |
 | [docs/BACKENDS.md](docs/BACKENDS.md) | adding an agent backend |
 | [AGENTS.md](AGENTS.md) | the reference for an agent working on this repository |

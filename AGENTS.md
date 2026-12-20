@@ -13,9 +13,9 @@ part. Each agent atom runs in a **fresh session** on its own git branch, and the
 
 **The vocabulary** (use these words; the old ones are gone, `tests/names.rs` enforces it):
 - **atoms**: `agent` (its own fix **rounds**, bounded by `max`), `script`, `gate` (a **human decision**), `condition`
-  (made true by a human outside the run), `exam`, `skip`, a Rust function (`Workflow::Func`).
+  (made true by a human outside the run), `exam`, `skip`.
 - **combinators**: `seq` (with `id` + `name`: a phase), `choice` (ORDERED tries, each an attempt, until one holds),
-  `until` (+ `max`), `when` (+ `else`), `par` (lanes), `each` (once per item), `attempt` (+ `keep_if`), `import`
+  `until` (+ `max`), `when` (+ `otherwise`), `par` (lanes), `each` (once per item), `attempt` (+ `keep_if`), `import`
   (`<module>.<export>`, dot separator, one word in Rust and YAML).
 - **contract** of an atom: `precondition`, `postcondition`, `invariant` (`conditions`, `ratchet`, `no_regression`,
   `protected`), and its **frame**: `reads`, `writes`.
@@ -26,14 +26,20 @@ part. Each agent atom runs in a **fresh session** on its own git branch, and the
   unchanged is **refreshed** (its postcondition asked, not rerun) or else **stale** (rerun).
 - **module** (a folder with `module.yaml`), **export**, **slot** (an export's parameter, filled by the caller).
 
-**Rust is the general case, YAML a special case of it.** A workflow is a Rust program on the engine's calls (`run`,
-`evaluate`, `attempt`, `rollback`, `gate_bool`/`gate_choose`/`gate_input`, `fork`, `merge`, `block`, `import`) in direct
-style (`a(); b();`, any control flow), or a term built with `relentless::algebra` (`seq`, `until`, `choice`, `>>`, `|`,
-`func`, `import`) and run by `rlt.run_workflow(&term)`. A YAML **workflow file** is run-level settings + `workflow:`, the
-same term (`src/workflow/term/`). `rlt run <file>` LOWERS it onto one of two interpreters: a top-level `until` over atom
-names (the **loop shape**) → **the loop engine** (`crate::loop_engine`); every other shape → **the runner**
-(`crate::workflow::runner`); a shape neither runs → a `rlt check` error "not interpretable yet" at its path. A workflow
-file has any name and place (`rlt/loop.yaml`, `release_v3.yaml`).
+**Rust is the general case, YAML a special case of it.** ONE type, `Workflow` (`src/algebra/`), is an atom or a term:
+constructors `agent(prompt)` (a `.md` path is a prompt file, else text), `script(cmd)`, `gate(question)`,
+`condition(check)`, `exam(..)`, `skip(id)`, `import(name)`, `seq`, `choice`, `until`, `when`, `par`, `each`, `attempt`, `>>`
+(seq), `|` (choice); builder methods named as the YAML keys (`.writes`, `.until`, `.max`, `.role`, …; `KEYS`/`HEADS`/`ARGS`
+in `src/algebra/keys.rs`, held to the schema by `tests/symmetry.rs`). `w.run()` runs any workflow on the thread's run
+(`driver::current`: the one `Relentless::enter` made current, else the cwd); it returns `Outcome` (`Result<(), Fatal>`,
+`Fatal::Unmet` when not met). `#[relentless::main]` (the `macros/` crate) on `fn main() -> Outcome` ends the run with the
+exit code. `evaluator(name).met()?`/`.value()?`, `gate(q).choose(&opts)?`/`.input()?`, `block(reason)`. Every atom is an
+attempt of its own (`term_atom`), unless a `choice`/`attempt` spans it. A YAML **workflow file** is run-level settings +
+`workflow:`, the same term (`src/workflow/term/`). `rlt run <file>` LOWERS a top-level `until` over atom names (the **loop
+shape**) onto **the loop engine** (`crate::loop_engine`), a `seq` of phases (the **process shape**) onto **the runner**
+(`crate::workflow::runner`), and runs every other term on **the Rust interpreter** (`driver::file`); a key its engine
+can't run is a `rlt check` error "not interpretable yet" at its path. A workflow file has any name and place
+(`rlt/loop.yaml`, `release_v3.yaml`).
 
 The loop engine runs an agent atom in four stages: **INJECT** (compose the worker's brief) → **RUN** (one fresh worker
 on its own git branch) → **EVALUATE** (rlt runs the evaluators itself) → **ATTEMPT** (merge the branch if the evaluators
@@ -47,7 +53,7 @@ change violates one, it is the CHANGE that is wrong:
 - **Graph Engineering.** A loop laps in a FIXED order; a graph CHOOSES — a loop is the degenerate
   graph (one node, one back-edge). Generalising it buys conditional work, cost control (order checks
   cheap-to-expensive and short-circuit), recovery paths, and bounds that respond to what the run
-  learned. In rlt that is Rust: `rlt.evaluate(&cheap).met() && rlt.evaluate(&slow).met()` is a
+  learned. In rlt that is Rust: `cheap.met()? && slow.met()?` is a
   real cost cut, not a style choice. ⚠ It is about TOPOLOGY, not memory.
   · **Second sense, different level:** durable knowledge is a graph too — `rlt/state/wiki/` is an OKF
   wiki (one concept per file, typed frontmatter, cross-linked), so a fresh session enters at the right
@@ -169,15 +175,17 @@ workflow:                        # THE TERM. A top-level `until` = the loop engi
 The runner's shapes (`workflow: { seq: [ { id, name, seq: [atoms…] } ] }` and the other combinators) use the same
 spelling for what both interpreters need: `roles:`, `evaluators:`, `defaults:`, and the run settings at the top level
 (`memory: { enabled }`, `min_free_disk`, `agents`, `evaluator: { timeout }`, `invariant: { no_regression }`, plus
-`user_settings`, `user_env`, `preflight`, `run`, `deny`, `repair`, `tools`, `ui`, `vars`, `dirs`, `settings`, `inputs`,
-`modules`); there `roles: { file, names }` defaults to `names: [worker, critic]`. An agent atom takes `prompt_file`,
+`user_settings`, `user_env`, `preflight`, `run`, `deny`, `repair`, `tools`, `ui`, `vars`, `dirs`, `settings`,
+`modules`); there `roles: { file, names }` defaults to `names: [worker, critic]`, and no `roles:` at all to the agents
+installed (`Roles::defaults`). What the workflow reads from outside is the `reads` of its outermost `seq`. An agent atom takes `prompt_file`,
 `postcondition` (evaluators, or conditions), `review`, `max` (rounds), `reads`/`writes`, `worker`, `critic`,
 `sections`, …; a gate is `gate: { id, question, doc, owner }`; a condition made true outside the run is `condition:`,
 planned work `skip:`, ordered tries of an agent atom `choice:`; an export of a module `import: <module>.<export>` with
 `with:` and `slots:`.
 
 ### Condition grammar (`until` / `abort_if` / `notify_if`)
-Bare evaluator names combined with `AND` / `OR` / parens, plus these terms: `all_goals`, `count_met >= N`,
+Bare evaluator names (met) combined with `AND` / `OR` / parens, an evaluator compared to a number (its value:
+`coverage >= 80`; `.value` is refused), plus these terms: `all_goals`, `count_met >= N`,
 `over_budget` (tokens), `over_cost` (**claude-only**), `over_iterations`, `stalled`,
 `any_regressed(invariants)`, `count_regressed >= N`, a GROUP subset on any aggregate —
 `count_met(<group>) >= k` (k of n), `all_goals(<group>)`, `any_regressed(<group>)` …, the attempt's own
@@ -335,16 +343,17 @@ moment it exits — a difference is restored before verifying, recorded as `prot
 Code: `src/protect/` (glob, snapshot, sha256, the matrix), `src/features/protect.rs` (the bracket).
 
 ## The interpreters (`src/` map)
-One engine, several front ends, and no second execution model: adding one is the thing to refuse. `rlt.run()` and the
+One engine, several front ends, and no second execution model: adding one is the thing to refuse. An agent atom's
+session (`Relentless::run(&Atom)`, the engine's call; `Atom` is the lowered session, never built by a program) and the
 loop shape's walk dispatch through the **same** primitive; the runner is built on the `relentless::workflow` blocks
 (`src/workflow/`), which are Rust on the same calls. A workflow file is parsed and lowered in `src/workflow/term/`
 (`node.rs` the term and its parser, `atoms.rs` the atoms and their contract, `file.rs` the top-level keys, `import.rs`
 imports; `to_loop.rs` lowers the loop shape onto `core::config::RelentlessConfig`, the other lowering targets
 `workflow::runner::format::Program`; both are lowering targets, not file formats). A shape neither runs is a located
-`not interpretable yet`. Modules: `src/workflow/modules/` (load, resolve, rebase; `Modules::lookup` is an exact name).
-The Rust interpreter of a term is `src/driver/facade/interpret.rs` (+ `interpret/atoms.rs`): `rlt.run_workflow(&term)` runs
-every shape on the facade's calls (`run`, `evaluate`, `attempt`/`rollback`, `fork`/`merge`, `gate_bool`); `src/algebra.rs`
-builds terms in Rust (`Workflow::Func` is a Rust function as an atom). `rlt run` does not use it yet: the file is lowered.
+`not interpretable yet`; a file of neither shape runs on the Rust interpreter (`src/driver/file.rs`). Modules: `src/workflow/modules/` (load, resolve, rebase; `Modules::lookup` is an exact name).
+The Rust interpreter of a term is `src/driver/facade/interpret.rs` (+ `interpret/atoms.rs`): `Workflow::run` (via
+`driver::current`) runs every shape on the engine's calls (`run`, `evaluate`, `attempt`/`rollback`, `fork`/`merge`,
+`human_bool`); `src/algebra/` builds terms in Rust.
 `rlt check` on a term: `src/check/term/` (wiring, parallel safety, conditions); contracts at run time: `src/core/contract.rs`;
 refresh: `src/workflow/refresh.rs`.
 
@@ -370,7 +379,7 @@ number), the notify placeholder `{{step}}` and the env `RLT_STEP` (the atom runn
 ```
 src/core/walk.rs      the WHOLE of the loop shape's flow (~30 lines): lap the entries, honour until+max.
                       Exhausting `max` without the condition holding is an ERROR, not an advance.
-src/driver/facade.rs  the Rust API — `Relentless`, the eleven calls, lazy+memoized evaluators, `attempt()`.
+src/driver/facade.rs  `Relentless`, a run: the engine's calls the interpreter runs atoms on, lazy+memoized evaluators.
 src/core/evaluator.rs     runs an evaluator (script/rubric/native) and confines it AS AN EVALUATOR. The tier is the
                       STRONGEST any atom declared — ⚠ NOT `cfg.run_isolation()`, which reads
                       the file's atoms and so returns `none` for every driver (they build atoms in code).

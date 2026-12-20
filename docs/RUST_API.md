@@ -1,167 +1,171 @@
-# The Rust driver API
+# The Rust API
 
-Relentless is Rust. A workflow is a Rust program on the engine's calls — `rlt.run(&atom)` (an agent's session),
-`rlt.evaluate(&evaluator)` (an `Evaluation`), `rlt.attempt()` (keep or roll back), `rlt.gate_bool/gate_choose/gate_input`
-(a human's decision), [forks](#forks-parallel-work) — and the [`relentless::workflow`](#workflow-building-blocks-relentlessworkflow)
-blocks, with any control flow: a branch that depends on an evaluator's number, the best of several tries, an escalation of tries whose
-bound changes with what it learned, cycles, a loop that asks an expensive evaluator only when three cheap ones already passed.
-That is the general case, and this page is its reference: written in **direct style** (`a()?; b()?;`, `if`, `while`, `?`).
+Relentless is Rust. A workflow is a value of ONE type, `Workflow`: an atom (an agent's work, a script, a human's gate, a
+condition, an exam, a skipped place, an import) or a combinator of workflows (`seq`, `choice`, `until`, `when`, `par`,
+`each`, `attempt`). Any workflow runs with `.run()`. Written in **direct style** (`a.run()?; b.run()?;`, `if`, `while`,
+`?`), a program has any control flow: a branch that depends on an evaluator's number, the best of several tries, a
+bound that changes with what the run learned, a loop that asks an expensive evaluator only when three cheap ones passed.
+That is the general case.
 
-The algebra of a workflow file is there in Rust too, as an option: a [term](#terms-the-algebra-in-rust) built with
-`relentless::algebra` (`seq`, `until`, `when`, `choice`, `attempt`, `par`, `each`, `>>`, `|`) and run by
-`rlt.run_workflow(&term)` on the same calls.
+A YAML workflow file is a special case of it: its `workflow:` is the same term, every key of it a constructor or a
+builder method of the same name in Rust and back (`tests/symmetry.rs` holds the two to one vocabulary). `rlt run
+<file>` lowers a term of the loop shape onto the loop engine and one of the process shape (a `seq` of phases) onto the
+runner; every other term runs on this interpreter ([WORKFLOW_FILES.md](WORKFLOW_FILES.md)).
 
-A YAML workflow file says it as data, in one form whose `workflow:` is a term of atoms and combinators
-([WORKFLOW_FILES.md](WORKFLOW_FILES.md)); rlt lowers it onto this engine: the **loop shape** (one job, repeated until
-verified) and the **process shape** (phases of atoms, gates, lists, choices). `rlt.run()` dispatches through the
-identical primitive a loop's walk does, and every atom of a process is a call of a `relentless::workflow` block — one
-execution model. A program adds `if`, `for`, `?` and the borrow checker, and is compiled
-into a binary of its own.
+```rust
+use relentless::prelude::*;
 
----
-
-## The two shapes a workflow file runs as
-
-The **loop shape** is a top-level `until` over a `seq` of atoms, with bounded repetition:
-
-```yaml
-workflow:
-  until: tests_pass AND lint_clean
-  do:
-    seq:
-      - { until: survey_good.value >= 85, max: 3, do: survey }
-      - implement
-      - { until: tests_pass AND lint_clean, max: 8, do: fix }
+#[relentless::main]
+fn main() -> Outcome {
+    agent("prompts/fix.md")                       // an agent's work; its name `fix`, from the file
+        .writes("add.py")                         // its contract: what it may change
+        .until("tests AND readability >= 80")     // again until the evaluators say so…
+        .max(3)                                   // …at most three rounds
+        .run()?;
+    gate("Approve the change to add.py?").run()  // a human's yes
+}
+// as one term:  (agent("prompts/fix.md").writes("add.py").until("…").max(3) >> gate("…")).run()
 ```
 
-That is a real loop with real convergence conditions, and it needs no program: `rlt run <file>` runs it
-([The loop shape](WORKFLOW_FILES.md#the-loop-shape)). `examples/workflow.yaml` is a heavily-commented reference.
-
-The **process shape** is a `seq` of phases of atoms, each a script, an agent's work verified by its postcondition and a
-critic, a human's gate, a loop over a list or an exam: `rlt run <file> <project>` runs it
-([The process shape](WORKFLOW_FILES.md#the-process-shape)). It composes the
-blocks of [`relentless::workflow`](#workflow-building-blocks-relentlessworkflow); the YAML has no logic of its own.
-
-## What takes a program
-
-Four things the loop shape cannot express, each of which is a `for`/`if` in Rust:
-
-| you want | the loop shape | Rust |
-|---|---|---|
-| skip an atom based on an evaluation | ✗ — a lap runs every entry (there is no `if:`) | `if rlt.evaluate(&x).met() { continue }` |
-| **not run** an expensive evaluator unless cheap ones pass | ✗ — every run-set evaluator runs after every verified atom | `rlt.evaluate(&cheap).met() && rlt.evaluate(&slow).met()` |
-| a bound that changes with what the run learned | ✗ — `max:` is a literal | any expression |
-| state that changes *within* a cycle | ✗ — evaluation rows land per attempt | a local variable |
-
-The second row is the one that costs money. A 40-minute load test in a loop's run-set executes after
-**every** verified atom; in a driver, `&&` short-circuits and it runs only where it matters.
+`examples/demo.rs` is this program, `examples/demo/workflow.yaml` the same workflow as a file.
 
 ---
 
 ## The surface
 
-`Relentless::open(dir)`, then a self-consuming builder chain, then ordinary Rust.
+| | |
+|---|---|
+| `agent(prompt)` | an agent's work: a fresh session of the default agent (or its `role`, its `worker`). A path ending in `.md` is a prompt FILE in the workflow's folder, anything else the prompt's text |
+| `script(command)` | a command in the project: met when it exits 0, what it wrote committed |
+| `gate(question)` | a human's decision: met on "yes". `gate(q).choose(&options)?` → the index of the option chosen, `gate(q).input()?` → a line of text |
+| `condition(check)` | a condition a human makes true outside the run: met when its check holds now |
+| `exam(examinee, grader)` | an examinee (a prompt file) answers about the work, a grader (a rubric) grades it |
+| `skip(id)` | a place kept in the order, not run (met) |
+| `import("module.export")` | an export of a module ([Modules](#modules)) |
+| `seq([a, b])`, `a >> b` | in order; the first item that is not met ends it |
+| `choice([a, b])`, `a \| b` | each item an attempt of its own, in order: an unmet try is rolled back, the first met one kept |
+| `until(c, w)`, `w.until(c)` | `w` again while the condition `c` does not hold; `.max(n)` bounds it |
+| `when(c, w)` | `w` when `c` holds; `.otherwise(v)`, else nothing (met) |
+| `par([a, b])` | at once, each in a fork of its own, merged in order; `.lanes(..)` bounds how many at once |
+| `each(file, w)` | `w` once per item of the list in `file`, with `{{ item }}` and `{{ item.<field> }}` set |
+| `attempt(w)` | `w` as ONE attempt: kept when it is met (or its `.keep_if(c)` holds), else rolled back |
+| `w.run()` | run it on the run's project: `Ok(())` when it is met; `?` passes any other ending on |
+| `w.check()` | its static check, nothing run ([Checking a workflow](#checking-a-workflow)) |
+| `evaluator(name)` | the evaluator `name`; `.met()?`, `.value()?` ask it now |
+| `block(reason)` | stop for a human: wait until an operator answers `rlt send resume` |
+
+**Builder methods** set the rest, one per key of the workflow file, named as the key: the contract (`.precondition(c)`,
+`.postcondition(check)`, `.invariant(inv)`, `.reads(globs)`, `.writes(globs)`), the run of an agent (`.max(n)`,
+`.role(name)`, `.worker(Role::agent("codex").model("…").effort("high"))`, `.isolation(Isolation::Sandbox)`, `.image(..)`,
+`.readonly(..)`, `.writable(..)`, `.tools(..)`, `.timeout(..)`, `.retry(..)`, `.state(..)`, `.role_prompt(..)`,
+`.role_prompt_file(..)`, …), its name (`.id(..)`, `.name(..)`), the commands around it (`.pre(..)`, `.post(..)`), a
+gate's `.doc(..)`, `.prepare(..)`, a combinator's companions (`.until(c)` on a `choice`, `.otherwise(w)`, `.keep_if(c)`,
+`.lanes(..)`, `.with(name, value)`, `.slots(..)`). A key that takes a list takes one (`.writes("add.py")`) or several
+(`.writes(["a.py", "b.py"])`). A key on a workflow it doesn't go with panics with the parser's words ("`writes` doesn't go
+with `seq`"). The keys given as a constructor's argument are an agent's `prompt`/`prompt_file`, a script's `run`, a
+gate's `question`, an exam's `examinee` and `grader`, and the body (`do`) of `until`/`when`/`each`.
+
+**Names** come from the files: an agent is named after its prompt file's stem (`prompts/fix.md` → `fix`), a script after
+its command's (`scripts/build.sh` → `build`), unless `.id(..)` says otherwise.
+
+**Every atom is an attempt.** An atom's work is kept when it is met and nothing it asked regressed, and rolled back
+otherwise; inside an `attempt(..)` or a `choice(..)`, the enclosing attempt decides instead. There is no `attempt()` or
+`rollback()` to call.
+
+**The workflow's folder.** A workflow's prompt files and its evaluators by name are looked up in its folder first: a
+workflow file's own folder; a Rust program's the folder of its source file's name beside it (`examples/demo.rs` →
+`examples/demo/`), as a Rust module's. Then the project's `rlt/`. An evaluator `tests` is `evaluators/tests.sh` (a script)
+or `evaluators/tests.md` (a rubric) there, the kind from the extension.
+
+**Conditions** are the condition language of a workflow file: evaluator names with `AND`, `OR`, `NOT` and parentheses. A
+bare name is its evaluator being met (`tests`); a name compared to a number is the value it gave (`readability >= 80`).
+Each evaluator is asked afresh where a condition reads it; one that cannot tell ends the run.
+
+### `main` and the run
+
+`#[relentless::main]` on `fn main() -> Outcome` is the whole entry: the program runs on the project in the current
+directory, opened at its first `.run()`; `?` passes an ending on; when `main` returns, the run ends (its report written)
+and the process exits with the run's code:
+
+| `Outcome` | exit |
+|---|---|
+| `Ok(())` — met | **0** |
+| `Err(Fatal::Unmet(why))` — not met (an agent's rounds spent, a gate answered no) | **3** |
+| `Err(Fatal::Ended(o))` — a ceiling (**3**), `rlt stop` or Ctrl-C (**5**), free disk below the floor (**7**) | the run's |
+| any other `Err` — a fault | **1** |
+
+`Outcome<T>` is `Result<T, Fatal>`, so a program's own `?` on a file operation composes with rlt's. An unmet workflow
+is an `Err` so that `?` stops the program there; to go on, match it: `match w.run() { Err(Fatal::Unmet(_)) => …, done =>
+done? }`. The run writes the same `rlt/private/report.json` as `rlt run` (`outcome` `done`, `aborted` for not met, `stopped`,
+`error`).
+
+A program with **run settings** of its own (ceilings, the regression rule, a ruler, isolation, ratchets, modules)
+builds its run and makes it current; the workflows then run on it, and its own calls (`info`, `ask`, `log`, `pos`,
+`check_limits`, `attempt_state`, `fork`) are at hand:
 
 ```rust
-use relentless::driver::{Relentless, Evaluator, Limits, OnRegression, Atom, Evaluation};
-
-fn main() -> Result<(), relentless::driver::Fatal> {
-    let rlt = Relentless::open(".")?
-        // SECONDS. `work_time` excludes time blocked on a human — see "Asking a human" below.
+#[relentless::main]
+fn main() -> Outcome {
+    let rlt = Relentless::open_with(".", Opts { resume: false })?
         .limits(Limits { tokens: Some(40_000_000), cost: None, sessions: Some(300),
-                         wall_time: Some(10.0 * 3600.0), work_time: None })
-        .on_regression(OnRegression::Rollback);
-
-    let implement = Atom::new("implement").prompt("Make the failing tests pass.");
-    let tests     = Evaluator::script("tests_pass", "rlt/evaluators/tests.sh");
-    let slow      = Evaluator::script("load_ok", "rlt/evaluators/loadtest.sh").timeout(45 * 60);
-
-    let cycle = rlt.pos("cycle", 20);          // the breadcrumb readers render
+                         wall_time: Some(10.0 * 3600.0), work_time: None })   // SECONDS
+        .on_regression(OnRegression::Rollback)
+        .enter();                                  // this thread's workflows run on it
+    let implement = agent("Make the failing tests pass.").id("implement");
+    let (tests, load) = (evaluator("tests_pass"), evaluator("load_ok").timeout(45 * 60));
+    let cycle = rlt.pos("cycle", 20);              // the breadcrumb readers render
     for c in 1..=20 {
         cycle.update(c);
-        rlt.check_limits()?;                   // ceilings are OPT-IN — this is where they fire
-
-        rlt.run(&implement)?;                 // stages work on a session branch; nothing merged
-        if !(rlt.evaluate(&tests).met() && rlt.evaluate(&slow).met()) {
-            continue;                          // `&&` IS the cost gate: `slow` never runs when red
+        rlt.check_limits()?;                       // ceilings are OPT-IN — this is where they fire
+        implement.run()?;
+        if tests.met()? && load.met()? {           // `&&` IS the cost gate: `load` never runs when red
+            break;
         }
-        rlt.attempt()?;                           // close the span: merge it, or apply on_regression
     }
     Ok(())
 }
 ```
 
-| call | what it does |
+| call on a run | what it does |
 |---|---|
-| `Relentless::open(dir)` | opens the project; normalises git; **boots lazily** — nothing is published until real work happens |
-| `.limits()` `.on_regression()` `.ratchet()` `.merge_requires_improvement()` `.instructions()` | the builder chain (self-consuming; build evaluators *above* it) |
-| `.user_settings(bool)` | whether workers load the operator's own agent settings (plugins, MCP servers, hooks, personal instructions). On by default; off, Claude workers start with `--setting-sources project,local`, and an agent that can't leave them out says so |
-| `.user_env(false \| true \| [keys])` | which keys of the operator's settings `env` block (`$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`) every Claude worker and one-shot call gets as environment variables without the rest of those settings: none (default), every key, or the named ones. A variable rlt's own environment has wins; `RLT_*` keys are never taken; string values only; only names are logged. Process-wide like `RLT_MODELS`. Other agents: no-op |
-| `.reachable(&atom)` | one tiny call with the atom's agent and model, its settings and `user_env` as the run has them, before the run starts: `Ok` with what answered, or an error naming the agent's cause (and, for an authentication error where the operator's settings hold `ANTHROPIC_*` keys the run does not pass, the setting that passes them). A process calls it before its first atom (`preflight: false` skips it) |
-| `.system_prompt(text)` | text every worker's agent adds to its system prompt, for a rule that must hold for the whole session rather than the first turn (A-34). Claude: `--append-system-prompt`; an agent that can't take it runs without it and says so |
-| `.vars([(name, value), ..])` | the workflow's variables: `{{ name }}` in every atom's prompt **file** (the role prompt's too) and every rubric evaluator's rubric (its `inputs:` frontmatter too) is filled in where rlt reads it; a name the map lacks fails that atom or evaluator. Inline prompts a driver builds aren't templates (they may carry a project's own `{{ … }}`; code has `format!`), and other `{{` (no plain name inside) stays as it is. `relentless::prelude::render(text, &vars)` renders a file of the driver's own (its config) the same way |
-| `.memory(bool)` | the run's default for `Atom::memory`: whether sessions keep rlt's working memory (forward state, wiki, memory log, summary). On by default; an atom's own setting wins |
-| `.evaluator_agent(Agent::Codex)` `.evaluator_model(m)` `.evaluator_timeout(secs)` | the ruler — a workflow file's role `ruler` and its `evaluator.timeout` ([Roles](WORKFLOW_FILES.md#roles)). `Agent::Custom` is refused when the run boots: the ruler is resolved by name |
-| `.context(path, name)` `.network(Network::Allow(..))` `.image()` `.evaluator_image()` `.pass_env([..])` `.credentials([..])` | the run's confinement: read-only context dirs, the egress allow-list, the container images and what crosses into a container — a loop's `context:` / `isolation_policy:` / `image:` / `evaluator.image` ([WORKFLOW_FILES](WORKFLOW_FILES.md#network-egress--isolation_policynetwork)) |
-| `rlt.run(&s)` | run one session. Commits on a session branch — **stages**, never merges |
-| `rlt.evaluate(&j)` | this atom's evaluation, running it if not yet asked. **Memoized until the next `run()` or attempt** |
-| `rlt.group(&g)` | every member of a `Group`'s evaluation, through `evaluate()`'s memoized cache — count over it: `.at_least(2)`, `.all()`, `.any()` |
-| `rlt.attempt()` | close the span: merge everything staged since the last attempt, or discard it per policy |
-| `rlt.rollback()` | close the span by discarding it, whatever the evaluators say (a try whose own condition failed); counts as a rollback |
-| `rlt.run_workflow(&term)` | run a [term](#terms-the-algebra-in-rust): whether it is met, or the `Err` that ended it |
-| `.evaluators([..])` `.atoms([(name, term), ..])` | what a term's names resolve to: evaluators by name (else `rlt/evaluators/<name>.{sh,md}`), terms by name |
-| `rlt.attempt_state()` | the attempt's own history: ratchet references, `rollbacks`, `consecutive_rollbacks`, `no_improvements`, `consecutive_no_improvements`, `no_changes`, `consecutive_no_changes`, `oscillating(k)` |
+| `Relentless::open(dir)`, `open_with(dir, Opts { resume })`, `.enter()` | a run on the project `dir` (**boots lazily**); `.enter()` makes it this thread's, for as long as the `Current` it returns lives |
+| `.folder(dir)` | the workflow's folder (default: the program's, else the project's `rlt/`) |
+| `.limits()` `.on_regression()` `.ratchet()` `.merge_requires_improvement()` `.instructions()` | the builder chain (self-consuming) |
+| `.roles(spec)` | the roles an agent's `role` names — a workflow file's `roles:`. None given: the agents installed here (`worker` and `ruler` the first of claude, codex, copilot; `critic` the next one) |
+| `.evaluators([..])` | the evaluators a condition names that have no file — a command, a metric, a score: a workflow file's `evaluators:` |
+| `.modules([..])` | the modules an `import` names — a workflow file's `modules:` |
+| `.user_settings(bool)` | whether workers load the operator's own agent settings (plugins, MCP servers, hooks, personal instructions). On by default; off, Claude workers start with `--setting-sources project,local` |
+| `.user_env(false \| true \| [keys])` | which keys of the operator's settings `env` block every Claude worker and one-shot call gets as environment variables: none (default), every key, or the named ones. `RLT_*` keys are never taken; only names are logged |
+| `.system_prompt(text)` | text every worker's agent adds to its system prompt (Claude: `--append-system-prompt`) |
+| `.vars([(name, value), ..])` | the workflow's variables: `{{ name }}` in every prompt **file** and every rubric is filled in where rlt reads it; a name the map lacks fails that atom or evaluator. `relentless::prelude::render(text, &vars)` renders a file of the program's own the same way |
+| `.memory(bool)` | whether sessions keep rlt's working memory (forward state, wiki, memory log, summary). On by default |
+| `.evaluator_agent(Agent::Codex)` `.evaluator_model(m)` `.evaluator_timeout(secs)` | the ruler — a workflow file's role `ruler` and its `evaluator.timeout` |
+| `.context(path, name)` `.network(Network::Allow(..))` `.image()` `.evaluator_image()` `.pass_env([..])` `.credentials([..])` | the run's confinement: read-only context dirs, the egress allow-list, the container images and what crosses into a container ([WORKFLOW_FILES](WORKFLOW_FILES.md#network-egress--isolation_policynetwork)) |
+| `rlt.attempt_state()` | the attempt's own history: ratchet references, `rollbacks`, `consecutive_rollbacks`, `no_improvements`, `no_changes` (and their `consecutive_` forms), `oscillating(k)` |
+| `rlt.group(&g)` | every member of a `Group`'s evaluation — count over it: `.at_least(2)`, `.all()`, `.any()` |
 | `rlt.check_limits()` | enforce ceilings, drain the operator bus, honour Ctrl-C |
 | `rlt.pos(label, max)` | an RAII breadcrumb — `cycle 3/20 › attempt 2/3` — published to `state.json` |
 | `rlt.ask()` `rlt.info()` `rlt.log()` | the three notification levels — non-blocking, and still the default |
-| `rlt.gate_bool(q)` `gate_choose(q,&[..])` `gate_input(q)` | **ask a human and get the value back.** BLOCKS until answered |
 | `rlt.open_asks()` | the asks a human still owes an answer to — including ones the WORKER opened |
-| `rlt.block(q)` | the old doorbell: waits for `rlt send resume`, returns nothing. Prefer `gate_bool` |
-| `rlt.finish(outcome)` `rlt.finish_with(outcome, reason)` | end the run explicitly (else dropping `Relentless` records `GoalsMet`). `finish_with(RunOutcome::Halt, "rollbacks >= 2")` names the stop condition the driver saw fire, worded as `rlt run` words a fired `abort_if` term: report `stop_reason` `ABORT: rollbacks >= 2`, run-ledger end reason `abort:rollbacks >= 2` |
+| `rlt.finish(outcome)` `rlt.finish_with(outcome, reason)` | end the run explicitly (else it ends `done` when the last `Current` of it drops) |
+| `rlt.fork()` `rlt.merge(fork)` | [forks](#forks-parallel-work) |
 
-An atom's task can live in a file: `Atom::new("implement").prompt_file("prompts/implement.md")` (relative
-to `rlt/`, or absolute) is read at every session start and hashed into `rlt/private/prompts.jsonl`,
-exactly like a loop's `prompt_file:`. `.prompt()` and `.prompt_file()` replace each other — a derived
-atom overrides its template's choice — and `rlt.run()` refuses an atom carrying both, or naming a
-file it cannot read.
-
-The role works the same way: `.role_prompt(text)` / `.role_prompt_file("roles/tester.md")` are a loop's
-per-atom `role_prompt:` / `role_prompt_file:`, replace each other, and — set either — replace the run's
-defaults for that atom; an atom that sets neither runs with the defaults.
-
-An atom that runs once and hands its result on in its own files can drop rlt's working memory:
-`Atom::new("check").memory(false)`. Its brief then names no `STATE.md`, wiki or memory log, and no memory
-fold or summary runs after it. Memory stays on for atoms that loop, where one session advises the next.
-
-`.retry(Retry { attempts: 5, ..Retry::default() })`, `.no_retry()` and `.timeout(Duration::from_secs(2700))` set how a session that
-failed for no fault of the work (an overload, a dropped connection, a crash, a hang) is tried again; a retry is one
-ledger record with `attempts`, not a session ([WORKFLOW_FILES.md](WORKFLOW_FILES.md#retries-and-timeouts)). `rlt.min_free_disk(Floor::Bytes(…))`
-sets the free-disk floor the run stops below (default 10 GB, `Floor::Off` for none).
-
-`.tools(["Bash", "Read", "Edit", "Write"])` limits a worker to these tools of its agent, by the agent's own
-names; its MCP servers' tools come on top. A session then starts with only those tools' descriptions in its
-context. Claude: `--tools`; an agent that can't limit its tools runs with all of them and the atom says so.
-
-An atom can start from an earlier atom's agent session instead of a fresh context:
-`rlt.run(&review.create("fix").resume(&done.agent_session.unwrap()))` continues it, `.fork(&s)` branches
-off it and leaves it as it was, so several atoms can start from one session and a rerun starts from the
-same context. `AtomOutcome::agent_session` is the handle (the agent and its session id). Only the agent that
-ran the session can continue it; on another agent, a backend without resume (or fork: only Claude has it),
-or a session the agent no longer has, the atom says so and starts fresh. The context is a cache, never the
-record: an atom must still pass started fresh. Not to be confused with resuming a crashed run, below.
-`.news(text)` names what is new for this attempt (also written into its brief): a session that continues its
-own gets it in its opening message after the pointer to the brief (cut at 4000 characters), since it takes
-the rest of the brief for known; a fresh or forked session gets the pointer alone.
+An agent's prompt file is read at every session start and hashed into `rlt/private/prompts.jsonl`, like a loop's
+`prompt_file:`. `.retry(RetrySetting::…)` and `.timeout(Duration::from_secs(2700))` set how a session that failed for no
+fault of the work (an overload, a dropped connection, a crash, a hang) is tried again
+([WORKFLOW_FILES.md](WORKFLOW_FILES.md#retries-and-timeouts)). `.tools(["Bash", "Read", "Edit", "Write"])` limits a worker
+to these tools of its agent.
 
 ### Evaluators
 
-Three kinds, one type:
+An evaluator is asked by name (`evaluator("tests")`: its file, `.sh` a script, `.md` a rubric), or built — the kinds with no
+file are declared to the run with `.evaluators([..])` so a condition can name them:
 
 ```rust
-Evaluator::script("tests_pass", "rlt/evaluators/tests.sh")     // any executable; evaluation JSON on stdout
-Evaluator::rubric("spec_sound", "rlt/evaluators/spec.md")      // the .md IS the prompt; graded by the ruler
-Evaluator::rubric("review", "rlt/evaluators/review.md")       // …asking its OWN agent, model and effort,
-    .agent(Agent::Codex).model("gpt-5").effort(Effort::Low) // not the run's ruler (a reviewer ≠ the worker)
+evaluator("tests_pass")                                     // evaluators/tests_pass.sh: evaluation JSON on stdout
+evaluator("spec_sound")                                     // evaluators/spec_sound.md: the .md IS the prompt, graded by the ruler
+evaluator("review").agent(Agent::Codex).model("gpt-5")      // …asking its OWN agent, model and effort, not the run's ruler
+Evaluator::command("lint", CommandEvaluator::new("cargo clippy -- -D warnings"))   // no file: met on exit 0
 Evaluator::native("p99_ok", |c| {                          // a Rust closure over a EvaluatorCtx
     let ms = std::fs::read_to_string(c.scratch().join("bench.json"))
         .ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
@@ -182,37 +186,36 @@ pass, so under a confining tier the project tree is read-only to it and writes a
 (`CARGO_TARGET_DIR`, `PYTHONPYCACHEPREFIX`, `GOCACHE`, …). Full table in
 [WORKFLOW_FILES.md](WORKFLOW_FILES.md#-a-evaluator-may-not-write-the-project-tree).
 
-An evaluation's `.with_evidence([...])` paths are KEPT: when the driver asks an evaluator, rlt copies each
+An evaluation's `.with_evidence([...])` paths are KEPT: when a program asks an evaluator, rlt copies each
 named file (relative paths resolve in `c.scratch()` first, then the project) to
 `rlt/private/evidence/<run_id>/<session>/<evaluator>/` — under the session it was VERIFIED in, since a later
 `attempt()` sees another scratch — and names the copies on the attempt's ledger row and in the report.
 `Relentless::evidence_max_mb(n)` bounds one run's copies (default 100, the twin of `evaluator.evidence_max_mb`).
 
-⚠ **What confines a driver's evaluators is `.isolation()` on its ATOMS.** There is no separate knob: the
+⚠ **What confines a program's evaluators is `.isolation()` on its ATOMS.** There is no separate knob: the
 run's tier is the strongest tier any atom has declared, and evaluators take that — never the tier of
 whichever atom happens to be current, because an evaluator's confinement follows from its role, not from
 its caller.
 
 ```rust
-let build = Atom::new("implement").isolation(Isolation::Sandbox);   // ← this confines the EVALUATORS too
+let build = agent("prompts/implement.md").isolation(Isolation::Sandbox);   // ← this confines the EVALUATORS too
 ```
 
-A context dir or a network allow-list needs EVERY atom confined: `rlt.run()` refuses an
-`Isolation::None` atom when the run has either, and refuses an atom whose agent's endpoint is not on
-the allow-list (a driver's atoms never reach a loop's startup check, so the rule runs per atom).
-`Atom::image("…")` picks a container atom's image; under `Isolation::Container` the evaluators run in
+A context dir or a network allow-list needs EVERY atom confined: an `Isolation::None` agent atom is refused when the run
+has either, and so is an atom whose agent's endpoint is not on the allow-list (the rule runs per atom). `.image("…")`
+picks a container atom's image; under `Isolation::Container` the evaluators run in
 `.evaluator_image()` (else `.image()`, else the base image), with the project read-only.
 
-**Observe-only and inline.** `Evaluator::script("lint", "rlt/evaluators/lint.sh").observe()` runs and records, but never decides: its
+**Observe-only and inline.** `evaluator("lint").observe()` runs and records, but never decides: its
 evaluation reads met (and vacuous, so it cannot regress the attempt), `evaluation.observed` is `Some(what it really said)`, and the ledger keeps
-both. Use it to calibrate a new evaluator before it is enforced. `Atom::new("fix").inline(&tests)` makes the evaluator an **inline evaluator**
-of that atom: when the agent (Claude Code) tries to stop, the evaluator runs in the session, and one that is not met sends it back to
+both. Use it to calibrate a new evaluator before it is enforced. An **inline evaluator** (a workflow file's
+`postcondition: [{ evaluator: tests, inline: true }]`) runs inside the session: when the agent (Claude Code) tries to stop, the evaluator runs in the session, and one that is not met sends it back to
 work, in the same session, with its reason; `Evaluator::max_blocks(n)` limits the blocks (default 3). An inline evaluator is a nudge, not the
-contract: ask the same evaluator at the attempt (`rlt.evaluate(&tests)`, then `rlt.attempt()`; the attempt warns when an inline evaluator was never asked). A script, a command, a
+contract: the same evaluator is asked at the attempt. A script, a command, a
 rubric, a metric or a score evaluator can run inline; a native one cannot (the atom then runs without it and says so). The hook runs `rlt inline-hook`, so
-`rlt` must be on `PATH` for a driver. `rlt observed` tallies what the observe-only evaluators of a project would have blocked. See [WORKFLOW_FILES.md](WORKFLOW_FILES.md#inline-evaluators--inline).
+`rlt` must be on `PATH`. `rlt observed` tallies what the observe-only evaluators of a project would have blocked. See [WORKFLOW_FILES.md](WORKFLOW_FILES.md#inline-evaluators--inline).
 
-A driver that declares no tier anywhere runs its evaluators unconfined, exactly as it runs its workers
+A program that declares no tier anywhere runs its evaluators unconfined, exactly as it runs its workers
 unconfined. That is the default and it is the honest one — but if you sandbox the worker and not the
 evaluators, the evaluator script is the way out, because a confined worker can rewrite `rlt/evaluators/*.sh` in
 its own writable cwd.
@@ -221,33 +224,30 @@ its own writable cwd.
 
 ### The ratchet and the attempt's history
 
-`attempt()`'s boolean rule protects `met`. A ratchet protects a NUMBER: a ratcheted evaluator's `value` may not
+The attempt's boolean rule protects `met`. A ratchet protects a NUMBER: a ratcheted evaluator's `value` may not
 get worse than at the last kept attempt by more than its tolerance, or the attempt counts a regression and,
 under `OnRegression::Rollback`, discards the span. Same engine, same body as a loop's
 [`invariant.ratchet`](WORKFLOW_FILES.md#the-ratchet--numeric-no-regression):
 
 ```rust
-let rlt = Relentless::open(".")?
+let rlt = Relentless::open_with(".", Opts::default())?
     .ratchet("cc_p95", Ratchet::down(0.5))                        // lower is better, ±0.5
-    .ratchet("mutation", Ratchet::up(1.0).baseline(71.0));        // higher is better, seeded
-
-rlt.evaluate(&cc_p95);              // asked BEFORE the first atom() = the driver's baseline pass
+    .ratchet("mutation", Ratchet::up(1.0).baseline(71.0))         // higher is better, seeded
+    .enter();
+let implement = agent("prompts/implement.md").postcondition("cc_p95").postcondition("mutation");
 for _ in 0..20 {
-    rlt.run(&implement)?;
-    rlt.evaluate(&cc_p95);          // the ratchet applies to the evaluators ASKED since the last attempt
-    rlt.evaluate(&mutation);
-    rlt.attempt()?;                 // a regression beyond tolerance ⇒ AttemptOutcome::RolledBack
+    let _ = implement.run();        // asked in the atom ⇒ held by the ratchet at its attempt; a regression rolls it back
     let g = rlt.attempt_state();
     if g.consecutive_rollbacks >= 3 || g.oscillating(4) { break; }   // a loop's abort_if terms, in Rust
 }
 ```
 
 - **The reference** before the first keep is the seed, else the first value asked before the first
-  `run()`; without either, the first kept attempt sets it. A kept attempt moves it; a rollback never does.
+  atom; without either, the first kept attempt sets it. A kept attempt moves it; a rollback never does.
 - **A ratcheted evaluator that errored or emitted no number never passes** — it rolls the span back.
 - **`attempt_state()`** is what `ratchet_regressed`, `<evaluator>.ref`, `rollbacks`, `consecutive_rollbacks`,
   `no_improvements`, `no_changes` (and their `consecutive_` forms) and `oscillating` read in a loop.
-  A span with no commits returns `AttemptOutcome::Nothing` from `attempt()`, but it is still an attempt: its rows
+  An atom that changed nothing is still an attempt: its rows
   are stamped `no_changes` and it counts for `no_changes` / `consecutive_no_changes` — bound an idle
   worker with `rlt.attempt_state().consecutive_no_changes >= 3`. The signature `oscillating` compares is every evaluator asked since the
   last attempt that was unmet, plus every ratchet regression.
@@ -265,7 +265,7 @@ use relentless::prelude::*;
 let cc = Evaluator::metric("cc_p95", MetricEvaluator::new("complexity.cyclomatic").stat(Stat::P95).tool("lizard").max(10.0));
 let vulns = Evaluator::metric("vulns", MetricEvaluator::new("dependencies.vulnerabilities").label("severity", &["critical", "high"]).max(0.0));
 let quality = Evaluator::score("quality", ScoreEvaluator::new("swe-default", "2").min(80.0));
-let rlt = Relentless::open(".")?.ratchet("cc_p95", Ratchet::down(0.5));   // the driver states the direction
+let rlt = Relentless::open_with(".", Opts::default())?.evaluators([cc, vulns, quality]).ratchet("cc_p95", Ratchet::down(0.5)).enter();
 ```
 
 `MetricEvaluator` also takes `.combine(Combine::All)`, `.scope(Scope::Changed)` and `.min(..)`; `ScoreEvaluator` takes
@@ -275,99 +275,73 @@ and is vacuously met when nothing changed). `ScoreEvaluator::reports(script)` sc
 `score.reports` in [WORKFLOW_FILES.md](WORKFLOW_FILES.md#evaluators-built-on-swe-metrics--metric-and-score)); a relative
 `ScoreEvaluator` definition file is resolved against the project dir. A missing value fails closed exactly
 as in a loop. When the run's tier is `container` (an atom with `Isolation::Container`),
-swe-metrics runs in `.evaluator_image()` like every evaluator. Two differences: a driver has no startup, so a
-missing or incompatible `swe-metrics` shows as an ERRORED evaluation, not a refusal; and a driver run has no incumbent until its
+swe-metrics runs in `.evaluator_image()` like every evaluator. Two differences: a program has no startup, so a
+missing or incompatible `swe-metrics` shows as an ERRORED evaluation, not a refusal; and a program's run has no incumbent until its
 first kept attempt — a score asked before that is computed without `--baseline`.
 
 ### Groups and the improvement rule
 
 A [`Group`](WORKFLOW_FILES.md#evaluator-groups--k-of-n) names evaluators that measure one thing; `rlt.group(&g)` asks
-every member (each through the same memoized cache as `rlt.evaluate()`) and returns a `GroupEvaluation` to
+every member (each through the same memoized cache as `evaluator(..).met()`) and returns a `GroupEvaluation` to
 count over. The threshold lives where you branch, never on the group:
 
 ```rust
-let quality = Group::new("quality", [sonar.clone(), codescene.clone(), lizard.clone()]);
-let rlt = Relentless::open(".")?.merge_requires_improvement(true);
+let quality = Group::new("quality", [evaluator("sonar"), evaluator("codescene"), evaluator("lizard")]);
+let rlt = Relentless::open_with(".", Opts::default())?.merge_requires_improvement(true).enter();
 for _ in 0..20 {
-    rlt.run(&implement)?;
-    if !rlt.group(&quality).at_least(2) { continue; }    // two of three
-    let outcome = rlt.attempt()?;                            // Kept · RolledBack · NoImprovement · …
-    if outcome == AttemptOutcome::NoImprovement && rlt.attempt_state().consecutive_no_improvements >= 4 {
-        break;                                            // four sessions in a row that moved nothing
-    }
+    implement.run()?;
+    if rlt.group(&quality).at_least(2) { break; }                     // two of three
+    if rlt.attempt_state().consecutive_no_improvements >= 4 { break; } // four sessions in a row that moved nothing
 }
 ```
 
-- **At `attempt()`, an evaluator asked ONLY through `group()` is verified with its group, net**: one member going
-  met→unmet while another goes unmet→met is not a regression; a net loss is. An evaluator the driver also
-  asked by name (`rlt.evaluate`) is held to the per-evaluator rule. A driver that never asks a group sees no
+- **At the attempt, an evaluator asked ONLY through `group()` is verified with its group, net**: one member going
+  met→unmet while another goes unmet→met is not a regression; a net loss is. An evaluator also
+  asked by name is held to the per-evaluator rule. A program that never asks a group sees no
   change.
-- **`merge_requires_improvement(true)`** — `attempt()` keeps a span only if an evaluator asked since the last
+- **`merge_requires_improvement(true)`** — an attempt keeps a span only if an evaluator asked since the last
   attempt went unmet→met (a group: gained ground net) or a ratcheted evaluator moved the good way beyond its
-  tolerance; otherwise it returns `AttemptOutcome::NoImprovement` and discards the span. That is **not** a
+  tolerance; otherwise it discards the span (`no_improvement`). That is **not** a
   rollback: `rollbacks` does not move, `no_improvements` / `consecutive_no_improvements` do. A regression
   under `OnRegression::Rollback` wins over it (`RolledBack`).
 
 ## Asking a human
 
-Three calls, one behaviour: **block until a human answers.** No timeout, no default, no ending the
-run — an idle process spends no tokens, and waiting is cheaper than the machinery that avoids waiting.
+One word, `gate`, one behaviour: **block until a human answers.** No timeout, no default — an idle process spends no
+tokens, and waiting is cheaper than the machinery that avoids waiting.
 
 ```rust
-let i  = rlt.gate_choose("Which store?", &["postgres", "sqlite"])?;   // -> usize  (closed set)
-let v  = rlt.gate_input("Which instance is prod?")?;                  // -> String (open set)
-let ok = rlt.gate_bool("Deploy to prod?")?;                           // -> bool
+gate("Deploy to prod?").run()?;                                        // met on "yes"; a "no" is not met
+let i = gate("Which store?").choose(&["postgres", "sqlite"])?;        // -> usize  (closed set)
+let v = gate("Which instance is prod?").input()?;                     // -> String (open set)
 ```
 
-A human answers with `rlt answer <id> …` (`rlt status` lists open asks and their ids). For a
-`choose`/`bool` ask the value must be on the recorded list, so the CLI refuses anything else and this
-call cannot hand you a value you did not offer — that is why `gate_choose` exists next to `gate_input`.
+A human answers with `rlt answer <id> …` (`rlt status` lists open asks and their ids). For a yes/no or a `choose` ask the
+value must be on the recorded list, so the CLI refuses anything else and a program cannot be handed a value it did not
+offer — that is why `choose` exists next to `input`.
 
-⛔ **A loop-shaped workflow has no `gate` and the worker cannot reach these.** `rlt gate` records an ask and
-exits; only a driver author, at a call site they wrote, can make the loop wait. With no bound on the
-wait, that asymmetry is the only thing standing between this and the interactive agent rlt replaces.
+⛔ **The worker cannot reach these.** `rlt gate` records an ask and exits; only a program's author, at a call site they
+wrote (or a workflow file's `gate`), can make the run wait. With no bound on the wait, that asymmetry is the only thing
+standing between this and the interactive agent rlt replaces.
 
 Four rules, and they are the whole design:
 
-1. **A human's answer unblocks the ATOM; an evaluator still owns the EVALUATION.** Never let a "done" satisfy
-   a goal — `while !rlt.evaluate(&dns_ok).met() { rlt.gate_bool("created the record?")?; }`.
-2. **An answer may NAME a secret, never CONTAIN one.** `gate_input` writes to the ask ledger and the
-   next session's brief. Ask for the credential to be *placed*, and confirm with `gate_bool`.
-3. **`attempt()` before you block for a human who will touch the tree.** `run()` only stages, so a
-   human editing an open span collides with staged work. rlt warns; it cannot fix it for you.
-4. **Set `work_time`, not just `wall_time`.** Ceilings keep firing while blocked, so an overnight
-   question would otherwise consume a ceiling meant to measure the agent's effort. `work_time`
-   excludes human wait; `wall_time` is a genuine end-to-end deadline.
+1. **A human's answer unblocks the ATOM; an evaluator still owns the EVALUATION.** Never let a "done" satisfy a goal —
+   `while !evaluator("dns_ok").met()? { gate("Created the record?").run()?; }`.
+2. **An answer may NAME a secret, never CONTAIN one.** `input` writes to the ask ledger and the next session's brief. Ask
+   for the credential to be *placed*, and confirm with a yes.
+3. **What the agent did is kept before a human touches the tree** — every atom is an attempt of its own.
+4. **Set `work_time`, not just `wall_time`.** Ceilings keep firing while blocked, so an overnight question would otherwise
+   consume a ceiling meant to measure the agent's effort. `work_time` excludes human wait; `wall_time` is a genuine
+   end-to-end deadline.
 
-`rlt stop` and Ctrl-C interrupt a wait — the bus is drained on every poll — which is why no timeout is
-needed to escape a question nobody will answer.
-
-### Exit codes
-
-`fn main() -> Result<(), Fatal>` collapses **every** ending to exit 1: Rust's `Termination` impl
-prints `Error: {:?}` and returns `FAILURE`, so `rlt stop`, a blown ceiling and a genuine panic all
-look identical to a wrapper. Use `relentless::driver::run`:
-
-```rust
-fn main() -> std::process::ExitCode { relentless::driver::run(real_main) }
-fn real_main() -> Result<(), Fatal> { /* … */ }
-```
-
-It maps the ending to the same codes `rlt run` uses: **0** goals met · **3** `abort_if` · **4**
-max-sessions · **5** stopped by an operator · **7** free disk below the floor (resumable) · **1** a real fault. `relentless::workflow::run` adds **6**: a halt
-because the repair's re-entries and repairs for the failed atom are spent (a restart of that atom halts
-again; something it works on must change first).
-
-A driver run writes the same `rlt/private/report.json` as `rlt run` (see
-[WORKFLOW_FILES.md](WORKFLOW_FILES.md#the-run-report-rltprivatereportjson)), when the `Relentless` drops. `Drop` cannot see
-whether `main` returned `Err`, so a driver's own error reads as `done` there — `relentless::driver::run`
-corrects it to `outcome: error`, which is one more reason to use it. A driver that panics leaves no
-report; a consumer reads a missing report as `error`.
+`rlt stop` and Ctrl-C interrupt a wait — the bus is drained on every poll — which is why no timeout is needed to escape a
+question nobody will answer. `block(reason)` is the doorbell: it waits for `rlt send resume` and returns nothing.
 
 ## Workflow building blocks (`relentless::workflow`)
 
-A process of named atoms — a script, an agent's work verified and repaired, a condition, a human's approval —
-needs the same few blocks in every driver. `relentless::workflow` has them, built on the calls above (no second
+The runner's own blocks, for a program that wants a process of named atoms — a script, an agent's work verified by a
+critic and repaired, a condition, a human's approval — with its history, re-entry and repair. `relentless::workflow` has them, built on the calls above (no second
 execution model). An atom's **key** (its step in the run) is the first word of its name (`"2.5"` of `"2.5 Resolve bindings"`).
 
 ```rust
@@ -378,10 +352,10 @@ fn main() -> std::process::ExitCode {
     workflow::run(drive)                       // starts the run again where the repair sent it (--from, --note)
 }
 
-fn drive() -> Result<(), Fatal> {
+fn drive() -> Outcome {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let roles = Roles::load("roles.yaml".as_ref(), &["worker", "critic"])?;
-    let flow = Flow::new(Relentless::open(".")?, Run::from_args(&args)?)
+    let flow = Flow::new(Relentless::open_with(".", Opts::default())?, Run::from_args(&args)?)
         .history("reports/steps.jsonl")        // default rlt/private/steps.jsonl; a tracked path is committed
         .own(["task.md"])                      // what --reset never takes back
         .on_failure(roles.atom("worker", "repair", "/abs/repair.md"), 3);
@@ -409,7 +383,7 @@ fn drive() -> Result<(), Fatal> {
 | `flow.task(&Task)` | an agent atom: `Task::new(atom)` `.check(j)` (several, in order) `.critic(j)` `.critic_context(t)` `.repairs(n)` `.first(script)` `.inputs(paths)` `.outputs(paths)` `.section(text)` `.voices(roles)`; returns `Outcome::{Done, Refreshed, Unchanged, Accepted(point), Unmet(why), NotReached}` |
 | `flow.approval(name, doc, question, decisions, inputs)` | a human approves `doc`, writing their decisions first; after a re-entry before it, unchanged inputs (else the document): `refreshed`, the approval stands without asking |
 | `flow.reenter(key, note)` | the driver itself sends the run back with a decision: it ends this run and starts it again at an atom the run has seen, with `note` and `--decided`, as after a proposal a human said yes to (counts as a re-entry, recorded `reentry`); e.g. a decision taken at an approval that an earlier atom's result doesn't carry yet |
-| `workflow::run(drive)` | `driver::run`, then starts the run again at the atom the repair or `reenter` chose, with its note |
+| `workflow::run(drive)` | the exit of `#[relentless::main]`, then starts the run again at the atom the repair or `reenter` chose, with its note |
 | `Roles::load(file, names)` | named roles (`agent`, `model`, `effort`) from a YAML file; an agent that isn't installed is an error at load |
 
 An agent atom, in order: after a re-entry before it, the refresh check (its `inputs` and `outputs` unchanged since its
@@ -451,74 +425,61 @@ there would read as current to a later run's agent.
 An overnight driver that dies at hour six should not start again at hour zero.
 
 ```rust
-let rlt = Relentless::open_with(".", Opts { resume: true })?;   // instead of Relentless::open(".")
+let rlt = Relentless::open_with(".", Opts { resume: true })?.enter();
 ```
 
 Every completed call appended a line to `rlt/private/calls.jsonl`, and on resume the same calls are
-answered from that file — no worker, no ruler, no git, no tokens. **Your loop is not serialized and
+answered from that file — no worker, no ruler, no git, no tokens. **Your program is not serialized and
 does not need to be:** it runs from the top and its own `if`/`for` walk it back to where it stopped,
 because identical inputs produce identical branches.
 
-⚠ **Fast-forward reaches back only as far as the last `attempt()` that returned `Kept`.** Everything
-after it is discarded and re-executes. That is not conservatism: `run()` always *stages*, so until
-an attempt lands it the work is on a per-run branch the ledger cannot describe — replaying such an atom
+⚠ **Fast-forward reaches back only as far as the last attempt that was kept.** Everything
+after it is discarded and re-executes. That is not conservatism: an agent's session *stages*, so until
+its attempt lands it the work is on a per-run branch the ledger cannot describe — replaying such an atom
 as "done" would leave the next session building on an orphaned ref. rlt prints exactly what it
 drops.
 
 Three consequences worth designing around:
 
-- **Side effects outside `rlt.*` re-execute.** A `println!`, a file write or an HTTP POST in your
-  loop body happens again during replay. Put once-only effects behind an `rlt.*` call (`log`, `info`,
+- **Side effects outside rlt re-execute.** A `println!`, a file write or an HTTP POST in your
+  program happens again during replay. Put once-only effects behind an rlt call (`log`, `info`,
   `ask`, `block` are all recorded) or make them idempotent.
-- **An answered `gate_*`/`block()` after the last kept attempt will ask again**, and the original answer
+- **An answered `gate`/`block` after the last kept attempt will ask again**, and the original answer
   is not recoverable — the one resume cost paid by a person rather than by tokens. Gate before you ask
   if that matters; rlt prints exactly which human calls it dropped.
-- **Don't branch on the clock, `rand`, or an env var.** Anything derived from a `Evaluation` or a
-  `AtomOutcome` is safe by construction; anything else can send the replay down a different path,
+- **Don't branch on the clock, `rand`, or an env var.** Anything derived from an `Evaluation` or an
+  `Outcome` is safe by construction; anything else can send the replay down a different path,
   and rlt will refuse rather than guess — a call that does not match the record aborts the resume
   naming both sides.
 
 ## Forks: parallel work
 
-Work that doesn't depend on each other can run at once. The parallelism is plain Rust (`rayon`, `std::thread::scope`, a thread
+Work that doesn't depend on each other can run at once: `par([a, b])` runs workflows in forks and merges them all. For
+more (the best of several tries, a pool), a run forks itself. The parallelism is plain Rust (`rayon`, `std::thread::scope`, a thread
 pool, tokio's blocking pool: `Relentless` is `Send + Sync`); what the engine adds is the one thing Rust can't know: two agents in
 one folder overwrite each other's files and git branch. So each parallel piece of work gets **a copy of the project of its own**,
 and its result comes back through git:
 
 - `rlt.fork()?` is a new `Relentless` in a worktree of its own, on a branch of its own cut from what `rlt` has kept. It has `rlt`'s
-  settings and is a full instance: it runs atoms, attempts, verifies, and forks again.
+  settings and is a full run: it works in its worktree, attempts, verifies, and forks again.
 - `rlt.merge(fork)?` merges the fork's branch into `rlt`'s (`git merge --no-ff`, subject `rlt: merge fork <name>`) and returns the
   merge commit. A conflict is aborted and comes back as `Fatal::Conflict { branch, files }`; `rlt` is as it was and the branch is kept.
 - A fork that is **dropped** instead of merged is **discarded**: its worktree goes, its branch stays.
 
 ```rust
-let mut rlt = Relentless::open(".")?;
-
-// different atoms at once
+let rlt = Relentless::open_with(".", Opts::default())?.enter();
+// different work at once, each in a fork of its own (a fork's `dir()` is its worktree), merged in the order you choose
 let (guide, slides) = (rlt.fork()?, rlt.fork()?);
-let (a, b) = rayon::join(|| guide.run(&write_guide), || slides.run(&write_slides));
+let (a, b) = rayon::join(|| write_guide(guide.dir()), || write_slides(slides.dir()));
 a?; b?;
 rlt.merge(guide)?;
 rlt.merge(slides)?;
-
-// the best of three tries
-let tries = [rlt.fork()?, rlt.fork()?, rlt.fork()?];
-tries.par_iter().for_each(|t| { let _ = t.run(&fix_the_bug).and_then(|_| t.attempt()); });
-let best = tries.into_iter().find(|t| t.evaluate(&tests_pass).met()).context("no try passed")?;
-rlt.merge(best)?;   // the other tries are dropped, so they are discarded
-
-// many items, at most 4 at once: the pool's size is the limit
-let forks: Vec<_> = units.iter().map(|_| rlt.fork()).collect::<Result<_, _>>()?;
-rayon::ThreadPoolBuilder::new().num_threads(4).build()?.install(|| {
-    forks.par_iter().zip(&units).for_each(|(f, u)| { let _ = f.run(&port(u)).and_then(|_| f.attempt()); })
-});
-for f in forks { rlt.merge(f)?; }
 ```
 
-`examples/forks.rs` runs these with plain functions in place of agent atoms. The rules:
+Workflows in forks are `par([a, b])` (and an `each` with `lanes`): each item runs in a fork of its own and is merged.
+`examples/forks.rs` runs these with plain functions (`rayon::join`, `std::thread::scope`, the best of three, a pool). The rules:
 
-1. **`fork` and `merge` take `&mut self`**, so a driver forks and merges on the thread that owns the instance, in the order its
-   code has. A fork is named by the number its call has in the run's ledger (`4`; a fork of the fork `4` is `4-2`), which is how a
+1. **A program forks and merges on the thread that owns the run**, in the order its code has. A fork is named by the number its call has in the run's ledger (`4`; a fork of the fork `4` is `4-2`), which is how a
    resumed run finds it again. The worktree is `rlt/private/lanes/fork-<name>/`, the branch `rlt/<project>/lane-fork-<name>`, its
    sessions `rlt/<project>-fork-<name>/session-N`.
 2. **Attempt first.** `fork` refuses while the instance has unattempted work (a fork starts from what the run has *kept*), and `merge` refuses
@@ -530,7 +491,7 @@ for f in forks { rlt.merge(f)?; }
    ("give each thread its own fork"), as two sessions in one worktree would corrupt each other. A fork carries its parent's settings
    and variables to whichever thread runs it.
 5. **One run, seen from outside.** `rlt stop`, `pause`, `resume`, `wake` and `inject` sent to the run reach every fork (each applies
-   them at its next boundary, as a run does); a fork's `gate_*` and `block` questions are in the run's list of asks, marked
+   them at its next boundary, as a run does); a fork's `gate` and `block` questions are in the run's list of asks, marked
    `[fork <name>]`, so `rlt answer` and `rlt status` see them; `rlt/private/lanes.json` (shown by `rlt status`) lists the forks. What
    the forks spend counts toward the run's `limits`, a rate limit one meets holds back the others, and the run's report adds up what
    the forks reported (one line, atom `forks`, in its `session_log`).
@@ -540,134 +501,73 @@ for f in forks { rlt.merge(f)?; }
 
 Not there yet: forks on another machine from Rust (use the process shape's `lanes.target`), and ending one fork from code.
 
-## Terms: the algebra in Rust
-
-A workflow file's `workflow:` is a term of the algebra; in Rust the same term is a value of `Workflow`, built with the
-functions of `relentless::algebra` (all in the prelude) and run by `rlt.run_workflow(&term)`, which interprets it on the
-calls above. Direct style stays the general case; a term is worth it when the flow is data: built once, passed around, run
-on a fork, read by a view.
-
-```rust
-use relentless::prelude::*;
-
-let mut rlt = Relentless::open(".")?.evaluators([tests, lint]);
-let fix = |name: &str| agent(Atom::new(name).prompt("Make the tests pass."), Contract::default().post("tests").post("lint"));
-let term = script("deps", "make deps")
-    >> until("tests AND lint", 4, fix("fix"))
-    >> (fix("again") | fix("once more") | gate("human", "None passed: go on?"));
-rlt.run_workflow(&term)?;
-```
-
-| term | runs |
-|---|---|
-| `seq([a, b])`, `a >> b` | in order; the first item that is not met ends it (not met) |
-| `until(c, max, body)` | `body` while `c` does not hold, at most `max` times; met when `c` holds |
-| `when(c, body)`, `when_else(c, body, otherwise)` | `if`/`else` on a condition (asked as a [condition](#evaluators): no regression) |
-| `choice([a, b])`, `a \| b`, `choice_until(c, [..])` | each item an attempt of its own, in order: an unmet try is rolled back (`rlt.rollback()`), the first met one kept |
-| `attempt(body)`, `attempt_keep_if(c, body)` | `body` as one attempt: kept when it (or `c`) holds, else rolled back |
-| `par([a, b])` | each item in a fork, at once, then merged in order (`rlt.fork()`/`rlt.merge()`); met when all are |
-| `each(file, body)` | `body` once per item of the list in `file`, with `{{ item }}` and `{{ item.<field> }}` set |
-| `agent(atom, contract)` | `rlt.run(&atom)`, the contract's precondition before and postcondition after |
-| `script(id, cmd)` | the command in the project: met when it exits 0, what it wrote committed |
-| `gate(id, question)` | `rlt.gate_bool(question)` |
-| `condition(id, contract)` | the contract's postcondition, read now |
-| `func(name, contract, \|rlt\| …)` | **any Rust function as an atom**: `Fn(&Relentless) -> Result<bool, Fatal>` (met or not), its contract checked around it |
-| `skip(id)`, `named(name)` | a place not run (met); the term given with `.atoms([(name, term)])` |
-| `import("m.e")`, `import(Import::new("m.e").with(k, v).post(check))` | the export `e` of the module `m` given with `.modules([..])`, its variables bound, its postcondition strengthened ([Modules](#modules)) |
-
-A **condition** is the condition language of a workflow file (`tests AND lint`, `coverage.value >= 80`) over evaluator names:
-the evaluators given with `.evaluators([..])`, else `rlt/evaluators/<name>.{sh,md}`; each is asked afresh where the term
-reads it, and one that cannot tell (an error) ends the term. A **contract** is `Contract::default().pre(condition).post(check)`:
-an unmet precondition ends the run before the atom runs (an `Err`); the postcondition's checks (an evaluator's name, else a
-command) are asked in order and the first unmet one decides, so cheap checks first keep the `&&` cost gate. The rest of the
-contract is checked after the atom's work, by the same rules as `rlt run` (`docs/WORKFLOW_FILES.md`, "Contracts at run
-time"); a broken part makes the atom unmet, like an unmet postcondition (an agent atom's next round, a `choice`'s next try,
-an `attempt` rolled back):
-
-```rust
-let contract = Contract {
-    writes: Some(vec!["src/**".into()]),            // what it changed since HEAD at its start, outside `src/`: unmet
-    invariant: Some(Invariant { conditions: vec!["lint".into()], ..Invariant::default() }),  // met at its start: stays met
-    ..Contract::default().pre("deps_ok").post("tests")
-};
-rlt.run_workflow(&agent(Atom::new("fix").prompt("Make the tests pass."), contract))?;
-```
-
-`writes` needs the project in git; a file git ignores, rlt's `rlt/`, and a file already changed when the atom started are
-not its writes. `invariant.ratchet` holds a number to its value at the atom's start; `invariant.protected` is the atom's
-`write_deny`; an atom's own `invariant.no_regression` is an `Err` (the instance's rule is `Relentless::on_regression`).
-`reads` is recorded, not enforced at run time; [`rlt.check`](#checking-a-term) holds it to what runs before.
-
-### Checking a term
-
-`rlt.check(&term, inputs)` reads a term without running it — the same function `rlt check` runs on a file
-(`relentless::check::term::workflow`, [`docs/WORKFLOW_FILES.md`](WORKFLOW_FILES.md#what-rlt-check-verifies-on-the-term)):
-the wiring of `reads` to `inputs` and earlier `writes`, the `writes` of `par` branches (and an `each`'s lanes) held apart,
-every condition parsed and each evaluator name resolved as `run_workflow` resolves it (`.evaluators([..])`, then the
-project's `rlt/evaluators/`), and every `named(..)` given with `.atoms([..])`. Each `Finding` has a `severity` (`Error`,
-`Warning`) and a `problem` with its dotted path (`workflow.seq[1].reads[0]`):
-
-```rust
-let read = Contract { reads: Some(vec!["plan.md".into()]), writes: Some(vec!["src/**".into()]), ..Contract::default() };
-let term = func("plan", Contract { writes: Some(vec!["plan.md".into()]), ..Contract::default() }, |_| Ok(true))
-    >> func("build", read, |_| Ok(true));
-let errors: Vec<_> = rlt.check(&term, ["task.md"]).into_iter().filter(|f| f.is_error()).collect();
-assert!(errors.is_empty(), "{errors:?}");
-```
-
-Without a `Relentless` at hand, build a `relentless::check::term::Scope` (inputs, atoms, evaluator names, the project) and
-call `check::term::workflow(&term, &scope)`.
-
-A term parsed from a workflow file runs here too (`relentless::workflow::term::parse`): an agent atom's YAML keys map onto
-an `Atom`; a key only the runner has (a role by name, a critic, a review, a gate's `owner`) is an `Err` naming it.
-`rlt run` still lowers a file onto the loop engine and the runner; this interpreter is the general case.
-
-### Modules
+## Modules
 
 A module names, versions and ships workflows; its exports are terms other workflows import (`docs/WORKFLOW_FILES.md`,
-"Modules"). In Rust a `Module` is built in code or loaded from its folder (`module.yaml`), given to the instance with
-`.modules([..])` (the workflow's direct dependencies), and an export is imported by its name `<module>.<export>`:
+"Modules"). In Rust a `Module` is built in code or loaded from its folder (`module.yaml`), given to the run with
+`.modules([..])` (a workflow file's `modules:`, the workflow's direct dependencies), and an export is imported by its name
+`<module>.<export>`:
 
 ```rust
 use relentless::prelude::*;
 
 let greet = Module::new("greet", "0.1.0", "modules/greet")         // its files (prompts, scripts) resolve in this folder
-    .export("hello", func("hello", Contract::default().post("greeted"), |rlt| {
-        Ok(rlt.var("who").is_some())                                   // `with:` variables, bound while it runs
-    }))
+    .export("hello", agent("prompts/hello.md").postcondition("greeted"))   // `{{ who }}` in its prompt: a `with` variable
     .export_file("stamp", "stamp.yaml");                               // a workflow file of the module (`#atom`: one of its atoms)
 let app = Module::load(Path::new("modules/app"))?;                     // module.yaml: name, version, dependencies, exports
 
-let mut rlt = Relentless::open(".")?.modules([greet, app]).evaluators([polite]);
-let hello = Import::new("greet.hello").with("who", "the team").post("polite");   // the `postcondition` slot: the caller's
-rlt.run_workflow(&(import(hello) >> import("app.sign")))?;
-let stamp = rlt.import("greet.stamp")?;                                // the resolved term, to run, keep or check
+let _rlt = Relentless::open_with(".", Opts::default())?.modules([greet, app]).enter();
+let hello = import("greet.hello").with("who", "the team")
+    .slots(Slots::default().postcondition("polite"));                   // the `postcondition` slot: the caller's
+(hello >> import("app.sign")).run()?;
 ```
 
-- **`with(name, value)`** binds a variable for the imported workflow while it runs (`rlt.var(name)` reads it; prompt
-  files render it); the instance's own variables are back after it.
-- **Slots** are the export's parameters, filled by its caller (any caller: a test harness too). `post(check)` fills the
+- **`.with(name, value)`** binds a variable for the imported workflow while it runs (prompt files render it); the run's
+  own variables are back after it.
+- **Slots** are the export's parameters, filled by its caller (any caller: a test harness too). `Slots::default().postcondition(check)` fills the
   one kind built, the `postcondition` slot: the check is added to the export's postcondition, resolved in the caller's
-  scope (`.evaluators([..])`, the project's `rlt/evaluators/`). On an export that is an atom it joins the atom's own (its
+  scope. On an export that is an atom it joins the atom's own (its
   rounds go on until it holds); on a combinator it is asked after the combinator, which is unmet when it is.
-- The export's term is resolved when it runs (or by `rlt.import`): its module's named atoms inlined, its paths rebased to
+- The export's term is resolved when it runs: its module's named atoms inlined, its paths rebased to
   the module's folder (an evaluator a module names bare is its `evaluators/<name>.sh`), its own imports resolved in its
-  module's scope. **Rule 1**: the instance imports only from the modules given to it, a module only from its
+  module's scope. **Rule 1**: the run imports only from the modules given to it, a module only from its
   `dependencies` (a dependency none of them is named after is loaded from its path). **Rule 2**: no cycle. Breaking one,
-  or naming an unknown module or export, is an `Err` of the run and of `rlt.import`, and an error of
-  [`rlt.check`](#checking-a-term), which checks the imported atoms' `reads` and `writes` where the import stands.
+  or naming an unknown module or export, is an `Err` of the run and an error of
+  [`check`](#checking-a-workflow), which checks the imported atoms' `reads` and `writes` where the import stands.
 - The lookup is an exact name among the declared modules (`Modules::lookup`).
+
+### Checking a workflow
+
+`w.check()?` reads a workflow without running it — the same function `rlt check` runs on a file
+(`relentless::check::term::workflow`, [`docs/WORKFLOW_FILES.md`](WORKFLOW_FILES.md#what-rlt-check-verifies-on-the-term)):
+every `reads` traced to what the workflow reads from outside (the `reads` of its outermost `seq`, or an atom's own) or to
+an earlier atom's `writes`, the `writes` of `par` branches (and an `each`'s lanes) held apart, every condition parsed and
+each evaluator name resolved as a run resolves it. Each `Finding` has a `severity` (`Error`, `Warning`) and a `problem`
+with its dotted path (`workflow.seq[1].script.reads[0]`):
+
+```rust
+let w = seq([script("scripts/plan.sh").writes("plan.md"), agent("prompts/build.md").reads("plan.md").writes("src/**")])
+    .reads("task.md");                                        // what the workflow takes from outside
+let errors: Vec<_> = w.check()?.into_iter().filter(|f| f.is_error()).collect();
+assert!(errors.is_empty(), "{errors:?}");
+```
+
+The rest of an atom's contract is checked at run time, by the same rules as `rlt run` (`docs/WORKFLOW_FILES.md`,
+"Contracts at run time"): an unmet precondition ends the run before the atom runs; the postcondition's checks are asked in
+order and the first unmet one decides (cheap checks first keep the `&&` cost gate); `writes` (what it changed since HEAD at
+its start; a file git ignores, rlt's `rlt/` and a file already changed are not its writes), `invariant.conditions` (met at
+its start: stays met) and `invariant.ratchet` hold after its work, and a broken part makes the atom unmet.
+`invariant.protected` is the atom's write-deny; an atom's own `invariant.no_regression` is refused (the run's rule is
+`Relentless::on_regression`). A key only the runner has (a critic, a review, a gate's `owner`) is refused by name.
 
 ## Two rules that are easy to get wrong
 
-**An evaluator's `met` must mean GOOD.** `attempt()`'s regression rule is *"was met, now unmet"*, which only
-means "worse" under that convention. An inverted detector (met-when-bad, like the shipped `stalled`)
-has to be inverted before it is used as a driver evaluator.
+**An evaluator's `met` must mean GOOD.** The attempt's regression rule is *"was met, now unmet"*, which only means
+"worse" under that convention. An inverted detector (met-when-bad, like the shipped `stalled`) has to be inverted before
+a program uses it.
 
-**`run()` stages; `attempt()` lands.** A driver that never attempts loses nothing — every session is
-committed on its own branch and the span tip holds them all — but the base branch never moves
-either. An attempt on an empty span is free, so calling it unconditionally at the bottom of a `for` is
-the right default.
+**An unmet workflow is an `Err`.** `?` stops the program at the first workflow that was not met, which is what direct
+style wants; a program that goes on after one matches `Err(Fatal::Unmet(_))` and passes every other ending on.
 
 ---
 
@@ -675,8 +575,10 @@ the right default.
 
 | | |
 |---|---|
-| `examples/workflow.rs` | the full surface in use — atoms, all three evaluator kinds, `&&` attempting, `block()` |
-| `examples/algebra.rs` | `examples/graph.rs`'s flow as a term: `agent(..) \| agent(..) \| func(..)`, run by `run_workflow` |
-| `examples/selfimprove.rs` | a driver that improves the tool that runs it, and the hazards that come with it |
-| `examples/workflow.yaml` | the same workflow as a workflow file of the loop shape, with an honest list of what it loses |
+| `examples/demo.rs` | the smallest program: one agent until its evaluators hold, then a gate; and the same as one term |
+| `examples/workflow.rs` | the surface in use — atoms, the three evaluator kinds, the `&&` cost gate, run settings |
+| `examples/algebra.rs` | `examples/graph.rs`'s flow as a term: `agent(..) \| agent(..) \| agent(..)` |
+| `examples/gate.rs` | every human-in-the-loop case on `gate` |
+| `examples/selfimprove.rs` | a program that improves the tool that runs it, and the hazards that come with it |
+| `examples/workflow.yaml` | a workflow file of the loop shape, with an honest list of what it loses |
 | `docs/WORKFLOW_FILES.md` | every key of a workflow file |

@@ -4,6 +4,48 @@ Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; t
 
 ## Unreleased
 
+### Changed: one `Workflow` type, one `.run()`, one word per concept (rework stage 3b)
+Rust and YAML say a workflow with the same words; the API before it is removed, not aliased.
+
+- **One type.** `Workflow` is an atom and a term: `agent(prompt)` (a path ending in `.md` is a prompt file, else the
+  prompt's text; named after the file's stem), `script(cmd)`, `gate(question)`, `condition(check)`, `exam(examinee,
+  grader)`, `skip(id)`, `import(name)`, `seq`, `choice`, `until(c, w)`, `when(c, w)`, `par`, `each`, `attempt`, `>>`, `|`.
+  Builder methods named as the YAML keys set the contract and the rest (`.reads`, `.writes`, `.precondition`,
+  `.postcondition`, `.invariant`, `.until`, `.max`, `.role`, `.worker`, `.isolation`, `.otherwise`, `.keep_if`, `.with`,
+  `.slots`, …). `tests/symmetry.rs` holds every key of the schema to a Rust word and back. Removed: `Contract`,
+  `agent(Atom, Contract)`, `func`/`Workflow::Func` (a Rust function as an atom: direct style is Rust), `named`,
+  `when_else`, `choice_until`, `attempt_keep_if`, `Import::post`, `Relentless::atoms`, `Relentless::import`.
+- **One `.run()`.** `w.run()` runs any workflow on the run's project — implicit: the run `Relentless::enter` made
+  current on the thread (a program with run settings, a test), else the current directory, opened at the first call.
+  Removed: `rlt.run_workflow`. `w.check()` is `rlt check` in Rust (`Relentless::check(&w, inputs)` removed).
+- **`#[relentless::main]`** (the new `relentless-macros` crate of the workspace) on `fn main() -> Outcome`: `?` in direct
+  style, the run ended when `main` returns, the exit code the run's (0 met, 3 not met or a ceiling, 5 stopped, 7 disk,
+  1 a fault). `Outcome<T> = Result<T, Fatal>`; new `Fatal::Unmet` (not met: the run ends `aborted`). Removed:
+  `relentless::driver::run`. `block(reason)` is a free function returning an `Outcome`.
+- **Every atom is an attempt of its own**: kept when it is met and nothing regressed, else rolled back; a `choice` or an
+  `attempt` spanning it decides instead. `rlt.attempt()`/`rlt.rollback()` and `Atom` are no longer the program's API
+  (they stay the engine's calls its own tests drive; `Atom` is the lowered session of an agent atom).
+- **Gates**: `gate(q).run()` (met on yes), `gate(q).choose(&options)?`, `gate(q).input()?`. Removed:
+  `rlt.gate_bool`/`gate_choose`/`gate_input`.
+- **Evaluators by name**: `evaluator("tests").met()?` / `.value()?`; a name is `evaluators/<name>.sh` or `.md` in the
+  workflow's folder (a workflow file's own; a Rust program's the folder of its file's name, `demo.rs` → `demo/`), then the
+  project's `rlt/evaluators/`. `Relentless::evaluators([..])` is for what has no file (the twin of `evaluators:`).
+  `Evaluator::met()` (the lifecycle) is now `is_met()`.
+- **Conditions**: an evaluator compared to a number is its value (`readability >= 80`); `.value` is refused (`.max`,
+  `.ref` stay).
+- **YAML**: `when`'s `else` is `otherwise`; the top-level `inputs:` is gone — what a workflow reads from outside is the
+  `reads` of its outermost `seq` (`workflow: { reads: [..], seq: [..] }`); `roles:` is optional (default: the agents
+  installed — `worker`/`ruler` the first of claude, codex, copilot, `critic` the next), and `Relentless::roles` is its
+  twin, with `role` on an agent atom honoured by the Rust interpreter.
+- **`rlt run` runs every shape**: a term that is neither the loop shape nor the process shape (a `seq` of phases) runs on
+  the Rust interpreter (`src/driver/file.rs`), with `rlt check` and scenarios (`--scenario`) for it. Its run-level keys:
+  `atoms`, `roles`, `vars`, `limits`, `memory`, `min_free_disk`, `user_settings`, `evaluator.timeout`,
+  `invariant.no_regression`, `modules`; the rest are "not interpretable yet".
+- **The demo**: `examples/demo.rs` and `examples/demo/workflow.yaml`, one agent atom `until "tests AND readability >= 80"`
+  then a gate, with a scenario (`examples/demo/scenario.yaml`) and `tests/demo.rs`. The examples, `README.md`,
+  `AGENTS.md`, `docs/RUST_API.md`, `docs/WORKFLOW_FILES.md`, `docs/GUIDE.md` and `docs/CONCEPTS.md` speak the new API; the
+  names guard refuses the old one.
+
 ### Changed: the rework, the algebra as the foundation
 Every workflow is now a **term** of one algebra, in Rust (the general case) or in YAML (a special case of it). Old names,
 forms and keys are removed, not aliased; a file in an old form is refused.

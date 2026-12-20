@@ -1,8 +1,7 @@
 # Workflow files
 
-Relentless is Rust: a workflow is a Rust program on the engine's calls (`run`, `evaluate`, `attempt`, …) and the
-[`relentless::workflow`](RUST_API.md#workflow-building-blocks-relentlessworkflow) blocks, with any control flow: `if`, the
-best of several tries, cycles, forks ([RUST_API.md](RUST_API.md)). A **workflow file** is the same thing as data: ONE
+Relentless is Rust: a workflow is a value of one type, `Workflow`, run with `.run()`, with any control flow around it:
+`if`, the best of several tries, cycles, forks ([RUST_API.md](RUST_API.md)). A **workflow file** is the same thing as data: ONE
 form, whose `workflow:` key is a **term** of the algebra — atoms (an agent's work, a script, a human's gate, …) combined by
 `seq`, `until`, `when`, `choice`, `par`, `each` and `attempt` ([The term](#the-term)). The rest of the file is the
 run-level settings ([The file](#the-file)).
@@ -14,8 +13,23 @@ onto the machinery it already has ([Which engine runs a term](#which-engine-runs
   holds, runs on the loop engine ([The loop shape](#the-loop-shape)).
 - **the process shape** — a `seq` of phases, each a `seq` of atoms, `when`s, `each`es, `par`s and `choice`s: atoms each
   verified, gates for humans, loops over lists, runs on the runner ([The process shape](#the-process-shape)).
+- **every other term** — runs on the Rust interpreter, as `Workflow::run` runs it in Rust: any combinator anywhere, atoms
+  without ids (named after their prompt's or script's file), every atom an attempt of its own. `examples/demo/workflow.yaml`:
 
-A term neither can run yet is a `rlt check` error at its path (`not interpretable yet: …`). The sections every shape
+```yaml
+workflow:
+  seq:
+  - until: "tests AND readability >= 80"
+    max: 3
+    do:
+      agent: { prompt_file: "prompts/fix.md", writes: ["add.py"] }
+  - gate: { question: "Approve the change to add.py?" }
+```
+
+A key of a term its engine can't run is a `rlt check` error at its path (`not interpretable yet: …`). Every key of the term
+is a word of Rust's too, a constructor or a builder method of the same name (`agent(..)`, `.writes(..)`, `.max(..)`;
+`tests/symmetry.rs`). The sections every shape
+needs are spelled the same: The sections every shape
 needs are spelled the same: [roles](#roles), [evaluator declarations](#evaluator-declarations) and the
 [run settings](#run-settings); [where files are found](#where-files-are-found) says how each resolves the files it names.
 The file has no name key: the project folder names the project.
@@ -90,7 +104,6 @@ workflow:                                      # THE term
 | `agents`, `min_free_disk`, `memory` | both | [Run settings](#run-settings) |
 | `heartbeat_secs`, `watchdog`, `ratelimit_backoff_secs`, `ratelimit_min_gap_secs`, `hooks`, `prompt_includes`, `summary`, `session_isolation`, `instructions`, `context`, `isolation_policy` | loop | [the rest of the top level](#the-loop-shape) |
 | `modules` | process | the folders of the modules the term imports from (its direct dependencies), relative to the file ([Modules](#modules)) |
-| `inputs` | both | globs the workflow takes from outside it (a human's files, the project as it is): what an atom may read before any atom writes it ([What `rlt check` verifies on the term](#what-rlt-check-verifies-on-the-term)) |
 | `workflow` | both | THE term ([The term](#the-term)); a file without one declares evaluators and atoms only (what `rlt evaluate` and `rlt plan` need) |
 
 A key of the other engine is refused, located: `run: not interpretable yet: the loop engine (a top-level `until`) takes no
@@ -109,9 +122,9 @@ go with it.
 | `condition: { id, … }` | — | a condition a human makes true outside the run (the run records it and goes on) |
 | `exam: { id, examinee, answers, grader, repairer, rounds, … }` | — | an examinee answers, a grader grades, a repairer repairs |
 | `skip: { id, name }` | — | a place kept in the order, not run (planned work) |
-| `seq: [terms]` | `id`, `name`, `pre`, `post`, `meta` | the terms in order; with an `id` and a `name`, a **phase** |
+| `seq: [terms]` | `id`, `name`, `pre`, `post`, `meta`, `reads` | the terms in order; with an `id` and a `name`, a **phase**. At `workflow:`, its `reads` are what the workflow reads from outside it (a human's files, the project as it is) |
 | `until: <condition>` | `do` (required), `max` | `do` again and again until the condition holds, at most `max` times |
-| `when: <condition(s)>` | `do` (required), `else` | `do` when the condition holds, else `else` (or nothing) |
+| `when: <condition(s)>` | `do` (required), `otherwise` | `do` when the condition holds, else `otherwise` (or nothing) |
 | `choice: [terms]` | `until` | the terms in order, each try an attempt, until one meets its condition |
 | `par: [terms]` | `id`, `name`, `lanes` | the terms at once, as lanes |
 | `each: { file, list, items, key }` | `do` (required), `id`, `name`, `lanes` | `do` once per item of a list |
@@ -139,7 +152,7 @@ An **agent atom** further takes `id`, `name`, `role` (a role under `roles:`), `w
 `on_fail`, `meta`. Which of them an engine runs is listed under each shape below.
 
 **A condition** is an expression in the [condition language](#the-condition-grammar) — evaluator names with `AND`/`OR`/
-`NOT`, `count_met(group) >= 2`, `coverage.value >= 80`, the clock and attempt terms. A bare evaluator name means "this
+`NOT`, `count_met(group) >= 2`, `coverage >= 80`, the clock and attempt terms. A bare evaluator name means "this
 evaluator is met". On the runner a `when:` condition is a command run in the project (met on exit 0), and a list
 of them must all hold.
 
@@ -214,8 +227,9 @@ The interpreter is a lowering onto the machinery rlt already has:
 | no `workflow:` | loop engine | a file of evaluators and atoms (`rlt evaluate`, `rlt plan`, `rlt check`) |
 | `until: C, do: <entries>` at the top | loop engine | `C` is the Definition of Done; each entry of `do` (a `seq`, or one term) is an atom's name or `{ until, max, do: <atom name> }` |
 | `seq: [phases]` at the top | runner | each phase a `seq` with an `id` (and a `name`); its items: atoms, a named atom, `when` around an atom, `each`, `par`, `choice` |
+| any other term | the Rust interpreter | itself: `Workflow::run`. Its run-level keys: `atoms`, `roles` (default: the agents installed), `vars`, `limits`, `memory`, `min_free_disk`, `user_settings`, `evaluator.timeout`, `invariant.no_regression`, `modules`; an atom's runner-only keys (`critic`, `review`, a gate's `owner`, …) are not interpretable yet |
 
-What is **not interpretable yet** — each a `rlt check` error at its path: `attempt`, `else`, `until` inside the process
+What is **not interpretable yet** — each a `rlt check` error at its path: `attempt`, `otherwise`, `until` inside the process
 shape (an atom's `max` repeats it), a `seq` inside a phase, an inline atom or a combinator other than `{ until, max, do:
 <name> }` in the loop shape, a `max` on the loop's own `until`, an atom's own `invariant.no_regression` on the
 runner (the run's is the rule there), a postcondition entry that is no condition and a `postcondition` or `writes` on a
@@ -227,7 +241,7 @@ same `id` and sets only its `worker` and `max`.
 ## Contracts at run time
 
 An atom's contract is checked wherever it runs — the loop engine, the runner and the Rust interpreter
-(`Relentless::run_workflow`) — by the same rules (`src/core/contract.rs`):
+(`Workflow::run`) — by the same rules (`src/core/contract.rs`):
 
 | part | when | unmet |
 |---|---|---|
@@ -270,27 +284,27 @@ into, so it takes no `postcondition` or `writes`.
 ### What `rlt check` verifies on the term
 
 Beside the startup checks, `rlt check` reads the term in the order it runs (`src/check/term/`; the same function a Rust
-program calls, [`docs/RUST_API.md`](RUST_API.md#checking-a-term)). Each finding is an error (exit 1) or a warning, at its
+program calls, [`docs/RUST_API.md`](RUST_API.md#checking-a-workflow)). Each finding is an error (exit 1) or a warning, at its
 path (`workflow.seq[0].seq[2].agent.reads[1]`, `atoms.worker.reads[0]`):
 
 | check | error | warning |
 |---|---|---|
-| **wiring**: each declared `reads` glob is covered by `inputs:` or by the `writes` of an atom that runs before it on every path | nothing before it covers the read (no input, no earlier write overlaps it) | it overlaps an input or an earlier write without lying inside one: the check can't decide |
+| **wiring**: each declared `reads` glob is covered by what the workflow `reads` from outside (the `reads` of its outermost `seq`) or by the `writes` of an atom that runs before it on every path | nothing before it covers the read (no input, no earlier write overlaps it) | it overlaps an input or an earlier write without lying inside one: the check can't decide |
 | **parallel safety**: the branches of a `par` write apart; so do the lanes of an `each` with `lanes` | two branches' `writes` may share a path (overlapping or undecidable); a write of an `each`'s lanes that doesn't name `{{ item }}` | a branch (or the lanes' body) has an atom without `writes` |
 | **conditions**: each condition parses (the grammar and its type rules) and every evaluator it names resolves: declared under `evaluators:`, else `rlt/evaluators/<name>.{sh,md}` of the project (then `~/.rlt/evaluators/`) | it doesn't parse, or a name resolves to nothing | — |
 
-What is available where: the `inputs`, then what each atom writes (an atom without `writes` may write anything, so after
+What is available where: what the workflow `reads` from outside, then what each atom writes (an atom without `writes` may write anything, so after
 it everything is; `defaults.reads`/`writes` stand in for an atom's own). After a `when` only what both branches write (no
-`else`: nothing), after a `choice` what every try writes; the body of an `until`, an `each` or an `attempt` counts as run;
+`otherwise`: nothing), after a `choice` what every try writes; the body of an `until`, an `each` or an `attempt` counts as run;
 inside a `par` a branch sees only what was there before the `par`, after it what every branch wrote. An atom without
 `reads` has nothing to check. Globs compare as path sets (`src` covers `src/a.rs`; `*`, `?`, `**`; a `{{ name }}` is a
 `*`), conservatively: "inside" and "apart" only when certain, a glob with `[…]` or `{…}` never. A gate's decisions file
-is written by a human, so an atom that reads it lists it under `inputs:` (`examples/mixed-agents/process.yaml`).
+is written by a human, so the workflow lists it under its `reads` (`examples/mixed-agents/process.yaml`).
 
 Where the conditions are checked here: on the process shape an atom's `precondition` and `invariant` (`conditions`,
 `ratchet`) and the run's `invariant` (a `when` there is a command, a postcondition is the process check's); on the loop
-shape the assembly checks every condition already. The "not interpretable yet" problems are the lowering's: a term built in
-Rust runs on the interpreter, which runs every shape, and never meets them.
+shape the assembly checks every condition already. The "not interpretable yet" problems are the lowering's and the
+Rust interpreter's runner-only keys; a term built in Rust never meets the lowering's.
 
 - **`rlt schema workflow`** prints the JSON Schema (draft 2020-12) of a workflow file. It is generated from
   the very types rlt parses into, so it cannot drift: every `deny_unknown_fields` struct is `additionalProperties: false`,
@@ -300,7 +314,10 @@ Rust runs on the interpreter, which runs every shape, and never meets them.
 
 ## Roles
 
-A **role** is an agent, a model and an effort, chosen once and named by the atoms. `roles:` holds them inline:
+A **role** is an agent, a model and an effort, chosen once and named by the atoms. `roles:` is optional: without it the
+roles are the agents installed here — `worker` and `ruler` the first of claude, codex and copilot on `PATH`, `critic` the
+next one (none when only one is). In Rust it is `Relentless::roles(..)`, and an agent atom picks one with `.role(name)`.
+`roles:` holds them inline:
 
 ```yaml
 roles:
@@ -409,7 +426,7 @@ evaluator (a timeout, observe-only, an inline evaluator) or **declares** one tha
 `template:` check, a `metric:` or `score:` over swe-metrics.
 
 - **In the loop shape**, a declared evaluator is named like any other (the top-level `until`, `invariant.conditions`, `invariant.ratchet`, `groups`, an entry's `until:`,
-  `.value`), runs from `rlt evaluate <file> <name>`, and is listed by `rlt check`. Only evaluators that need it appear here; one
+  a comparison), runs from `rlt evaluate <file> <name>`, and is listed by `rlt check`. Only evaluators that need it appear here; one
   found by name on disk ([Evaluators resolved by name](#evaluators-resolved-by-name)) may be listed for its options alone.
 - **In the process shape**, a postcondition names a declaration by its name (or `{ evaluator: <name>, … }`), a hooks entry as
   `{ evaluator: <name> }`, next to plain commands (`postcondition: [scripts/check.sh, tests]`, in a hooks file
@@ -439,7 +456,7 @@ A timeout is not flow and not attempting: an evaluator slower than the run's `ev
 
 ⚠ It does not make an expensive evaluator cheap — in a loop every run-set evaluator runs after every verified
 session, so a 45-minute evaluator costs 45 minutes per session. Short-circuiting an expensive evaluator behind
-cheap ones is control flow, a Rust program's (`rlt.evaluate(&tests).met() && rlt.evaluate(&load).met()`); see
+cheap ones is control flow, a Rust program's (`tests.met()? && load.met()?`); see
 `examples/workflow.yaml`, which spells out that trade in full.
 
 ### Observe-only evaluators — `observe:`
@@ -528,7 +545,7 @@ workflow:
   `sandbox`) and passes `--settings` to the session; the hook is `rlt inline-hook --spec <file>`. An evaluator that could not run blocks
   nothing. The blocks a session made are counted in `rlt/state/inline/s<N>.json`, and the log says
   `the inline evaluator sent the worker back to work: tests ×1`. With `RLT_CLAUDE_SETTINGS` set, its hooks are kept.
-- **Rust and workflow files.** `Atom::new("fix").inline(&tests)` (`Evaluator::max_blocks(n)` sets the limit); on a process check:
+- **Rust and workflow files.** In Rust, `evaluator("tests").inline()` (`.max_blocks(n)` sets the limit), declared to the run; on a process check:
   `{ run: x.sh, inline: true }` or `{ evaluator: tests, inline: { max_blocks: 2 } }`.
 
 ### Command evaluators — `command:`
@@ -588,7 +605,7 @@ workflow:
 ```
 
 A declared evaluator is referenced by its NAME like any other (the top-level `until`, `invariants`, `ratchet`,
-`groups`, `until:`, `.value`), runs from `rlt evaluate <file> <name>`, and is listed by `rlt check`. A name may
+`groups`, `until:`, a comparison), runs from `rlt evaluate <file> <name>`, and is listed by `rlt check`. A name may
 not be declared here AND be an evaluator file the loop finds by name (refused at startup).
 
 **`metric:` — the selector**
@@ -841,7 +858,7 @@ groups:                            # named evaluator lists the aggregates range 
   static_quality: ["sonar", "codescene", "lizard"]
 merge_requires_improvement: false  # true ⇒ merge a session only if a goal or a ratchet IMPROVED
 abort_if: "over_budget OR work_time >= 28800 OR any_regressed(invariants) OR any_evaluator_error OR consecutive_rollbacks >= 3 OR oscillating"
-notify_if: "stuck.value >= 85"     # NON-TERMINAL twin of abort_if: ping a human, KEEP RUNNING.
+notify_if: "stuck >= 85"     # NON-TERMINAL twin of abort_if: ping a human, KEEP RUNNING.
                                    # STRICTER than whatever bounds the repeat below, deliberately —
                                    # see "Escalation is composition". (`stalled` ships; `stuck` you author.)
 notify:                            # how that ping is delivered (also fires once on an abort_if halt)
@@ -850,7 +867,7 @@ notify:                            # how that ping is delivered (also fires once
 
 # THE TERM: lap over the entries until the Definition of Done holds.
 workflow:
-  until: "correct_result AND all_tests_pass AND coverage.value >= 80"
+  until: "correct_result AND all_tests_pass AND coverage >= 80"
   do:
     seq:
       - { until: "all_tests_pass", max: 4, do: worker }   # up to 4 sessions until the tests pass
@@ -936,7 +953,7 @@ atoms:
 - The brief is **the same** as with the inline keys: the file's text is used exactly as an inline
   string would be.
 
-A Rust driver has the same for an atom's task: `Atom::new("implement").prompt_file("prompts/implement.md")`,
+In Rust an atom's task file is `agent("prompts/implement.md")` (a path ending in `.md`),
 and for its role: `.role_prompt_file("roles/tester.md")` (or `.role_prompt(text)`).
 
 **`stage_only` atoms stage.** Nothing was verified, so nothing merges; the work stays on the session
@@ -1088,7 +1105,7 @@ Only the CLIs that run on the host must be on its `PATH`: a container atom's age
 installed on the host at all, and the ruler only when something it runs stays there (the summarizer —
 `summary: { enabled: false }` if the host has no CLI — or rubric evaluators on a non-container run).
 
-A Rust driver sets these with `Relentless::image`, `Atom::image`, `Relentless::evaluator_image`, `Relentless::pass_env` and
+A Rust program sets these with `Relentless::image`, an atom's `.image(..)`, `Relentless::evaluator_image`, `Relentless::pass_env` and
 `Relentless::credentials`.
 
 #### Network egress — `isolation_policy.network`
@@ -1215,7 +1232,7 @@ case-insensitive volume (the macOS default), where `TESTS/X.JSON` *is* `tests/x.
 
 **Union, never subtraction.** An atom's `invariant.protected` is added to the run's `invariant.protected`; `writable:` does
 not reach it. An atom can only ever be *more* restricted than the project default, which is what lets
-an operator rely on the default list. The Rust driver's twin is `Atom::write_deny([..])`, which
+an operator rely on the default list. The Rust twin is an atom's `.invariant(Invariant { protected: .. })`, which
 accumulates down a template chain the same way.
 
 ##### Two layers — and the attempt check is the guarantee
@@ -1320,7 +1337,7 @@ What each process sees:
   missing path, a file, an overlap with the project, a malformed or duplicate `as` (two names that map
   to the same variable count as duplicates), a `mode` other than `ro`, and an unconfined atom.
 
-A Rust driver adds one with `Relentless::open(dir)?.context("~/kb/brain", "brain")`; `run()` then refuses an
+A Rust program adds one with `Relentless::open(dir)?.context("~/kb/brain", "brain")`; a run then refuses an
 `Isolation::None` atom.
 
 ### `workflow` — the term of the loop shape
@@ -1395,23 +1412,23 @@ comparisons `== != >= <= > <`, and parentheses. Precedence: `or > and > cmp > at
 
 | kind | terms |
 |---|---|
-| **evaluator (bare name)** | any evaluator name → its `met` **bool**. |
-| **evaluator accessor** | `name.value`, `name.max` → the number the evaluator emitted. (`.target` is NOT an accessor — it is presentational.) `name.ref` → a **ratcheted** evaluator's current reference ([the ratchet](#the-ratchet--numeric-no-regression)); on any other evaluator it is a startup error. |
+| **evaluator (bare name)** | any evaluator name → its `met` **bool**; compared to a number (`name >= 80`) → the **value** it emitted. |
+| **evaluator accessor** | `name.max` → the `max` the evaluator emitted. (`.target` is NOT an accessor — it is presentational; `.value` is refused: compare the name.) `name.ref` → a **ratcheted** evaluator's current reference ([the ratchet](#the-ratchet--numeric-no-regression)); on any other evaluator it is a startup error. |
 | **aggregates** | `all_goals`, `count_met`, `count_regressed`, `total`, `met_fraction`, `any_regressed` — bare, over the DoD-set; with a subset argument, over that subset. |
 | **run scalars/ceilings** | `tokens_spent`, `budget_total`, `over_budget`, `cost_spent`, `cost_limit`, `over_cost`, `iterations`, `max_iterations`, `over_iterations`, `wall_time`, `human_wait_time`, `work_time`, `any_evaluator_error` |
 | **attempt history** | `rollbacks`, `consecutive_rollbacks`, `no_improvements`, `consecutive_no_improvements`, `no_changes`, `consecutive_no_changes` (numbers), `oscillating`, `ratchet_regressed` (bools) — see [the attempt's own detectors](#rollbacks-and-oscillation--the-attempts-own-detectors). Process-internal, so they may sit in `abort_if`. |
 | **subsets** | `(invariants)` or `(<group>)` — an argument on exactly the six aggregates, e.g. `any_regressed(invariants)`, `count_met(quality) >= 2`, `all_goals(quality)`. A [group](#evaluator-groups--k-of-n) is a name from `groups`; an unknown one is a startup error listing the defined groups. |
 
-#### Numeric thresholds — use the accessor
+#### Numeric thresholds — compare the name
 
 ```yaml
-until: "tests_pass AND coverage.value >= 80"     # ✅  read the number the coverage evaluator emitted
-until: "tests_pass AND coverage >= 80"           # ✗  HARD ERROR — an evaluator name is a BOOL
+until: "tests_pass AND coverage >= 80"     # ✅  the number the coverage evaluator emitted
+until: "tests_pass AND coverage.value >= N"      # ✗  HARD ERROR — `.value` is gone: compare the name
 ```
 
-A bare evaluator name is its `met` boolean; comparing a bool to a number is meaningless, so rlt **refuses
-it at startup** and tells you to use `coverage.value >= 80`. A threshold has one owner — the condition
-— so the evaluator's own `target` is presentational only (it drives progress bars, nothing more).
+A bare evaluator name is its `met` boolean; compared to a number it is the value it emitted (an evaluator that gave none,
+or errored, makes the comparison false). `NOT coverage >= 80` compares a bool, so rlt **refuses it at startup**. A threshold
+has one owner — the condition — so the evaluator's own `target` is presentational only (it drives progress bars).
 
 #### The two quantifiers — the DoD-set vs the run-set
 
@@ -1603,7 +1620,7 @@ whole allowance.
 
 ### Asking a human (`gate`)
 
-> **The default is that there is no human.** A project with no `gate_*` call in its driver and no
+> **The default is that there is no human.** A project with no `gate` in its workflow and no
 > opt-in paragraph in its `RLT.md` behaves exactly as it did before this feature existed: fully
 > unattended, start to finish. Nothing below is on unless you turn it on, and that is the point —
 > rlt exists because a raw coding agent stops every few minutes to ask.
@@ -1612,12 +1629,12 @@ HiL is opt-in **twice over**, once per channel:
 
 | channel | how it is turned on | can it stop the loop? |
 |---|---|---|
-| a **driver** `gate_*` call | by existing — a Rust author writes the call site | **yes**, it blocks there |
+| a **`gate`** in a workflow (Rust or a file) | by existing — an author writes it | **yes**, it blocks there |
 | the **worker**'s `rlt gate` | by the project adding the paragraph [below](#letting-the-worker-ask) to its `RLT.md` | **no**, ever — it records and the session ends |
 | a loop-shaped workflow file | ⛔ not at all — there is no `gate` key | — |
 
 Note the asymmetry in the last column, because it is the whole safety argument: the only thing that
-can make the loop *wait* is a line of Rust a human wrote. A worker with the channel turned on can
+can make the run *wait* is a `gate` a human wrote. A worker with the channel turned on can
 page you, but it cannot stop the run, so the worst case is an unwanted notification and not a loop
 that sits idle.
 
@@ -1669,17 +1686,16 @@ session's brief, scoped to that id. There is deliberately no `--wait` flag.
 session's instructions, both files on disk. Ask for it to be placed where credentials go and confirm
 with `rlt gate bool`: *an answer may NAME a secret, never CONTAIN one.*
 
-#### The driver: `gate_*` blocks until answered
+#### `gate` blocks until answered
 
-This is the channel that can stop the loop, which is why it is reachable **only** from Rust, only at a
-call site a human wrote, and never from a loop-shaped workflow file (there is no `gate` key — a loop never blocks; a
-process asks its humans at its [gates](#atoms-and-combinators)). A driver with no `gate_*` call runs unattended, exactly like every driver written before this
-existed:
+This is the channel that can stop the run, which is why it is reachable **only** at a place an author wrote — a `gate` in
+a workflow, in Rust or in a file — and never from a loop-shaped workflow file (a loop never blocks). A workflow with no
+`gate` runs unattended:
 
 ```rust
-let i  = rlt.gate_choose("Which store?", &["postgres", "sqlite"])?;   // -> usize
-let v  = rlt.gate_input("Which instance is prod?")?;                  // -> String
-let ok = rlt.gate_bool("Deploy to prod?")?;                           // -> bool
+gate("Deploy to prod?").run()?;                                        // met on "yes"
+let i = gate("Which store?").choose(&["postgres", "sqlite"])?;        // -> usize
+let v = gate("Which instance is prod?").input()?;                     // -> String
 ```
 
 They block until a human answers. **No timeout, no default, no ending the run** — an idle rlt process
@@ -1702,8 +1718,8 @@ the `answer` as recorded (an option number resolved to its text, `null` when ref
 answer exits **1** with or without `--json`.
 
 An answer to a `choose`/`bool` ask must be **on the recorded list** — anything else is refused at the
-CLI with the options re-printed, and the ask stays open. That closed answer set is why `gate_choose`
-exists next to `gate_input`, which is open and should be paired with an evaluator instead. The first answer
+CLI with the options re-printed, and the ask stays open. That closed answer set is why `choose`
+exists next to `input`, which is open and should be paired with an evaluator instead. The first answer
 wins: a second one is refused rather than silently rewriting a decision the run may already have
 acted on.
 
@@ -1825,8 +1841,8 @@ A human's answer unblocks the **atom**; an **evaluator** still owns the **evalua
 satisfy a goal directly — re-run the check that looks at the world:
 
 ```rust
-while !rlt.evaluate(&dns_ok).met() {
-    rlt.gate_bool("Create the A record for billing.prod. Done?")?;
+while !evaluator("dns_ok").met()? {
+    gate("Create the A record for billing.prod. Done?").run()?;
 }
 ```
 
@@ -1897,13 +1913,13 @@ atoms:
   reconsider: { role: reconsider, role_prompt: "Step back — the current approach is likely wrong." }     # roles: { reconsider: { agent: codex } }
 
 abort_if: "over_budget OR work_time >= 28800"     # STAGE 3 — stop, on ceilings the worker can't reach
-notify_if: "stuck.value >= 85"                   # STAGE 2 — notify, KEEP RUNNING. STRICTER than the
+notify_if: "stuck >= 85"                   # STAGE 2 — notify, KEEP RUNNING. STRICTER than the
                                                  # `stalled` repeat above, so it fires only after it failed
 notify:
   cooldown_sessions: 5
   cmd: ["curl -s --max-time 10 -d {{reason}} ntfy.sh/my-topic"]
 workflow:
-  until: "all_tests_pass AND coverage.value >= 80"
+  until: "all_tests_pass AND coverage >= 80"
   do: { seq: [{ until: "NOT stalled", max: 3, do: worker }, reconsider] }
 ```
 
@@ -1964,13 +1980,13 @@ substitution is a **single pass**, so a value that happens to contain `{{project
 
 | fired by | `{{reason}}` is |
 |---|---|
-| `notify_if` | the `rationale` of **one evaluator named in the expression**: evaluators reporting `met` are preferred over the rest, the highest `value` wins inside that group, and a tie goes to the **first** in run-set order. An empty rationale is skipped. So `stuck.value >= 85 OR blocked` reports the firing 0–1 `blocked` rather than a quiet 0–100 `stuck`. |
+| `notify_if` | the `rationale` of **one evaluator named in the expression**: evaluators reporting `met` are preferred over the rest, the highest `value` wins inside that group, and a tie goes to the **first** in run-set order. An empty rationale is skipped. So `stuck >= 85 OR blocked` reports the firing 0–1 `blocked` rather than a quiet 0–100 `stuck`. |
 | `notify_if`, no usable rationale | the **`notify_if` expression text** — when every named evaluator's rationale is empty, or the expression names only run-scalars (`over_iterations`, `work_time`). |
 | an `abort_if` halt | the **`abort_if` expression text**, plus that same winning rationale when the expression names an evaluator: `blocked OR over_iterations — BLOCKED: need the prod deploy key`. A ceiling-only expression (`over_budget OR work_time >= 28800`) names no evaluator, so it arrives as just the expression. |
 
 **It is a heuristic, not an attribution.** rlt does not evaluate *which subterm* made the expression
 true — `met`-first is a proxy for "this detector has something to say". An evaluator whose own `met`
-threshold differs from the one you wrote (`stuck.value >= 50` against a rubric that sets `met` at 85)
+threshold differs from the one you wrote (`stuck >= 50` against a rubric that sets `met` at 85)
 can still lose to a met evaluator that is not the reason you were paged. Put detectors in one `notify_if`
 only if you would want to hear from either of them.
 
@@ -2071,7 +2087,7 @@ notify_if: "rollbacks >= 2"                               # or just tell a human
 protocol boundary under `isolation: none`. These are computed from what the attempt decided, in rlt's own
 memory — the same tier as `over_iterations` — so they are unfakeable on every tier and belong in
 `abort_if` without the caveat. They are persisted to `rlt/private/attempt.json` only so a resume can
-restore them. Requirement-style spellings like `rollbacks.value >= 2` are refused with the right one:
+restore them. Requirement-style spellings like `rollbacks.value` are refused with the right one:
 a built-in number has no accessor, so write `rollbacks >= 2`.
 
 The details that decide whether they fire when you expect:
@@ -2118,7 +2134,7 @@ An evaluator prints an **evaluation JSON** to stdout (rlt reads the *last* JSON 
 ```jsonc
 {
   "met":       true,        // required — did this clause pass?
-  "value":     83,          // optional — a count/percent (drives progress + the .value accessor)
+  "value":     83,          // optional — a count/percent (drives progress, and the name compared to a number)
   "max":       100,         // optional — the denominator
   "target":    80,          // optional — presentational only
   "rationale": "one line",  // optional — shown on the dashboard
@@ -2180,8 +2196,8 @@ the sandbox works identically either way.
 ##### Evidence — what rlt keeps
 
 The scratch does not last, so a file an evaluation cites there would be gone by the time someone asks
-why the attempt passed. After every verifying pass (the baseline, each verified session, each driver
-`rlt.evaluate()`), rlt **copies** each file in an evaluation's `evidence` list to
+why the attempt passed. After every verifying pass (the baseline, each verified session, each
+evaluator a program asks), rlt **copies** each file in an evaluation's `evidence` list to
 
 ```
 rlt/private/evidence/<run_id>/<session>/<evaluator>/<path>      # <session> is `baseline` for the baseline pass
@@ -2212,7 +2228,7 @@ rlt never deletes kept evidence; clear `rlt/private/evidence/` yourself when it 
 **Which tier applies to an evaluator?** The RUN's, never the tier of whichever atom invoked it — an evaluator is
 an evaluator, and the paths a worker must not change are exactly the ones an evaluator needs to read and
 execute. The run's tier is the **strongest** any atom declares: in a loop that is `defaults.isolation`
-or any atom's `isolation:`; in a Rust driver it is `.isolation(..)` on any `Atom` it builds. So
+or any atom's `isolation:`; in Rust it is `.isolation(..)` on any agent atom. So
 sandboxing one atom confines every evaluator in the run, which is deliberate — otherwise the evaluator fired
 after an unconfined atom would be the way out.
 
@@ -3224,7 +3240,7 @@ output changed B runs again, and C only when B's output changed. `rlt show <file
 after a failed check as `again`. `examples/refresh` plays it with scripted agents.
 
 The Rust blocks (`Flow::task`, `Flow::script_atom`, `Flow::approval`) apply the same rule. The interpreter
-(`Relentless::run_workflow`) has no re-entry: `--resume` replays its recorded calls, and a new run runs every atom.
+(`Workflow::run`) has no re-entry: `--resume` replays its recorded calls, and a new run runs every atom.
 
 #### Exit codes and the record
 

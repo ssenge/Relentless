@@ -9,8 +9,8 @@ condition made true outside the run, an exam, a skipped place and a Rust functio
 module). Every atom carries a **contract**: a precondition, a postcondition (its evaluators), an invariant and a frame
 (what it reads, what it writes). An **evaluator** produces an **evaluation**; a **condition** over evaluations decides.
 
-Rust is the general case: a workflow is a Rust program on rlt's calls, in direct style (`rlt.run(&a)?; rlt.run(&b)?;`)
-or as a term built with the combinators. A **workflow file** is the same term as data, for the shapes that need no
+Rust is the general case: a workflow is a value of one type, `Workflow`, run with `.run()` — in direct style
+(`a.run()?; b.run()?;`) or as a term built with the combinators (`a >> b`). A **workflow file** is the same term as data, for the shapes that need no
 program.
 
 > The algebra → [CONCEPTS.md](CONCEPTS.md) · Rust API → [RUST_API.md](RUST_API.md) · workflow files → [WORKFLOW_FILES.md](WORKFLOW_FILES.md)
@@ -163,7 +163,7 @@ The `until: "outputs_two AND tests_pass"` line requires **both**. Why chain them
 what the other misses: `outputs_two` alone is gameable — the agent could just hardcode `print(2)` —
 but `tests_pass`, which checks `add(2, 3) == 5`, would still be red. That `AND` is evaluator chaining:
 any boolean of evaluator names (`AND` / `OR` / `NOT`, with parentheses) is a valid `until`. (Need a
-numeric threshold? Use the accessor: `until: "tests_pass AND coverage.value >= 80"`.)
+numeric threshold? Compare the name: `until: "tests_pass AND coverage >= 80"` reads its value.)
 
 **4 — Run it, and watch.**
 
@@ -254,7 +254,7 @@ The high-level capabilities at a glance — deeper detail lives in the linked se
 - **Deterministic four-stage loop** — INJECT → RUN → EVALUATE → ATTEMPT for every agent atom's session; only RUN is stochastic.
 - **Fresh session every iteration** — no context degradation; git + memory carry state, not a long chat.
 - **Incorruptible evaluators** — rlt runs them, the agent never grades itself ([script or rubric evaluator](#evaluators-and-conditions)).
-- **Evaluators-as-DoD** — compose evaluator names with `AND` / `OR` / `NOT` (plus numeric accessors like `coverage.value >= 80`) into one `until` condition; resolved by name from disk, no registry.
+- **Evaluators-as-DoD** — compose evaluator names with `AND` / `OR` / `NOT` (an evaluator compared to a number is its value: `coverage >= 80`) into one `until` condition; resolved by name from disk, no registry.
 - **Per-atom agents** — a repeating `seq` of agent atoms, each on its own role (agent, model, effort), so a stall can step back on a *different vendor* ([the workflow file](#the-workflow-file-atoms-and-the-term)). Making that step-back **conditional** ("only when stalled") is an `if` in a [workflow in Rust](#workflows-in-rust) — the loop shape has no `when:`.
 - **Contracts** — every atom carries a precondition, a postcondition (its evaluators), an invariant and a frame (`reads`, `writes`), checked wherever it runs; `rlt check` reads the term before anything runs: every read is written earlier or is an input, `par` branches write apart, every condition resolves ([details](WORKFLOW_FILES.md#contracts-at-run-time)).
 - **Repair and refresh** — a failed atom goes to the repair, which fixes it in place or re-enters an earlier atom; after a re-entry an atom whose reads are unchanged and whose postcondition still holds is `refreshed`, not run again ([details](WORKFLOW_FILES.md#re-entry-and-refresh)).
@@ -265,7 +265,7 @@ The high-level capabilities at a glance — deeper detail lives in the linked se
 - **Evaluators built on swe-metrics** *(`evaluators.<name>.metric` / `.score`, optional)* — declare an evaluator as one number of a [swe-metrics](https://github.com/ssenge/swe-metrics) report (cyclomatic complexity p95 from lizard, duplication %, critical+high vulnerabilities) or as its 0–100 quality score, with a `max:`/`min:` threshold — no script to write. Every such evaluator of a session shares **one** measurement; a skipped or failed analyzer makes the evaluator error, never pass; several tools are merged with `combine: strictest | all | majority`; `scope: changed` evaluators only new code (and is vacuously met when there is none); the score is computed against the incumbent's report. Works with the ratchet without a `direction:`. rlt works without swe-metrics; declaring such an evaluator without it is refused at startup — checked where it will run: the host, or `evaluator.image` on a container run, which needs no swe-metrics on the host (reference image `docker/swe-metrics`) ([details](WORKFLOW_FILES.md#evaluators-built-on-swe-metrics--metric-and-score)).
 - **Merge only on improvement** *(`merge_requires_improvement`, opt-in)* — a session that regressed nothing but improved nothing either (a reformat) is not merged and is recorded `no_improvement`; not a rollback, but it counts for `stalled` and `consecutive_no_improvements` ([details](WORKFLOW_FILES.md#merge-only-on-improvement--merge_requires_improvement)).
 - **Damage, oscillation and idle stops** — `rollbacks`, `consecutive_rollbacks`, `oscillating` (fix A, break B, fix B, break A) and `consecutive_no_changes` (the worker thinks it is done while an evaluator is unmet, and changes nothing) are built-in condition terms computed by the attempt itself, so they are unfakeable and safe in `abort_if` ([details](WORKFLOW_FILES.md#rollbacks-and-oscillation--the-attempts-own-detectors)). A session that changes nothing is recorded `no_changes` and counts for `stalled` too ([details](WORKFLOW_FILES.md#a-session-that-changes-nothing--no_changes)).
-- **Workflows in Rust** — a workflow is a Rust program on rlt's calls (`rlt.run()` / `rlt.evaluate()` / `rlt.attempt()`), in direct style or as a term of `relentless::algebra`, plus the `relentless::workflow` blocks, with any control flow: branch on an evaluation's number, step back only when stalled, best of N, forks, or short-circuit a 40-minute evaluator behind three cheap ones with `&&`. A workflow file is the same term as data, for the shapes that need no program; same machinery, same evaluators ([workflows in Rust](#workflows-in-rust)).
+- **Workflows in Rust** — one type, `Workflow`, for an atom and a term; `.run()` runs it, `evaluator("tests").met()?` asks an evaluator; in direct style or as a term, plus the `relentless::workflow` blocks, with any control flow: branch on an evaluation's number, step back only when stalled, best of N, forks, or short-circuit a 40-minute evaluator behind three cheap ones with `&&`. A workflow file is the same term as data, for the shapes that need no program; same machinery, same evaluators ([workflows in Rust](#workflows-in-rust)).
 - **Crash-resumable driver runs** — every completed `rlt.*` call is recorded, so a driver that dies at hour six replays its finished work in seconds and spends nothing on it. Your loop is never serialized: it runs from the top and its own `if`/`for` walk it back. Fast-forward reaches back to the last attempt that landed on base — never past it, because staged work lives on a branch the ledger cannot describe ([details](#workflows-in-rust)).
 
 **Guardrails for unattended runs**
@@ -297,75 +297,66 @@ The high-level capabilities at a glance — deeper detail lives in the linked se
 
 ## Workflows in Rust
 
-Relentless is Rust. A workflow is a Rust program on rlt's calls (`run`, `evaluate`, `attempt`, `rollback`, `gate_*`,
-`fork`, `merge`, `block`) and the `relentless::workflow` blocks, with any control flow: `if`, best of N, cycles, forks.
-Direct style is the general case: each call is an atom, and Rust's own `;`, `if`, `for` and `loop` are the combinators.
+Relentless is Rust. A workflow is a value of ONE type, `Workflow`: an atom (`agent(..)`, `script(..)`, `gate(..)`, …) or a
+combinator of workflows (`seq`, `choice`, `until`, `when`, `par`, `each`, `attempt`; `>>` and `|`), its contract and
+settings set by builder methods named as the workflow file's keys. `.run()` runs any of them on the project in the current
+directory; `#[relentless::main]` on `fn main() -> Outcome` ends the run with the right exit code. Direct style is the
+general case: Rust's own `;`, `if`, `for` and `loop` are the combinators.
 
-A workflow file is the same term as data, lowered onto the machinery rlt already has: the **loop shape** (a top-level
-`until` over agent atoms: one job, repeated in fresh sessions until its condition holds; [below](#the-workflow-file-atoms-and-the-term))
-runs on the loop engine, the **process shape** (phases of atoms, gates, lists, choices;
-[WORKFLOW_FILES.md](WORKFLOW_FILES.md#the-process-shape)) on the runner. Four things the loop shape cannot do, each of
-which is an `if` or a `for` in Rust:
+```rust
+#[relentless::main]
+fn main() -> Outcome {
+    agent("prompts/fix.md").writes("add.py").until("tests AND readability >= 80").max(3).run()?;
+    gate("Approve the change to add.py?").run()
+}
+```
+
+A workflow file is the same term as data: the **loop shape** (a top-level `until` over agent atoms: one job, repeated in
+fresh sessions until its condition holds; [below](#the-workflow-file-atoms-and-the-term)) is lowered onto the loop engine,
+the **process shape** (phases of atoms, gates, lists, choices; [WORKFLOW_FILES.md](WORKFLOW_FILES.md#the-process-shape))
+onto the runner, and every other term runs on the Rust interpreter. Four things the loop shape cannot do, each of which
+is an `if` or a `for` in Rust:
 
 | you want | the loop shape | Rust |
 |---|---|---|
-| skip an atom based on an evaluation | ✗ — a lap runs every entry | `if rlt.evaluate(&x).met() { continue }` |
-| **not run** an expensive evaluator unless cheap ones pass | ✗ — every run-set evaluator runs after every verified session | `rlt.evaluate(&cheap).met() && rlt.evaluate(&slow).met()` |
+| skip an atom based on an evaluation | ✗ — a lap runs every entry | `if x.met()? { continue }` |
+| **not run** an expensive evaluator unless cheap ones pass | ✗ — every run-set evaluator runs after every verified session | `cheap.met()? && slow.met()?` |
 | a bound that changes with what the run learned | ✗ — `max:` is a literal | any expression |
 | state that changes *within* a cycle | ✗ — evaluation rows land per attempt | a local variable |
 
-The second row is the one that costs money: a 40-minute load test in a YAML run-set executes after
-**every** verified session; in a driver, `&&` short-circuits and it runs only where it matters.
+The second row is the one that costs money: a 40-minute load test in a YAML run-set executes after **every** verified
+session; in Rust, `&&` short-circuits and it runs only where it matters.
 
-It is the **same machinery**: `rlt.run()` dispatches an agent atom through the identical primitive the loop engine
-does, so session isolation, the attempt (keep or roll back), memory, evaluators and the ledger all behave identically.
-A Rust workflow is a compiled program; a workflow file is data that `rlt check`, `rlt show` and scenarios can read.
+It is the **same machinery**: an agent atom runs through the identical primitive the loop engine does, so session
+isolation, the attempt (keep or roll back), memory, evaluators and the ledger all behave identically. Every atom is an
+attempt of its own: kept when it is met and nothing regressed, else rolled back. Evaluators are **memoized per atom**,
+which is what makes `&&` a real cost gate rather than a style choice.
 
 ```rust
-let rlt = Relentless::open(".")?
-    .limits(Limits { tokens: Some(40_000_000), cost: None,
-                     sessions: Some(300), wall_time: Some(36000.0), work_time: None })
-    .on_regression(OnRegression::Rollback);
-
+let rlt = Relentless::open_with(".", Opts::default())?          // a run with settings of its own, made current
+    .limits(Limits { tokens: Some(40_000_000), cost: None, sessions: Some(300), wall_time: Some(36000.0), work_time: None })
+    .on_regression(OnRegression::Rollback)
+    .enter();
+let (implement, tests, load) = (agent("prompts/implement.md"), evaluator("tests"), evaluator("load"));
 let cycle = rlt.pos("cycle", 20);              // the breadcrumb the TUI renders
 for c in 1..=20 {
     cycle.update(c);
     rlt.check_limits()?;                       // ceilings are OPT-IN — they fire here
-
-    rlt.run(&implement)?;                     // stages on a session branch; nothing merged yet
-    if !(rlt.evaluate(&tests).met() && rlt.evaluate(&load).met()) {
-        continue;                              // `&&` IS the cost gate: `load` never runs when red
+    implement.run()?;
+    if tests.met()? && load.met()? {           // `&&` IS the cost gate: `load` never runs when red
+        break;
     }
-    rlt.attempt()?;                               // land the whole span, or discard it per policy
 }
 ```
 
-The same flow can be a **term**, a value of `Workflow` built with `relentless::algebra` (in the prelude) and run by
-`rlt.run_workflow(&term)`. Worth it when the flow is data: built once, passed around, checked by `rlt.check(&term, ..)`
-before it runs:
-
-```rust
-let fix = |name: &str| agent(Atom::new(name).prompt("Make the tests pass."), Contract::default().post("tests"));
-let term = script("deps", "make deps")                       // seq: `>>`
-    >> until("tests AND load", 20, fix("implement"))         // until, with its bound
-    >> (fix("again") | gate("human", "Still red: go on?"));   // choice: `|`, each try an attempt
-rlt.run_workflow(&term)?;
-```
-
-Protected paths work the same way on this path: `Atom::template().write_deny(["tests/oracles/"])`
-accumulates down the template chain like `readonly`, but nothing — not `.writable()` — subtracts from
-it. An atom that changed a protected path makes the next `attempt()` return `RolledBack`, whatever the
-evaluators and `on_regression` say.
-
-**`run()` stages, `attempt()` lands** — a driver that never attempts loses nothing
-(every session is committed on its own branch) but never advances the base branch either. Evaluators are
-**lazy and memoized until the next `run()` or attempt**, which is what makes `&&` a real cost gate rather than a style choice.
+Protected paths work the same way: `.invariant(Invariant { protected: vec!["tests/oracles/**".into()], ..Default::default() })`
+on an atom; an atom that changed a protected path is rolled back, whatever the evaluators and `on_regression` say.
 
 A crashed run resumes with `Relentless::open_with(".", Opts { resume: true })`: completed calls are answered
 from `rlt/private/calls.jsonl` — no worker, no ruler, no tokens — back as far as the last attempt that
-landed. Your loop is never serialized; it runs from the top and its own control flow walks it back.
+landed. Your program is never serialized; it runs from the top and its own control flow walks it back.
 
-Full surface, the resume rules, and the three things a driver author must design around:
+Full surface, the resume rules, and the things a program's author must design around:
 [`docs/RUST_API.md`](RUST_API.md). Working drivers: [`examples/workflow.rs`](../examples/workflow.rs)
 and [`examples/selfimprove.rs`](../examples/selfimprove.rs), with
 [`examples/workflow.yaml`](../examples/workflow.yaml) as the same workflow in YAML plus an honest list
@@ -498,8 +489,8 @@ Ready-made **parameterless** evaluators ship inside the binary and install to `~
 shadow it by name. The source lives in [`plugin/evaluators/`](../plugin/evaluators/) + [`plugin/rubrics/`](../plugin/rubrics/).
 
 **Compose evaluators into your DoD.** Each evaluator checks **one clause**; the top-level `until` composes them into the
-whole of it — any boolean of evaluator names (`a AND b`, `a OR b`, `NOT c`, with parentheses), plus numeric
-accessors (`coverage.value >= 80`) and aggregates (`met_fraction >= 0.75`, `count_met >= 3`). So
+whole of it — any boolean of evaluator names (`a AND b`, `a OR b`, `NOT c`, with parentheses), an
+evaluator compared to a number for its value (`coverage >= 80`), and aggregates (`met_fraction >= 0.75`, `count_met >= 3`). So
 The `until` *is* your DoD, as a condition.
 
 `abort_if` takes the same grammar but is **not** part of your DoD: it is a ceiling (budget, time,
@@ -659,11 +650,11 @@ rlt gate choose "Which store?" --option postgres --option sqlite
 rlt gate input  "Which instance is prod?"
 ```
 
-**A Rust driver may block**, because driver code runs *between* sessions. Only in Rust, at a call
-site a human wrote — a loop-shaped workflow has no `gate`, so it never blocks:
+**A program may block**, because its code runs *between* sessions, at a call site a human wrote (or a workflow
+file's `gate`) — a loop-shaped workflow has no `gate`, so it never blocks:
 
 ```rust
-let ok = rlt.gate_bool("Deploy v2.3 to prod?")?;      // blocks until answered
+gate("Deploy v2.3 to prod?").run()?;      // blocks until answered; met on yes
 ```
 
 **Answering.** No workflow need be running — an ask outlives the run that raised it. Three channels,
@@ -859,8 +850,8 @@ spent · **1** an error ([exit codes and the record](WORKFLOW_FILES.md#exit-code
 > so `if rlt run; then ship; fi` shipped on `rlt stop`. A stop is not success. A wrapper that wants
 > the old behaviour writes `case $? in 0|5)`.
 >
-> A **Rust driver** needs `fn main() -> ExitCode { relentless::driver::run(real_main) }` to get these codes
-> at all: `-> Result<(), Fatal>` collapses every ending to 1. See [docs/RUST_API.md](RUST_API.md).
+> A **Rust program** gets these codes from `#[relentless::main]` on `fn main() -> Outcome`: Rust's own exit for a
+> `Result` collapses every ending to 1. See [docs/RUST_API.md](RUST_API.md).
 
 ## Embedding rlt: stable interfaces
 
