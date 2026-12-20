@@ -1,0 +1,17 @@
+# Plays examples/demo/workflow.yaml with scripted agents, no tokens:
+#   rlt run examples/demo/workflow.yaml --scenario examples/demo/scenario.yaml --projects examples/demo/projects
+project: demo
+setup:   # the scratch copy becomes a git repo: a run needs one
+  - git init -q -b main && git add -A && git -c user.name=demo -c user.email=demo@example.com commit -qm start
+agents:
+  - when: 'Fix .add.py.'                                               # the worker's session
+    write: { add.py: "def add(a, b):\n    \"\"\"The sum of a and b.\"\"\"\n    return a + b\n\n\nif __name__ == \"__main__\":\n    print(add(1, 2))\n" }
+  - when: 'Readability of add.py'                                      # the ruler grades the rubric
+    kind: evaluator
+    say: '{"met": true, "value": 90, "max": 100, "rationale": "a named function with a docstring"}'
+answers:
+  - { ask: 'Approve', say: 'yes' }                                     # the human at the gate
+expect:
+  sessions: ['^claude worker']
+  files: { add.py: 'return a \+ b' }
+  exit: 0

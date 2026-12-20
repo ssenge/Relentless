@@ -119,7 +119,6 @@ fn postcondition_of(w: &mut Workflow) -> Option<&mut Vec<Check>> {
         Workflow::Gate(a) => &mut a.postcondition,
         Workflow::Condition(a) => &mut a.postcondition,
         Workflow::Exam(a) => &mut a.postcondition,
-        Workflow::Func(f) => &mut f.contract.postcondition,
         _ => return None,
     })
 }

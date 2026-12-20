@@ -311,9 +311,11 @@ struct RunArgs {
 }
 
 impl RunArgs {
-    /// Every type-specific flag: its name, the type it belongs to, and whether it was given.
-    fn typed_flags(&self) -> Vec<(&'static str, workflow_file::Type, bool)> {
-        use workflow_file::Type::{Loop, Runner};
+    /// Every type-specific flag: its name, the type it belongs to, and whether it was given. The scenario flags belong to
+    /// the Rust interpreter too (`ty`, the file's type).
+    fn typed_flags(&self, ty: workflow_file::Type) -> Vec<(&'static str, workflow_file::Type, bool)> {
+        use workflow_file::Type::{Loop, Runner, Rust};
+        let played = if ty == Rust { Rust } else { Runner };
         vec![
             ("--max-sessions", Loop, self.max_sessions.is_some()),
             ("--detach", Loop, self.detach),
@@ -326,9 +328,9 @@ impl RunArgs {
             ("--decided", Runner, self.decided),
             ("--reset", Runner, self.reset),
             ("--reentries", Runner, self.reentries.is_some()),
-            ("--scenario", Runner, !self.scenario.is_empty()),
-            ("--projects", Runner, self.projects.is_some()),
-            ("--keep", Runner, self.keep),
+            ("--scenario", played, !self.scenario.is_empty()),
+            ("--projects", played, self.projects.is_some()),
+            ("--keep", played, self.keep),
         ]
     }
 
@@ -499,8 +501,10 @@ fn run_cli() -> Result<ExitCode> {
         }
         Cmd::Check { file, json } => {
             // a file that can't be read goes the loop's way, whose report names the one root problem
-            if workflow_file::type_of(file).ok() == Some(workflow_file::Type::Runner) {
-                return Ok(relentless::workflow::runner::check_command(file, &dir));
+            match workflow_file::type_of(file).ok() {
+                Some(workflow_file::Type::Runner) => return Ok(relentless::workflow::runner::check_command(file, &dir)),
+                Some(workflow_file::Type::Rust) => return Ok(relentless::driver::file::check(file, &dir)),
+                _ => {}
             }
             let p = Paths::of(&dir, file);
             let ok = relentless::check::run(&p.config_base, &p.config, &p.dir, *json)?;
@@ -764,9 +768,11 @@ fn run_cli() -> Result<ExitCode> {
 fn run_file(run: &RunArgs, dir: PathBuf) -> Result<ExitCode> {
     // a file that can't be read goes the loop's way, whose report says why (also on stdout with `--report-json`)
     let ty = workflow_file::type_of(&run.file).unwrap_or(workflow_file::Type::Loop);
-    workflow_file::refuse_foreign_flags(&run.file, ty, &run.typed_flags())?;
-    if ty == workflow_file::Type::Runner {
-        return run_process(run, &dir);
+    workflow_file::refuse_foreign_flags(&run.file, ty, &run.typed_flags(ty))?;
+    match ty {
+        workflow_file::Type::Runner => return run_process(run, &dir),
+        workflow_file::Type::Rust => return run_rust(run, &dir),
+        workflow_file::Type::Loop => {}
     }
     let p = Paths::of(&dir, &run.file);
     if run.detach {
@@ -808,6 +814,20 @@ fn run_process(run: &RunArgs, dir: &std::path::Path) -> Result<ExitCode> {
         workflow_file::record(dir, &run.file, workflow_file::Type::Runner)?;
     }
     Ok(relentless::workflow::runner::run::start(run.file.clone(), dir.to_path_buf(), run.process_args(dir)))
+}
+
+/// A run on the Rust interpreter: its scenarios (scripted agents, no project), else the term on the project — a fresh
+/// start noting its file, a `--resume` refused for another file.
+fn run_rust(run: &RunArgs, dir: &std::path::Path) -> Result<ExitCode> {
+    if !run.scenario.is_empty() {
+        return relentless::workflow::runner::scenarios(&run.file, &run.scenario, run.projects.as_deref(), run.keep);
+    }
+    if run.resume {
+        workflow_file::resume_check(dir, &run.file)?;
+    } else if dir.is_dir() {
+        workflow_file::record(dir, &run.file, workflow_file::Type::Rust)?;
+    }
+    Ok(relentless::driver::file::run(&run.file, dir, run.resume))
 }
 
 /// Load, override, assemble and preflight a run — everything that can refuse it before it starts.

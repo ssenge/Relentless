@@ -383,14 +383,14 @@ fn notify_if_and_its_delivery_block_parse_off_sequence() {
     let cfg = parse(
         r#"atoms: { worker: {} }
 abort_if: over_iterations
-notify_if: stuck.value >= 85
+notify_if: stuck >= 85
 notify: { cooldown_sessions: 5, cmd: ["curl -s -d {{reason}} ntfy.sh/my-topic", "echo {{project}} {{session}} {{step}} >> rlt/state/NOTIFY.log"] }
 workflow: { until: all_goals, do: { seq: [worker] } }
 "#,
     )
     .expect("the full notify escalation must parse under `sequence:`");
 
-    assert_eq!(cfg.sequence.notify_if.as_deref(), Some("stuck.value >= 85"));
+    assert_eq!(cfg.sequence.notify_if.as_deref(), Some("stuck >= 85"));
     assert_eq!(cfg.sequence.abort_if.as_deref(), Some("over_iterations"), "notify_if sits BESIDE abort_if, it does not replace it");
     let notify = cfg.sequence.notify.expect("the delivery block parsed");
     assert_eq!(notify.cooldown_sessions, 5);

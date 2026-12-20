@@ -139,7 +139,7 @@ impl<'a> Walk<'a> {
             Some((g, _)) => self.find(Severity::Warning, at, format!("{who} reads `{r}`, which may or may not be written \
                 before it: it overlaps `{g}` (an input, or written earlier) without lying inside it")),
             None => self.find(Severity::Error, at, format!("{who} reads `{r}`, but no atom before it writes it on every \
-                path and it is not among the workflow's `inputs:`")),
+                path and it is not among what the workflow `reads` from outside")),
         }
     }
 
@@ -238,7 +238,6 @@ pub(super) fn contract_of(w: &Workflow) -> Option<(&'static str, Contract)> {
         Workflow::Gate(a) => ("gate", a.contract()),
         Workflow::Condition(a) => ("condition", a.contract()),
         Workflow::Exam(a) => ("exam", a.contract()),
-        Workflow::Func(f) => ("", f.contract.clone()),
         _ => return None,
     })
 }

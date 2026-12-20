@@ -51,7 +51,7 @@ impl Finding {
 /// What runs the term, which decides where its conditions are conditions.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Engine {
-    /// the Rust interpreter (`Relentless::run_workflow`): every condition of every shape
+    /// the Rust interpreter (`Relentless::run_term`): every condition of every shape
     #[default]
     Interpreter,
     /// the loop engine: its conditions are checked by the assembly
@@ -71,6 +71,8 @@ pub struct Scope {
     pub evaluators: BTreeSet<String>,
     /// the project the evaluator files are looked up in
     pub project: PathBuf,
+    /// the workflow's folder, where an evaluator's file is looked up first (none: the project's `rlt/`)
+    pub folder: Option<PathBuf>,
     pub engine: Engine,
     /// the `reads` and `writes` an atom without its own inherits (a file's `defaults:`)
     pub default_reads: Option<Vec<String>>,
@@ -95,7 +97,8 @@ pub fn workflow(w: &Workflow, scope: &Scope) -> Vec<Finding> {
 /// imports resolved has none here (its problems are the other stages').
 pub fn file(path: &Path, project: &Path) -> Vec<Finding> {
     let Ok(f) = crate::workflow::term::load(path) else { return vec![] };
-    let scope = scope_of(&f, project);
+    let mut scope = scope_of(&f, project);
+    scope.folder = Some(crate::paths::inputs_base(path));
     let mut walk = walk::Walk::new(&scope);
     if scope.engine == Engine::Program {
         walk.invariant("invariant", &f.invariant);
@@ -111,10 +114,21 @@ fn scope_of(f: &WorkflowFile, project: &Path) -> Scope {
     let engine = match crate::workflow::term::shape(f) {
         Type::Loop => Engine::Loop,
         Type::Runner => Engine::Program,
+        Type::Rust => Engine::Interpreter,
     };
     let atoms = f.atoms.iter().map(|(n, a)| (n.clone(), Workflow::Agent(Box::new(a.clone())))).collect();
-    Scope { inputs: f.inputs.clone(), atoms, evaluators: f.evaluators.keys().cloned().collect(), project: project.to_path_buf(),
+    let inputs = f.workflow.as_ref().map(inputs_of).unwrap_or_default();
+    Scope { inputs, atoms, evaluators: f.evaluators.keys().cloned().collect(), project: project.to_path_buf(),
             engine, default_reads: f.defaults.reads.clone(), default_writes: f.defaults.writes.clone(), ..Scope::default() }
+}
+
+/// What the workflow `w` reads from outside it: the `reads` of its outermost term (a `seq`'s, or an atom's own).
+pub fn inputs_of(w: &Workflow) -> Vec<String> {
+    let reads = match w {
+        Workflow::Seq { head, .. } => head.reads.clone(),
+        other => walk::contract_of(other).and_then(|(_, c)| c.reads),
+    };
+    reads.unwrap_or_default()
 }
 
 /// The findings split into errors and warnings, as `rlt check` lists them.

@@ -1,6 +1,6 @@
-//! Modules on both interpreters. The Rust interpreter (`Relentless::run_workflow`) runs an `import` of a module built in
+//! Modules on both interpreters. The Rust interpreter (`Workflow::run`) runs an `import` of a module built in
 //! Rust (its `with:` variables bound for it, its `postcondition` slot strengthening the export's postcondition) and of a
-//! module loaded from its folder (its script rebased there); `rlt.import` and `rlt.check` report an unknown export. The
+//! module loaded from its folder (its script rebased there); a run and `check` report an unknown export. The
 //! YAML path: `examples/modules` checks clean and plays through its scenario on the runner.
 
 mod common;
@@ -28,52 +28,62 @@ fn project() -> tempfile::TempDir {
 /// The module `greet`, built in Rust: `hello` is met when the variable `who` is `team` and its postcondition `yes`
 /// holds; `both` is a `seq` of two such atoms.
 fn greet() -> Module {
-    let hello = || func("hello", Contract::default().post("yes"), |rlt| Ok(rlt.var("who") == Some("team")));
+    let hello = || condition("who_is_team").postcondition("yes");
     Module::new("greet", "0.1.0", ".").export("hello", hello()).export("both", seq([hello(), hello()]))
 }
 
-/// The instance on `dir` with the module `greet` and two evaluators of the caller: `yes` (met) and `no` (not).
-fn open(dir: &Path) -> Relentless {
+/// The run on `dir`, current here, with the module `greet` and three evaluators of the caller: `yes` (met), `no` (not) and
+/// `who_is_team` (the variable `who` is `team`).
+fn open(dir: &Path) -> Current {
+    let who = |_: &EvaluatorCtx| Evaluation::binary(relentless::core::vars::current().get("who").map(String::as_str) == Some("team"));
     Relentless::open(dir).unwrap().modules([greet()]).evaluators([
         Evaluator::native("yes", |_| Evaluation::binary(true)),
         Evaluator::native("no", |_| Evaluation::binary(false)),
-    ])
+        Evaluator::native("who_is_team", who),
+    ]).enter()
 }
 
-/// `with:` binds the export's variables while it runs, and only then.
+/// Whether `w` was met on the run current here.
+fn met(w: Workflow) -> bool {
+    match w.run() {
+        Ok(()) => true,
+        Err(Fatal::Unmet(_)) => false,
+        Err(e) => panic!("{e}"),
+    }
+}
+
+/// `with` binds the export's variables while it runs, and only then.
 #[test]
 fn an_import_runs_with_its_variables() {
     let d = project();
-    let mut rlt = open(d.path());
-    assert!(rlt.run_workflow(&import(Import::new("greet.hello").with("who", "team"))).unwrap());
-    assert!(!rlt.run_workflow(&import("greet.hello")).unwrap(), "unbound: not met");
+    let rlt = open(d.path());
+    assert!(met(import("greet.hello").with("who", "team")));
+    assert!(!met(import("greet.hello")), "unbound: not met");
     assert_eq!(rlt.var("who"), None, "the binding ends with the import");
-    let w = rlt.import(Import::new("greet.hello").with("who", "team")).unwrap();
-    assert!(rlt.run_workflow(&w).unwrap(), "rlt.import gives the resolved term");
 }
 
 /// A slot fill only adds: an unmet added condition makes the export unmet, on an atom and on a `seq` alike.
 #[test]
 fn a_slot_fill_strengthens_the_postcondition() {
     let d = project();
-    let mut rlt = open(d.path());
-    let with = |name: &str, post: &str| import(Import::new(name).with("who", "team").post(post));
-    assert!(rlt.run_workflow(&with("greet.hello", "yes")).unwrap());
-    assert!(!rlt.run_workflow(&with("greet.hello", "no")).unwrap(), "the caller's `no` is added to the atom's postcondition");
-    assert!(rlt.run_workflow(&with("greet.both", "yes")).unwrap());
-    assert!(!rlt.run_workflow(&with("greet.both", "no")).unwrap(), "checked after the seq as a whole");
+    let _rlt = open(d.path());
+    let with = |name: &str, post: &str| import(name).with("who", "team").slots(Slots::default().postcondition(post));
+    assert!(met(with("greet.hello", "yes")));
+    assert!(!met(with("greet.hello", "no")), "the caller's `no` is added to the atom's postcondition");
+    assert!(met(with("greet.both", "yes")));
+    assert!(!met(with("greet.both", "no")), "checked after the seq as a whole");
 }
 
-/// An unknown export or module is an `Err` of `rlt.import` and of the run, and an error of `rlt.check`.
+/// An unknown export or module is an `Err` of the run, and an error of `check`.
 #[test]
 fn an_unknown_export_is_an_error() {
     let d = project();
-    let mut rlt = open(d.path());
-    assert!(rlt.import("greet.nope").unwrap_err().to_string().contains("exports no `nope`"));
-    assert!(rlt.run_workflow(&import("other.x")).unwrap_err().to_string().contains("no module named `other`"));
-    let found = rlt.check(&seq([skip("a"), import("greet.nope")]), Vec::<String>::new());
+    let _rlt = open(d.path());
+    assert!(import("greet.nope").run().unwrap_err().to_string().contains("exports no `nope`"));
+    assert!(import("other.x").run().unwrap_err().to_string().contains("no module named `other`"));
+    let found = seq([skip("a"), import("greet.nope")]).check().unwrap();
     assert!(found.iter().any(|f| f.is_error() && f.problem.path == "workflow.seq[1].import"), "{found:?}");
-    assert!(rlt.check(&import(Import::new("greet.hello")), Vec::<String>::new()).is_empty());
+    assert!(import("greet.hello").check().unwrap().is_empty());
 }
 
 /// A module loaded from its folder runs on the Rust interpreter: `greet.stamp` is a script of `examples/modules/greet`,
@@ -82,8 +92,8 @@ fn an_unknown_export_is_an_error() {
 fn a_module_from_its_folder_runs_on_the_rust_interpreter() {
     let d = project();
     let greet = Module::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/modules/greet")).unwrap();
-    let mut rlt = Relentless::open(d.path()).unwrap().modules([greet]);
-    assert!(rlt.run_workflow(&import("greet.stamp")).unwrap());
+    let _rlt = Relentless::open(d.path()).unwrap().modules([greet]).enter();
+    assert!(met(import("greet.stamp")));
     assert_eq!(std::fs::read_to_string(d.path().join("stamp.txt")).unwrap().trim(), "1");
 }
 

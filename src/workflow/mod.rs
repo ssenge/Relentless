@@ -1,7 +1,7 @@
 //! Workflow building blocks on the driver API (A-26 to A-31, A-36): named atoms, each a script, an
 //! agent's work (discussed first by other agents, if asked) verified by checks and a critic and repaired, a
 //! condition, or a human's approval; with an atom history, re-entry at an atom with a note, and the repair when
-//! an atom fails. A library over `rlt.run`, `rlt.evaluate`, `rlt.attempt` and `rlt.gate_bool`: no second execution
+//! an atom fails. A library over `rlt.run`, `rlt.evaluate`, `rlt.attempt` and `rlt.human_bool`: no second execution
 //! model.
 //!
 //! A step's key is the first word of its name (`"2.5"` of `"2.5 Resolve bindings"`): what `--from` and

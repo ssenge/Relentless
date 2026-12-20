@@ -204,7 +204,7 @@ fn reentered(flow: &Flow, name: &str, reason: &str, a: Answer) -> Result<(), Fat
         return flow.halt(format!("{reason} (repair: humans decide at {at}: {cause})"));
     }
     let trusted = flow.trusted.as_ref().is_some_and(|rule| rule(name, &at));
-    if !trusted && !flow.gate_bool(&format!("{reason}\n\nRepair: {cause}\nRe-enter at {at}, with the note: {note}\nGo?"))? {
+    if !trusted && !flow.human_bool(&format!("{reason}\n\nRepair: {cause}\nRe-enter at {at}, with the note: {note}\nGo?"))? {
         return flow.halt(reason.to_string());
     }
     let how = if trusted { " (a proposal the driver trusts, no ask)" } else { "" };
@@ -288,11 +288,11 @@ fn answer(file: &std::path::Path) -> Answer {
     Answer { outcome, at, cause, note: field("note") }
 }
 
-/// Runs a workflow driver (`relentless::driver::run`), an error that ends it recorded in the history against the atom
+/// Runs a workflow driver to its exit code, an error that ends it recorded in the history against the atom
 /// running then; when the repair sent it back, starts it again at the atom it chose, with the note and one more
 /// re-entry, keeping the call log the new run would replace.
 pub fn run(drive: impl FnOnce() -> Result<(), Fatal>) -> ExitCode {
-    let code = crate::driver::run(|| drive().inspect_err(|e| {
+    let code = crate::driver::current::exit(drive().inspect_err(|e| {
         if !matches!(e, Fatal::Ended(_)) {
             super::history::ended_by(&e.to_string());
         }

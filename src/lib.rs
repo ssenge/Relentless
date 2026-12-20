@@ -85,14 +85,13 @@ pub mod prelude {
     pub use crate::core::ratchet::{Direction, AttemptState, Ratchet};
     pub use crate::core::vars::render;
     pub use crate::core::asks::Ask;
-    pub use crate::driver::{
-        run, Relentless, Agent, AgentSession, Effort, Fatal, AttemptFailure, AttemptOutcome, Group, GroupEvaluation,
-        Landing,
-        OnRegression, Opts, PosFrame, Atom, AtomOutcome,
-    };
+    pub use crate::driver::{Relentless, Agent, Effort, Fatal, Current, Group, OnRegression, Opts};
     pub use crate::isolation::Isolation;
     pub use crate::metrics::{Combine, MetricEvaluator, Scope, ScoreEvaluator, Stat};
-    pub use crate::plugin::RunOutcome;
-    pub use crate::algebra::{agent, attempt, attempt_keep_if, choice, choice_until, condition, each, func, gate, import, named, par,
-                             script, seq, skip, until, when, when_else, Contract, Func, Import, Invariant, Module, Workflow};
+    pub use crate::algebra::{agent, attempt, block, choice, condition, each, evaluator, exam, gate, import, par, script, seq, skip,
+                             until, when, Invariant, Module, Outcome, Role, Slots, Workflow};
 }
+
+/// `#[relentless::main]` on `fn main() -> Outcome`: the program runs on the project in the current directory, `?` passes
+/// an ending on, and how it ended is the run's ending and the process's exit code.
+pub use relentless_macros::main;

@@ -1,6 +1,6 @@
-//! A workflow file — any name, any place — runs on the LOOP ENGINE or the RUNNER, told apart by its term's shape
-//! (`crate::workflow::term`): a top-level `until` (or no term) is the loop engine's, anything else the runner's.
-//! One command runs either (`rlt run <file> [<project>]`); a flag of the other engine is an error that says which
+//! A workflow file — any name, any place — runs on the LOOP ENGINE, the RUNNER or the RUST INTERPRETER, told apart by its
+//! term's shape (`crate::workflow::term`): a top-level `until` (or no term) is the loop engine's, a `seq` of phases the
+//! runner's, every other term the Rust interpreter's (`Workflow::run`). One command runs any (`rlt run <file> [<project>]`); a flag of the other engine is an error that says which
 //! engine runs the file. A fresh run notes its file in `rlt/private/workflow.json`, so a
 //! `--resume` continues the run of that file and no other.
 
@@ -13,6 +13,8 @@ use anyhow::{anyhow, bail, Context as _, Result};
 pub enum Type {
     Loop,
     Runner,
+    /// every other term: the Rust interpreter runs it (`Workflow::run`)
+    Rust,
 }
 
 impl Type {
@@ -21,6 +23,7 @@ impl Type {
         match self {
             Type::Loop => "loop",
             Type::Runner => "runner",
+            Type::Rust => "rust",
         }
     }
 
@@ -29,6 +32,7 @@ impl Type {
         match self {
             Type::Loop => "loop engine",
             Type::Runner => "runner",
+            Type::Rust => "Rust interpreter",
         }
     }
 }
@@ -108,12 +112,15 @@ mod tests {
     const LOOP: &str = "workflow: { until: done, do: w }\n";
     const PROCESS: &str = "workflow: { seq: [] }\n";
 
-    /// A top-level `until` (or no term) runs on the loop engine; any other term on the runner.
+    /// A top-level `until` (or no term) runs on the loop engine, a `seq` of phases on the runner, any other term on the
+    /// Rust interpreter.
     #[test]
     fn the_terms_shape_picks_the_engine() {
         assert_eq!(type_of_text(PROCESS), Type::Runner);
-        assert_eq!(type_of_text("workflow: { choice: [a], until: x }\n"), Type::Runner, "a choice's `until` is no loop");
-        assert_eq!(type_of_text("workflow: w\n"), Type::Runner);
+        assert_eq!(type_of_text("workflow: { seq: [{ id: p, seq: [] }] }\n"), Type::Runner);
+        assert_eq!(type_of_text("workflow: { seq: [{ gate: { question: q } }] }\n"), Type::Rust);
+        assert_eq!(type_of_text("workflow: { choice: [a], until: x }\n"), Type::Rust, "a choice's `until` is no loop");
+        assert_eq!(type_of_text("workflow: w\n"), Type::Rust);
         assert_eq!(type_of_text(LOOP), Type::Loop);
         assert_eq!(type_of_text("atoms: { w: {} }\n"), Type::Loop, "a file of evaluators and atoms");
         assert_eq!(type_of_text(""), Type::Loop);

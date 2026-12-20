@@ -3,13 +3,18 @@
 //! an `each`'s lanes, and an evaluator that doesn't resolve in each place a condition sits.
 
 use super::*;
-use crate::algebra::{choice, func, par, seq, when, when_else};
-use crate::workflow::term::Contract;
+use crate::algebra::{choice, par, script, seq, when};
 
-/// A Rust function atom `name` reading `reads` and writing `writes` (none: not declared).
+/// A script atom `name` reading `reads` and writing `writes` (none: not declared).
 fn f(name: &str, reads: Option<&[&str]>, writes: Option<&[&str]>) -> Workflow {
-    let list = |l: Option<&[&str]>| l.map(|l| l.iter().map(|s| s.to_string()).collect());
-    func(name, Contract { reads: list(reads), writes: list(writes), ..Contract::default() }, |_| Ok(true))
+    let mut w = script(name);
+    if let Some(r) = reads {
+        w = w.reads(r.to_vec());
+    }
+    if let Some(o) = writes {
+        w = w.writes(o.to_vec());
+    }
+    w
 }
 
 /// A scope of the interpreter with `inputs` and the evaluator `x` given.
@@ -31,7 +36,7 @@ fn term(text: &str) -> Workflow {
 #[test]
 fn a_read_nothing_writes_is_an_error() {
     let w = seq([f("a", None, Some(&["src/**"])), f("b", Some(&["src/lib.rs", "task.md"]), Some(&["out.md"]))]);
-    assert_eq!(found(&w, &scope(&[])), [(Severity::Error, "workflow.seq[1].reads[1]".to_string())]);
+    assert_eq!(found(&w, &scope(&[])), [(Severity::Error, "workflow.seq[1].script.reads[1]".to_string())]);
     assert!(found(&w, &scope(&["task.md"])).is_empty());
     assert!(found(&seq([f("a", None, None), f("b", Some(&["task.md"]), Some(&[]))]), &scope(&[])).is_empty(),
             "an atom without `writes` may write anything");
@@ -41,7 +46,7 @@ fn a_read_nothing_writes_is_an_error() {
 #[test]
 fn an_undecidable_read_is_a_warning() {
     let w = f("b", Some(&["docs/**"]), Some(&[]));
-    assert_eq!(found(&w, &scope(&["docs/*.md"])), [(Severity::Warning, "workflow.reads[0]".to_string())]);
+    assert_eq!(found(&w, &scope(&["docs/*.md"])), [(Severity::Warning, "workflow.script.reads[0]".to_string())]);
     assert!(workflow(&w, &scope(&["docs/*.md"]))[0].problem.message.contains("docs/*.md"));
 }
 
@@ -50,11 +55,11 @@ fn an_undecidable_read_is_a_warning() {
 fn a_read_only_one_branch_writes_is_an_error() {
     let read = || f("r", Some(&["a.md"]), Some(&[]));
     let one = seq([when("x", f("w", None, Some(&["a.md"]))), read()]);
-    assert_eq!(found(&one, &scope(&[])), [(Severity::Error, "workflow.seq[1].reads[0]".to_string())]);
-    let both = seq([when_else("x", f("w", None, Some(&["a.md"])), f("v", None, Some(&["*.md"]))), read()]);
+    assert_eq!(found(&one, &scope(&[])), [(Severity::Error, "workflow.seq[1].script.reads[0]".to_string())]);
+    let both = seq([when("x", f("w", None, Some(&["a.md"]))).otherwise(f("v", None, Some(&["*.md"]))), read()]);
     assert!(found(&both, &scope(&[])).is_empty());
     let tries = seq([choice([f("t1", None, Some(&["a.md"])), f("t2", None, Some(&["b.md"]))]), read()]);
-    assert_eq!(found(&tries, &scope(&[])), [(Severity::Error, "workflow.seq[1].reads[0]".to_string())]);
+    assert_eq!(found(&tries, &scope(&[])), [(Severity::Error, "workflow.seq[1].script.reads[0]".to_string())]);
     let every = seq([choice([f("t1", None, Some(&["a.md"])), f("t2", None, Some(&["**"]))]), read()]);
     assert!(found(&every, &scope(&[])).is_empty());
 }
@@ -81,7 +86,7 @@ fn a_par_branch_without_writes_is_a_warning() {
 fn a_branch_cannot_read_a_siblings_write() {
     let w = seq([par([f("a", None, Some(&["a.md"])), f("b", Some(&["a.md"]), Some(&["b.md"]))]),
                  f("c", Some(&["a.md", "b.md"]), Some(&[]))]);
-    assert_eq!(found(&w, &scope(&[])), [(Severity::Error, "workflow.seq[0].par[1].reads[0]".to_string())]);
+    assert_eq!(found(&w, &scope(&[])), [(Severity::Error, "workflow.seq[0].par[1].script.reads[0]".to_string())]);
 }
 
 /// The lanes of an `each` run its body at once: a write that doesn't name the item is an error, none a warning.
@@ -115,11 +120,11 @@ fn a_condition_parses_and_resolves_to_a_name_or_a_file() {
     std::fs::create_dir_all(project.path().join("rlt/evaluators")).unwrap();
     std::fs::write(project.path().join("rlt/evaluators/filed.sh"), "#!/bin/sh\n").unwrap();
     let s = Scope { project: project.path().to_path_buf(), ..scope(&[]) };
-    assert!(found(&term("{ until: \"x AND filed.value >= 3\", do: { skip: {} } }"), &s).is_empty());
+    assert!(found(&term("{ until: \"x AND filed >= 3\", do: { skip: {} } }"), &s).is_empty());
     let bad = workflow(&term("{ until: \"x AND\", do: { skip: {} } }"), &s);
     assert_eq!(bad.len(), 1, "{bad:?}");
-    let typed = workflow(&term("{ until: \"x >= 80\", do: { skip: {} } }"), &s);
-    assert!(typed[0].problem.message.contains("accessor"), "{typed:?}");
+    let typed = workflow(&term("{ until: \"NOT x >= 80\", do: { skip: {} } }"), &s);
+    assert!(typed[0].problem.message.contains("is a bool"), "{typed:?}");
 }
 
 /// Where conditions are read: a process's `when` is a command and its `until` the lowering's; the loop engine's
@@ -134,18 +139,18 @@ fn each_engine_checks_the_conditions_it_reads() {
     assert_eq!(interpreted, ["workflow.seq[0].when", "workflow.seq[0].do.script.precondition[0]", "workflow.seq[1]"]);
 }
 
-/// A file: its `inputs:`, its named atoms (at `atoms.<name>`), its `defaults:` and its run-level invariant.
+/// A file: what its workflow `reads` from outside, its named atoms (at `atoms.<name>`), its `defaults:` and its run-level invariant.
 #[test]
 fn a_file_is_checked_with_its_inputs_atoms_and_defaults() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("w.yaml");
-    let text = "inputs: [task.md]\ninvariant: { conditions: [gone] }\ndefaults: { reads: [task.md, notes.md] }\n\
-                workflow:\n  seq:\n  - { id: p, name: P, seq: [{ script: { id: s, reads: [task.md], writes: [a.md] } }, { script: { id: t } }] }\n";
+    let text = "invariant: { conditions: [gone] }\ndefaults: { reads: [task.md, notes.md] }\n\
+                workflow:\n  reads: [task.md]\n  seq:\n  - { id: p, name: P, seq: [{ script: { id: s, reads: [task.md], writes: [a.md] } }, { script: { id: t } }] }\n";
     std::fs::write(&file, text).unwrap();
     let got: Vec<(Severity, String)> = file_findings(&file, dir.path());
     assert_eq!(got, [(Severity::Error, "invariant.conditions[0]".to_string()),
                      (Severity::Error, "workflow.seq[0].seq[1].script".to_string())]);
-    std::fs::write(&file, "inputs: [task.md]\natoms: { w: { reads: [x.md] } }\nworkflow: { until: done, do: w }\n").unwrap();
+    std::fs::write(&file, "atoms: { w: { reads: [x.md] } }\nworkflow: { until: done, do: w }\n").unwrap();
     assert_eq!(file_findings(&file, dir.path()), [(Severity::Error, "atoms.w.reads[0]".to_string())]);
     std::fs::write(&file, "workflow: [not, a, term]\n").unwrap();
     assert!(file_findings(&file, dir.path()).is_empty(), "a file that doesn't parse is the parse's problem");
@@ -159,8 +164,8 @@ fn file_findings(path: &std::path::Path, project: &std::path::Path) -> Vec<(Seve
 /// A cycle of named atoms ends; [`split`] sorts errors from warnings.
 #[test]
 fn a_cycle_of_names_ends_and_split_sorts() {
-    let s = Scope { atoms: [("a".to_string(), seq([crate::algebra::named("a")]))].into(), ..scope(&[]) };
-    assert!(workflow(&crate::algebra::named("a"), &s).is_empty());
+    let s = Scope { atoms: [("a".to_string(), seq([Workflow::Ref("a".into())]))].into(), ..scope(&[]) };
+    assert!(workflow(&Workflow::Ref("a".into()), &s).is_empty());
     let (errors, warnings) = split(workflow(&par([f("a", None, None), f("b", Some(&["z"]), Some(&[]))]), &scope(&[])));
     assert_eq!((errors.len(), warnings.len()), (1, 1));
 }

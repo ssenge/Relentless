@@ -47,19 +47,6 @@ impl Import {
         Import { name: name.into(), ..Import::default() }
     }
 
-    /// This import with the variable `name` bound to `value` for the imported workflow.
-    pub fn with(mut self, name: impl Into<String>, value: impl Into<String>) -> Import {
-        self.with.insert(name.into(), value.into());
-        self
-    }
-
-    /// This import with `check` added to the export's postcondition (the `postcondition` slot): an evaluator's name (in the
-    /// caller's scope), else a command that is met when it exits 0.
-    pub fn post(mut self, check: impl Into<String>) -> Import {
-        self.slots.postcondition.push(Check::Command(check.into()));
-        self
-    }
-
     /// The module and the export the name says: the module is everything before the first dot.
     pub fn parts(&self) -> Option<(&str, &str)> {
         self.name.split_once('.').filter(|(m, e)| !m.is_empty() && !e.is_empty())

@@ -139,7 +139,7 @@ impl CallRecord {
             CallRecord::Attempt { .. } => "attempt".into(),
             CallRecord::Note { level, .. } => format!("note:{}", level.tag()),
             // ONE tag for all three calls, deliberately: the divergence check compares it, and a
-            // driver edited from `gate_bool` to `gate_choose` at the same call site is asking the same
+            // driver edited from `human_bool` to `human_choose` at the same call site is asking the same
             // human the same thing in a different shape — not a control-flow divergence.
             CallRecord::Gate { .. } => "gate".into(),
             CallRecord::Fork { .. } => "fork".into(),

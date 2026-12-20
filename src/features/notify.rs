@@ -520,7 +520,7 @@ mod tests {
             error: None,
             mixed: false, vacuous: false, blocked_by: None, observed: None,
         });
-        let eng = Engine::new(vec![stuck], Some("iterations > 999999".into()), None, Some("stuck.value >= 85".into())).unwrap();
+        let eng = Engine::new(vec![stuck], Some("iterations > 999999".into()), None, Some("stuck >= 85".into())).unwrap();
         let mut st = state(&cfg, tmp.path(), eng, Isolation::None);
         // … while the pre-attempt cycle carries a reason derived from the session about to be discarded.
         st.session = 1;

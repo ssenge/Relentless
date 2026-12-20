@@ -86,6 +86,7 @@ fn an_unknown_agent_is_refused_and_a_shipped_name_cannot_be_a_command_agent() {
 #[test]
 fn a_drivers_own_backend_is_launched_and_reports_no_usage() {
     use relentless::backend::command::{CommandBackend, CommandSpec};
+    use relentless::driver::{Atom, Landing};
     use relentless::prelude::*;
     let tmp = project();
     let spec: CommandSpec = serde_yaml::from_str("command: [\"sh\", \"{workdir}/agent.sh\", \"{brief_file}\"]\n").unwrap();

@@ -19,6 +19,7 @@ use std::sync::LazyLock;
 use relentless::core::model::Evaluation;
 use relentless::core::evaluations::{append, rows_for, Outcome};
 use relentless::prelude::*;
+use relentless::driver::{Atom, AttemptOutcome, Group};
 
 fn write(dir: &Path, name: &str, content: &str) -> PathBuf {
     let p = dir.join(name);

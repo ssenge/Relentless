@@ -212,8 +212,10 @@ pub(super) fn settings_of(spec: &Program, list: &[Numbered], home: &Path, projec
 /// The process's roles (inline, or from a file in the project): the worker's and the critic's agent, model and effort;
 /// a critic on the worker's agent is refused (a review must be a second opinion).
 pub(super) fn roles_of(spec: &Program, project: &Path) -> Result<Option<Roles>, Fatal> {
-    let Some(r) = &spec.roles else { return Ok(None) };
-    let roles = Roles::of(r, project)?;
+    let roles = match &spec.roles {
+        Some(r) => Roles::of(r, project)?,
+        None => return Ok(Roles::defaults().ok()),
+    };
     if let (Some(worker), Some(critic)) = (roles.find("worker"), roles.find("critic")) {
         if worker.agent.name() == critic.agent.name() {
             return Err(anyhow!("roles: the critic must use another agent than the worker ({})", worker.agent.name()).into());
@@ -226,8 +228,10 @@ pub(super) fn roles_of(spec: &Program, project: &Path) -> Result<Option<Roles>, 
 /// any atom, so a worker that can't be reached stops the run with its cause. What answered; none when it is off, in
 /// scenario mode (scripted agents), or the process has no worker.
 fn reachable(rlt: &Relentless, spec: &Program, roles: Option<&Roles>) -> Result<Option<String>, Fatal> {
-    let worker = spec.roles.as_ref().is_some_and(|r| r.names().iter().any(|n| n == "worker"));
-    let (true, true, Some(roles)) = (spec.preflight && std::env::var_os("RLT_SCENARIO").is_none(), worker, roles) else { return Ok(None) };
+    let (true, Some(roles)) = (spec.preflight && std::env::var_os("RLT_SCENARIO").is_none(), roles) else { return Ok(None) };
+    if roles.find("worker").is_none() {
+        return Ok(None);
+    }
     rlt.reachable(&roles.atom("worker", "preflight", "")).map(Some)
 }
 

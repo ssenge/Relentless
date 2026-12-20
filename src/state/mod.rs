@@ -347,7 +347,7 @@ impl DashboardState {
                     in_dod: g.in_dod,
                     invariant: g.invariant,
                     state: state_str(g.state),
-                    met: g.met(),
+                    met: g.is_met(),
                     value,
                     max: v.and_then(|v| v.max),
                     target: v.map(|v| v.target).unwrap_or(1.0),

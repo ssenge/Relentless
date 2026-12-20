@@ -16,7 +16,7 @@ fn drive() -> Result<(), Fatal> {
     let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/hello");   // the workflow's prompts/ and evaluators/
     let args: Vec<String> = std::env::args().skip(1).collect();
     let roles = Roles::load("tools.yaml".as_ref(), &["worker", "critic"])?;     // which agent works, which one reviews
-    let flow = Flow::new(Relentless::open(".")?, Run::from_args(&args)?).history("reports/steps.jsonl");
+    let flow = Flow::new(Relentless::open_with(".", Opts::default())?, Run::from_args(&args)?).history("reports/steps.jsonl");
 
     let fix = Task::new(roles.atom("worker", "1 Fix add.py", home.join("prompts/fix.md").display().to_string()))
         .check(Evaluator::script("tests", home.join("evaluators/tests.sh")))       // must be met

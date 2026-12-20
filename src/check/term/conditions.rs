@@ -67,7 +67,8 @@ impl Walk<'_> {
             return;
         }
         let project = &self.scope.project;
-        if let Err(e) = crate::core::evaluators::resolve(name, &crate::paths::config_base(project), project) {
+        let folder = self.scope.folder.clone().unwrap_or_else(|| crate::paths::config_base(project));
+        if let Err(e) = crate::core::evaluators::resolve(name, &folder, project) {
             self.find(Severity::Error, at, format!("{e:#}"));
         }
     }

@@ -22,8 +22,8 @@
 //! [`crate::core::groups`]) — "k of n" is `count_met(group) >= k`. `weighted_fraction` is DROPPED.
 //!
 //! A bare evaluator id is its **`met` bool**, resolved over the WHOLE run-set (so `if stalled` reads
-//! `stalled`). To compare the NUMBER an evaluator emitted, use the dotted accessor — `coverage.value >=
-//! 80`, never `coverage >= 80` (the latter is a hard error: see [`Val::GoalBool`]).
+//! `stalled`). Compared to a number it is the NUMBER the evaluator emitted (`coverage >= 80`); `NOT coverage >= 80`
+//! compares a bool, a hard error (see [`Val::GoalBool`]).
 
 use crate::core::groups::Groups;
 use crate::core::model::Evaluator;
@@ -118,7 +118,7 @@ impl<'a> StopContext<'a> {
         })
     }
     fn count_met(&self, subset: Subset) -> f64 {
-        self.scope(subset).filter(|g| g.met()).count() as f64
+        self.scope(subset).filter(|g| g.is_met()).count() as f64
     }
     fn count_regressed(&self, subset: Subset) -> f64 {
         self.scope(subset).filter(|g| g.regressed()).count() as f64
@@ -129,7 +129,7 @@ impl<'a> StopContext<'a> {
     /// Bare-name lookup ranges over the WHOLE run-set (an `if stalled` condition must read `stalled`,
     /// which is not in the DoD-set).
     fn evaluator_met(&self, id: &str) -> Option<bool> {
-        self.evaluators.iter().find(|g| g.name == id).map(|g| g.met())
+        self.evaluators.iter().find(|g| g.name == id).map(|g| g.is_met())
     }
     fn evaluator(&self, id: &str) -> Option<&Evaluator> {
         self.evaluators.iter().find(|g| g.name == id)
@@ -182,7 +182,7 @@ fn is_subset_arg(tokens: &[Tok], i: usize) -> bool {
 
 /// The evaluator NAMES an expression references — everything that is neither an aggregate, a run-level
 /// term, nor a subset argument (`invariants`, a group). Used to compute the run-set / DoD-set (§5.3):
-/// resolve each returned name against the evaluator library. Dotted accessors (`coverage.value`) yield
+/// resolve each returned name against the evaluator library. Dotted accessors (`coverage.max`) yield
 /// `coverage`. A group's members are NOT returned here — see [`subsets`].
 pub fn evaluator_names(expr: &str) -> Result<Vec<String>> {
     const RESERVED: &[&str] = &[

@@ -43,7 +43,7 @@ pub struct Evaluation {
     pub met: bool,
     /// numeric measure the evaluator emitted: a count, a percent, or 0/1. `None` = the evaluator emitted NO
     /// number (a binary goal says only `met`; a broken evaluator emits nothing usable). `Some(0.0)` is a
-    /// REAL, measured zero and is DISTINCT from absent — `coverage.value == 0` must tell the two
+    /// REAL, measured zero and is DISTINCT from absent — `coverage == 0` must tell the two
     /// apart (`core::stop`), and `evaluations.jsonl` records the difference faithfully.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<f64>,
@@ -737,7 +737,8 @@ impl Evaluator {
         self.state
     }
 
-    pub fn met(&self) -> bool {
+    /// Whether its last evaluation in this run left it met (its lifecycle; [`Evaluator::met`] asks it now).
+    pub fn is_met(&self) -> bool {
         self.state == Lifecycle::Met
     }
 

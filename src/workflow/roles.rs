@@ -162,6 +162,26 @@ impl Roles {
         Ok(Roles(roles))
     }
 
+    /// The roles a workflow without `roles:` runs with, from the agents installed here: the `worker` and the `ruler` the
+    /// first of claude, codex and copilot that is installed, the `critic` the next one (none when only one is: a review is
+    /// a second opinion). Each with its agent's own model and effort.
+    pub fn defaults() -> anyhow::Result<Roles> {
+        let installed: Vec<&str> = ["claude", "codex", "copilot"].into_iter()
+            .filter(|n| crate::backend::for_name(n).is_ok_and(|b| b.preflight().is_ok()))
+            .collect();
+        let Some(worker) = installed.first() else {
+            return Err(anyhow!("no agent is installed (claude, codex or copilot): name the roles under `roles:`"));
+        };
+        let role = |agent: &str| Role { agent: agent.parse().expect("a known agent"), model: None, effort: Effort::Default };
+        let named = [("worker", Some(worker)), ("ruler", Some(worker)), ("critic", installed.get(1))];
+        Ok(Roles(named.into_iter().filter_map(|(n, a)| Some((n.to_string(), role(a?)))).collect()))
+    }
+
+    /// The names of the roles, in order.
+    pub fn names(&self) -> Vec<String> {
+        self.0.keys().cloned().collect()
+    }
+
     /// The role `name`, if there is one.
     pub fn find(&self, name: &str) -> Option<&Role> {
         self.0.get(name)

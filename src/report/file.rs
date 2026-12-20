@@ -13,7 +13,7 @@ pub fn path(dir: &Path) -> PathBuf {
 }
 
 thread_local! {
-    /// The report this THREAD last wrote. `driver::run` reads it to turn a driver's `Err` return
+    /// The report this THREAD last wrote. the exit of `#[relentless::main]` reads it to turn a driver's `Err` return
     /// into `outcome: error` after `Drop for Relentless` already wrote the report — thread-local because a
     /// test binary runs many drivers on parallel threads, and a process-wide slot would cross them.
     static LAST: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
@@ -214,7 +214,7 @@ mod tests {
         assert_eq!(last_written_on_this_thread(), Some(path(d.path())));
     }
 
-    /// A driver's `Err` return reaches `driver::run` after the report was written: the amendment
+    /// A driver's `Err` return reaches the exit of `#[relentless::main]` after the report was written: the amendment
     /// flips the ending to `error` and keeps every fact the run recorded.
     #[test]
     fn amend_turns_the_last_report_into_an_error_and_keeps_the_rest() {

@@ -6,6 +6,7 @@ mod common;
 
 use common::Bounded;
 use relentless::prelude::*;
+use relentless::driver::Atom;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;

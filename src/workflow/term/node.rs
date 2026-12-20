@@ -13,7 +13,7 @@ use super::import::{Import, Slots};
 use crate::workflow::runner::format::{Items, Parallel};
 
 /// A condition: an expression in the condition language of `abort_if` (`tests_pass AND lint_clean`,
-/// `coverage.value >= 80`); a bare evaluator name means "this evaluator is met".
+/// `coverage >= 80`); a bare evaluator name means "this evaluator is met", compared to a number its value.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(transparent)]
 pub struct Condition(pub String);
@@ -51,6 +51,8 @@ pub struct SeqHead {
     pub pre: Vec<String>,
     pub post: Vec<String>,
     pub meta: Option<serde_yaml::Value>,
+    /// what the workflow reads from outside it (globs): what an atom may read before any atom writes it
+    pub reads: Option<Vec<String>>,
 }
 
 /// A workflow: an atom, a reference to a named atom, or a combinator of workflows.
@@ -78,8 +80,6 @@ pub enum Workflow {
     Each { id: Option<String>, name: Option<String>, lanes: Option<Parallel>, items_source: Items, body: Box<Workflow> },
     /// the body as one attempt: kept when `keep_if` holds, else rolled back
     Attempt { body: Box<Workflow>, keep_if: Option<Condition> },
-    /// a Rust function with its contract (built in Rust only: a workflow file cannot name one)
-    Func(Box<super::func::Func>),
     /// an export of a module (`<module>.<export>`), with its variables and slots
     Import(Box<Import>),
 }
@@ -125,7 +125,6 @@ pub struct NodeMap {
     #[serde(rename = "do")]
     pub body: Option<Box<Workflow>>,
     /// what `when` runs when its conditions do not hold
-    #[serde(rename = "else")]
     pub otherwise: Option<Box<Workflow>>,
     /// the most times `until` runs its body
     pub max: Option<u32>,
@@ -147,6 +146,8 @@ pub struct NodeMap {
     pub meta: Option<serde_yaml::Value>,
     /// how a `par`'s or `each`'s items run as lanes: `{ max, fail_fast, seed, target }`
     pub lanes: Option<Parallel>,
+    /// what a `seq` reads from outside it (globs); at `workflow:`, what the whole workflow reads from outside
+    pub reads: Option<Vec<String>>,
 }
 
 /// The head keys, in the order a message lists them.
@@ -165,11 +166,11 @@ impl NodeMap {
 
     /// The companion keys present (all but the heads).
     fn companions(&self) -> Vec<&'static str> {
-        let on = [("do", self.body.is_some()), ("else", self.otherwise.is_some()), ("max", self.max.is_some()),
+        let on = [("do", self.body.is_some()), ("otherwise", self.otherwise.is_some()), ("max", self.max.is_some()),
                   ("keep_if", self.keep_if.is_some()), ("id", self.id.is_some()), ("name", self.name.is_some()),
                   ("pre", !self.pre.is_empty()), ("post", !self.post.is_empty()), ("meta", self.meta.is_some()),
                   ("lanes", self.lanes.is_some()), ("until", self.until.is_some() && self.choice.is_some()),
-                  ("with", !self.with.is_empty()), ("slots", self.slots.is_some())];
+                  ("with", !self.with.is_empty()), ("slots", self.slots.is_some()), ("reads", self.reads.is_some())];
         on.iter().filter(|(_, on)| *on).map(|(k, _)| *k).collect()
     }
 }
@@ -177,9 +178,9 @@ impl NodeMap {
 /// The keys that go with a head, and the ones it needs.
 fn takes(head: &str) -> (&'static [&'static str], &'static [&'static str]) {
     match head {
-        "seq" => (&["id", "name", "pre", "post", "meta"], &[]),
+        "seq" => (&["id", "name", "pre", "post", "meta", "reads"], &[]),
         "until" => (&["do", "max"], &["do"]),
-        "when" => (&["do", "else"], &["do"]),
+        "when" => (&["do", "otherwise"], &["do"]),
         "choice" => (&["until"], &[]),
         "par" => (&["id", "name", "lanes"], &[]),
         "each" => (&["do", "id", "name", "lanes"], &["do"]),
@@ -216,7 +217,7 @@ impl Workflow {
     /// The term of a mapping already checked by [`Self::from_map`].
     fn build(head: &str, m: NodeMap) -> Workflow {
         let NodeMap { agent, script, gate, condition, exam, skip, seq, until, when, choice, par, each, attempt, import, with, slots,
-                      body, otherwise, max, keep_if, id, name, pre, post, meta, lanes } = m;
+                      body, otherwise, max, keep_if, id, name, pre, post, meta, lanes, reads } = m;
         let body = || body.expect("checked: the head needs `do`");
         match head {
             "agent" => Workflow::Agent(Box::new(agent.unwrap_or_default())),
@@ -225,7 +226,7 @@ impl Workflow {
             "condition" => Workflow::Condition(Box::new(condition.unwrap_or_default())),
             "exam" => Workflow::Exam(Box::new(exam.unwrap_or_default())),
             "skip" => Workflow::Skip(Box::new(skip.unwrap_or_default())),
-            "seq" => Workflow::Seq { head: SeqHead { id, name, pre, post, meta }, items: seq.unwrap_or_default() },
+            "seq" => Workflow::Seq { head: SeqHead { id, name, pre, post, meta, reads }, items: seq.unwrap_or_default() },
             "until" => Workflow::Until { condition: until.expect("the head"), body: body(), max },
             "when" => Workflow::When { condition: when.expect("the head"), body: body(), otherwise },
             "choice" => Workflow::Choice { items: choice.unwrap_or_default(), until },
@@ -239,7 +240,7 @@ impl Workflow {
 }
 
 impl Workflow {
-    /// The terms right inside this one, each with its key as a path segment (`seq[0]`, `do`, `else`); an import's resolved
+    /// The terms right inside this one, each with its key as a path segment (`seq[0]`, `do`, `otherwise`); an import's resolved
     /// term is not among them (it is its module's).
     pub fn children_mut(&mut self) -> Vec<(String, &mut Workflow)> {
         fn list<'a>(key: &str, items: &'a mut [Workflow]) -> Vec<(String, &'a mut Workflow)> {
@@ -253,7 +254,7 @@ impl Workflow {
             Workflow::Attempt { body, .. } => vec![("attempt".into(), body.as_mut())],
             Workflow::When { body, otherwise, .. } => {
                 let mut v = vec![("do".to_string(), body.as_mut())];
-                v.extend(otherwise.as_mut().map(|o| ("else".to_string(), o.as_mut())));
+                v.extend(otherwise.as_mut().map(|o| ("otherwise".to_string(), o.as_mut())));
                 v
             }
             _ => vec![],
@@ -297,7 +298,7 @@ impl JsonSchema for Workflow {
         let map = g.subschema_for::<NodeMap>();
         schemars::json_schema!({
             "description": "A term: an atom's name under `atoms:`, or a mapping with exactly one of `agent`, `script`, `gate`, \
-                            `condition`, `exam`, `skip`, `seq`, `until` (+ `do`, `max`), `when` (+ `do`, `else`), `choice` (+ `until`), \
+                            `condition`, `exam`, `skip`, `seq` (+ `reads`), `until` (+ `do`, `max`), `when` (+ `do`, `otherwise`), `choice` (+ `until`), \
                             `par`, `each` (+ `do`), `attempt` (+ `keep_if`), `import` (+ `with`, `slots`).",
             "anyOf": [{ "type": "string" }, map]
         })

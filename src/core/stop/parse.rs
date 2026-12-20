@@ -110,13 +110,13 @@ impl<'a> Parser<'a> {
     pub(super) fn parse_cmp(&mut self) -> Result<Val> {
         let start = self.pos;
         self.last_count = None;
-        let left = self.parse_atom()?;
+        let left = self.operand()?;
         let left_count = self.last_count.take();
         let left_literal = self.pos == start + 1 && matches!(self.tokens.get(start), Some(Tok::Num(_)));
         if let Some(Tok::Op(op)) = self.peek().cloned() {
             self.pos += 1;
             let right_literal = matches!(self.peek(), Some(Tok::Num(_)));
-            let right = self.parse_atom()?;
+            let right = self.operand()?;
             let right_count = self.last_count.take();
             // k > n: a group threshold no outcome can reach is a typo, and a `until` built on it
             // would run to its ceiling. Only a LITERAL is checked — a run term like `budget_total`
@@ -130,10 +130,8 @@ impl<'a> Parser<'a> {
             // a number: `coverage >= 80` coerces met→1.0 and is silently ALWAYS FALSE. `validate`
             // runs this at config load, so it is a startup error, not a run that never finishes.
             if matches!(left, Val::GoalBool(_)) || matches!(right, Val::GoalBool(_)) {
-                bail!(
-                    "an evaluator's name is its `met` BOOL — comparing it to a number is always false. \
-                     Use the accessor: `evaluator.value >= 80`, not `evaluator >= 80`"
-                );
+                bail!("`NOT <evaluator>` is a bool — comparing it to a number is always false: compare the evaluator itself \
+                       (`readability >= 80` reads its value)");
             }
             // An evaluator with no usable number (never ran, or errored) makes the comparison FALSE.
             // `any_evaluator_error` is what surfaces the error case — this must not error, because an
@@ -160,6 +158,20 @@ impl<'a> Parser<'a> {
             return Ok(Val::Bool(res));
         }
         Ok(left)
+    }
+
+    /// One side of a comparison: an evaluator's name there is the VALUE it gave (`readability >= 80`), anything else an
+    /// atom as everywhere.
+    fn operand(&mut self) -> Result<Val> {
+        let compared = matches!(self.tokens.get(self.pos + 1), Some(Tok::Op(_)))
+            || (self.pos > 0 && matches!(self.tokens.get(self.pos - 1), Some(Tok::Op(_))));
+        if let (true, Some(Tok::Ident(name))) = (compared, self.peek().cloned()) {
+            if !name.contains('.') && !matches!(self.tokens.get(self.pos + 1), Some(Tok::LParen)) && self.ctx.evaluator(&name).is_some() {
+                self.pos += 1;
+                return Ok(self.number(&name, "value"));
+            }
+        }
+        self.parse_atom()
     }
 
     pub(super) fn parse_atom(&mut self) -> Result<Val> {
@@ -300,7 +312,7 @@ impl<'a> Parser<'a> {
             // is a type error (`coverage >= 80`), while `over_budget == 1` stays legal.
             other => match c.evaluator_met(other) {
                 Some(b) => Val::GoalBool(b),
-                None => bail!("unknown evaluator or aggregate `{other}` in condition"),
+                None => bail!("unknown evaluator `{other}` in condition (and no aggregate of that name)"),
             },
         };
         Ok(v)
@@ -317,10 +329,9 @@ impl<'a> Parser<'a> {
         ) {
             bail!("`{base}` is a built-in number, not an evaluator — compare it directly: `{base} >= 2`, not `{base}.{field}`");
         }
-        let goal = match self.ctx.evaluator(base) {
-            Some(g) => g,
-            None => bail!("unknown evaluator `{base}` in condition (in `{base}.{field}`)"),
-        };
+        if self.ctx.evaluator(base).is_none() {
+            bail!("unknown evaluator `{base}` in condition (in `{base}.{field}`)");
+        }
         // `.ref` is the RATCHET's reference, not something the evaluator emitted — so it is answered by
         // the attempt, and only for an evaluator that has a ratchet.
         if field == "ref" {
@@ -333,15 +344,16 @@ impl<'a> Parser<'a> {
         // `validate` time no evaluator has run, so a bad accessor would otherwise short-circuit to
         // `Missing` and sail through startup.
         match field {
-            "value" | "max" => {}
+            "max" => {}
+            "value" => bail!("`{base}.value`: an evaluator's value is its name compared to a number — `{base} >= 80`"),
             // `.target` is NOT an accessor, deliberately: an evaluator's target is presentational (it
             // draws the progress bar). A threshold has ONE owner — the condition. Two would
             // silently disagree, and the loop would obey the one you weren't reading.
             "target" => bail!(
                 "`{base}.target` is not readable — an evaluator's `target` is presentational only. \
-                 Put the threshold in the condition itself: `{base}.value >= <n>`"
+                 Put the threshold in the condition itself: `{base} >= <n>`"
             ),
-            other => bail!("unknown accessor `{base}.{other}` — an evaluator exposes `.value` and `.max` (and `.ref` when ratcheted)"),
+            other => bail!("unknown accessor `{base}.{other}` — an evaluator exposes `.max` (and `.ref` when ratcheted); its value is its name compared to a number"),
         }
 
         // No evaluation yet, the evaluator ERRORED, or it emitted no number => no usable number. `Missing`
@@ -349,12 +361,17 @@ impl<'a> Parser<'a> {
         // `Some(0.0)` is a MEASURED zero and stays a `Num`, so `coverage.value == 0` reads true and
         // is finally distinct from an absent number — the ceiling the old ponytail note flagged is
         // lifted now that `Evaluation.value`/`max` are `Option<f64>` (§5.2).
-        match goal.last_evaluation.as_ref() {
+        Ok(self.number(base, field))
+    }
+
+    /// The number `field` (`value` or `max`) the evaluator `base` gave: `Missing` when it gave none, errored or has not run.
+    fn number(&self, base: &str, field: &str) -> Val {
+        match self.ctx.evaluator(base).and_then(|g| g.last_evaluation.as_ref()) {
             Some(v) if v.error.is_none() => match if field == "value" { v.value } else { v.max } {
-                Some(n) => Ok(Val::Num(n)),
-                None => Ok(Val::Missing),
+                Some(n) => Val::Num(n),
+                None => Val::Missing,
             },
-            _ => Ok(Val::Missing),
+            _ => Val::Missing,
         }
     }
 }

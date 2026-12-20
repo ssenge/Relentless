@@ -471,7 +471,7 @@ mod tests {
     #[test]
     fn an_until_condition_evaluator_joins_the_run_set_but_never_the_dod() {
         let tmp = base_with_evaluators(&["goal", "converged"]);
-        let cfg = cfg_with_atoms("[{ until: \"converged.value >= 85\", max: 3, do: worker }]");
+        let cfg = cfg_with_atoms("[{ until: \"converged >= 85\", max: 3, do: worker }]");
         let asm = assemble(&cfg, tmp.path(), tmp.path()).expect("an until-condition evaluator must assemble");
         let c = asm
             .engine
@@ -497,7 +497,7 @@ mod tests {
     #[test]
     fn a_notify_if_only_evaluator_joins_the_run_set_but_never_the_dod() {
         let tmp = base_with_evaluators(&["goal", "detector"]);
-        let cfg = cfg_with("notify_if: detector.value >= 85\nnotify: { cmd: [\"true\"] }\n");
+        let cfg = cfg_with("notify_if: detector >= 85\nnotify: { cmd: [\"true\"] }\n");
         let asm = assemble(&cfg, tmp.path(), tmp.path()).expect("a notify_if-only evaluator must assemble");
 
         let detector = asm

@@ -22,6 +22,8 @@ use std::sync::LazyLock;
 
 use relentless::core::config::Limits;
 use relentless::prelude::*;
+use relentless::driver::{AgentSession, Atom, AttemptFailure, AttemptOutcome, Landing, OnRegression, Opts};
+use relentless::plugin::RunOutcome;
 
 /// The one environment mutation in this binary: a shared `bin/` holding the fake `claude`, and a
 /// throwaway `HOME` so `ensure_library` never writes the developer's real `~/.rlt/evaluators`.
@@ -1190,10 +1192,10 @@ fn answer_from_outside(dir: &Path, want_case: &str, value: &str) -> std::thread:
 #[test]
 fn a_gate_call_blocks_until_an_answer_arrives_on_the_bus_and_returns_it() {
     let tmp = project();
-    let rlt = Relentless::open(tmp.path()).unwrap();
+    let _rlt = Relentless::open(tmp.path()).unwrap().enter();
 
     let h = answer_from_outside(tmp.path(), "bool", "yes");
-    assert!(rlt.gate_bool("ship it?").unwrap(), "an answered `yes` is a true");
+    assert!(gate("ship it?").run().is_ok(), "an answered `yes` meets the gate");
     let id = h.join().unwrap();
 
     // The ledger is the audit trail: who was asked what, and what came back.
@@ -1204,21 +1206,21 @@ fn a_gate_call_blocks_until_an_answer_arrives_on_the_bus_and_returns_it() {
     assert!(!a.is_open(), "an answered ask stops being open");
 
     let h = answer_from_outside(tmp.path(), "choose", "sqlite");
-    assert_eq!(rlt.gate_choose("which store?", &["postgres", "sqlite"]).unwrap(), 1);
+    assert_eq!(gate("which store?").choose(&["postgres", "sqlite"]).unwrap(), 1);
     h.join().unwrap();
 
     let h = answer_from_outside(tmp.path(), "input", "db-prod-eu1");
-    assert_eq!(rlt.gate_input("which instance?").unwrap(), "db-prod-eu1");
+    assert_eq!(gate("which instance?").input().unwrap(), "db-prod-eu1");
     h.join().unwrap();
 }
 
-/// A `no` is a legitimate answer, not an error: a workflow that asked has to be able to act on it.
+/// A `no` is a legitimate answer, not an error of the run: the gate is not met, and the run goes on.
 #[test]
-fn a_denial_returns_false_rather_than_failing_the_run() {
+fn a_denial_leaves_the_gate_unmet_rather_than_failing_the_run() {
     let tmp = project();
-    let rlt = Relentless::open(tmp.path()).unwrap();
+    let _rlt = Relentless::open(tmp.path()).unwrap().enter();
     let h = answer_from_outside(tmp.path(), "bool", "no");
-    assert!(!rlt.gate_bool("deploy to prod?").unwrap());
+    assert!(matches!(gate("deploy to prod?").run(), Err(Fatal::Unmet(_))));
     h.join().unwrap();
 }
 
@@ -1233,8 +1235,8 @@ fn a_blocked_gate_call_is_interruptible_by_rlt_stop() {
         relentless::bus::queue_command(&dir, &relentless::bus::Command::Stop { reason: "test".into() }).unwrap();
     });
 
-    let rlt = Relentless::open(tmp.path()).unwrap();
-    let err = rlt.gate_bool("will anyone answer this?").unwrap_err();
+    let _rlt = Relentless::open(tmp.path()).unwrap().enter();
+    let err = gate("will anyone answer this?").run().unwrap_err();
     stopper.join().unwrap();
 
     assert!(
@@ -1251,8 +1253,8 @@ fn a_blocked_gate_call_is_interruptible_by_rlt_stop() {
 }
 
 /// An out-of-range choice never reaches the driver. The options are recorded WITH the ask, so the
-/// boundary can refuse — that closed answer set is the whole reason `gate_choose` exists next to
-/// `gate_input`.
+/// boundary can refuse — that closed answer set is the whole reason `choose` exists next to
+/// `input`.
 #[test]
 fn an_answer_off_the_recorded_option_list_is_refused_and_the_ask_stays_open() {
     let tmp = project();
@@ -1363,9 +1365,9 @@ fn a_resumed_run_replays_an_answer_recorded_before_a_kept_attempt() {
     let tmp = project();
 
     {
-        let rlt = Relentless::open(tmp.path()).unwrap();
+        let rlt = Relentless::open(tmp.path()).unwrap().enter();
         let h = answer_from_outside(tmp.path(), "input", "eu-west-1");
-        assert_eq!(rlt.gate_input("which region?").unwrap(), "eu-west-1");
+        assert_eq!(gate("which region?").input().unwrap(), "eu-west-1");
         h.join().unwrap();
         // Land a span so the ask is BEHIND a kept attempt and survives truncation.
         rlt.run(&work()).unwrap();
@@ -1375,8 +1377,8 @@ fn a_resumed_run_replays_an_answer_recorded_before_a_kept_attempt() {
     // Nothing answers this time. Without replay the call would block until the watchdog stops the
     // run, and the assertion below names exactly that.
     let watchdog = stop_after(tmp.path(), 45);
-    let resumed = Relentless::open_with(tmp.path(), Opts { resume: true }).unwrap();
-    let got = resumed.gate_input("which region?");
+    let _resumed = Relentless::open_with(tmp.path(), Opts { resume: true }).unwrap().enter();
+    let got = gate("which region?").input();
     assert_eq!(
         got.as_deref().ok(),
         Some("eu-west-1"),
@@ -1415,7 +1417,7 @@ fn a_driver_can_see_the_asks_its_worker_opened() {
 #[test]
 fn time_spent_blocked_is_banked_as_human_wait_not_as_work() {
     let tmp = project();
-    let rlt = Relentless::open(tmp.path()).unwrap();
+    let _rlt = Relentless::open(tmp.path()).unwrap().enter();
 
     // Answer only after the wait has had to poll at least once, so a chunk of wait is banked.
     let dir = tmp.path().to_path_buf();
@@ -1424,7 +1426,7 @@ fn time_spent_blocked_is_banked_as_human_wait_not_as_work() {
         std::thread::sleep(std::time::Duration::from_millis(5_200));
         relentless::core::asks::answer(&dir, &a.id, "yes", "test", relentless::util::now_epoch()).unwrap();
     });
-    assert!(rlt.gate_bool("waiting on purpose?").unwrap());
+    assert!(gate("waiting on purpose?").run().is_ok());
     h.join().unwrap();
 
     let clock = relentless::core::clock::Clock::open(tmp.path(), 0, false);
@@ -1442,10 +1444,10 @@ fn read_report(dir: &Path) -> serde_json::Value {
     serde_json::from_str(&std::fs::read_to_string(relentless::paths::report_json(dir)).unwrap()).unwrap()
 }
 
-/// A driver run leaves the same `report.json` `rlt run` does, written when the `Relentless` drops; and
-/// `driver::run` corrects it to `error` when the driver returns one, which `Drop` cannot see.
+/// A driver run leaves the same `report.json` `rlt run` does, written when the `Relentless` drops; and the exit of
+/// `#[relentless::main]` corrects it to `error` when the program returns one, which `Drop` cannot see.
 #[test]
-fn a_driver_run_leaves_a_report_and_driver_run_corrects_an_err() {
+fn a_driver_run_leaves_a_report_and_the_exit_corrects_an_err() {
     let tmp = project();
     let dir = tmp.path();
     {
@@ -1462,11 +1464,11 @@ fn a_driver_run_leaves_a_report_and_driver_run_corrects_an_err() {
     assert!(r["result"]["staged_branch"].is_string(), "the unattempted span is named: {r}");
     let first = r["run_id"].clone();
 
-    let code = relentless::driver::run(|| {
+    let code = relentless::driver::current::exit((|| -> Outcome {
         let rlt = Relentless::open(dir)?;
         rlt.run(&work())?;
         Err(Fatal::Other(anyhow::anyhow!("driver bug")))
-    });
+    })());
     assert_eq!(code, std::process::ExitCode::from(1));
     let r = read_report(dir);
     assert_ne!(r["run_id"], first, "a fresh run, a fresh report");

@@ -1,4 +1,4 @@
-//! Parallel work the Rust way: `fork()` gives an instance of the engine in a worktree of its own, `merge()` brings its work
+//! Parallel work the Rust way, beyond `par([...])`: a run's `fork()` gives an instance of the engine in a worktree of its own, `merge()` brings its work
 //! back, and the parallelism is any Rust you like: `rayon::join`, `std::thread::scope`, a thread pool. The atoms here are plain
 //! functions that write a file, so no tokens are spent (the engine still wants an agent CLI on `PATH`, like any run).
 //!
@@ -23,11 +23,8 @@ fn write(fork: &Relentless, file: &str) -> Result<(), Fatal> {
     Ok(())
 }
 
-fn main() -> std::process::ExitCode {
-    relentless::driver::run(drive)
-}
-
-fn drive() -> Result<(), Fatal> {
+#[relentless::main]
+fn main() -> Outcome {
     let dir = std::env::temp_dir().join(format!("rlt-forks-example-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     git(&dir, &["init", "-q", "-b", "main"]);
@@ -35,7 +32,7 @@ fn drive() -> Result<(), Fatal> {
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-qm", "start"]);
 
-    let mut rlt = Relentless::open(&dir)?;
+    let rlt = Relentless::open(&dir)?;
 
     // Different atoms at once: a fork each, run with rayon, then merged in the order you choose.
     let (guide, slides) = (rlt.fork()?, rlt.fork()?);

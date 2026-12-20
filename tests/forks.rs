@@ -6,6 +6,8 @@ mod common;
 use relentless::bus::{queue_command, Command as Bus};
 use relentless::core::config::Limits;
 use relentless::prelude::*;
+use relentless::driver::{Atom, Opts};
+use relentless::plugin::RunOutcome;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -92,7 +94,7 @@ fn merges(project: &Path) -> Vec<String> {
 #[test]
 fn forks_overlap_under_std_threads_and_merge_in_call_order() {
     let d = project();
-    let mut rlt = Relentless::open(d.path()).unwrap();
+    let rlt = Relentless::open(d.path()).unwrap();
     let (guide, slides) = (rlt.fork().unwrap(), rlt.fork().unwrap());
     let spans = Mutex::new(Vec::<(Instant, Instant)>::new());
     std::thread::scope(|s| {
@@ -120,7 +122,7 @@ fn forks_overlap_under_std_threads_and_merge_in_call_order() {
 #[test]
 fn forks_overlap_under_rayon() {
     let d = project();
-    let mut rlt = Relentless::open(d.path()).unwrap();
+    let rlt = Relentless::open(d.path()).unwrap();
     let (a, b) = (rlt.fork().unwrap(), rlt.fork().unwrap());
     let work = |fork: &Relentless, file: &str| {
         let from = Instant::now();
@@ -139,7 +141,7 @@ fn forks_overlap_under_rayon() {
 #[test]
 fn the_best_of_three_tries_is_merged_and_the_others_are_discarded() {
     let d = project();
-    let mut rlt = Relentless::open(d.path()).unwrap();
+    let rlt = Relentless::open(d.path()).unwrap();
     let tries = [rlt.fork().unwrap(), rlt.fork().unwrap(), rlt.fork().unwrap()];
     let ok = Evaluator::native("ok", |c| Evaluation::binary(c.read("ok.txt").is_ok()));
     std::thread::scope(|s| {
@@ -159,8 +161,8 @@ fn the_best_of_three_tries_is_merged_and_the_others_are_discarded() {
 #[test]
 fn a_fork_can_fork_and_the_names_say_whose_child_it_is() {
     let d = project();
-    let mut rlt = Relentless::open(d.path()).unwrap();
-    let mut outer = rlt.fork().unwrap();
+    let rlt = Relentless::open(d.path()).unwrap();
+    let outer = rlt.fork().unwrap();
     let inner = outer.fork().unwrap();
     make(&inner, "inner.txt");
     outer.merge(inner).unwrap();
@@ -175,7 +177,7 @@ fn a_fork_can_fork_and_the_names_say_whose_child_it_is() {
 #[test]
 fn a_conflict_is_an_error_that_names_the_files_and_the_branch() {
     let d = project();
-    let mut rlt = Relentless::open(d.path()).unwrap();
+    let rlt = Relentless::open(d.path()).unwrap();
     let (a, b) = (rlt.fork().unwrap(), rlt.fork().unwrap());
     std::fs::write(a.dir().join("README"), "from a\n").unwrap();
     git(a.dir(), &["commit", "-qam", "a"]);
@@ -197,7 +199,7 @@ fn a_conflict_is_an_error_that_names_the_files_and_the_branch() {
 #[test]
 fn fork_and_merge_refuse_what_the_worktree_would_not_hold() {
     let d = project();
-    let mut rlt = Relentless::open(d.path()).unwrap();
+    let rlt = Relentless::open(d.path()).unwrap();
     rlt.run(&work()).unwrap();
     let said = rlt.fork().err().unwrap().to_string();
     assert!(said.contains("unattempted") && said.contains("attempt()"), "{said}");
@@ -221,7 +223,7 @@ fn fork_and_merge_refuse_what_the_worktree_would_not_hold() {
 #[test]
 fn a_fork_renders_the_variables_of_its_parent_on_its_own_thread() {
     let d = project();
-    let mut rlt = Relentless::open(d.path()).unwrap().vars([("who", "world")]);
+    let rlt = Relentless::open(d.path()).unwrap().vars([("who", "world")]);
     let fork = rlt.fork().unwrap();
     let seen = Arc::new(Mutex::new(String::new()));
     let into = seen.clone();
@@ -242,7 +244,7 @@ fn a_resume_replays_the_merged_fork_and_continues_the_running_one() {
     let d = project();
     let (a_runs, b_runs);
     {
-        let mut rlt = Relentless::open(d.path()).unwrap();
+        let rlt = Relentless::open(d.path()).unwrap();
         let (a, b) = (rlt.fork().unwrap(), rlt.fork().unwrap());
         a.run(&work()).unwrap();
         a.attempt().unwrap();
@@ -254,7 +256,7 @@ fn a_resume_replays_the_merged_fork_and_continues_the_running_one() {
         (a_runs, b_runs) = (sessions_in(d.path(), "0"), sessions_in(d.path(), "1"));
     }
     assert_eq!((a_runs, b_runs), (1, 1));
-    let mut rlt = Relentless::open_with(d.path(), Opts { resume: true }).unwrap();
+    let rlt = Relentless::open_with(d.path(), Opts { resume: true }).unwrap();
     let (a, b) = (rlt.fork().unwrap(), rlt.fork().unwrap());
     a.run(&work()).unwrap();
     a.attempt().unwrap();
@@ -318,7 +320,7 @@ fn bus_log(fork: &Relentless) -> String {
 #[test]
 fn a_stop_in_the_runs_folder_ends_every_fork_and_then_the_run() {
     let d = project();
-    let mut rlt = Relentless::open(d.path()).unwrap();
+    let rlt = Relentless::open(d.path()).unwrap();
     let (a, b) = (rlt.fork().unwrap(), rlt.fork().unwrap());
     std::thread::scope(|s| {
         let (ta, tb) = (s.spawn(|| spin(&a)), s.spawn(|| spin(&b)));
@@ -335,15 +337,18 @@ fn a_stop_in_the_runs_folder_ends_every_fork_and_then_the_run() {
 #[test]
 fn a_forks_ask_is_the_runs_and_its_answer_reaches_the_fork() {
     let d = project();
-    let mut rlt = Relentless::open(d.path()).unwrap();
+    let rlt = Relentless::open(d.path()).unwrap();
     let a = rlt.fork().unwrap();
     std::thread::scope(|s| {
-        let asked = s.spawn(|| a.gate_bool("go on?"));
+        let asked = s.spawn(move || {
+            let _fork = a.enter();
+            gate("go on?").run()
+        });
         let ask = common::wait_open_ask(d.path());
         assert_eq!(ask.question, "[fork 0] go on?");
         assert_eq!(rlt.open_asks().len(), 1, "the run lists it");
         relentless::core::asks::answer(d.path(), &ask.id, "yes", "human", 1).unwrap();
-        assert!(asked.join().unwrap().unwrap());
+        assert!(asked.join().unwrap().is_ok());
     });
 }
 
@@ -351,7 +356,7 @@ fn a_forks_ask_is_the_runs_and_its_answer_reaches_the_fork() {
 #[test]
 fn the_views_of_the_run_list_the_forks_that_work() {
     let d = project();
-    let mut rlt = Relentless::open(d.path()).unwrap();
+    let rlt = Relentless::open(d.path()).unwrap();
     let (a, b) = (rlt.fork().unwrap(), rlt.fork().unwrap());
     let seen = Mutex::new(Vec::new());
     std::thread::scope(|s| {
@@ -382,7 +387,7 @@ fn the_views_of_the_run_list_the_forks_that_work() {
 #[test]
 fn pause_holds_every_fork_and_an_inject_reaches_each() {
     let d = project();
-    let mut rlt = Relentless::open(d.path()).unwrap();
+    let rlt = Relentless::open(d.path()).unwrap();
     let (a, b) = (rlt.fork().unwrap(), rlt.fork().unwrap());
     a.check_limits().unwrap();
     b.check_limits().unwrap();
@@ -410,7 +415,7 @@ fn pause_holds_every_fork_and_an_inject_reaches_each() {
 #[test]
 fn one_forks_spend_counts_for_the_whole_run() {
     let d = project();
-    let mut rlt = Relentless::open(d.path()).unwrap().limits(Limits { cost: Some(0.015), ..Limits::default() });
+    let rlt = Relentless::open(d.path()).unwrap().limits(Limits { cost: Some(0.015), ..Limits::default() });
     let (a, b) = (rlt.fork().unwrap(), rlt.fork().unwrap());
     a.run(&work()).unwrap();
     let _ = b.run(&work());
@@ -423,13 +428,13 @@ fn one_forks_spend_counts_for_the_whole_run() {
 fn a_resumed_run_counts_what_its_forks_spent_before() {
     let d = project();
     {
-        let mut rlt = Relentless::open(d.path()).unwrap();
+        let rlt = Relentless::open(d.path()).unwrap();
         let a = rlt.fork().unwrap();
         a.run(&work()).unwrap();
         std::mem::forget(a);
         std::mem::forget(rlt);
     }
-    let mut rlt = Relentless::open_with(d.path(), Opts { resume: true }).unwrap().limits(Limits { cost: Some(0.005), ..Limits::default() });
+    let rlt = Relentless::open_with(d.path(), Opts { resume: true }).unwrap().limits(Limits { cost: Some(0.005), ..Limits::default() });
     let _fork = rlt.fork().unwrap();
     assert!(matches!(rlt.check_limits(), Err(Fatal::Ended(RunOutcome::Halt))), "the fork's 0.01 from before is spent");
 }
@@ -440,7 +445,7 @@ fn a_resumed_run_counts_what_its_forks_spent_before() {
 fn the_runs_report_adds_up_what_its_forks_reported() {
     let d = project();
     {
-        let mut rlt = Relentless::open(d.path()).unwrap();
+        let rlt = Relentless::open(d.path()).unwrap();
         let (a, b) = (rlt.fork().unwrap(), rlt.fork().unwrap());
         a.run(&work()).unwrap();
         a.attempt().unwrap();

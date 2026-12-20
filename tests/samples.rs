@@ -75,7 +75,7 @@ fn the_yaml_sample_loads() {
     assert_eq!(
         walk,
         [
-            ("survey", Some("survey_good.value >= 85"), Some(3)),
+            ("survey", Some("survey_good >= 85"), Some(3)),
             ("spec", Some("spec_sound"), Some(2)),
             ("implement", None, None),
             ("fix", Some("tests_pass AND lint_clean"), Some(8)),

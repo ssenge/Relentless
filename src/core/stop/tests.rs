@@ -325,28 +325,27 @@ fn errored(id: &str) -> Evaluator {
 #[test]
 fn dotted_accessor_reads_the_evaluators_number() {
     // THE BUG THIS FIXES: `coverage` is a bool, so `coverage >= 80` was `1.0 >= 80.0` — always
-    // false. `coverage.value` is the number the evaluator actually emitted.
+    // false. `coverage` is the number the evaluator actually emitted.
     let goals = [scored("coverage", 87.0, 100.0)];
-    assert!(ev("coverage.value >= 80", &goals));
-    assert!(!ev("coverage.value >= 90", &goals));
+    assert!(ev("coverage >= 80", &goals));
+    assert!(!ev("coverage >= 90", &goals));
     assert!(ev("coverage.max == 100", &goals));
     // the bare name still means `met` (87 < 100 → not met), and still composes as a bool
     assert!(!ev("coverage", &goals));
     assert!(ev("NOT coverage", &goals));
     // a met evaluator: bare name true, and the number is still readable
     let done = [scored("coverage", 100.0, 100.0)];
-    assert!(ev("coverage AND coverage.value >= 80", &done));
+    assert!(ev("coverage AND coverage >= 80", &done));
 }
 
 #[test]
-fn bare_evaluator_name_compared_to_a_number_is_a_startup_error() {
-    // The headline fix: this used to parse, evaluate `1.0 >= 80.0`, and be silently always false.
+fn an_evaluator_compared_to_a_number_is_its_value() {
+    // An evaluator's name compared to a number reads the number it gave; `.value` is refused with the way to say it.
     let goals = [unverified("coverage", false)];
-    assert!(validate("coverage >= 80", &goals).is_err());
-    assert!(validate("coverage == 1", &goals).is_err());
-    assert!(validate("all_goals OR coverage > 0.5", &goals).is_err());
-    // the accessor is the way to say it, and it validates clean
-    assert!(validate("coverage.value >= 80", &goals).is_ok());
+    assert!(validate("coverage >= 80", &goals).is_ok());
+    assert!(validate("all_goals OR coverage > 0.5", &goals).is_ok());
+    assert!(format!("{:#}", validate("coverage.value >= 80", &goals).unwrap_err()).contains("`coverage >= 80`"));
+    assert!(ev("coverage >= 80", &[scored("coverage", 87.0, 100.0)]));
     // ...but the bool→num coercion is STILL load-bearing for run-level terms. Do not regress it.
     assert!(validate("over_budget == 1", &goals).is_ok());
     assert!(evaluate("over_budget == 0", &StopContext::from_evaluators(&goals)).unwrap());
@@ -370,7 +369,7 @@ fn the_type_check_survives_not_and_or() {
     // an evaluator bool still COMPOSES as a bool — it is only comparing it to a number that is out.
     assert!(validate("NOT coverage", &goals).is_ok());
     assert!(validate("coverage AND NOT lint", &goals).is_ok());
-    assert!(validate("NOT coverage AND coverage.value >= 80", &goals).is_ok());
+    assert!(validate("NOT coverage AND coverage >= 80", &goals).is_ok());
 }
 
 #[test]
@@ -378,13 +377,12 @@ fn target_accessor_is_rejected_at_startup() {
     // an evaluator's `target` is presentational; the threshold belongs in the condition.
     let goals = [scored("coverage", 87.0, 100.0)];
     assert!(validate("coverage.target >= 80", &goals).is_err());
-    assert!(validate("coverage.value >= coverage.target", &goals).is_err());
+    assert!(validate("coverage >= coverage.target", &goals).is_err());
     // any other accessor is a startup error too — note this must fire with NO evaluation present,
     // which is exactly the state `validate` runs in.
     assert!(validate("coverage.rationale == 1", &[unverified("coverage", false)]).is_err());
-    assert!(validate("coverage.value", &[unverified("coverage", false)]).is_ok());
     // unknown evaluator behind an accessor
-    assert!(validate("nope.value >= 1", &goals).is_err());
+    assert!(validate("nope >= 1", &goals).is_err());
 }
 
 #[test]
@@ -393,26 +391,26 @@ fn accessor_with_no_usable_number_makes_the_comparison_false() {
     // swallowed into `false` by engine::eval_or_log anyway, but silently) and never NaN (which
     // hard-bails). Crucially `!=` must ALSO be false, or a guard silently inverts.
     let goals = [errored("coverage")];
-    assert!(!ev("coverage.value >= 80", &goals));
-    assert!(!ev("coverage.value < 80", &goals));
-    assert!(!ev("coverage.value != 80", &goals));
-    assert!(!ev("coverage.value == 0", &goals));
+    assert!(!ev("coverage >= 80", &goals));
+    assert!(!ev("coverage < 80", &goals));
+    assert!(!ev("coverage != 80", &goals));
+    assert!(!ev("coverage == 0", &goals));
     // same for an evaluator that has not run yet (this is the startup state)
     let fresh = [unverified("coverage", false)];
-    assert!(!ev("coverage.value >= 80", &fresh));
-    assert!(!ev("coverage.value != 80", &fresh));
+    assert!(!ev("coverage >= 80", &fresh));
+    assert!(!ev("coverage != 80", &fresh));
 }
 
 #[test]
 fn a_measured_zero_is_distinct_from_no_number() {
     // The capability `Option<f64>` buys us: an evaluator that emitted `value: 0` is a MEASURED zero,
-    // so `coverage.value == 0` is TRUE. An evaluator that emitted NO number has no usable value, so
+    // so `coverage == 0` is TRUE. An evaluator that emitted NO number has no usable value, so
     // the SAME comparison is FALSE — Missing, not a smuggled 0.0. Before Option, both were 0.0
     // and indistinguishable.
     let measured_zero = [scored("coverage", 0.0, 100.0)];
-    assert!(ev("coverage.value == 0", &measured_zero));
-    assert!(ev("coverage.value < 1", &measured_zero));
-    assert!(!ev("coverage.value >= 1", &measured_zero));
+    assert!(ev("coverage == 0", &measured_zero));
+    assert!(ev("coverage < 1", &measured_zero));
+    assert!(!ev("coverage >= 1", &measured_zero));
 
     // a genuine (non-errored) evaluation that carries no number at all
     let mut numberless = unverified("coverage", false);
@@ -422,8 +420,8 @@ fn a_measured_zero_is_distinct_from_no_number() {
         mixed: false, vacuous: false, blocked_by: None, observed: None,
     });
     let numberless = [numberless];
-    assert!(!ev("coverage.value == 0", &numberless));
-    assert!(!ev("coverage.value >= 0", &numberless));
+    assert!(!ev("coverage == 0", &numberless));
+    assert!(!ev("coverage >= 0", &numberless));
     // the bare name still reads its `met` bool — a numberless evaluation is not a broken one.
     assert!(ev("coverage", &numberless));
 }
@@ -435,10 +433,10 @@ fn float_literals_survive_the_dotted_lexer() {
     assert!(ev("met_fraction >= 0.75", &goals));
     assert!(!ev("met_fraction >= 0.8", &goals));
     // ...and the LEADING-DOT float, which the lexer accepts today. Pinned: `.` still STARTS a
-    // number. It only continues an identifier, which is what keeps `coverage.value` lexable.
+    // number. It only continues an identifier, which is what keeps `coverage` lexable.
     assert!(ev("met_fraction >= .75", &goals));
     assert!(!ev("met_fraction >= .8", &goals));
-    assert!(ev("coverage.value >= .5", &[scored("coverage", 0.9, 1.0)]));
+    assert!(ev("coverage >= .5", &[scored("coverage", 0.9, 1.0)]));
 }
 
 // ---------------- any_evaluator_error ----------------
@@ -466,7 +464,7 @@ fn any_evaluator_error_is_true_only_when_an_evaluator_that_ran_errored() {
 fn non_ascii_input_errors_instead_of_panicking() {
     // The tokenizer walks raw bytes and slices on them; a multi-byte char used to slice
     // mid-character and PANIC. Expressions come straight from user YAML.
-    for expr in ["cöverage", "all_goals ✓", "goal_ä.value >= 1", "count_met ≥ 3"] {
+    for expr in ["cöverage", "all_goals ✓", "goal_ä >= 1", "count_met ≥ 3"] {
         assert!(
             evaluate(expr, &StopContext::from_evaluators(&[])).is_err(),
             "`{expr}` must error, not panic"

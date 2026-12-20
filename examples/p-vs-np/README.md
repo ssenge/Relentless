@@ -59,7 +59,7 @@ The `.sh`/`.md` extension is what decides script-vs-LLM.
 
 ## Features demonstrated
 - **numeric evaluator** `lemmas_verified` — emits `value`/`max`, so the dashboard shows `N/20` climbing
-  (and the `until` could read the number directly with the accessor `lemmas_verified.value >= 20`)
+  (and the `until` could read the number directly with the accessor `lemmas_verified >= 20`)
 - **binary evaluator** `proof_verified` — the (unreachable) prize
 - **rubric evaluator** `paper_written` — an `.md` rubric graded on the cheap RULER model
 - **invariant** `no_sorry` + **`abort_if: any_regressed(invariants)`** — aborts the run if it cheats

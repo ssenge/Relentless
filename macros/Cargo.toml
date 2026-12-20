@@ -1,0 +1,12 @@
+[package]
+name = "relentless-macros"
+version = "0.8.3"
+edition = "2021"
+description = "Relentless: `#[relentless::main]`"
+authors = ["Sebastian Senge"]
+license = "MIT"
+repository = "https://github.com/ssenge/Relentless"
+
+[lib]
+proc-macro = true
+path = "src/lib.rs"

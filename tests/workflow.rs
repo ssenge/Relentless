@@ -9,6 +9,8 @@ use std::process::Command;
 use std::sync::LazyLock;
 
 use relentless::prelude::*;
+use relentless::driver::Atom;
+use relentless::plugin::RunOutcome;
 use relentless::workflow::{Flow, Outcome, ReadSet, Role, Run, Task};
 
 /// The one environment mutation in this binary: the fake agents' `bin/` on PATH and a throwaway HOME.

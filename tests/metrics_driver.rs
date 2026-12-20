@@ -11,6 +11,7 @@ use std::process::Command;
 use std::sync::LazyLock;
 
 use relentless::prelude::*;
+use relentless::driver::{Atom, AttemptOutcome};
 
 fn write(dir: &Path, name: &str, content: &str) -> PathBuf {
     let p = dir.join(name);

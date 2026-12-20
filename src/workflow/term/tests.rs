@@ -34,7 +34,7 @@ fn each_node_parses() {
     let Workflow::Until { condition, body, max } = term("{ until: \"a AND b\", max: 4, do: w }") else { panic!() };
     assert_eq!((condition.as_str(), max), ("a AND b", Some(4)));
     assert!(matches!(*body, Workflow::Ref(_)));
-    let Workflow::When { condition, otherwise, .. } = term("{ when: [x, y], do: w, else: v }") else { panic!() };
+    let Workflow::When { condition, otherwise, .. } = term("{ when: [x, y], do: w, otherwise: v }") else { panic!() };
     assert_eq!((condition.all(), otherwise.is_some()), (vec!["x".to_string(), "y".to_string()], true));
     assert!(matches!(term("{ choice: [a, b], until: ok }"), Workflow::Choice { items, until: Some(_) } if items.len() == 2));
     assert!(matches!(term("{ par: [a, b], id: p, lanes: { max: 2 } }"), Workflow::Par { lanes: Some(l), .. } if l.max == 2));
@@ -150,7 +150,7 @@ fn a_shape_neither_engine_runs_is_not_interpretable_yet() {
     let phase = |t: &str| format!("workflow: {{ seq: [{{ id: p, seq: [{t}] }}] }}\n");
     assert_eq!(not_yet(&phase("{ attempt: w }")), ["workflow.seq[0].seq[0]"]);
     assert_eq!(not_yet(&phase("{ until: x, do: w }")), ["workflow.seq[0].seq[0]"]);
-    assert_eq!(not_yet(&phase("{ when: x, do: { script: { id: s, run: r } }, else: w }")), ["workflow.seq[0].seq[0].else"]);
+    assert_eq!(not_yet(&phase("{ when: x, do: { script: { id: s, run: r } }, otherwise: w }")), ["workflow.seq[0].seq[0].otherwise"]);
     assert_eq!(not_yet(&phase("{ agent: { id: a, isolation: sandbox } }")), ["workflow.seq[0].seq[0].agent.isolation"]);
     assert_eq!(not_yet("workflow: { par: [a] }\n"), ["workflow"]);
     assert_eq!(not_yet("workflow: { until: x, do: { seq: [{ agent: { id: a } }] } }\n"), ["workflow.do.seq[0]"]);
@@ -164,11 +164,11 @@ fn a_shape_neither_engine_runs_is_not_interpretable_yet() {
 /// no condition, and a postcondition or `writes` on a `stage_only` atom (never verified on its own), are refused.
 #[test]
 fn an_atoms_contract_lowers_onto_the_loop_engine() {
-    let f = parse("atoms: { w: { precondition: [ready], postcondition: [built, \"cov.value >= 80\"], reads: [in/**], writes: [src/**], \
+    let f = parse("atoms: { w: { precondition: [ready], postcondition: [built, \"cov >= 80\"], reads: [in/**], writes: [src/**], \
                    invariant: { conditions: [lint], ratchet: { cc: { direction: down } }, no_regression: true, protected: [o/**] } } }\n\
                    workflow: { until: done, do: w }\n").unwrap();
     let c = &to_loop(&f).unwrap().atoms["w"].contract;
-    assert_eq!((c.precondition.clone(), c.postcondition.clone()), (vec!["ready".to_string()], vec!["built".to_string(), "cov.value >= 80".to_string()]));
+    assert_eq!((c.precondition.clone(), c.postcondition.clone()), (vec!["ready".to_string()], vec!["built".to_string(), "cov >= 80".to_string()]));
     assert_eq!((c.reads.clone(), c.writes.clone()), (Some(vec!["in/**".to_string()]), Some(vec!["src/**".to_string()])));
     assert_eq!((c.stays.clone(), c.ratchet.contains_key("cc"), c.no_regression), (vec!["lint".to_string()], true, true));
     let refused = problems("atoms: { w: { postcondition: [{ run: x.sh }] }, s: { stage_only: true, writes: [a], postcondition: [b] } }\n\

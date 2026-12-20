@@ -1202,6 +1202,7 @@ dependencies = [
  "ratatui",
  "rayon",
  "regex",
+ "relentless-macros",
  "schemars",
  "serde",
  "serde_json",
@@ -1212,6 +1213,10 @@ dependencies = [
  "tempfile",
  "tiny_http",
 ]
+
+[[package]]
+name = "relentless-macros"
+version = "0.8.3"
 
 [[package]]
 name = "rustix"

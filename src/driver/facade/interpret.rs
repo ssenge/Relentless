@@ -1,14 +1,18 @@
-//! The Rust interpreter of a term: [`Relentless::run_workflow`] runs a [`Workflow`] directly on the facade's calls, every
+//! The Rust interpreter of a term: [`Workflow::run`] runs a [`Workflow`] directly on the facade's calls, every
 //! shape of it. `seq` runs its items in order, `until` repeats its body while its condition does not hold, `when` is an
 //! `if`/`else`, `choice` tries its items in order (each an attempt: a try that fails is rolled back), `attempt` keeps or
 //! rolls back, `par` runs its items in forks and merges them in order, `each` runs its body once per item of a list. The
 //! atoms are in [`atoms`].
 //!
 //! A term is MET or not (`Ok(true)` / `Ok(false)`); an abort (a ceiling, `rlt stop`, a precondition that does not hold, a
-//! name nothing resolves) is an `Err` that ends the whole term. A workflow file is still LOWERED onto the loop engine or the
-//! runner (`workflow::term`); this interpreter is the general case those two shapes are special cases of.
+//! name nothing resolves) is an `Err` that ends the whole term. Every atom is an attempt of its own (kept when it is met and
+//! nothing regressed, else rolled back) unless a `choice` or an `attempt` spans it. A workflow file of the loop shape or
+//! the process shape is LOWERED onto the loop engine or the runner (`workflow::term`); every other shape runs here, the
+//! general case those two shapes are special cases of.
 
 mod atoms;
+
+pub(crate) use atoms::{atom_name, foreign_keys};
 
 use std::collections::BTreeMap;
 
@@ -20,8 +24,8 @@ use crate::workflow::term::node::SeqHead;
 use crate::workflow::modules::{Module, Modules};
 use crate::workflow::term::{Condition, Conditions, Import, Workflow};
 
-/// What the names of a term resolve to beside the project's files: atoms by name ([`Workflow::Ref`]) and evaluators by
-/// name (in a condition or a postcondition). An evaluator not here is looked up in `rlt/evaluators/` (`<name>.sh`, `.md`).
+/// What the names of a term resolve to beside the files: atoms by name ([`Workflow::Ref`], a workflow file's `atoms:`) and
+/// the evaluators the run declares (in a condition or a postcondition). An evaluator not here is its file.
 #[derive(Clone, Default)]
 pub(in crate::driver) struct Named {
     evaluators: BTreeMap<String, Evaluator>,
@@ -29,6 +33,8 @@ pub(in crate::driver) struct Named {
     /// the modules an [`Workflow::Import`] names, and what was wrong with them when they were given
     modules: Modules,
     module_problems: Vec<crate::problem::Problem>,
+    /// the roles an agent atom names (`roles:`); none: the defaults
+    roles: Option<crate::workflow::RolesSpec>,
 }
 
 /// How a condition's evaluators are asked: as the work's evaluators (held at the next attempt) or as conditions that only
@@ -45,17 +51,34 @@ fn kept(o: AttemptOutcome) -> bool {
 }
 
 impl Relentless {
-    /// The evaluators a term's conditions and postconditions may name, by their names (the last of a name wins). A name
-    /// not given here is looked up in the project's `rlt/evaluators/`.
+    /// The evaluators a workflow file's `evaluators:` declares (a command, a metric, a score: what has no file), by their
+    /// names (the last of a name wins). Any other name is its evaluator's file ([`Self::named_evaluator`]).
     pub fn evaluators(mut self, evaluators: impl IntoIterator<Item = Evaluator>) -> Relentless {
         self.named.evaluators.extend(evaluators.into_iter().map(|e| (e.name.clone(), e)));
         self
     }
 
-    /// The named terms a [`Workflow::Ref`] may name (a workflow file's `atoms:`).
-    pub fn atoms<S: Into<String>>(mut self, atoms: impl IntoIterator<Item = (S, Workflow)>) -> Relentless {
+    /// The named atoms a [`Workflow::Ref`] names: a workflow file's `atoms:`.
+    pub(crate) fn atoms<S: Into<String>>(mut self, atoms: impl IntoIterator<Item = (S, Workflow)>) -> Relentless {
         self.named.atoms.extend(atoms.into_iter().map(|(k, w)| (k.into(), w)));
         self
+    }
+
+    /// The roles an agent atom names with `role` (a workflow file's `roles:`); none given: [`Roles::defaults`] from the
+    /// agents installed here.
+    ///
+    /// [`Roles::defaults`]: crate::workflow::Roles::defaults
+    pub fn roles(mut self, roles: crate::workflow::RolesSpec) -> Relentless {
+        self.named.roles = Some(roles);
+        self
+    }
+
+    /// The run's roles: the ones given ([`Self::roles`], read from the project), else the defaults.
+    pub(crate) fn run_roles(&self) -> anyhow::Result<crate::workflow::Roles> {
+        match &self.named.roles {
+            Some(spec) => crate::workflow::Roles::of(spec, &self.dir),
+            None => crate::workflow::Roles::defaults(),
+        }
     }
 
     /// The modules the workflow imports from (a workflow file's `modules:`): their exports are what an import names
@@ -65,9 +88,8 @@ impl Relentless {
         self
     }
 
-    /// The export `name` (`"greet.hello"`, or an [`Import`] with its variables and slots) of one of [`Self::modules`]: the
-    /// import with the term it stands for, to run with [`Self::run_workflow`]; the `Err` says why there is none.
-    pub fn import(&self, name: impl Into<Import>) -> Result<Workflow, Fatal> {
+    /// The export `name` of one of [`Self::modules`]: the import with the term it stands for; the `Err` says why there is none.
+    pub(crate) fn import(&self, name: impl Into<Import>) -> Result<Workflow, Fatal> {
         let problems = if self.named.module_problems.is_empty() {
             match self.named.modules.import(&name.into()) {
                 Ok(w) => return Ok(w),
@@ -80,14 +102,14 @@ impl Relentless {
     }
 
     /// The static check of `w` before running it ([`crate::check::term::workflow`]): its names resolved as
-    /// [`Self::run_workflow`] resolves them (the atoms and evaluators given here, then the project's evaluator files), and
-    /// `inputs` as the globs the workflow takes from outside. Nothing runs.
-    pub fn check<S: Into<String>>(&self, w: &Workflow, inputs: impl IntoIterator<Item = S>) -> Vec<crate::check::term::Finding> {
+    /// [`Self::run_term`] resolves them, what its outermost term `reads` as what it takes from outside. Nothing runs.
+    pub(crate) fn check(&self, w: &Workflow) -> Vec<crate::check::term::Finding> {
         let scope = crate::check::term::Scope {
-            inputs: inputs.into_iter().map(Into::into).collect(),
+            inputs: crate::check::term::inputs_of(w),
             atoms: self.named.atoms.clone(),
             evaluators: self.named.evaluators.keys().cloned().collect(),
             project: self.dir.clone(),
+            folder: Some(self.base()),
             modules: self.named.modules.clone(),
             ..Default::default()
         };
@@ -98,19 +120,19 @@ impl Relentless {
     }
 
     /// Run the term `w` on this instance: whether it is met, or the `Err` that ended it. Every shape runs; a key of an
-    /// atom this interpreter has no meaning for (a critic, a role by name, a gate's owner) is an `Err` naming it.
-    pub fn run_workflow(&mut self, w: &Workflow) -> Result<bool, Fatal> {
+    /// atom this interpreter has no meaning for (a critic, a gate's owner) is an `Err` naming it.
+    pub(crate) fn run_term(&self, w: &Workflow) -> Result<bool, Fatal> {
         match w {
             Workflow::Ref(name) => {
                 let named = self.named.atoms.get(name).cloned();
-                let term = named.ok_or_else(|| Fatal::from_message(format!("no atom named `{name}` (give it with `Relentless::atoms`)")))?;
-                self.run_workflow(&term)
+                let term = named.ok_or_else(|| Fatal::from_message(format!("no atom named `{name}` under `atoms:`")))?;
+                self.run_term(&term)
             }
             Workflow::Seq { head, items } => self.term_seq(head, items),
             Workflow::Until { condition, body, max } => self.term_until(condition, body, *max),
             Workflow::When { condition, body, otherwise } => self.term_when(condition, body, otherwise.as_deref()),
-            Workflow::Choice { items, until } => self.term_choice(items, until.as_ref()),
-            Workflow::Attempt { body, keep_if } => self.term_attempt(body, keep_if.as_ref()),
+            Workflow::Choice { items, until } => self.spanning(|r| r.term_choice(items, until.as_ref())),
+            Workflow::Attempt { body, keep_if } => self.spanning(|r| r.term_attempt(body, keep_if.as_ref())),
             Workflow::Par { lanes, items, .. } => self.term_par(lanes.as_ref(), items.iter().map(|i| (BTreeMap::new(), i)).collect()),
             Workflow::Each { lanes, items_source, body, .. } => self.term_each(lanes.as_ref(), items_source, body),
             Workflow::Import(imp) => self.term_import(imp),
@@ -118,14 +140,22 @@ impl Relentless {
         }
     }
 
+    /// `work` as the span of one attempt it decides itself: the atoms inside it are not attempts of their own.
+    fn spanning(&self, work: impl FnOnce(&Self) -> Result<bool, Fatal>) -> Result<bool, Fatal> {
+        self.spans.set(self.spans.get() + 1);
+        let met = work(self);
+        self.spans.set(self.spans.get() - 1);
+        met
+    }
+
     /// The items in order, the phase's `pre` commands before them and its `post` commands after: the first unmet ends it.
-    fn term_seq(&mut self, head: &SeqHead, items: &[Workflow]) -> Result<bool, Fatal> {
+    fn term_seq(&self, head: &SeqHead, items: &[Workflow]) -> Result<bool, Fatal> {
         let name = head.id.as_deref().unwrap_or("seq");
         if !self.term_commands(name, "pre", &head.pre)? {
             return Ok(false);
         }
         for item in items {
-            if !self.run_workflow(item)? {
+            if !self.run_term(item)? {
                 return Ok(false);
             }
         }
@@ -133,7 +163,7 @@ impl Relentless {
     }
 
     /// The body again while `c` does not hold, at most `max` times (none: until it holds or a ceiling ends the run).
-    fn term_until(&mut self, c: &Condition, body: &Workflow, max: Option<u32>) -> Result<bool, Fatal> {
+    fn term_until(&self, c: &Condition, body: &Workflow, max: Option<u32>) -> Result<bool, Fatal> {
         let mut done = 0;
         loop {
             if self.holds(c.as_str(), Ask::Evaluate)? {
@@ -143,13 +173,13 @@ impl Relentless {
                 return Ok(false);
             }
             self.check_limits()?;
-            self.run_workflow(body)?;
+            self.run_term(body)?;
             done += 1;
         }
     }
 
     /// The body when every condition holds, else `otherwise` (none: nothing to do, which is met).
-    fn term_when(&mut self, c: &Conditions, body: &Workflow, otherwise: Option<&Workflow>) -> Result<bool, Fatal> {
+    fn term_when(&self, c: &Conditions, body: &Workflow, otherwise: Option<&Workflow>) -> Result<bool, Fatal> {
         let mut holds = true;
         for expr in c.all() {
             if !self.holds(&expr, Ask::Condition)? {
@@ -158,18 +188,18 @@ impl Relentless {
             }
         }
         match (holds, otherwise) {
-            (true, _) => self.run_workflow(body),
-            (false, Some(o)) => self.run_workflow(o),
+            (true, _) => self.run_term(body),
+            (false, Some(o)) => self.run_term(o),
             (false, None) => Ok(true),
         }
     }
 
     /// The items in order, each an attempt of its own: the first that is met (and meets `until`, if given) and is kept
     /// ends it; a try that is not met is rolled back and the next one starts from what the run kept.
-    fn term_choice(&mut self, items: &[Workflow], until: Option<&Condition>) -> Result<bool, Fatal> {
+    fn term_choice(&self, items: &[Workflow], until: Option<&Condition>) -> Result<bool, Fatal> {
         self.settle()?;
         for item in items {
-            let met = self.run_workflow(item)? && until.map_or(Ok(true), |c| self.holds(c.as_str(), Ask::Evaluate))?;
+            let met = self.run_term(item)? && until.map_or(Ok(true), |c| self.holds(c.as_str(), Ask::Evaluate))?;
             if !met {
                 self.rollback()?;
             } else if kept(self.attempt()?) {
@@ -180,9 +210,9 @@ impl Relentless {
     }
 
     /// The body as one attempt: kept when `keep_if` holds (none: when the body is met), else rolled back.
-    fn term_attempt(&mut self, body: &Workflow, keep_if: Option<&Condition>) -> Result<bool, Fatal> {
+    fn term_attempt(&self, body: &Workflow, keep_if: Option<&Condition>) -> Result<bool, Fatal> {
         self.settle()?;
-        let met = self.run_workflow(body)?;
+        let met = self.run_term(body)?;
         let keep = match keep_if {
             Some(c) => self.holds(c.as_str(), Ask::Evaluate)?,
             None => met,
@@ -196,17 +226,17 @@ impl Relentless {
 
     /// The body once per item of the list `src` names, the item's variables (`item`, `item.<field>`) set for it: one after
     /// the other (the first unmet ends it), or with `lanes` in forks like a `par`.
-    fn term_each(&mut self, lanes: Option<&Parallel>, src: &Items, body: &Workflow) -> Result<bool, Fatal> {
-        let file = crate::core::vars::render(&src.file, &self.vars).map_err(Fatal::from_message)?;
+    fn term_each(&self, lanes: Option<&Parallel>, src: &Items, body: &Workflow) -> Result<bool, Fatal> {
+        let file = crate::core::vars::render(&src.file, &self.vars.borrow()).map_err(Fatal::from_message)?;
         let items = crate::workflow::runner::run::items_in(&self.dir, &file, src).map_err(Fatal::from_message)?;
         if lanes.is_some() {
             return self.term_par(lanes, items.into_iter().map(|i| (i.vars, body)).collect());
         }
         for item in items {
-            let saved = self.vars.clone();
-            self.vars.extend(item.vars);
-            let met = self.run_workflow(body);
-            self.vars = saved;
+            let saved = self.vars.borrow().clone();
+            self.vars.borrow_mut().extend(item.vars);
+            let met = self.run_term(body);
+            *self.vars.borrow_mut() = saved;
             if !met? {
                 return Ok(false);
             }
@@ -217,18 +247,18 @@ impl Relentless {
     /// The items at once, each in a fork of its own with its variables, `lanes.max` at a time, then merged in their order:
     /// met when every one is. With `fail_fast`, an unmet or failed lane starts no more. A lane's `Err` ends the term after
     /// the running lanes end; the forks not merged are discarded.
-    fn term_par(&mut self, lanes: Option<&Parallel>, items: Vec<(BTreeMap<String, String>, &Workflow)>) -> Result<bool, Fatal> {
+    fn term_par(&self, lanes: Option<&Parallel>, items: Vec<(BTreeMap<String, String>, &Workflow)>) -> Result<bool, Fatal> {
         if lanes.is_some_and(|l| l.target.kind != TargetKind::Local) {
             return Err(Fatal::from_message("the Rust interpreter runs lanes as threads of this process (`lanes.target`)".into()));
         }
         self.settle()?;
-        let seed = std::mem::take(&mut self.fork_seed);
-        self.fork_seed = seed.iter().chain(lanes.map_or(&[][..], |l| &l.seed[..])).cloned().collect();
+        let seed = self.fork_seed.borrow().clone();
+        *self.fork_seed.borrow_mut() = seed.iter().chain(lanes.map_or(&[][..], |l| &l.seed[..])).cloned().collect();
         let forks: Result<Vec<Relentless>, Fatal> = items.iter().map(|_| self.fork()).collect();
-        self.fork_seed = seed;
+        *self.fork_seed.borrow_mut() = seed;
         let mut forks = forks?;
         for (fork, (vars, _)) in forks.iter_mut().zip(&items) {
-            fork.vars.extend(vars.clone());
+            fork.vars.borrow_mut().extend(vars.clone());
         }
         let at_once = lanes.map_or(items.len(), |l| l.max.max(1)).max(1);
         let fail_fast = lanes.is_some_and(|l| l.fail_fast);
@@ -253,7 +283,7 @@ impl Relentless {
 
     /// The term an import stands for (resolved now if it was not), with its `with:` variables set for it; then the slots'
     /// postcondition its export left for after it (an export that is an atom took them into its own).
-    fn term_import(&mut self, imp: &Import) -> Result<bool, Fatal> {
+    fn term_import(&self, imp: &Import) -> Result<bool, Fatal> {
         let now;
         let imp = if imp.resolved.is_some() {
             imp
@@ -263,13 +293,13 @@ impl Relentless {
             i.as_ref()
         };
         let term = imp.resolved.as_deref().expect("resolved");
-        let saved = self.vars.clone();
+        let saved = self.vars.borrow().clone();
         for (k, v) in &imp.with {
             let v = crate::core::vars::render(v, &saved).map_err(Fatal::from_message)?;
-            self.vars.insert(k.clone(), v);
+            self.vars.borrow_mut().insert(k.clone(), v);
         }
-        let met = self.run_workflow(term);
-        self.vars = saved;
+        let met = self.run_term(term);
+        *self.vars.borrow_mut() = saved;
         Ok(met? && self.term_postcondition(&imp.slots.postcondition)?)
     }
 
@@ -305,8 +335,9 @@ impl Relentless {
         }
     }
 
-    /// The evaluator named `name`: one given with [`Relentless::evaluators`], else the project's file of that name.
-    fn named_evaluator(&self, name: &str) -> Result<Evaluator, Fatal> {
+    /// The evaluator named `name`: one the run declares ([`Relentless::evaluators`]), else its file in the workflow's folder
+    /// (`evaluators/<name>.sh` or `.md`), else in the project's `rlt/evaluators/`.
+    pub(crate) fn named_evaluator(&self, name: &str) -> Result<Evaluator, Fatal> {
         if let Some(e) = self.named.evaluators.get(name) {
             return Ok(e.clone());
         }
@@ -319,8 +350,7 @@ impl Relentless {
                 _ => Evaluator::script(stem, path),
             });
         }
-        let base = crate::paths::config_base(&self.dir);
-        match crate::core::evaluators::resolve(name, &base, &self.dir).map_err(Fatal::Other)? {
+        match crate::core::evaluators::resolve(name, &self.base(), &self.dir).map_err(Fatal::Other)? {
             crate::core::model::EvaluatorKind::Llm { path, .. } => Ok(Evaluator::rubric(name, path)),
             crate::core::model::EvaluatorKind::Script { path } => Ok(Evaluator::script(name, path)),
             _ => Err(Fatal::from_message(format!("evaluator `{name}`: a file is a script or a rubric"))),
@@ -330,7 +360,7 @@ impl Relentless {
 
 /// One lane of a `par`: the term on its fork, then the fork's attempt, so the merge takes what it kept.
 fn lane(fork: &mut Relentless, w: &Workflow) -> Result<bool, Fatal> {
-    let met = fork.run_workflow(w)?;
+    let met = fork.run_term(w)?;
     fork.settle()?;
     Ok(met)
 }

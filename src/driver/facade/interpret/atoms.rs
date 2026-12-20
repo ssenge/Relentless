@@ -1,6 +1,6 @@
 //! The atoms of a term on the facade: an agent's work (`rlt.run`, repeated up to its `max` until its postcondition holds),
-//! a script (a command, met by its exit code, what it wrote committed), a gate (`rlt.gate_bool`), a condition (its
-//! postcondition read now), an exam (an examinee, a grader, a repairer), a skip, and a Rust function. Each checks its
+//! a script (a command, met by its exit code, what it wrote committed), a gate (a human's yes), a condition (its
+//! postcondition read now), an exam (an examinee, a grader, a repairer) and a skip. Each checks its
 //! precondition first: one that does not hold ends the run with the reason. After its work, the rest of its contract
 //! ([`crate::core::contract`]): its postcondition, its write check (what it changed is inside its `writes`) and its
 //! invariant; a broken one makes it unmet, as an unmet postcondition does.
@@ -26,50 +26,93 @@ fn refuse(name: &str, keys: &[(&str, bool)]) -> Result<(), Fatal> {
     if set.is_empty() {
         return Ok(());
     }
-    Err(Fatal::from_message(format!("`{name}`: the Rust interpreter takes no {} (a workflow file runs it with `rlt run`)", set.join(", "))))
+    Err(Fatal::from_message(format!("`{name}`: the Rust interpreter takes no {} (the runner's: a `seq` of phases)", set.join(", "))))
 }
 
-/// An atom's name: its id, else its name, else what it is.
-fn name_of(id: &Option<String>, name: &Option<String>, kind: &str) -> String {
-    id.clone().or_else(|| name.clone()).unwrap_or_else(|| kind.to_string())
+/// The keys of the atom `w` this interpreter has no meaning for (the runner's: a critic, a review, a gate's owner, …), each
+/// with whether it is set.
+pub(crate) fn foreign_keys(w: &Workflow) -> Vec<(&'static str, bool)> {
+    match w {
+        Workflow::Agent(a) => vec![("critic", a.critic.is_some()), ("review", a.review.is_some()), ("sections", !a.sections.is_empty()),
+                                   ("constraints", a.constraints.is_some()), ("note", a.note.is_some()), ("first", a.first.is_some()),
+                                   ("worker_args", a.worker_args.is_some()), ("stage_only", a.stage_only), ("deny", !a.deny.is_empty()),
+                                   ("quality", a.quality), ("on_fail", a.on_fail.is_some())],
+        Workflow::Script(s) => vec![("deny", !s.deny.is_empty()), ("constraints", s.constraints.is_some())],
+        Workflow::Gate(g) => vec![("owner", g.owner.is_some()), ("go_live", g.go_live), ("deny", !g.deny.is_empty())],
+        Workflow::Exam(e) => vec![("answers", e.answers.is_some()), ("fresh", !e.fresh.is_empty()), ("findings_ids", e.findings_ids.is_some()),
+                                  ("dispute", e.dispute.is_some()), ("worker", e.worker.is_some()), ("critic", e.critic.is_some()),
+                                  ("deny", !e.deny.is_empty()), ("constraints", e.constraints.is_some())],
+        _ => vec![],
+    }
+}
+
+/// The stem of a path (`prompts/fix.md` → `fix`), or of a command's first word (`scripts/build.sh --all` → `build`).
+fn stem(text: &str) -> Option<String> {
+    let first = text.split_whitespace().next()?;
+    std::path::Path::new(first).file_stem().and_then(|s| s.to_str()).map(String::from)
+}
+
+/// The name of an atom or a named combinator: its id, else its name, else its prompt's or script's file stem (a condition:
+/// its check's); none for a combinator without an id.
+pub(crate) fn atom_name(w: &Workflow) -> Option<String> {
+    let given = |id: &Option<String>, name: &Option<String>| id.clone().or_else(|| name.clone());
+    match w {
+        Workflow::Agent(a) => given(&a.id, &a.name).or_else(|| a.prompt_file.as_deref().and_then(stem)),
+        Workflow::Script(a) => given(&a.id, &a.name).or_else(|| a.run.as_deref().and_then(stem)),
+        Workflow::Gate(a) => given(&a.id, &a.name),
+        Workflow::Condition(a) => given(&a.id, &a.name).or_else(|| a.postcondition.first().and_then(|c| c.command()).and_then(stem)),
+        Workflow::Exam(a) => given(&a.id, &a.name),
+        Workflow::Skip(a) => given(&a.id, &a.name),
+        Workflow::Seq { head, .. } => given(&head.id, &head.name),
+        Workflow::Par { id, name, .. } | Workflow::Each { id, name, .. } => given(id, name),
+        Workflow::Ref(name) => Some(name.clone()),
+        _ => None,
+    }
+}
+
+/// An atom's name ([`atom_name`]), else what it is.
+fn name_of(w: &Workflow, kind: &str) -> String {
+    atom_name(w).unwrap_or_else(|| kind.to_string())
 }
 
 impl Relentless {
-    /// One atom of a term (the combinators are [`Relentless::run_workflow`]'s).
-    pub(super) fn term_atom(&mut self, w: &Workflow) -> Result<bool, Fatal> {
+    /// One atom of a term (the combinators are [`Relentless::run_term`]'s), as an attempt of its own unless a `choice`
+    /// or an `attempt` spans it: what it staged is kept when it is met and nothing regressed, else rolled back.
+    pub(super) fn term_atom(&self, w: &Workflow) -> Result<bool, Fatal> {
+        let met = self.atom_work(w)?;
+        if self.spans.get() > 0 || self.unattempted_span().is_none() {
+            return Ok(met);
+        }
+        if met {
+            return Ok(super::kept(self.attempt()?));
+        }
+        self.rollback()?;
+        Ok(false)
+    }
+
+    /// An atom's work and contract.
+    fn atom_work(&self, w: &Workflow) -> Result<bool, Fatal> {
+        let name = name_of(w, crate::algebra::head(w));
+        refuse(&name, &foreign_keys(w))?;
         match w {
             Workflow::Agent(a) => {
-                let name = name_of(&a.id, &a.name, "agent");
                 self.term_precondition(&name, &a.precondition)?;
                 self.term_agent(&name, a)
             }
-            Workflow::Script(s) => {
-                let name = name_of(&s.id, &s.name, "script");
-                self.term_contracted(&name, &s.contract(), |r| r.term_script(&name, s))
-            }
-            Workflow::Gate(g) => {
-                let name = name_of(&g.id, &g.name, "gate");
-                self.term_contracted(&name, &g.contract(), |r| r.term_gate(&name, g))
-            }
-            Workflow::Condition(c) => {
-                let name = name_of(&c.id, &c.name, "condition");
-                self.term_contracted(&name, &c.contract(), |r| r.term_around(&name, &c.pre, &c.post, |_| Ok(true)))
-            }
-            Workflow::Exam(e) => {
-                let name = name_of(&e.id, &e.name, "exam");
-                self.term_contracted(&name, &e.contract(), |r| r.term_exam(&name, e))
-            }
-            Workflow::Skip(s) => {
-                self.info(&format!("{}: skipped", name_of(&s.id, &s.name, "skip")));
+            Workflow::Script(s) => self.term_contracted(&name, &s.contract(), |r| r.term_script(&name, s)),
+            Workflow::Gate(g) => self.term_contracted(&name, &g.contract(), |r| r.term_gate(&name, g)),
+            Workflow::Condition(c) => self.term_contracted(&name, &c.contract(), |r| r.term_around(&name, &c.pre, &c.post, |_| Ok(true))),
+            Workflow::Exam(e) => self.term_contracted(&name, &e.contract(), |r| r.term_exam(&name, e)),
+            Workflow::Skip(_) => {
+                self.info(&format!("{name}: skipped"));
                 Ok(true)
             }
-            Workflow::Func(f) => self.term_contracted(&f.name, &f.contract, |r| (f.body)(r)),
-            _ => unreachable!("run_workflow runs the combinators"),
+            _ => unreachable!("run_term runs the combinators"),
         }
     }
 
     /// The precondition checked, the work done, the rest of the contract read: met when the work is and the contract kept.
-    fn term_contracted(&mut self, name: &str, c: &Contract, work: impl FnOnce(&mut Self) -> Result<bool, Fatal>) -> Result<bool, Fatal> {
+    fn term_contracted(&self, name: &str, c: &Contract, work: impl FnOnce(&Self) -> Result<bool, Fatal>) -> Result<bool, Fatal> {
         self.term_precondition(name, &c.precondition)?;
         let start = self.term_start(c)?;
         Ok(work(self)? && self.term_kept(name, c, &start)?)
@@ -166,7 +209,7 @@ impl Relentless {
     }
 
     /// `work` between the atom's `pre` and `post` commands; a command that fails makes the atom unmet.
-    fn term_around(&mut self, name: &str, pre: &[String], post: &[String], work: impl FnOnce(&mut Self) -> Result<bool, Fatal>) -> Result<bool, Fatal> {
+    fn term_around(&self, name: &str, pre: &[String], post: &[String], work: impl FnOnce(&Self) -> Result<bool, Fatal>) -> Result<bool, Fatal> {
         Ok(self.term_commands(name, "pre", pre)? && work(self)? && self.term_commands(name, "post", post)?)
     }
 
@@ -190,15 +233,13 @@ impl Relentless {
     }
 
     /// A script atom: its `run` command, between its `pre` and `post` commands.
-    fn term_script(&mut self, name: &str, s: &ScriptAtom) -> Result<bool, Fatal> {
-        refuse(name, &[("deny", !s.deny.is_empty()), ("constraints", s.constraints.is_some())])?;
+    fn term_script(&self, name: &str, s: &ScriptAtom) -> Result<bool, Fatal> {
         let run = s.run.as_deref().ok_or_else(|| Fatal::from_message(format!("script `{name}` needs `run`")))?;
         self.term_around(name, &s.pre, &s.post, |r| r.term_command(name, run))
     }
 
     /// A gate: its document prepared, then the human's yes or no.
-    fn term_gate(&mut self, name: &str, g: &GateAtom) -> Result<bool, Fatal> {
-        refuse(name, &[("owner", g.owner.is_some()), ("go_live", g.go_live), ("deny", !g.deny.is_empty())])?;
+    fn term_gate(&self, name: &str, g: &GateAtom) -> Result<bool, Fatal> {
         if let Some(p) = &g.prepare {
             if !self.term_command(&format!("{name}-prepare"), p)? {
                 return Ok(false);
@@ -209,12 +250,12 @@ impl Relentless {
             Some(doc) => format!("{question} (read {doc})"),
             None => question,
         };
-        self.term_around(name, &g.pre, &g.post, |r| r.gate_bool(&question))
+        self.term_around(name, &g.pre, &g.post, |r| r.human_bool(&question))
     }
 
     /// An agent's work: a fresh session, again until its postcondition holds, at most `max` sessions (default one).
-    fn term_agent(&mut self, name: &str, a: &AgentAtom) -> Result<bool, Fatal> {
-        let atom = to_atom(name, a)?;
+    fn term_agent(&self, name: &str, a: &AgentAtom) -> Result<bool, Fatal> {
+        let atom = to_atom(name, a, &self.base(), || self.run_roles())?;
         let rounds = a.max.unwrap_or(1).max(1);
         let contract = a.contract();
         let start = self.term_start(&contract)?;
@@ -231,16 +272,14 @@ impl Relentless {
 
     /// An exam: the examinee works, the grader (a rubric) grades; unmet, the repairer works and the examinee goes again, up
     /// to `rounds` (or `max`) times.
-    fn term_exam(&mut self, name: &str, e: &ExamAtom) -> Result<bool, Fatal> {
-        refuse(name, &[("answers", e.answers.is_some()), ("fresh", !e.fresh.is_empty()), ("findings_ids", e.findings_ids.is_some()),
-                       ("dispute", e.dispute.is_some()), ("worker", e.worker.is_some()), ("critic", e.critic.is_some()),
-                       ("deny", !e.deny.is_empty()), ("constraints", e.constraints.is_some())])?;
+    fn term_exam(&self, name: &str, e: &ExamAtom) -> Result<bool, Fatal> {
         let (Some(examinee), Some(grader)) = (&e.examinee, &e.grader) else {
             return Err(Fatal::from_message(format!("exam `{name}` needs `examinee` and `grader`")));
         };
-        let grader = Evaluator::rubric(format!("{name}-grader"), grader);
-        let examinee = Atom::new(format!("{name}-examinee")).prompt_file(&examinee.prompt);
-        let repairer = e.repairer.as_ref().map(|w| Atom::new(format!("{name}-repairer")).prompt_file(&w.prompt));
+        let grader = Evaluator::rubric(format!("{name}-grader"), self.base().join(grader));
+        let in_folder = |p: &str| self.base().join(p).to_string_lossy().into_owned();
+        let examinee = Atom::new(format!("{name}-examinee")).prompt_file(in_folder(&examinee.prompt));
+        let repairer = e.repairer.as_ref().map(|w| Atom::new(format!("{name}-repairer")).prompt_file(in_folder(&w.prompt)));
         let rounds = e.rounds.or(e.max).unwrap_or(1).max(1);
         self.term_around(name, &e.pre, &e.post, |r| {
             for round in 0..rounds {
@@ -258,14 +297,16 @@ impl Relentless {
     }
 }
 
-/// The driver [`Atom`] of an agent atom: its worker, prompts, tools and confinement. A key only a workflow file's runner
-/// has (a role by name, a critic, a review) is refused by name.
-fn to_atom(name: &str, a: &AgentAtom) -> Result<Atom, Fatal> {
-    refuse(name, &[("role", a.role.is_some()), ("critic", a.critic.is_some()), ("review", a.review.is_some()),
-                   ("sections", !a.sections.is_empty()), ("constraints", a.constraints.is_some()), ("note", a.note.is_some()),
-                   ("first", a.first.is_some()), ("worker_args", a.worker_args.is_some()), ("stage_only", a.stage_only),
-                   ("deny", !a.deny.is_empty()), ("quality", a.quality), ("on_fail", a.on_fail.is_some())])?;
+/// The session an agent atom runs ([`Atom`]): its worker, prompts (their files in the workflow's folder `base`), tools and
+/// confinement; its `role` (default: none, the default agent) one of the run's roles, its own `worker` over it.
+fn to_atom(name: &str, a: &AgentAtom, base: &std::path::Path, roles: impl FnOnce() -> anyhow::Result<crate::workflow::Roles>) -> Result<Atom, Fatal> {
     let mut atom = Atom::new(name).readonly(&a.readonly).writable(&a.writable);
+    if let Some(role) = &a.role {
+        let roles = roles().map_err(Fatal::Other)?;
+        let r = roles.find(role).ok_or_else(|| Fatal::from_message(format!("`{name}`: no role `{role}` (the run's: {})", roles.names().join(", "))))?;
+        atom = atom.agent(r.agent.clone()).effort(r.effort);
+        atom.model = r.model.clone();
+    }
     if let Some(w) = &a.worker {
         if let Some(agent) = &w.agent {
             atom = atom.agent(agent.parse().map_err(Fatal::from_message)?);
@@ -273,15 +314,16 @@ fn to_atom(name: &str, a: &AgentAtom) -> Result<Atom, Fatal> {
         if let Some(effort) = &w.effort {
             atom = atom.effort(effort.parse().map_err(Fatal::from_message)?);
         }
-        atom.model = w.model.clone();
+        if w.model.is_some() { atom.model = w.model.clone(); }
     }
     if let Some(inv) = &a.invariant {
         atom = atom.write_deny(&inv.protected);
     }
     atom.prompt = a.prompt.clone();
-    atom.prompt_file = a.prompt_file.clone();
+    let in_folder = |p: &Option<String>| p.as_ref().map(|p| base.join(p).to_string_lossy().into_owned());
+    atom.prompt_file = in_folder(&a.prompt_file);
     atom.role_prompt = a.role_prompt.clone();
-    atom.role_prompt_file = a.role_prompt_file.clone();
+    atom.role_prompt_file = in_folder(&a.role_prompt_file);
     atom.tools = a.tools.clone();
     atom.state = a.state.clone();
     atom.image = a.image.clone();

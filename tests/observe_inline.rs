@@ -6,6 +6,7 @@ mod common;
 
 use common::Bounded;
 use relentless::prelude::*;
+use relentless::driver::{Atom, AttemptOutcome};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;

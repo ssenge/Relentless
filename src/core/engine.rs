@@ -214,7 +214,7 @@ impl Engine {
     /// The one-line `{{reason}}` for a `notify_if` that just fired (STUCK_NOTIFY §5 / §12.3): the
     /// rationale of ONE evaluator named in the expression — evaluators reporting `met` are preferred over
     /// the rest, and the highest `value` wins inside that group — so a compound
-    /// `stuck.value >= 85 OR blocked` reports the detector that is actually shouting rather than the
+    /// `stuck >= 85 OR blocked` reports the detector that is actually shouting rather than the
     /// one with the bigger scale. Falls back to the expression text when no named evaluator has a usable
     /// rationale: every named evaluator's rationale is empty, or the expression names only run-scalars
     /// (`over_iterations`, `wall_hours`).
@@ -224,7 +224,7 @@ impl Engine {
         // rubric scores 0–100 and a script scores 0–1, so a quiet `stuck` at 10/100 outranks a
         // FIRING `blocked` at 1/1 and the human is paged with the rationale of the detector that is
         // not complaining. `met` is the evaluator's own evaluation, not proof it made the expression true
-        // (`stuck.value >= 50` can fire while the rubric's own `met` threshold of 85 is unmet), so
+        // (`stuck >= 50` can fire while the rubric's own `met` threshold of 85 is unmet), so
         // it is a heuristic — but it is the right one: among the evaluators an expression names, the
         // ones reporting trouble are the ones with something to say. The all-evaluators pass is the
         // fallback for exactly that threshold-mismatch case.
@@ -236,7 +236,7 @@ impl Engine {
             self.evaluators
                 .iter()
                 .filter(|g| named.iter().any(|n| n == &g.name))
-                .filter(|g| !met_only || g.met())
+                .filter(|g| !met_only || g.is_met())
                 .filter_map(|g| g.last_evaluation.as_ref().map(|v| (v.value.unwrap_or(0.0), v.rationale.trim())))
                 .filter(|(_, r)| !r.is_empty())
                 .reduce(|best, cur| if cur.0 > best.0 { cur } else { best })
@@ -436,7 +436,7 @@ impl Engine {
     /// Counts for the scoreboard header: (met, total) over the DoD-set — a run-set-only evaluator like
     /// `stalled` is machinery, not a goal, so it is not counted.
     pub fn tally(&self) -> (usize, usize) {
-        let met = self.evaluators.iter().filter(|g| g.in_dod && g.met()).count();
+        let met = self.evaluators.iter().filter(|g| g.in_dod && g.is_met()).count();
         let total = self.evaluators.iter().filter(|g| g.in_dod).count();
         (met, total)
     }
@@ -541,7 +541,7 @@ mod tests {
     fn a_fired_notify_if_is_non_terminal_the_loop_keeps_running() {
         let eng = engine(
             vec![goal("feature", false), detector("stuck", 92.0, "no evaluator moved in 5 sessions")],
-            Some("stuck.value >= 85"),
+            Some("stuck >= 85"),
         );
         let res = cycle(&eng);
         assert_eq!(res.notify.as_deref(), Some("no evaluator moved in 5 sessions"), "the detector's rationale is the reason");
@@ -552,17 +552,17 @@ mod tests {
         // the same detector below its threshold pings nobody.
         let quiet = engine(
             vec![goal("feature", false), detector("stuck", 40.0, "still moving")],
-            Some("stuck.value >= 85"),
+            Some("stuck >= 85"),
         );
         assert!(cycle(&quiet).notify.is_none(), "notify_if false ⇒ no signal at all");
     }
 
     /// §5/§12.3: under a compound guard, `{{reason}}` is the rationale of whichever NAMED detector
     /// is shouting loudest — highest `value`. Not the first one listed, and not the loudest evaluator
-    /// in the run-set, or a `stuck.value >= 85 OR blocked` escalation would report the wrong stage.
+    /// in the run-set, or a `stuck >= 85 OR blocked` escalation would report the wrong stage.
     #[test]
     fn the_reason_comes_from_the_highest_value_evaluator_named_in_the_expression() {
-        let expr = "stuck.value >= 85 OR blocked";
+        let expr = "stuck >= 85 OR blocked";
 
         // `stuck` (92) outranks `blocked` (1) even though `blocked` comes first in the run-set…
         let eng = engine(
@@ -596,9 +596,9 @@ mod tests {
     fn an_evaluator_with_no_usable_rationale_falls_back_to_the_expression_text() {
         let silent = engine(
             vec![goal("feature", false), detector("stuck", 92.0, "   ")],
-            Some("stuck.value >= 85"),
+            Some("stuck >= 85"),
         );
-        assert_eq!(cycle(&silent).notify.as_deref(), Some("stuck.value >= 85"), "whitespace is not a rationale");
+        assert_eq!(cycle(&silent).notify.as_deref(), Some("stuck >= 85"), "whitespace is not a rationale");
 
         // never graded: `NOT stuck` still fires (an unverified evaluator is not met) and there is no
         // evaluation to read a rationale from.
@@ -612,7 +612,7 @@ mod tests {
     #[test]
     fn the_reason_is_always_a_single_line() {
         let rationale = "goal values flat since session 3.\nThe diff churns over the same\r\n  two files.\n";
-        let eng = engine(vec![goal("feature", false), detector("stuck", 90.0, rationale)], Some("stuck.value >= 85"));
+        let eng = engine(vec![goal("feature", false), detector("stuck", 90.0, rationale)], Some("stuck >= 85"));
         let reason = cycle(&eng).notify.expect("notify_if fired");
         assert!(!reason.contains('\n'), "no newline may survive: {reason:?}");
         assert!(!reason.contains('\r'), "not a CR either — CRLF prose is the common case: {reason:?}");
@@ -630,12 +630,12 @@ mod tests {
         // `.map(|_| ())` only so the failure path is printable — `Engine` is not `Debug`.
         let err = format!(
             "{:#}",
-            Engine::new(run_set(), Some("all_goals".into()), None, Some("stuck.value >= 85".into()))
+            Engine::new(run_set(), Some("all_goals".into()), None, Some("stuck >= 85".into()))
                 .map(|_| ())
                 .expect_err("an unresolvable notify_if must not build an Engine")
         );
         assert!(err.contains("unknown evaluator `stuck`"), "the error must name the evaluator that is missing: {err}");
-        assert!(err.contains("stuck.value >= 85"), "…and quote the offending expression back: {err}");
+        assert!(err.contains("stuck >= 85"), "…and quote the offending expression back: {err}");
 
         // identical treatment for the terminal twin — this is a mirror, not a new policy.
         assert!(Engine::new(run_set(), Some("all_goals".into()), Some("stuck".into()), None).is_err());
@@ -643,7 +643,7 @@ mod tests {
         // …and the very same expression builds clean once the detector IS in the run-set.
         let mut with_detector = run_set();
         with_detector.push(unverified("stuck", false));
-        assert!(Engine::new(with_detector, Some("all_goals".into()), None, Some("stuck.value >= 85".into())).is_ok());
+        assert!(Engine::new(with_detector, Some("all_goals".into()), None, Some("stuck >= 85".into())).is_ok());
     }
 
     /// §12.7 row 4 / §12.8: with no `notify_if`, `CycleResult.notify` is `None` on EVERY cycle —
@@ -732,7 +732,7 @@ mod tests {
                 detector_unmet("stuck", 10.0, "loop is progressing normally"),
                 detector("blocked", 1.0, "MISSING CREDENTIAL: I need the prod deploy key"),
             ],
-            Some("stuck.value >= 85 OR blocked"),
+            Some("stuck >= 85 OR blocked"),
         );
         assert_eq!(
             cycle(&eng).notify.as_deref(),
@@ -741,12 +741,12 @@ mod tests {
         );
 
         // The all-evaluators fallback still has to answer "why was I paged". `met` is the evaluator's own
-        // rubric, not proof it made the expression true — `stuck.value >= 50` fires while a rubric
+        // rubric, not proof it made the expression true — `stuck >= 50` fires while a rubric
         // whose `met` bar is 85 stays unmet — so an expression that names NO met evaluator must still
         // produce that evaluator's rationale rather than falling through to the bare expression text.
         let threshold_mismatch = engine(
             vec![goal("feature", false), detector_unmet("stuck", 60.0, "values drifting, nothing landed")],
-            Some("stuck.value >= 50"),
+            Some("stuck >= 50"),
         );
         assert_eq!(cycle(&threshold_mismatch).notify.as_deref(), Some("values drifting, nothing landed"));
     }
@@ -760,14 +760,14 @@ mod tests {
         // STRIPPED, not escaped: this rationale would clear the operator's screen (ESC[2J ESC[H),
         // ring the bell (BEL) and start a colour run via the C1 CSI — all from worker-authored text.
         let hostile = "\u{1b}[2J\u{1b}[Hall\u{7} is\t\t fine\u{9b}31m";
-        let eng = engine(vec![goal("f", false), detector("stuck", 90.0, hostile)], Some("stuck.value >= 85"));
+        let eng = engine(vec![goal("f", false), detector("stuck", 90.0, hostile)], Some("stuck >= 85"));
         let got = cycle(&eng).notify.expect("notify_if fired");
         assert!(!got.chars().any(char::is_control), "no control char may survive: {got:?}");
         assert_eq!(got, "[2J[Hall is fine31m", "…and the runs of whitespace collapse to one space");
 
         // Capped — and the cut lands on a CHAR boundary. A 600-char multi-byte rationale is where a
         // naive `&s[..400]` panics, which would turn a notification into a dead loop.
-        let long = engine(vec![goal("f", false), detector("stuck", 90.0, &"é".repeat(600))], Some("stuck.value >= 85"));
+        let long = engine(vec![goal("f", false), detector("stuck", 90.0, &"é".repeat(600))], Some("stuck >= 85"));
         let got = cycle(&long).notify.expect("notify_if fired");
         assert_eq!(got.chars().count(), 401, "400 chars plus the ellipsis that says it was cut");
         assert!(got.ends_with('…') && got.starts_with("éé"));
@@ -775,8 +775,8 @@ mod tests {
         // A rationale that is ENTIRELY control characters sanitizes to nothing. Delivering an empty
         // `curl -d ''` is a notification that looks sent and says nothing — fall back to the
         // expression, the same answer an empty rationale already gets.
-        let blank = engine(vec![goal("f", false), detector("stuck", 90.0, "\u{1b}\u{7}\0")], Some("stuck.value >= 85"));
-        assert_eq!(cycle(&blank).notify.as_deref(), Some("stuck.value >= 85"));
+        let blank = engine(vec![goal("f", false), detector("stuck", 90.0, "\u{1b}\u{7}\0")], Some("stuck >= 85"));
+        assert_eq!(cycle(&blank).notify.as_deref(), Some("stuck >= 85"));
     }
 
     /// The ATTEMPT moves its own state after the evaluators ran, so a cycle's evaluation is re-read against

@@ -189,10 +189,9 @@ same whitelisted condition grammar over evaluator **names** (NOT arbitrary code)
 - **`workflow.until`** — the success condition (exit 0). This IS your Definition of Done. A **bare evaluator
   name** is its `met` bool; compose with `AND`/`OR`/`NOT` and parentheses. Aggregates: `all_goals`,
   `count_met`, `total`, `met_fraction`. Default: `all_goals`.
-  - **Numeric thresholds use the dotted accessor** — `coverage.value >= 80`, NOT `coverage >= 80`.
-    A bare name is a bool; comparing a bool to a number is a **hard error at startup** (rlt tells you
-    to use the accessor). `.value` and `.max` are the accessors; `.target` is presentational only.
-  - Examples: `"tests_pass"` · `"tests_pass AND coverage.value >= 80"` · `"met_fraction >= 0.75"` ·
+  - **Numeric thresholds compare the name** — `coverage >= 80` reads the value the evaluator emitted
+    (`coverage.value` is refused). `.max` is the one accessor; `.target` is presentational only.
+  - Examples: `"tests_pass"` · `"tests_pass AND coverage >= 80"` · `"met_fraction >= 0.75"` ·
     `"count_met >= 3"`.
 - **`abort_if`** — the giving-up guard (exit 3). NOT part of the DoD — a ceiling, not a definition of
   done. Terms: `over_budget`, `over_cost` (Claude-only), `over_iterations`, `wall_time`/`work_time`,
@@ -240,7 +239,7 @@ same whitelisted condition grammar over evaluator **names** (NOT arbitrary code)
   - **Do not reuse one detector across clauses.** `notify_if: "stalled"` next to a
     `{ until: "NOT stalled", max: 3, do: worker }` entry pages the human at the attempt of the session
     that just ran, one full cycle before the recovery atom is dispatched. Either drop the `until:`
-    bound, or give `notify_if` the stricter detector (`stuck.value >= 85`).
+    bound, or give `notify_if` the stricter detector (`stuck >= 85`).
   - **Only propose a detector that resolves.** `stalled` is shipped; `stuck` and `blocked` are evaluators
     you must WRITE into `rlt/evaluators/` in Step 3 first — naming one that resolves to no file is a hard
     startup error, and `rlt doctor` will refuse the config.
@@ -351,7 +350,7 @@ Ask (with a structured picker if your agent has one, else plain questions) ONLY 
 you couldn't infer, e.g.:
 - which agent the loop should drive, if Step 0 didn't settle it
 - the test/benchmark command if you couldn't find it
-- the numeric threshold for an `evaluator.value >= N` clause
+- the numeric threshold for an `evaluator >= N` clause
 - the token budget and max wall-time, if the user wants guards
 - the inner-worker model — but see Step 0 rules 2–3: **never guess one for codex**
 

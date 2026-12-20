@@ -89,3 +89,37 @@ fn the_words_before_the_algebra_are_gone_from_what_ships() {
     let found = hits(&files, &old, |_, line| line.replace("CHECKPOINT_DISABLE", ""));
     assert!(found.is_empty(), "words from before the algebra are back:\n{}", found.join("\n"));
 }
+
+/// The API before `Workflow` was the one type (rework stage 3b) does not come back: a term built from an `Atom` and a
+/// `Contract`, `run_workflow` beside `run`, the `gate_*` calls, the `*_else`/`*_until`/`*_keep_if` constructors, a Rust
+/// function as an atom, `driver::run` around `main`, the `.value` accessor and the `else`/`inputs` keys.
+#[test]
+fn the_api_before_one_workflow_type_is_gone_from_what_ships() {
+    let old = Regex::new(concat!(
+        r"\brun_workflow\b|\bgate_(bool|choose|input)\b|\bwhen_else\b|\bchoice_until\b|\battempt_keep_if\b|Workflow::Func\b",
+        r"|\bfunc\(\s*\x22|driver::run\b|Contract::default\(\)\.(pre|post)\b|\bagent\(Atom::",
+        r"|\b[a-z_]+\.value\s*(>=|<=|==|!=|>|<)\s*[0-9]|(^\s*|[{,]\s*)else:\s|^inputs:",
+    ))
+    .unwrap();
+    let files = shipped(&["src", "tests", "plugin", "examples", "scripts", ".github", "docker", "docs"]);
+    // the condition parser's own message names the spelling it refuses, and its tests write it
+    let found = hits(&files, &old, |f, line| {
+        let refused = f.ends_with("src/core/stop/parse.rs") || f.ends_with("src/core/stop/tests.rs") || f.ends_with("tests/names.rs");
+        // a rubric's frontmatter has `inputs:` of its own; a Python `else:` is no key
+        let foreign = (line.starts_with("inputs:") && f.extension().is_some_and(|e| e != "yaml")) || f.extension().is_some_and(|e| e == "py");
+        if refused || foreign { String::new() } else { line.to_string() }
+    });
+    assert!(found.is_empty(), "the API before one workflow type is back:\n{}", found.join("\n"));
+}
+
+/// What a reader copies — the examples, the docs, the top-level texts — runs a workflow with `.run()` on the run's
+/// project: no `Relentless::open(".")`, no `Atom`, no engine call on an instance (`rlt.run(&…)`, `rlt.evaluate(&…)`,
+/// `rlt.attempt()`, `rlt.rollback()`). The engine's own tests drive those; a program does not.
+#[test]
+fn what_a_reader_copies_uses_the_workflow_api() {
+    let old = Regex::new(r#"Relentless::open\("\."\)|\bAtom::(new|template)\b|\brlt\.(run|evaluate)\(&|\brlt\.(attempt|rollback)\(\)"#).unwrap();
+    let mut files = shipped(&["examples", "docs"]);
+    files.retain(|f| !f.ends_with("Cargo.toml"));
+    let found = hits(&files, &old, |_, line| line.to_string());
+    assert!(found.is_empty(), "the engine's calls in what a reader copies:\n{}", found.join("\n"));
+}

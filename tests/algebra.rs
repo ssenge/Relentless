@@ -1,15 +1,14 @@
-//! `Relentless::run_workflow`, the Rust interpreter of a term, against a real project (a git repository) and a fake agent:
-//! the order of a `seq`, a guarded choice (`when`/`else`), `until` (stops when met, keeps to its `max`), `choice` (the first
-//! try that is met is kept, the others rolled back), `attempt` (rolled back when its `keep_if` does not hold), `par` (forks
-//! merged), a Rust function as an atom, and an abort that ends the whole term as an `Err`.
+//! `Workflow::run`, the Rust interpreter of a term, against a real project (a git repository) and a fake agent: the order
+//! of a `seq`, a guarded choice (`when`/`otherwise`), `until` (stops when met, keeps to its `max`), `choice` (the first try
+//! that is met is kept, the others rolled back), `attempt` (rolled back when its `keep_if` does not hold), `par` (forks
+//! merged), every atom an attempt of its own, and an abort that ends the whole term as an `Err`.
 
 mod common;
 
 use relentless::prelude::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::LazyLock;
 
 /// A `bin/` with the fake `claude` (a worker session writes and commits `worker-<pid>.txt`) and a throwaway `HOME`.
 static ENV: LazyLock<PathBuf> = LazyLock::new(|| {
@@ -62,17 +61,26 @@ fn project() -> tempfile::TempDir {
     d
 }
 
-/// The instance on `dir`, with two evaluators a condition can name: `yes` (met) and `no` (not met).
-fn open(dir: &Path) -> Relentless {
+/// The run on `dir`, current on this thread, with two evaluators a condition can name: `yes` (met) and `no` (not met).
+fn open(dir: &Path) -> Current {
     Relentless::open(dir).unwrap().evaluators([
         Evaluator::native("yes", |_| Evaluation::binary(true)),
         Evaluator::native("no", |_| Evaluation::binary(false)),
-    ])
+    ]).enter()
 }
 
-/// One worker session.
-fn work(name: &str, contract: Contract) -> Workflow {
-    agent(Atom::new(name).model("fake").prompt("do a chunk"), contract)
+/// Whether `w` was met; an ending other than unmet fails the test.
+fn met(w: &Workflow) -> bool {
+    match w.run() {
+        Ok(()) => true,
+        Err(Fatal::Unmet(_)) => false,
+        Err(e) => panic!("{e}"),
+    }
+}
+
+/// One worker session named `name`.
+fn work(name: &str) -> Workflow {
+    agent("do a chunk").id(name).worker(Role::agent("claude").model("fake"))
 }
 
 /// The workers' files on `main`.
@@ -80,59 +88,55 @@ fn on_main(dir: &Path) -> usize {
     git(dir, &["ls-tree", "--name-only", "main"]).lines().filter(|f| f.starts_with("worker-")).count()
 }
 
-/// A function atom that logs its name and is met (or not).
-fn mark(log: &Arc<Mutex<Vec<String>>>, name: &'static str, met: bool) -> Workflow {
-    let log = log.clone();
-    func(name, Contract::default(), move |_| {
-        log.lock().unwrap().push(name.into());
-        Ok(met)
-    })
+/// A script atom that logs `name` to `log.txt` and is met (or not).
+fn mark(name: &str, met: bool) -> Workflow {
+    script(&format!("echo {name} >> log.txt{}", if met { "" } else { " && exit 1" })).id(name)
+}
+
+/// What the marks logged, in order.
+fn log(dir: &Path) -> Vec<String> {
+    std::fs::read_to_string(dir.join("log.txt")).unwrap_or_default().lines().map(String::from).collect()
 }
 
 #[test]
 fn a_seq_runs_in_order_and_its_first_unmet_item_ends_it() {
     let d = project();
-    let log = Arc::new(Mutex::new(Vec::new()));
-    let mut rlt = open(d.path());
-    assert!(rlt.run_workflow(&(mark(&log, "a", true) >> mark(&log, "b", true) >> mark(&log, "c", true))).unwrap());
-    assert!(!rlt.run_workflow(&seq([mark(&log, "d", true), mark(&log, "e", false), mark(&log, "f", true)])).unwrap());
-    assert_eq!(*log.lock().unwrap(), ["a", "b", "c", "d", "e"]);
+    let _rlt = open(d.path());
+    assert!(met(&(mark("a", true) >> mark("b", true) >> mark("c", true))));
+    assert!(!met(&seq([mark("d", true), mark("e", false), mark("f", true)])));
+    assert_eq!(log(d.path()), ["a", "b", "c", "d", "e"]);
 }
 
 #[test]
-fn when_runs_its_body_or_its_else_by_the_condition() {
+fn when_runs_its_body_or_its_otherwise_by_the_condition() {
     let d = project();
-    let log = Arc::new(Mutex::new(Vec::new()));
-    let mut rlt = open(d.path());
-    assert!(rlt.run_workflow(&when_else("yes", mark(&log, "then", true), mark(&log, "else", true))).unwrap());
-    assert!(rlt.run_workflow(&when_else("no", mark(&log, "then", true), mark(&log, "else", true))).unwrap());
-    assert!(rlt.run_workflow(&when("no AND yes", mark(&log, "never", false))).unwrap(), "no body to run is met");
-    assert_eq!(*log.lock().unwrap(), ["then", "else"]);
+    let _rlt = open(d.path());
+    assert!(met(&when("yes", mark("then", true)).otherwise(mark("else", true))));
+    assert!(met(&when("no", mark("then", true)).otherwise(mark("else", true))));
+    assert!(met(&when("no AND yes", mark("never", false))), "no body to run is met");
+    assert_eq!(log(d.path()), ["then", "else"]);
 }
 
 /// `until` repeats while its condition does not hold: three runs make `done` met; a `max` of two stops short.
 #[test]
 fn until_stops_when_its_condition_holds_and_keeps_to_its_max() {
     let d = project();
-    let runs = Arc::new(AtomicUsize::new(0));
-    let seen = runs.clone();
-    let done = Evaluator::native("done", move |_| Evaluation::binary(seen.load(Ordering::SeqCst) >= 3));
-    let mut rlt = open(d.path()).evaluators([done]);
-    let count = runs.clone();
-    let body = func("count", Contract::default(), move |_| Ok(count.fetch_add(1, Ordering::SeqCst) < 100));
-    assert!(!rlt.run_workflow(&until("done", 2, body.clone())).unwrap());
-    assert_eq!(runs.load(Ordering::SeqCst), 2);
-    assert!(rlt.run_workflow(&until("done", 5, body)).unwrap());
-    assert_eq!(runs.load(Ordering::SeqCst), 3, "it stops as soon as the condition holds");
+    let dir = d.path().to_path_buf();
+    let done = Evaluator::native("done", move |_| Evaluation::binary(log(&dir).len() >= 3));
+    let _rlt = Relentless::open(d.path()).unwrap().evaluators([done]).enter();
+    assert!(!met(&mark("count", true).until("done").max(2)));
+    assert_eq!(log(d.path()).len(), 2);
+    assert!(met(&until("done", mark("count", true)).max(5)));
+    assert_eq!(log(d.path()).len(), 3, "it stops as soon as the condition holds");
 }
 
 /// A choice keeps its first try that is met: the try before it (its postcondition unmet) is rolled back.
 #[test]
 fn a_choice_keeps_the_first_passing_try_and_rolls_back_the_others() {
     let d = project();
-    let mut rlt = open(d.path());
-    let w = work("first", Contract::default().post("no")) | work("second", Contract::default().post("yes")) | work("third", Contract::default());
-    assert!(rlt.run_workflow(&w).unwrap());
+    let rlt = open(d.path());
+    let w = work("first").postcondition("no") | work("second").postcondition("yes") | work("third");
+    assert!(met(&w));
     assert_eq!(on_main(d.path()), 1, "only the second try's work landed");
     assert_eq!(rlt.attempt_state().rollbacks, 1, "the first try was rolled back");
 }
@@ -140,46 +144,52 @@ fn a_choice_keeps_the_first_passing_try_and_rolls_back_the_others() {
 #[test]
 fn an_attempt_whose_keep_if_does_not_hold_is_rolled_back() {
     let d = project();
-    let mut rlt = open(d.path());
-    assert!(!rlt.run_workflow(&attempt_keep_if("no", work("try", Contract::default()))).unwrap());
+    let _rlt = open(d.path());
+    assert!(!met(&attempt(work("try")).keep_if("no")));
     assert_eq!(on_main(d.path()), 0);
-    assert!(rlt.run_workflow(&attempt(work("keep", Contract::default()))).unwrap());
+    assert!(met(&attempt(work("keep"))));
     assert_eq!(on_main(d.path()), 1);
+}
+
+/// An atom alone is an attempt of its own: met, its work is kept; not met, it is rolled back.
+#[test]
+fn every_atom_is_an_attempt_of_its_own() {
+    let d = project();
+    let rlt = open(d.path());
+    assert!(!met(&work("unmet").postcondition("no")));
+    assert_eq!(on_main(d.path()), 0, "the unmet atom's work was rolled back");
+    assert!(met(&work("met")));
+    assert_eq!(on_main(d.path()), 1, "the met atom's work was kept");
+    assert!(rlt.unattempted_span().is_none(), "nothing is left staged");
 }
 
 #[test]
 fn par_runs_its_items_in_forks_and_merges_them_in_order() {
     let d = project();
-    let mut rlt = open(d.path());
-    assert!(rlt.run_workflow(&par([work("a", Contract::default()), work("b", Contract::default())])).unwrap());
+    let _rlt = open(d.path());
+    assert!(met(&par([work("a"), work("b")])));
     assert_eq!(on_main(d.path()), 2, "both forks' work is on main");
     assert_eq!(git(d.path(), &["log", "--merges", "--format=%s", "main"]).lines().filter(|s| s.contains("merge fork")).count(), 2);
 }
 
-/// A function's `Err` ends the term (what follows does not run); an unmet precondition does too, before the atom runs.
+/// A precondition that does not hold ends the whole term as an `Err`, before its atom runs: what follows does not run.
 #[test]
 fn an_abort_ends_the_whole_term_as_an_err() {
     let d = project();
-    let log = Arc::new(Mutex::new(Vec::new()));
-    let mut rlt = open(d.path());
-    let abort = func("abort", Contract::default(), |_| Err(Fatal::from_message("stop here".into())));
-    let err = rlt.run_workflow(&(mark(&log, "a", true) >> abort >> mark(&log, "b", true))).unwrap_err();
-    assert!(err.to_string().contains("stop here"), "{err}");
-    let guarded = func("guarded", Contract::default().pre("no"), |_| Ok(true));
-    let err = rlt.run_workflow(&(guarded >> mark(&log, "c", true))).unwrap_err();
+    let _rlt = open(d.path());
+    let err = (mark("a", true) >> mark("guarded", true).precondition("no") >> mark("b", true)).run().unwrap_err();
     assert!(err.to_string().contains("precondition `no`"), "{err}");
-    assert_eq!(*log.lock().unwrap(), ["a"]);
+    assert_eq!(log(d.path()), ["a"]);
 }
 
-/// A script is met by its exit code and what it wrote is committed; a name is an atom given to the run, or an `Err`.
+/// A script is met by its exit code and what it wrote is committed.
 #[test]
-fn a_script_commits_what_it_wrote_and_a_name_resolves_to_its_atom() {
+fn a_script_commits_what_it_wrote() {
     let d = project();
-    let mut rlt = open(d.path()).atoms([("make", script("make", "echo made > made.txt"))]);
-    assert!(rlt.run_workflow(&named("make")).unwrap());
+    let _rlt = open(d.path());
+    assert!(met(&script("echo made > made.txt")));
     assert_eq!(git(d.path(), &["show", "HEAD:made.txt"]), "made");
-    assert!(!rlt.run_workflow(&script("fail", "exit 1")).unwrap());
-    assert!(rlt.run_workflow(&named("nothing")).unwrap_err().to_string().contains("no atom named `nothing`"));
+    assert!(!met(&script("exit 1")));
 }
 
 /// `each` runs its body once per item of the list.
@@ -189,24 +199,21 @@ fn each_runs_its_body_per_item() {
     std::fs::write(d.path().join("units.yaml"), "units:\n  - id: one\n  - id: two\n").unwrap();
     git(d.path(), &["add", "-A"]);
     git(d.path(), &["commit", "-qm", "units"]);
-    let log = Arc::new(Mutex::new(Vec::new()));
-    let mut rlt = open(d.path());
-    assert!(rlt.run_workflow(&each("units.yaml", mark(&log, "item", true))).unwrap());
-    assert_eq!(log.lock().unwrap().len(), 2);
+    let _rlt = open(d.path());
+    assert!(met(&each("units.yaml", mark("item", true))));
+    assert_eq!(log(d.path()).len(), 2);
 }
 
-/// `rlt.check` reads a term without running it, its names resolved as `run_workflow` resolves them: a read nothing
-/// before writes is an error, a condition naming no evaluator too; the evaluators and atoms given here resolve.
+/// `check` reads a term without running it, its names resolved as `run` resolves them: a read nothing before writes is
+/// an error, a condition naming no evaluator too; what the outermost `seq` reads is what the workflow takes from outside.
 #[test]
-fn check_reads_a_term_with_the_instances_names() {
+fn check_reads_a_term_with_the_runs_names() {
     let d = project();
-    let made = Contract { writes: Some(vec!["made.txt".into()]), ..Contract::default() };
-    let rlt = open(d.path()).atoms([("make", func("make", made, |_| Ok(true)))]);
-    let reads = |r: &str| Contract { reads: Some(vec![r.into()]), writes: Some(vec![]), ..Contract::default() };
-    let plan = func("plan", Contract { writes: Some(vec!["plan.md".into()]), ..Contract::default() }, |_| Ok(true));
-    let term = plan >> func("build", reads("plan.md"), |_| Ok(true)) >> until("yes AND ghost", 2, named("make"))
-        >> func("ship", reads("task.md"), |_| Ok(true));
-    let found: Vec<(bool, String)> = rlt.check(&term, ["README"]).into_iter().map(|f| (f.is_error(), f.problem.path)).collect();
-    assert_eq!(found, [(true, "workflow.seq[2].until".to_string()), (true, "workflow.seq[3].reads[0]".to_string())]);
-    assert!(rlt.check(&func("ship", reads("task.md"), |_| Ok(true)), ["task.md"]).is_empty());
+    let _rlt = open(d.path());
+    let term = seq([script("plan").writes("plan.md"), script("build").reads("plan.md").writes("build.log"),
+                    until("yes AND ghost", script("make").writes("made.txt")).max(2), script("ship").reads("task.md").writes("ship.log")])
+        .reads("README");
+    let found: Vec<(bool, String)> = term.check().unwrap().into_iter().map(|f| (f.is_error(), f.problem.path)).collect();
+    assert_eq!(found, [(true, "workflow.seq[2].until".to_string()), (true, "workflow.seq[3].script.reads[0]".to_string())]);
+    assert!(script("ship").reads("task.md").check().unwrap().is_empty(), "an atom's own reads are what it takes from outside");
 }

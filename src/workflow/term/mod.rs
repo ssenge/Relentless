@@ -9,7 +9,6 @@
 
 pub mod atoms;
 pub mod file;
-pub mod func;
 pub mod import;
 pub mod node;
 mod to_loop;
@@ -20,7 +19,6 @@ mod tests;
 
 pub use atoms::{AgentAtom, ConditionAtom, Contract, ExamAtom, GateAtom, Invariant, ScriptAtom, SkipAtom};
 pub use file::WorkflowFile;
-pub use func::{Func, FuncBody};
 pub use import::{Import, Slots};
 pub use node::{Condition, Conditions, Workflow};
 
@@ -91,17 +89,26 @@ pub fn dotted(p: &serde_path_to_error::Path) -> String {
     }
 }
 
-/// Which engine runs `f`: the loop engine for a top-level `until` (or no term at all: a file of evaluators), else the
-/// runner.
+/// Which engine runs `f`: the loop engine for a top-level `until` (or no term at all: a file of evaluators), the runner for
+/// a `seq` of phases (each a `seq` with an `id`, or an `import`), the Rust interpreter for every other term.
 pub fn shape(f: &WorkflowFile) -> Type {
     match &f.workflow {
         None | Some(Workflow::Until { .. }) => Type::Loop,
-        Some(_) => Type::Runner,
+        Some(Workflow::Seq { items, .. }) if items.iter().all(is_phase) => Type::Runner,
+        Some(_) => Type::Rust,
     }
+}
+
+/// Whether `w` is a phase of the runner's: a `seq` with an `id`, or an import (of one).
+fn is_phase(w: &Workflow) -> bool {
+    matches!(w, Workflow::Seq { head, .. } if head.id.is_some()) || matches!(w, Workflow::Import(_))
 }
 
 /// [`shape`] of a file's text, read loosely so a broken file still has one (whose parser then says what is wrong).
 pub fn shape_of_text(text: &str) -> Type {
+    if let Ok(f) = parse(text) {
+        return shape(&f);
+    }
     let doc: Option<serde_yaml::Value> = serde_yaml::from_str(text).ok();
     match doc.as_ref().and_then(|d| d.get("workflow")) {
         Some(serde_yaml::Value::Mapping(m)) if !m.contains_key("until") || m.contains_key("choice") => Type::Runner,
@@ -133,8 +140,10 @@ pub fn program_file(path: &std::path::Path) -> anyhow::Result<Program> {
 
 /// The process of a parsed file, every problem rendered into one error.
 fn lowered(f: WorkflowFile) -> anyhow::Result<Program> {
-    if shape(&f) == Type::Loop {
-        anyhow::bail!("this workflow has a top-level `until`: it runs on the loop engine, not as a process");
+    match shape(&f) {
+        Type::Loop => anyhow::bail!("this workflow has a top-level `until`: it runs on the loop engine, not as a process"),
+        Type::Rust => anyhow::bail!("this workflow is no `seq` of phases: it runs on the Rust interpreter, not as a process"),
+        Type::Runner => {}
     }
     to_runner(&f).map_err(render)
 }
@@ -142,7 +151,7 @@ fn lowered(f: WorkflowFile) -> anyhow::Result<Program> {
 /// The loop config of a workflow file's text (before the project fills it in), every problem rendered into one error.
 pub fn loop_config(text: &str) -> anyhow::Result<RelentlessConfig> {
     let f = parse(text).map_err(render)?;
-    if shape(&f) == Type::Runner {
+    if shape(&f) != Type::Loop {
         anyhow::bail!("this workflow has no top-level `until`: it runs on the runner, not the loop engine");
     }
     to_loop(&f).map_err(render)

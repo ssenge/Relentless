@@ -192,7 +192,6 @@ impl Lower<'_> {
             Workflow::Seq { .. } => self.none(at, "a `seq` inside a phase (list its atoms in the phase, or make it an `each` or a `par`)"),
             Workflow::Until { .. } => self.none(at, "`until` on the runner (an atom's `max` repeats it until its postcondition holds)"),
             Workflow::Attempt { .. } => self.none(at, "`attempt` on the runner"),
-            Workflow::Func(f) => self.none(at, &format!("the Rust function `{}` (it runs on `Relentless::run_workflow`)", f.name)),
             Workflow::Import(imp) => {
                 let t = self.imported(at, imp)?;
                 self.node(&format!("{at}.import"), t)
@@ -325,7 +324,7 @@ impl Lower<'_> {
     /// `when` around an atom: the atom runs when the conditions (commands, met on exit 0) hold.
     fn when(&mut self, at: &str, condition: &super::node::Conditions, body: &Workflow, otherwise: bool) -> Option<Node> {
         if otherwise {
-            return self.none(&format!("{at}.else"), "`else` on the runner");
+            return self.none(&format!("{at}.otherwise"), "`otherwise` on the runner");
         }
         let mut s = self.node(&format!("{at}.do"), body)?;
         if s.when.is_some() {

@@ -7,8 +7,8 @@
 # Try it without tokens: rlt run examples/refresh/process.yaml --scenario examples/refresh/scenario.yaml --projects examples/refresh/projects
 roles: { file: tools.yaml }
 run: { history: reports/steps.jsonl }
-inputs: [input.txt, units.yaml]          # what the project brings: no atom writes them
 workflow:
+  reads: [input.txt, units.yaml]   # what it reads from outside: what the project brings: no atom writes them
   seq:
   - id: make
     name: Make

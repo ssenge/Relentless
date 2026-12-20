@@ -11,11 +11,11 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 // ---------------------------------------------------------------------------------------------
-// Fatal — the one error type a driver's `main` returns
+// Fatal — how a workflow ended other than met
 // ---------------------------------------------------------------------------------------------
 
-/// Everything that can end a driver call unsuccessfully, in one type so `fn main() -> Result<(), Fatal>`
-/// works and a driver's own `?` on a file operation composes with rlt's.
+/// Every way a workflow ends other than met, the `Err` of [`Outcome`](crate::algebra::Outcome): so `?` passes it on in
+/// direct style, and a program's own `?` on a file operation composes with rlt's.
 ///
 /// # Why `Ended` is an ERROR and not an `Ok` value
 ///
@@ -31,6 +31,9 @@ use std::sync::Arc;
 #[non_exhaustive]
 #[derive(Debug)]
 pub enum Fatal {
+    /// The workflow ran and was not met (an agent's rounds spent with its condition unmet, a gate answered no): what was
+    /// not met. The run ends `aborted` (exit 3).
+    Unmet(String),
     /// A ceiling fired, the operator ran `rlt stop`, or Ctrl-C landed — the enforcement path.
     /// Carries the outcome the run is latched to; `RunOutcome::exit_code` maps it to a process code.
     Ended(RunOutcome),
@@ -52,45 +55,15 @@ impl Fatal {
 
     /// The process exit code this ending deserves.
     ///
-    /// ⚠ Without this, a driver is INDISTINGUISHABLE from a panic to any wrapper. `fn main() ->
-    /// Result<(), Fatal>` uses Rust's `Termination` impl, which prints `Error: {:?}` and exits **1**
-    /// for every error — so `rlt stop`, a blown ceiling, a max-sessions stop and a genuine bug all
-    /// arrived as 1. Measured, not assumed. The `RunOutcome` codes existed only on the `rlt run`
-    /// path; this is the driver half of the same contract.
+    /// ⚠ Without this, a program is INDISTINGUISHABLE from a panic to any wrapper: Rust's `Termination` for a `Result`
+    /// prints `Error: {:?}` and exits **1** for every error, so `rlt stop`, a blown ceiling and a genuine bug all arrived as
+    /// 1. `#[relentless::main]` exits with this code instead.
     pub fn exit_code(&self) -> u8 {
         match self {
             Fatal::Ended(o) => o.exit_code(),
+            Fatal::Unmet(_) => RunOutcome::Halt.exit_code(),
             // A real fault, not a run outcome: 1 is correct here and only here.
             Fatal::Io(_) | Fatal::Other(_) | Fatal::Conflict { .. } => 1,
-        }
-    }
-}
-
-/// Run a driver and turn its ending into the right process exit code.
-///
-/// The one-liner every driver's `main` should be, because `fn main() -> Result<(), Fatal>` cannot do
-/// this: `Termination` collapses every ending to 1 (see [`Fatal::exit_code`]).
-///
-/// ```ignore
-/// fn main() -> std::process::ExitCode {
-///     relentless::driver::run(|| drive(&Relentless::open(".")?))
-/// }
-/// ```
-pub fn run(f: impl FnOnce() -> Result<(), Fatal>) -> std::process::ExitCode {
-    match f() {
-        Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(e) => {
-            // `Ended` is a normal outcome that already printed its own banner; anything else is a
-            // fault nobody has reported yet.
-            if !matches!(e, Fatal::Ended(_)) {
-                eprintln!("error: {e}");
-                // `Drop for Relentless` wrote the report before this `Err` surfaced, and `Drop` cannot see
-                // it — so the report says `done` for a run that failed. Correct it to the truth.
-                if let Err(w) = crate::report::amend_to_error(&format!("{e}")) {
-                    eprintln!("error: cannot correct the run report: {w}");
-                }
-            }
-            std::process::ExitCode::from(e.exit_code())
         }
     }
 }
@@ -111,6 +84,7 @@ impl std::fmt::Display for Fatal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Fatal::Ended(o) => write!(f, "run ended: {o:?} (exit {})", o.exit_code()),
+            Fatal::Unmet(why) => write!(f, "not met: {why}"),
             Fatal::Io(e) => write!(f, "{e}"),
             // `{:#}` is anyhow's single-line context chain — the whole "why", not just the tip.
             Fatal::Other(e) => write!(f, "{e:#}"),
@@ -122,7 +96,7 @@ impl std::fmt::Display for Fatal {
 impl std::error::Error for Fatal {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Fatal::Ended(_) => None,
+            Fatal::Ended(_) | Fatal::Unmet(_) => None,
             Fatal::Io(e) => Some(e),
             Fatal::Other(e) => Some(&**e),
             Fatal::Conflict { .. } => None,

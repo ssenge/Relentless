@@ -106,13 +106,17 @@ impl Scenario {
 pub fn play(file: &Path, scenarios: &[PathBuf], projects: Option<&Path>, keep: bool) -> Result<ExitCode> {
     // the runs start elsewhere than the caller's folder, and a process's scripts are found from its file's own path
     let file = &std::fs::canonicalize(file).map_err(|e| anyhow!("{}: {e}", file.display()))?;
-    let spec = Program::load(file).map_err(|e| anyhow!("{}: {e}", file.display()))?;
-    let list = number(&spec);
+    // a term of the Rust interpreter has no phases to number and no history of the runner's
+    let spec = match crate::workflow_file::type_of(file)? {
+        crate::workflow_file::Type::Rust => None,
+        _ => Some(Program::load(file).map_err(|e| anyhow!("{}: {e}", file.display()))?),
+    };
+    let list = spec.as_ref().map(number).unwrap_or_default();
     let projects = projects.map(Path::to_path_buf).unwrap_or_else(|| scenarios.first().and_then(|s| s.parent()).unwrap_or(Path::new(".")).to_path_buf());
     let mut wrong = vec![];
     for path in scenarios {
         let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("scenario").to_string();
-        let found = played(file, &spec, &list, path, &projects, keep).with_context(|| format!("scenario {name}"))?;
+        let found = played(file, spec.as_ref(), &list, path, &projects, keep).with_context(|| format!("scenario {name}"))?;
         match found.first() {
             None => println!("PASS {name}"),
             Some(first) => println!("FAIL {name}: {first}"),
@@ -127,13 +131,13 @@ pub fn play(file: &Path, scenarios: &[PathBuf], projects: Option<&Path>, keep: b
 
 /// Plays one scenario in a temporary folder, which stays for a look when the scenario shows what it didn't expect (or
 /// with `keep`); what it didn't expect, if anything.
-fn played(file: &Path, spec: &Program, list: &[Numbered], path: &Path, projects: &Path, keep: bool) -> Result<Vec<String>> {
+fn played(file: &Path, spec: Option<&Program>, list: &[Numbered], path: &Path, projects: &Path, keep: bool) -> Result<Vec<String>> {
     let scenario = Scenario::read(path).map_err(|e| anyhow!(e))?;
     let work = std::env::temp_dir().join(format!("rlt-scenario-{}-{}", std::process::id(), path.file_stem().and_then(|s| s.to_str()).unwrap_or("x")));
     let _ = removed(&work);
     std::fs::create_dir_all(&work)?;
     let (project, bin) = prepared(&scenario, list, projects, &work)?;
-    let history = spec.run.history.clone().unwrap_or_else(|| "rlt/private/steps.jsonl".into());
+    let history = spec.and_then(|s| s.run.history.clone()).unwrap_or_else(|| "rlt/private/steps.jsonl".into());
     let (calls, before) = (work.join("calls.jsonl"), lines(&project.join(&history)).len());
     let scenario_file = std::fs::canonicalize(path)?;
     let path_var = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());

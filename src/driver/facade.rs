@@ -17,6 +17,8 @@
 mod fork;
 mod interpret;
 
+pub(crate) use interpret::{atom_name, foreign_keys};
+
 use crate::core::asks::AskCase;
 use super::locked::{Locked, Slot};
 use std::sync::OnceLock;
@@ -107,17 +109,21 @@ pub struct Relentless {
     system_prompt: Option<String>,
     /// the workflow's variables — see [`Relentless::vars`]. The instance carries them, and every call installs them on
     /// the thread it runs on: a fork is built on one thread and may run on another.
-    vars: BTreeMap<String, String>,
-    /// the thread working on this instance, and how deep its calls are nested — see [`Relentless::enter`].
+    vars: Locked<BTreeMap<String, String>>,
+    /// the thread working on this instance, and how deep its calls are nested — see [`Relentless::call`].
     busy: std::sync::Mutex<Option<(std::thread::ThreadId, u32)>>,
     /// where this instance came from when it is a fork — see [`Relentless::fork`]
     fork_of: Option<fork::ForkOf>,
     /// the services every fork of this run shares, made at the first fork — see [`Relentless::fork`]
     forks: OnceLock<std::sync::Arc<crate::lanes::Shared>>,
     /// paths the worktrees of this instance's forks are given — see [`Relentless::fork_seed`]
-    fork_seed: Vec<String>,
-    /// the atoms and evaluators a term names, beside the project's files — see [`Relentless::run_workflow`]
+    fork_seed: Locked<Vec<String>>,
+    /// the atoms and evaluators a term names, beside the project's files — see [`Relentless::run_term`]
     named: interpret::Named,
+    /// how many `choice`s and `attempt`s of a term are running: inside one, an atom is not an attempt of its own
+    spans: Slot<u32>,
+    /// the workflow's folder: its prompt files and evaluators by name are looked up here (none: `<project>/rlt/`)
+    folder: Option<PathBuf>,
     /// the end of the run was written (a merge writes a fork's before its work is merged; the drop writes the rest once)
     wound: std::sync::atomic::AtomicBool,
 }
@@ -154,9 +160,9 @@ struct Started {
     passed: Vec<(String, String)>,
 }
 
-/// A call in progress on an instance (see `Relentless::enter`): the instance stays this thread's until the outermost
+/// A call in progress on an instance (see `Relentless::call`): the instance stays this thread's until the outermost
 /// guard drops, which also puts back the variables and settings the thread had.
-struct Entered<'a> {
+struct Call<'a> {
     owner: &'a Relentless,
     saved: Option<Saved>,
 }
@@ -164,7 +170,7 @@ struct Entered<'a> {
 /// What a thread had of a run's variables and passed settings before the outermost call on an instance.
 type Saved = (BTreeMap<String, String>, Vec<(String, String)>);
 
-impl Drop for Entered<'_> {
+impl Drop for Call<'_> {
     fn drop(&mut self) {
         let mut held = self.owner.busy.lock().unwrap_or_else(|e| e.into_inner());
         *held = match *held {
@@ -236,12 +242,14 @@ impl Relentless {
             user_settings: true,
             user_env: Default::default(),
             system_prompt: None,
-            vars: BTreeMap::new(),
+            vars: Locked::new(BTreeMap::new()),
             busy: std::sync::Mutex::new(None),
             fork_of: None,
             forks: OnceLock::new(),
-            fork_seed: Vec::new(),
+            fork_seed: Locked::new(Vec::new()),
             named: interpret::Named::default(),
+            spans: Slot::new(0),
+            folder: None,
             wound: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -324,7 +332,7 @@ impl Relentless {
     /// or the agent's error text, with the setting that would fix it where the operator's settings hold a gateway.
     /// Where it comes before the run's first atom, an unreachable agent stops the run with its cause.
     pub fn reachable(&self, step: &Atom) -> Result<String, Fatal> {
-        let _call = self.enter();
+        let _call = self.call();
         let passed = crate::backend::user_env::take(&self.user_env);
         let agent: &dyn crate::backend::AgentBackend = match &step.agent {
             Agent::Custom(b) => &**b,
@@ -409,6 +417,19 @@ impl Relentless {
         self
     }
 
+    /// The workflow's folder: its prompt files and its evaluators by name (`evaluators/<name>.sh` or `.md`) are looked up
+    /// here first, then in the project's `rlt/`. A workflow file's is its own folder; a Rust workflow's (`demo.rs`) the
+    /// folder of its name beside it (`demo/`), as a Rust module's.
+    pub fn folder(mut self, dir: impl Into<PathBuf>) -> Relentless {
+        self.folder = Some(dir.into());
+        self
+    }
+
+    /// The workflow's folder ([`Self::folder`]), else the project's `rlt/`.
+    pub(crate) fn base(&self) -> PathBuf {
+        self.folder.clone().unwrap_or_else(|| crate::paths::config_base(&self.dir))
+    }
+
     /// Ignored or untracked paths of the project (dependencies, build caches) copied into the worktree of every fork this
     /// instance makes, as a fork starts from what git holds and nothing else.
     pub fn fork_seed<I, S>(mut self, paths: I) -> Relentless
@@ -416,7 +437,7 @@ impl Relentless {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        self.fork_seed = paths.into_iter().map(Into::into).collect();
+        self.fork_seed = Locked::new(paths.into_iter().map(Into::into).collect());
         self
     }
 
@@ -424,16 +445,16 @@ impl Relentless {
     /// rubric evaluator's rubric (its `inputs:` too) is filled in from `vars`; a name it lacks fails the atom or
     /// the evaluator. Inline prompts are not templates. One map per process: the last call wins.
     pub fn vars(mut self, vars: impl IntoIterator<Item = (impl Into<String>, impl Into<String>)>) -> Relentless {
-        self.vars = vars.into_iter().map(|(k, v)| (k.into(), v.into())).collect();
+        self.vars = Locked::new(vars.into_iter().map(|(k, v)| (k.into(), v.into())).collect());
         // also this thread's own, for the code of a flow that renders a brief outside of a call of the instance
-        crate::core::vars::set(self.vars.clone());
+        crate::core::vars::set(self.vars.borrow().clone());
         self
     }
 
     /// The value of the workflow's variable `name` here: the instance's [`Self::vars`], with an `each`'s item and an
     /// import's `with:` bound over them while that part runs (a Rust function atom reads its variables this way).
-    pub fn var(&self, name: &str) -> Option<&str> {
-        self.vars.get(name).map(String::as_str)
+    pub fn var(&self, name: &str) -> Option<String> {
+        self.vars.borrow().get(name).cloned()
     }
 
     /// EVERY evaluator's timeout in seconds, script and LLM alike — YAML's `evaluator.timeout` (default
@@ -514,7 +535,7 @@ impl Relentless {
     /// Starts a call on this instance: one thread works on it at a time (the same thread may nest calls), and the run's
     /// variables and the operator's settings it passes are this thread's until the outermost call ends. A second thread
     /// meeting a busy instance panics, as a `RefCell` did, instead of interleaving two sessions in one worktree.
-    fn enter(&self) -> Entered<'_> {
+    fn call(&self) -> Call<'_> {
         let me = std::thread::current().id();
         let mut held = self.busy.lock().unwrap_or_else(|e| e.into_inner());
         let depth = match *held {
@@ -529,13 +550,13 @@ impl Relentless {
         drop(held);
         let saved = (depth == 1).then(|| {
             let saved = (crate::core::vars::current(), crate::backend::user_env::passed());
-            crate::core::vars::set(self.vars.clone());
+            crate::core::vars::set(self.vars.borrow().clone());
             if let Some(started) = self.started.get() {
                 crate::backend::user_env::install(started.passed.clone());
             }
             saved
         });
-        Entered { owner: self, saved }
+        Call { owner: self, saved }
     }
 
     /// The started run, performing the run-level setup on first use.
@@ -766,7 +787,7 @@ impl Relentless {
     /// The work is COMMITTED on the session branch and STAGED on the open span; nothing merges
     /// until `attempt()` says so.
     pub fn run(&self, step: &Atom) -> Result<AtomOutcome, Fatal> {
-        let _call = self.enter();
+        let _call = self.call();
         // 1. the latch, before anything else.
         if let Some(o) = self.ended.get() {
             return Err(Fatal::Ended(o));
@@ -998,7 +1019,7 @@ impl Relentless {
 
     /// The body of [`Self::attempt`] and [`Self::rollback`]: `rejected` rolls the span back outright.
     fn close_span(&self, rejected: bool) -> Result<AttemptOutcome, Fatal> {
-        let _call = self.enter();
+        let _call = self.call();
         // 1. the latch, before anything else.
         if let Some(o) = self.ended.get() {
             return Err(Fatal::Ended(o));
@@ -1135,7 +1156,7 @@ impl Relentless {
     ///
     /// Before the run has started it is the configured seeds and nothing else.
     pub fn attempt_state(&self) -> crate::core::ratchet::AttemptState {
-        let _call = self.enter();
+        let _call = self.call();
         match self.started.get() {
             Some(s) => s.st.borrow().eng.attempt.state.clone(),
             None => crate::core::ratchet::Attempt::new(crate::core::ratchet::resolve_explicit(&self.cfg.sequence.ratchet), 0).state,
@@ -1173,7 +1194,7 @@ impl Relentless {
     /// driver. After the latch this returns a NOT-MET evaluation naming the outcome; never a
     /// fabricated `met: true`.
     pub fn evaluate(&self, j: &Evaluator) -> Evaluation {
-        let _call = self.enter();
+        let _call = self.call();
         self.consult(j, true)
     }
 
@@ -1183,7 +1204,7 @@ impl Relentless {
     /// that exists now and didn't when the last attempt landed), and the attempt would take that flip for a
     /// regression and roll back the work that follows it. An evaluator the span also asked by name stays held.
     pub fn condition(&self, j: &Evaluator) -> Evaluation {
-        let _call = self.enter();
+        let _call = self.call();
         let held = self.span.borrow().contains_key(&j.name) || self.span_direct.borrow().contains(&j.name);
         let evaluation = self.consult(j, false);
         if !held {
@@ -1200,7 +1221,7 @@ impl Relentless {
     /// one member flipping met→unmet while another goes unmet→met is not a regression. A member the
     /// driver also asked by name is held one by one. After the latch every member reads not-met.
     pub fn group(&self, g: &Group) -> GroupEvaluation {
-        let _call = self.enter();
+        let _call = self.call();
         if self.ended.get().is_none() {
             self.span_groups.borrow_mut().insert(g.name.clone(), g.member_names());
         }
@@ -1475,7 +1496,7 @@ impl Relentless {
     /// On EVERY call, breach or not, it also drains the operator bus (so `rlt stop` is seen) and
     /// checks for Ctrl-C — both end the run exactly as the shipped loop does.
     pub fn check_limits(&self) -> Result<(), Fatal> {
-        let _call = self.enter();
+        let _call = self.call();
         let started = self.ready()?;
         self.operator_check(started)?;
 
@@ -1576,20 +1597,20 @@ impl Relentless {
 
     /// FYI. Lands in the log and the reader; nothing is expected back.
     pub fn info(&self, msg: &str) {
-        let _call = self.enter();
+        let _call = self.call();
         self.note("info", msg);
     }
 
     /// A response would help; **the loop CONTINUES regardless**. This is `notify_if`'s non-terminal
     /// contract, made explicit and driver-invocable.
     pub fn ask(&self, msg: &str) {
-        let _call = self.enter();
+        let _call = self.call();
         self.note("ask", msg);
     }
 
     /// A line for the log and the reader. Delivers no notification.
     pub fn log(&self, msg: &str) {
-        let _call = self.enter();
+        let _call = self.call();
         self.note("log", msg);
     }
 
@@ -1666,13 +1687,13 @@ impl Relentless {
     ///
     /// The base form. `options` is a **closed set**: it is recorded with the ask, so `rlt send
     /// answer` refuses anything not on the list and re-prints it, and this call cannot hand you a
-    /// value you did not offer. That boundary check is the reason `gate_choose` exists next to
-    /// [`Relentless::gate_input`], which cannot have one.
-    pub fn gate_choose(&self, question: &str, options: &[&str]) -> Result<usize, Fatal> {
-        let _call = self.enter();
+    /// value you did not offer. That boundary check is the reason `human_choose` exists next to
+    /// [`Relentless::human_input`], which cannot have one.
+    pub(crate) fn human_choose(&self, question: &str, options: &[&str]) -> Result<usize, Fatal> {
+        let _call = self.call();
         if options.len() < 2 {
             return Err(Fatal::Other(anyhow::anyhow!(
-                "gate_choose needs at least two options (got {}) — a question with one answer is not a question",
+                "human_choose needs at least two options (got {}) — a question with one answer is not a question",
                 options.len()
             )));
         }
@@ -1685,13 +1706,13 @@ impl Relentless {
         })
     }
 
-    /// Ask a human a yes/no question. Sugar for a two-option [`Relentless::gate_choose`].
+    /// Ask a human a yes/no question. Sugar for a two-option [`Relentless::human_choose`].
     ///
     /// Carries most real usage, which is why it has a name: authorize a deploy, confirm a real-world
     /// change was made, hand a failed task over. A `false` is a legitimate outcome, not an error —
     /// the human said no, and a workflow that asked should handle it.
-    pub fn gate_bool(&self, question: &str) -> Result<bool, Fatal> {
-        let _call = self.enter();
+    pub(crate) fn human_bool(&self, question: &str) -> Result<bool, Fatal> {
+        let _call = self.call();
         Ok(self.gate(AskCase::Bool, question, Some(vec!["yes".into(), "no".into()]))? == "yes")
     }
 
@@ -1703,9 +1724,9 @@ impl Relentless {
     /// ⛔ **Never route a secret through this.** The value would land in `asks.jsonl`, in the next
     /// session's `INSTRUCTIONS.md`, in `run.log`, and — because the bus is files on disk — in
     /// `rlt/private/bus/in/`. Ask the human to put the credential where credentials go and confirm
-    /// with [`Relentless::gate_bool`] instead: **an answer may NAME a secret, never CONTAIN one.**
-    pub fn gate_input(&self, question: &str) -> Result<String, Fatal> {
-        let _call = self.enter();
+    /// with [`Relentless::human_bool`] instead: **an answer may NAME a secret, never CONTAIN one.**
+    pub(crate) fn human_input(&self, question: &str) -> Result<String, Fatal> {
+        let _call = self.call();
         self.gate(AskCase::Input, question, None)
     }
 
@@ -1718,7 +1739,7 @@ impl Relentless {
     /// A driver MAY choose to block on one — and that choice being the author's, at a call site, is
     /// what keeps the asymmetry above honest: the worker asked, the AUTHOR decided to wait.
     pub fn open_asks(&self) -> Vec<crate::core::asks::Ask> {
-        let _call = self.enter();
+        let _call = self.call();
         crate::core::asks::open(self.asks_dir())
     }
 
@@ -1853,7 +1874,7 @@ impl Relentless {
     /// the rate-limit wait does, so `wall_time`/`over_budget` END the run rather than hanging until
     /// morning.
     pub fn block(&self, msg: &str) -> Result<(), Fatal> {
-        let _call = self.enter();
+        let _call = self.call();
         let started = self.ready()?;
         // A recorded block replays as a no-op — it was already answered. ⚠ This is only reachable
         // for a block BEFORE the last kept attempt: `truncate_to_base` drops everything after it, so a
@@ -1946,7 +1967,7 @@ impl Relentless {
 
     /// The label path as a reader sees it — `cycle 3/20 › attempt 2/3`.
     pub fn label_path(&self) -> String {
-        let _call = self.enter();
+        let _call = self.call();
         self.pos
             .borrow()
             .iter()
@@ -1989,7 +2010,7 @@ impl Relentless {
     /// Whether a resume's next recorded call is atom `name`'s: the run replays what the atom did then instead of
     /// deciding again on today's files (a refresh that finds its inputs unchanged now ran a session then).
     pub fn replays_run(&self, name: &str) -> bool {
-        let _call = self.enter();
+        let _call = self.call();
         self.resume && self.ready().is_ok_and(|s| matches!(s.replay.get(self.ord.get() as usize),
             Some(rec @ CallRecord::Run { .. }) if rec.what() == name))
     }
@@ -2010,7 +2031,7 @@ impl Relentless {
     /// The run's human-readable status — the same view `rlt status` renders, from the same
     /// published `state.json`. Spends nothing and works before the run has started.
     pub fn summary(&self) -> String {
-        let _call = self.enter();
+        let _call = self.call();
         crate::ui::status::render(&self.dir)
     }
 
@@ -2051,7 +2072,7 @@ impl Relentless {
     /// only the run's own git state can answer, and a test that rebuilt the sentence from its own
     /// idea of the branch names would assert nothing.
     pub fn unattempted_span(&self) -> Option<String> {
-        let _call = self.enter();
+        let _call = self.call();
         let started = self.started.get()?;
         let mut st = started.st.borrow_mut();
         let git = &mut st.ext.get::<RLTState>().git;
@@ -2068,7 +2089,7 @@ impl Relentless {
     /// see whether `main` returned `Ok` or `Err` — this is how a driver that cares says which it was.
     /// Idempotent, and a no-op once a ceiling has already latched an outcome.
     pub fn finish(&self, outcome: RunOutcome) {
-        let _call = self.enter();
+        let _call = self.call();
         self.end(outcome, None);
     }
 
@@ -2079,7 +2100,7 @@ impl Relentless {
     /// word the YAML path's. Any other outcome records the reason as given under its usual ledger
     /// tag. A blank reason records `finish`'s wording.
     pub fn finish_with(&self, outcome: RunOutcome, reason: impl Into<String>) {
-        let _call = self.enter();
+        let _call = self.call();
         self.end(outcome, Some(reason.into()));
     }
 
@@ -2103,7 +2124,7 @@ impl Relentless {
     /// [`AtomOutcome`] and the run's own view off [`Relentless::summary`]. It exists because "did the latch
     /// really stop the pipeline" is a question only the counter can answer.
     pub fn sessions(&self) -> u32 {
-        let _call = self.enter();
+        let _call = self.call();
         self.started.get().map(|s| s.st.borrow().session).unwrap_or(0)
     }
 }
@@ -2226,7 +2247,7 @@ impl Relentless {
             }
         }
         // the report, from the state the run ended in — before `on_stop` fires, as on the YAML path.
-        // A driver that returns `Err` reads as `done` here; `driver::run` amends it to `error`.
+        // A driver that returns `Err` reads as `done` here; the exit of `#[relentless::main]` amends it to `error`.
         let report = crate::report::from_state(&mut st, &started.report, &Ok(outcome));
         if let Err(e) = started.report.finish(&report) {
             eprintln!("  ⚠ rlt: cannot write {}: {e}", crate::paths::report_json(&st.dir).display());

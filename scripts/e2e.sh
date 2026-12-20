@@ -702,8 +702,8 @@ PY
 
 # ── numeric evaluators: the scoreboard renders value/max, and a `.value` accessor conditions on it ─────
 # Goal TYPES are gone (§7.1): an evaluator emitting a `value` renders `value/max`; the number is read in
-# a condition via the dotted `.value` accessor (§5.3 extension 1). `coverage.value >= 100 AND
-# solved.value >= 28` is the DoD — a BARE `coverage >= 100` would be a hard error (a bool has no
+# a condition via the dotted `.value` accessor (§5.3 extension 1). `coverage >= 100 AND
+# solved >= 28` is the DoD — a BARE `coverage >= 100` would be a hard error (a bool has no
 # ordering against a number), which is exactly what the accessor fixes.
 GT="$(mkproj numeric)"
 cat > "$GT/rlt/evaluators/coverage.sh" <<'EOF'
@@ -734,7 +734,7 @@ cat > "$GT/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
 atoms: { worker: {} }
 workflow:
-  until: "coverage.value >= 100 AND solved.value >= 28"
+  until: "coverage >= 100 AND solved >= 28"
   do: worker
 summary: { enabled: false }
 hooks:
@@ -880,7 +880,7 @@ mkstuck "$NTF" "no evaluator moved in 3 sessions"
 cat > "$NTF/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
 atoms: { worker: {} }
-notify_if: "stuck.value >= 85"
+notify_if: "stuck >= 85"
 notify:
   cooldown_sessions: 0
   cmd: ["touch rlt/state/NOTIFIED"]
@@ -918,7 +918,7 @@ mkstuck "$NCD" "$NCD_REASON"; mknotifier "$NCD"
 cat > "$NCD/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
 atoms: { worker: {} }
-notify_if: "stuck.value >= 85"
+notify_if: "stuck >= 85"
 notify:
   cooldown_sessions: 3
   cmd: ["sh bin/notify {{reason}}"]
@@ -947,7 +947,7 @@ mkstuck "$NHX" "$NHX_REASON"
 cat > "$NHX/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
 atoms: { worker: {} }
-notify_if: "stuck.value >= 85"
+notify_if: "stuck >= 85"
 notify:
   cooldown_sessions: 0
   cmd: ["sh bin/notify {{reason}}"]
@@ -1000,7 +1000,7 @@ mkstuck "$NOK" "still shouting"
 cat > "$NOK/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
 atoms: { worker: {} }
-notify_if: "stuck.value >= 85"
+notify_if: "stuck >= 85"
 notify:
   cooldown_sessions: 0
   cmd: ["sh bin/notify {{reason}}"]
@@ -1090,7 +1090,7 @@ is  "…and {{reason}} is the expression PLUS the blocker's rationale (§12.10b)
     "$(cat "$NHR/rlt/state/notified.txt" 2>/dev/null)" "blocked OR over_iterations — $NHR_BLOCKER"
 
 # ── 8. the reason names the evaluator that FIRED, not the one with the biggest number ────────────────
-# The documented flagship expression (`stuck.value >= 85 OR blocked`), with the two detectors on the
+# The documented flagship expression (`stuck >= 85 OR blocked`), with the two detectors on the
 # scales they actually use: a 0–100 rubric and a 0–1 script. `stuck` is UNMET at 10 and `blocked` is MET
 # at 1 — so the only term making the expression true is the one that loses every scale-blind `value`
 # comparison. Rank on raw value and the operator's phone says "loop is progressing normally" while the
@@ -1108,7 +1108,7 @@ chmod +x "$NMF/rlt/evaluators/stuck.sh"
 cat > "$NMF/rlt/loop.yaml" <<'EOF'
 roles: { worker: { agent: claude, model: fake } }
 atoms: { worker: {} }
-notify_if: "stuck.value >= 85 OR blocked"
+notify_if: "stuck >= 85 OR blocked"
 notify:
   cooldown_sessions: 0
   cmd: ["sh bin/notify {{reason}}"]
@@ -1137,7 +1137,7 @@ roles: { worker: { agent: claude, model: fake } }
 atoms:
   worker: {}
   review: {}
-notify_if: "stuck.value >= 85"
+notify_if: "stuck >= 85"
 notify:
   cooldown_sessions: 0
   cmd: ["echo p={{project}} s={{session}} st={{step}} r={{reason}} >> rlt/state/ctx.txt"]

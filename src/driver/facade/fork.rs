@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use super::{Fatal, Relentless};
+use crate::driver::locked::Locked;
 use crate::core::calls::CallRecord;
 use crate::git::git;
 use crate::lanes::join::{self, Joined};
@@ -142,10 +143,9 @@ impl Relentless {
     /// The worktree is made at the fork's first call, so forking many items and running a few at a time makes a few
     /// worktrees at a time. This instance must have attempted what it staged (a fork starts from what the run has kept), and the
     /// project must be a git repository without uncommitted changes. A fork is named by the number its call has in the run's
-    /// ledger, so a resumed run finds its forks again: `fork` and `merge` take `&mut self` so that they happen in the order
-    /// the driver's code has.
-    pub fn fork(&mut self) -> Result<Relentless, Fatal> {
-        let _call = self.enter();
+    /// ledger, so a resumed run finds its forks again: they must happen in the order the driver's code has.
+    pub fn fork(&self) -> Result<Relentless, Fatal> {
+        let _call = self.call();
         let started = self.ready()?;
         self.operator_check(started)?;
         if self.unattempted_span().is_some() {
@@ -213,12 +213,13 @@ impl Relentless {
         fork.user_settings = self.user_settings;
         fork.user_env = self.user_env.clone();
         fork.system_prompt = self.system_prompt.clone();
-        fork.vars = self.vars.clone();
-        fork.fork_seed = self.fork_seed.clone();
+        fork.vars = Locked::new(self.vars.borrow().clone());
+        fork.fork_seed = Locked::new(self.fork_seed.borrow().clone());
         fork.named = self.named.clone();
+        fork.folder = self.folder.clone();
         fork.lane = Some((services, name.clone()));
         fork.fork_of = Some(ForkOf {
-            root, root_project: project, name, lane, base, parent_dir: parent, seed: self.fork_seed.clone(),
+            root, root_project: project, name, lane, base, parent_dir: parent, seed: self.fork_seed.borrow().clone(),
             made: OnceLock::new(), merged: AtomicBool::new(false), settled: AtomicBool::new(false),
         });
         fork
@@ -228,8 +229,8 @@ impl Relentless {
     /// returns the merge commit. Both this instance and the fork must have attempted what they staged. A conflict is aborted and
     /// comes back as [`Fatal::Conflict`]: this instance is as it was, and the fork's branch is kept for the operator. A fork
     /// that is dropped instead of merged is discarded.
-    pub fn merge(&mut self, fork: Relentless) -> Result<String, Fatal> {
-        let _call = self.enter();
+    pub fn merge(&self, fork: Relentless) -> Result<String, Fatal> {
+        let _call = self.call();
         let started = self.ready()?;
         self.operator_check(started)?;
         let Some(of) = fork.fork_of.as_ref().filter(|f| f.parent_dir == self.dir) else {

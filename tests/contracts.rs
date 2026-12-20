@@ -1,6 +1,6 @@
 //! Contracts at run time on the three paths that run an atom: the loop engine (`rlt run` of a loop-shaped file, a fake
 //! `claude` that writes `src/lib.txt` and an ignored `build.log`), the runner (`rlt run` of a process-shaped
-//! file of script atoms) and the Rust interpreter (`Relentless::run_workflow` with function atoms). Each path: a
+//! file of script atoms) and the Rust interpreter (`Workflow::run` of script atoms). Each path: a
 //! precondition that does not hold keeps the atom from running; a write outside `writes` fails the atom (inside, and
 //! ignored files, pass; no `writes`, no check); an atom's invariant holds beside the run's.
 
@@ -209,26 +209,28 @@ fn repo() -> tempfile::TempDir {
     d
 }
 
-/// A function atom that writes `file` and is met.
-fn writer(file: &'static str, contract: Contract) -> Workflow {
-    func(file, contract, move |rlt| {
-        write(rlt.dir(), file, "x\n");
-        Ok(true)
-    })
+/// A script atom that writes `file` and is met.
+fn writer(file: &str) -> Workflow {
+    script(&format!("mkdir -p \"$(dirname {file})\" && echo x > {file}")).id(file)
 }
 
-fn writes(globs: &[&str]) -> Contract {
-    Contract { writes: Some(globs.iter().map(|g| g.to_string()).collect()), ..Contract::default() }
+/// Whether `w` was met on the run current here.
+fn met(w: Workflow) -> bool {
+    match w.run() {
+        Ok(()) => true,
+        Err(Fatal::Unmet(_)) => false,
+        Err(e) => panic!("{e}"),
+    }
 }
 
 #[test]
 fn the_interpreter_holds_an_atom_to_its_writes() {
     let d = repo();
-    let mut rlt = Relentless::open(d.path()).unwrap();
-    assert!(rlt.run_workflow(&writer("src/a.rs", writes(&["src/**"]))).unwrap(), "inside its writes");
-    assert!(!rlt.run_workflow(&writer("docs/b.md", writes(&["src/**"]))).unwrap(), "outside: unmet");
-    assert!(rlt.run_workflow(&writer("c.log", writes(&["src/**"]))).unwrap(), "an ignored file is no write");
-    assert!(rlt.run_workflow(&writer("d.txt", Contract::default())).unwrap(), "no writes: no check");
+    let _rlt = Relentless::open(d.path()).unwrap().enter();
+    assert!(met(writer("src/a.rs").writes("src/**")), "inside its writes");
+    assert!(!met(writer("docs/b.md").writes("src/**")), "outside: unmet");
+    assert!(met(writer("c.log").writes("src/**")), "an ignored file is no write");
+    assert!(met(writer("d.txt")), "no writes: no check");
 }
 
 /// An invariant condition met at an atom's start that its work breaks makes the atom unmet; once broken, it holds nothing.
@@ -236,9 +238,9 @@ fn the_interpreter_holds_an_atom_to_its_writes() {
 fn the_interpreter_holds_an_atoms_invariant() {
     let d = repo();
     let clean = Evaluator::native("clean", |ctx| Evaluation::binary(!ctx.dir().join("dirt").exists()));
-    let mut rlt = Relentless::open(d.path()).unwrap().evaluators([clean]);
-    let keep = || Contract { invariant: Some(Invariant { conditions: vec!["clean".into()], ..Invariant::default() }), ..Contract::default() };
-    assert!(rlt.run_workflow(&writer("tidy", keep())).unwrap(), "`clean` stays met");
-    assert!(!rlt.run_workflow(&writer("dirt", keep())).unwrap(), "the atom broke `clean`");
-    assert!(rlt.run_workflow(&writer("more", keep())).unwrap(), "not met at its start: nothing to keep");
+    let _rlt = Relentless::open(d.path()).unwrap().evaluators([clean]).enter();
+    let keep = || Invariant { conditions: vec!["clean".into()], ..Invariant::default() };
+    assert!(met(writer("tidy").invariant(keep())), "`clean` stays met");
+    assert!(!met(writer("dirt").invariant(keep())), "the atom broke `clean`");
+    assert!(met(writer("more").invariant(keep())), "not met at its start: nothing to keep");
 }

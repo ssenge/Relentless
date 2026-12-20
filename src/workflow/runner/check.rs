@@ -165,9 +165,6 @@ impl Ctx<'_> {
     }
 
     fn agent(&mut self, s: &Node, at: &str, in_each: bool) {
-        if self.process.roles.is_none() {
-            self.out.push(format!("{at}: an agent atom needs the workflow's `roles`"));
-        }
         let prompt = s.prompt.clone().unwrap_or_else(|| format!("{}/{}.md", self.process.dirs.prompts, s.id));
         self.file(at, "prompt", &prompt, &[]);
         match &s.review {
@@ -265,9 +262,6 @@ impl Ctx<'_> {
     }
 
     fn exam(&mut self, s: &Node, at: &str, in_each: bool) {
-        if self.process.roles.is_none() {
-            self.out.push(format!("{at}: an exam atom needs the workflow's `roles`"));
-        }
         self.checks(at, &s.checks, in_each);
         if s.checks.iter().any(|c| c.yield_after().is_some()) {
             self.out.push(format!("{at}: `yield_after` is for an agent atom's checks: an exam atom has no open points of its own"));

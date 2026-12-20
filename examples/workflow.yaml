@@ -19,17 +19,18 @@
 # ⛔ REV 5 = THE OWNER SIMPLIFICATION (2026-08-04, RUST_API §14.14): per-entry `if:` and per-evaluator
 # `attempt:`/`when:` are CUT from YAML. "Only simple loops, all evaluators run after every atom, then
 # attempting — everything more complex is the Rust API." The walk is a plain dispatch loop; `until:` +
-# `max:` and per-evaluator `timeout:` survive; the word "attempt" now means ONLY `rlt.attempt()`.
+# `max:` and per-evaluator `timeout:` survive; the word "attempt" means ONLY keeping or rolling back work.
 #
 # ═══ WHAT THIS FILE IS, EXACTLY (HANDOFF §4c, D1) ═════════════════════════════════════════════
 # THIS FILE IS THE YAML PATH'S CONFIGURATION, AND NOTHING ELSE. **A RUST DRIVER NEVER READS IT.**
 #
 # The two paths are INDEPENDENT. The YAML path reads a workflow file. The Rust path configures in Rust:
 #
-#     let rlt = Relentless::open(".")?
+#     let rlt = Relentless::open_with(".", Opts::default())?
 #         .limits(Limits { tokens: Some(40_000_000), cost: None,
 #                          sessions: Some(400), wall_time: Some(12.0 * 3600.0), work_time: None })
-#         .on_regression(OnRegression::Annotate);
+#         .on_regression(OnRegression::Annotate)
+#         .enter();
 #
 # (Corrected in rev 6, two ways. There is NO `.abort_if()` on the Rust path — a driver has evaluators
 # and `if`, and writing the same logic twice, once in Rust and once in a mini-language, is what that
@@ -65,14 +66,13 @@
 # The term's nodes (an atom's name, `until` + `max` + `do`) are SERDE FIELDS, NOT A GRAMMAR. So
 # `src/core/sequence.rs` — ~14K of hand-written lexer + parser for `worker x3` and
 # `if stalled then reconsider` — is DELETED, not rewritten. What replaces it is serde derives over
-# a Vec of small structs, plus a ~30-line linear walk that calls the SAME `rlt.run()` primitive
-# the Rust driver calls.  ONE EXECUTION PRIMITIVE, TWO DRIVERS OVER IT.
+# a Vec of small structs, plus a ~30-line linear walk that calls the SAME session primitive
+# a Rust agent atom runs on.  ONE EXECUTION PRIMITIVE, TWO DRIVERS OVER IT.
 #
-# And the atoms below deserialize into the SAME shape the Rust builder produces —
-# `Atom::template().create("fix").model(..)` and `fix: { model: .. }` land on identical values.
-# (The constructor is `create`, not `named`: a template is INSTANTIATED, not renamed, and it
-# survives being created from. Rev 6 corrected the spelling.) That is why the two paths cannot
-# drift: there is no second definition of what an atom is.
+# And an atom of a term is the SAME value in Rust and in a file — `agent("…").id("fix").worker(Role::agent("claude")
+# .model(..))` and `agent: { id: fix, worker: { agent: claude, model: .. } }` are one `Workflow`, every key a builder
+# method of the same name (`tests/symmetry.rs`). That is why the two paths cannot drift: there is no second definition
+# of what an atom is.
 # ══════════════════════════════════════════════════════════════════════════════════════════════
 #
 # `stop::` (the whitelisted condition evaluator, `src/core/stop/mod.rs`) STAYS — the top-level `until`,
@@ -147,7 +147,7 @@ atoms:
 
   # The next three atoms touch real source. Each one repeats `isolation` + `readonly` because the
   # single `defaults:` block holds one family only. In Rust these are
-  # three `.create()` calls off one `sandboxed` template. See gap (8).
+  # three calls of one `sandboxed` function. See gap (8).
   implement:
     isolation: sandbox             # under THIS tier the WORKER gets: `rlt/private/` carved out of
                                    # its writable cwd with no knob (SHIPPED, isolation/mod.rs), plus
@@ -191,11 +191,11 @@ atoms:
 # evaluator run is being named in an expression (see the run-set note above `workflow:`).
 #
 # ⛔ REV 5: THE EVALUATOR-LEVEL `attempt:` IS CUT (owner, 2026-08-04 — RUST_API §14.14), and with it the
-# old "two meanings of attempt" hazard: **"attempt" now means ONLY `rlt.attempt()`** (the Rust git control).
+# old "two meanings of attempt" hazard: **"attempt" means ONLY keeping or rolling back work**.
 # ALL run-set evaluators run after every verified atom — which is what the shipped engine already does —
 # and the per-atom keep/rollback attempt follows. The "final exam" pattern (cheap evaluators stop the
-# expensive one running) is exclusively a Rust-path feature: `rlt.evaluate(&tests).met() &&
-# rlt.evaluate(&load).met()` short-circuits, so `&&` IS the decision.
+# expensive one running) is exclusively a Rust-path feature: `tests.met()? && load.met()?`
+# short-circuits, so `&&` IS the decision.
 #
 # THE ACCEPTED COST, VISIBLE RIGHT HERE: `load_ok` is ~40 min of synthetic load and now runs after
 # EVERY verified atom — across ~20 cycles that is ~40 HOURS where the Rust sample spends ~40 minutes.
@@ -282,7 +282,7 @@ workflow:
   until: tests_pass AND lint_clean AND load_ok AND p99_ok
   do:
     seq:
-      - { until: survey_good.value >= 85, max: 3, do: survey }
+      - { until: survey_good >= 85, max: 3, do: survey }
       - { until: spec_sound, max: 2, do: spec }
       - implement
       - { until: tests_pass AND lint_clean, max: 8, do: fix }
@@ -337,41 +337,19 @@ workflow:
 #              the driver author may halt the run, and in YAML there is no driver author separate
 #              from the config the worker can see. The worker can never block the run.
 #     CONSEQUENCE for this workflow, and it is the sharpest one on this list: the Rust sample calls
-#     `rlt.block("rate limiter is green and ready to tag. Approve the release?")` before it ships.
+#     `block("rate limiter is green and ready to tag. Approve the release?")` before it ships.
 #     This file CANNOT wait for that approval. It ships unattended — or you end `until` one atom
 #     short of shipping and tag by hand. Additionally, the Rust sample's three `ask` sites carry
 #     three DIFFERENT messages (survey thin / build did not converge / performance attempt failed);
 #     `notify_if: stalled` fires one templated `{{reason}}` for all of them.
 #
-# (7) NO CONTROL OVER *WHEN* THE KEEP-OR-ROLLBACK DECISION HAPPENS.  This is `rlt.attempt()`
-#     (HANDOFF §4c, D2). Since rev 5 there is no naming hazard left: the evaluator-level `attempt:` field
-#     was cut (owner, 2026-08-04), so "attempt" means exactly this — whether WORK LANDS.
-#       RUST:  `rlt.run()` ALWAYS STAGES — every session is committed on its own branch and the
-#              span accumulates, nothing merges. The driver then calls `rlt.attempt()?` at a moment it
-#              chooses, and rlt decides keep-or-rollback over ALL evaluations consulted since the last
-#              attempt, applying `on_regression`. The driver says WHEN; the policy says WHAT.
-#       YAML:  the walk attempts after EVERY verified atom, automatically. There is no field for it and
-#              no way to widen or narrow the span. (This file's span is therefore always one atom.)
-#     WHICH IS BETTER FOR WHICH CASE — the honest answer is that YAML's automatic attempt is right most
-#     of the time:
-#       · AUTOMATIC (YAML) WINS when each atom is independently good-or-bad — a build-test-fix loop
-#         like this one. Gating per atom gives the tightest possible blast radius: a bad `fix`
-#         session is discarded immediately and never contaminates the next. It also needs no
-#         discipline: there is no line to forget.
-#       · EXPLICIT (RUST) WINS when a UNIT OF WORK SPANS SEVERAL STEPS AND IS ONLY EVALUATORABLE AT THE
-#         END — the migration case. `implement` alone leaves the tree red BY DESIGN and `fix` makes
-#         it green; verified per atom, `implement` looks like a regression and a `rollback` policy
-#         throws away the half that was correct, then the loop redoes it and livelocks. One
-#         `rlt.attempt()` after `fix` evaluators the pair as one thing, which is what it is.
-#         (This is the same asymmetry that made `on_regression: annotate` the default: a regression
-#         is sometimes the necessary local minimum. YAML's answer is to never roll back; Rust's is
-#         to widen what "the change" means.)
-#     CONSEQUENCE for THIS workflow: none — every atom here is independently evaluatorable, which is
-#     part of why it fits YAML. Cost of the Rust version: an unattempted span is a NO-OP, so a driver
-#     that forgets `rlt.attempt()` advances base never. rlt does not guess — it neither auto-merges
-#     (it must not make a call it was not given) nor auto-rolls-back (discarding an overnight run
-#     over a late regression is far worse than keeping it); it prints the branch and the one
-#     `git merge` command that lands it. YAML cannot have that bug at all.
+# (7) NO SPAN WIDER THAN ONE ATOM.  In Rust as here, every atom is an attempt of its own: kept when it is met and
+#     nothing regressed, else rolled back. Rust can widen it: `attempt(implement >> fix)` is ONE attempt of the pair,
+#     which is what a unit of work that is only evaluable at its end needs (`implement` alone leaves the tree red BY
+#     DESIGN, `fix` makes it green; verified per atom, `implement` looks like a regression and a `rollback` policy throws
+#     away the half that was correct). The loop shape has no `attempt` (the process shape neither).
+#     CONSEQUENCE for THIS workflow: none — every atom here is independently evaluable, which is part of why it fits
+#     YAML. A per-atom attempt is the tightest blast radius: a bad `fix` session never contaminates the next.
 #
 # (8) STEP TEMPLATES — ONE `defaults:` BLOCK IS NOT ENOUGH.  Rust has two families here, `reading`
 #     and `sandboxed`, and could have as many as the workflow has kinds of atom. Merge rules there:
@@ -381,15 +359,15 @@ workflow:
 #     re-state `agent` and `effort` to escape it, and `implement`/`fix`/`harden` each REPEAT
 #     `isolation: sandbox` and `readonly: [tests/, rlt/evaluators/]` — three copies of one protection.
 #     What is lost is not the typing, it is the ACCUMULATION: in Rust a derived atom cannot silently
-#     drop a `readonly` its template set, so a fourth sandboxed atom is safe by construction. Here,
+#     drop a `readonly` its family function set, so a fourth sandboxed atom is safe by construction. Here,
 #     a fourth sandboxed atom that forgets the `readonly:` line can delete tests, and nothing warns.
 #     `defaults:` overrides; it does not accumulate. If ONE thing on this list should be fixed in
 #     the YAML schema, it is this one — note that (7) explicitly is NOT: automatic attempting is the
 #     right default, not a missing feature.
 #     AND THE SECOND-ORDER COST, visible at `spec:` above: because there is exactly one `defaults:`,
 #     every atom that does not belong to its family has to ESCAPE it, and escaping needs an opt-out
-#     value (`model: ""`) rather than simply not opting in. Rust has no such problem — `Atom::new`
-#     starts from nothing and `Atom::template()` families are opted INTO — so this whole class of
+#     value (`model: ""`) rather than simply not opting in. Rust has no such problem — `agent(..)`
+#     starts from nothing and a family is a function it is opted INTO (`fn sandboxed(..) -> Workflow`) — so this whole class of
 #     bug (clear-a-default) does not exist on that path. That is a real difference, not a spelling.
 #
 # ── WHAT YAML KEEPS, which is most of it ─────────────────────────────────────────────────────
