@@ -290,7 +290,7 @@ pub(super) fn exec(p: &Proc, step: &Node, item: Option<Item>) -> Result<(), Fata
     let reached = p.reaches(&ctx);
     if reached {
         p.precondition(&ctx)?;
-        p.commands(&ctx, &step.pre)?;
+        p.commands(&ctx, &step.before)?;
     }
     let done = kind(p, &ctx);
     if let (Err(_), Some(command)) = (&done, &step.on_fail) {
@@ -300,7 +300,7 @@ pub(super) fn exec(p: &Proc, step: &Node, item: Option<Item>) -> Result<(), Fata
     }
     done?;
     if reached {
-        p.commands(&ctx, &step.post)?;
+        p.commands(&ctx, &step.after)?;
     }
     Ok(())
 }

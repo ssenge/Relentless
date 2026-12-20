@@ -77,7 +77,7 @@ workflow:
         - agent:
             id: construct
             name: Construct
-            prompt_file: prompts/construct.md
+            prompt: prompts/construct.md
             postcondition: ["evaluators/unit.sh {{ item }}", { run: evaluators/all-built.sh, when: last, name: all-built }]
             sections: [{ text: "## Your unit\n\n```yaml\n{{ item.yaml }}```" }]
             constraints: "Only files matching {{ item.scope }} may change."

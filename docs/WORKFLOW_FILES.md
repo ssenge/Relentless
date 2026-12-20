@@ -22,7 +22,7 @@ workflow:
   - until: "tests AND readability >= 80"
     max: 3
     do:
-      agent: { prompt_file: "prompts/fix.md", writes: ["add.py"] }
+      agent: { prompt: "prompts/fix.md", writes: ["add.py"] }
   - gate: { question: "Approve the change to add.py?" }
 ```
 
@@ -122,7 +122,7 @@ go with it.
 | `condition: { id, … }` | — | a condition a human makes true outside the run (the run records it and goes on) |
 | `exam: { id, examinee, answers, grader, repairer, rounds, … }` | — | an examinee answers, a grader grades, a repairer repairs |
 | `skip: { id, name }` | — | a place kept in the order, not run (planned work) |
-| `seq: [terms]` | `id`, `name`, `pre`, `post`, `meta`, `reads` | the terms in order; with an `id` and a `name`, a **phase**. At `workflow:`, its `reads` are what the workflow reads from outside it (a human's files, the project as it is) |
+| `seq: [terms]` | `id`, `name`, `before`, `after`, `meta`, `reads` | the terms in order; with an `id` and a `name`, a **phase**. At `workflow:`, its `reads` are what the workflow reads from outside it (a human's files, the project as it is) |
 | `until: <condition>` | `do` (required), `max` | `do` again and again until the condition holds, at most `max` times |
 | `when: <condition(s)>` | `do` (required), `otherwise` | `do` when the condition holds, else `otherwise` (or nothing) |
 | `choice: [terms]` | `until` | the terms in order, each try an attempt, until one meets its condition |
@@ -132,7 +132,7 @@ go with it.
 | `import: <module>.<export>` | `with`, `slots` | an export of a module the file declares, where the node stands ([Modules](#modules)) |
 
 A node with no head or two heads, a key that does not go with its head and a missing `do` are each refused at the node's
-path (`workflow.do.seq[1]: `max` doesn't go with `seq` (it takes `id`, `name`, `pre`, `post`, `meta`)`).
+path (`workflow.do.seq[1]: `max` doesn't go with `seq` (it takes `id`, `name`, `before`, `after`, `meta`)`).
 
 **Atoms carry a contract** — keys of the atom's own body:
 
@@ -146,9 +146,9 @@ path (`workflow.do.seq[1]: `max` doesn't go with `seq` (it takes `id`, `name`, `
 | `max: n` | an agent's (or exam's) own bound: the rounds of work until its postcondition holds |
 
 An **agent atom** further takes `id`, `name`, `role` (a role under `roles:`), `worker: { agent, model, effort }`, `critic`
-(`false`, `true` or a role), `prompt` (text) or `prompt_file`, `role_prompt` or `role_prompt_file`, `review` (`true`:
+(`false`, `true` or a role), `prompt` and `role_prompt` (a file, one word ending in `.md`, or the text), `review` (`true`:
 `<dirs.reviews>/<id>-review.md`, or a path), `sections`, `constraints`, `note`, `tools`, `first`, `retry`, `timeout`,
-`worker_args`, `state`, `stage_only`, `isolation`, `image`, `readonly`, `writable`, `deny`, `pre`, `post`, `quality`,
+`worker_args`, `state`, `stage_only`, `isolation`, `image`, `readonly`, `writable`, `deny`, `before`, `after`, `quality`,
 `on_fail`, `meta`. Which of them an engine runs is listed under each shape below.
 
 **A condition** is an expression in the [condition language](#the-condition-grammar) — evaluator names with `AND`/`OR`/
@@ -898,8 +898,7 @@ isolation_policy:                  # run-level confinement beyond the tier
 |---|---|---|
 | `worker_args` | `[]` | extra flags passed **verbatim** to the worker CLI — the sandbox constraint. Inheritable so you set it once. |
 | `state` | `state/STATE.md` | the forward-advice file (see [State](#state-and-memory)) — under `rlt/state/` (gitignored), resolved against the project's `rlt/`. |
-| `role_prompt` | none | generic **role** framing composed *above* an atom's `prompt:`. Inheritable; an atom may override it. |
-| `role_prompt_file` | none | `role_prompt` read from a **file** ([Prompts from files](#prompts-from-files--prompt_file-role_prompt_file)). An alternative to `role_prompt` — set one. |
+| `role_prompt` | none | generic **role** framing composed *above* an atom's `prompt:`: a file (one word ending in `.md`) or the text ([Prompts](#prompts--a-file-or-the-text)). Inheritable; an atom may override it. |
 | `isolation` | `none` | `none` \| `sandbox` \| `container` — blast-radius jail (below). Inheritable; an atom may override. |
 | `image` | `alpine:3.20` | the image an `isolation: container` atom runs in — the atom's agent CLI runs inside it, so it must follow the [image contract](#the-container-tier-runs-the-agent) (reference images: `docker/claude`, `docker/codex`). Inert on every other tier. |
 | `retry` | 3 tries | how a worker session that failed for no fault of the work is [tried again](#retries-and-timeouts): `{ attempts, backoff, on }`, or `false`. An atom may override. |
@@ -915,10 +914,8 @@ not interpretable yet, an unknown key as unknown):
 | `role` | `worker` | the [role](#roles) the atom runs on: its agent, model and effort — a different **vendor** is the strongest perspective diversity; grunt work on a cheap model, the step-back on a strong one. |
 | `worker_args` | `defaults.worker_args` | |
 | `state` | `defaults.state` | |
-| `role_prompt` | `defaults.role_prompt` | generic **role** framing composed **above** the atom's `prompt:` (e.g. `reconsider`'s "step back — assume the current approach is wrong"). Text only: which agent runs is `role:`. |
-| `role_prompt_file` | `defaults.role_prompt_file` | `role_prompt` from a file. The role pair inherits **as a pair**: an atom naming either key replaces both of the defaults'. |
-| `prompt` | none | **ADDITIVE** to the composed prompt, never replacing it. |
-| `prompt_file` | none | `prompt` read from a **file** (below). An alternative to `prompt` — set one. |
+| `role_prompt` | `defaults.role_prompt` | generic **role** framing composed **above** the atom's `prompt:` (e.g. `reconsider`'s "step back — assume the current approach is wrong"): a file or the text. Which agent runs is `role:`. |
+| `prompt` | none | the atom's task, **ADDITIVE** to the composed prompt, never replacing it: a file (one word ending in `.md`) or the text ([below](#prompts--a-file-or-the-text)). |
 | `retry` | `defaults.retry` | this atom's [retry policy](#retries-and-timeouts), or `false`. |
 | `timeout` | `defaults.timeout` | the longest one try of this atom's worker session may run. |
 | `stage_only` | `false` | `true` ⇒ no evaluators run after this atom, so nothing merges — the work **stages** (below). |
@@ -928,22 +925,21 @@ not interpretable yet, an unknown key as unknown):
 | `writable` | `[]` | paths subtracted from this atom's `readonly` (exact match). Never touches the protected paths. |
 | `invariant.protected` | `[]` | MORE protected paths for this atom, **unioned** with the run's `invariant.protected`. Nothing subtracts from it. |
 
-#### Prompts from files — `prompt_file`, `role_prompt_file`
+#### Prompts — a file or the text
 
-A prompt kept in its own file is reviewed and diffed as a document, and can be shared with other
-tooling, instead of living as a YAML string:
+ONE key each, `prompt` and `role_prompt`: a value that is **one word ending in `.md`** names a file (relative to the
+workflow file's folder, or absolute); anything else is the prompt's text (`"Update README.md"` has a space: text). A
+prompt kept in its own file is reviewed and diffed as a document, and can be shared with other tooling:
 
 ```yaml
 defaults:
-  role_prompt_file: "roles/worker.md"          # relative to the workflow file's folder — or an absolute path
+  role_prompt: "roles/worker.md"          # relative to the workflow file's folder — or an absolute path
 atoms:
-  implement: { prompt_file: "prompts/implement.md" }
-  review: { role_prompt_file: "roles/reviewer.md", prompt: "Review the last change." }
+  implement: { prompt: "prompts/implement.md" }
+  review: { role_prompt: "roles/reviewer.md", prompt: "Review the last change." }
 ```
 
-- **One form per key.** Naming `prompt` and `prompt_file` (or `role_prompt` and `role_prompt_file`)
-  in the same block is a startup error, located at the `…_file` key, and so is a file that cannot be
-  read. `rlt check` lists both.
+- **A file that cannot be read** is a startup error, located at its key; `rlt check` lists it.
 - **Read at every session start.** The text is read when the session's brief is composed, so an edit
   applies from the next session — no restart. A file that has gone missing mid-run ends the run with
   an `error`: a brief without its task would send the worker off on the wrong work.
@@ -953,8 +949,8 @@ atoms:
 - The brief is **the same** as with the inline keys: the file's text is used exactly as an inline
   string would be.
 
-In Rust an atom's task file is `agent("prompts/implement.md")` (a path ending in `.md`),
-and for its role: `.role_prompt_file("roles/tester.md")` (or `.role_prompt(text)`).
+In Rust the same value: `agent("prompts/implement.md")` or `agent("Implement the spec.")`, and
+`.role_prompt("roles/tester.md")`.
 
 **`stage_only` atoms stage.** Nothing was verified, so nothing merges; the work stays on the session
 branch and the **next verified atom attempts the whole span** — pass ⇒ the span merges, a regression ⇒ the
@@ -2487,7 +2483,7 @@ author lives in `rlt/state/`.
   exactly that sanitizing.
 - **`rlt/private/state.json`** — the live scoreboard snapshot (the TUI, `rlt serve`, `/rlt:status` read it).
 - **`rlt/private/evaluations.jsonl`** — the append-only, safety-critical ATTEMPT record.
-- **`rlt/private/prompts.jsonl`** — per session, the SHA-256 of every [prompt file](#prompts-from-files--prompt_file-role_prompt_file)
+- **`rlt/private/prompts.jsonl`** — per session, the SHA-256 of every [prompt file](#prompts--a-file-or-the-text)
   its brief was read from. Private because it is the audit trail of what the worker was told.
 - **`rlt/private/evidence/`** — the files each evaluation cited, kept after its evaluator ran
   ([Evidence](#evidence--what-rlt-keeps)). Private because an evaluation CITES them: a worker able to swap
@@ -2796,8 +2792,8 @@ workflow:
   seq:
   - id: build
     name: Build
-    pre: [scripts/index.sh]           # when the run enters the phase
-    post: [scripts/seal.sh]           # when it leaves it
+    before: [scripts/index.sh]           # when the run enters the phase
+    after: [scripts/seal.sh]            # when it leaves it
     seq: [ … ]                        # its atoms
 ```
 
@@ -2806,7 +2802,7 @@ Every atom has an `id` and optionally a `name`, and takes:
 | key | meaning |
 |---|---|
 | `deny` | write-deny entries: a name of the top-level `deny:` or a glob |
-| `pre`, `post` | commands before the atom and after it is done (neither for a skipped atom or one before `--from`); a failure fails the atom |
+| `before`, `after` | commands before the atom and after it is done (neither for a skipped atom or one before `--from`); a failure fails the atom |
 | `reads`, `writes` | what it reads and writes (git pathspecs, `{{ item }}` filled in per item): after a re-entry, an atom whose read set didn't change is [refreshed](#re-entry-and-refresh); the hooks get its `writes` |
 | `constraints` | text for the repair's brief when this atom fails, beside the atom's rubric |
 | `meta` | free-form, ignored by rlt, handed through by `rlt show --list` (descriptions for docs and slides) and shown by `rlt show --overview`: a row per atom with a `meta`, a column per key (`--columns` chooses and orders them; `--only-with <key>` keeps the atoms that have it) |
@@ -2819,7 +2815,7 @@ decides); unmet: the atom is skipped, recorded with the reason. An atom before `
 | term | what runs | keys |
 |---|---|---|
 | `script` | a script: it does the work and gives the evaluation | `run` |
-| `agent` | an agent's task, its postcondition, its critic, through its tries | `prompt_file` (default `<dirs.prompts>/<id>.md`), `postcondition`, `review` (`true` = `<dirs.reviews>/<id>-review.md`, or a path), `max` (rounds, default 2), `sections`, `quality`, `on_fail`, `worker`, `critic`, `tools`, `first`, `note`, `retry`, `timeout` |
+| `agent` | an agent's task, its postcondition, its critic, through its tries | `prompt` (a file; default `<dirs.prompts>/<id>.md`), `postcondition`, `review` (`true` = `<dirs.reviews>/<id>-review.md`, or a path), `max` (rounds, default 2), `sections`, `quality`, `on_fail`, `worker`, `critic`, `tools`, `first`, `note`, `retry`, `timeout` |
 | `gate` | a human approves a document | `prepare`, `doc`, `question`, `owner`, `go_live` |
 | `each` | its `do` once per item of a file | `each: { file, list, items, key }`, `lanes`, `do` (an atom, or a `seq` of them) |
 | `par` | its items at once, as lanes | `par: [atoms]`, `lanes` (optional) |

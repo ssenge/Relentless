@@ -135,7 +135,7 @@ impl Proc {
     }
 }
 
-/// A command of the workflow file run for a phase (`pre`, `post`): made absolute, run in the project, its failure the
+/// A command of the workflow file run for a phase (`before`, `after`): made absolute, run in the project, its failure the
 /// reason the atom that starts the phase fails.
 pub fn run_plain(shared: &Shared, command: &str, phase: &str) -> Result<(), String> {
     let mut vars = shared.vars.clone();

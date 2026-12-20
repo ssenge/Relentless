@@ -148,10 +148,10 @@ impl Relentless {
         met
     }
 
-    /// The items in order, the phase's `pre` commands before them and its `post` commands after: the first unmet ends it.
+    /// The items in order, the phase's `before` commands before them and its `after` commands after: the first unmet ends it.
     fn term_seq(&self, head: &SeqHead, items: &[Workflow]) -> Result<bool, Fatal> {
         let name = head.id.as_deref().unwrap_or("seq");
-        if !self.term_commands(name, "pre", &head.pre)? {
+        if !self.term_commands(name, "before", &head.before)? {
             return Ok(false);
         }
         for item in items {
@@ -159,7 +159,7 @@ impl Relentless {
                 return Ok(false);
             }
         }
-        self.term_commands(name, "post", &head.post)
+        self.term_commands(name, "after", &head.after)
     }
 
     /// The body again while `c` does not hold, at most `max` times (none: until it holds or a ceiling ends the run).

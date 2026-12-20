@@ -410,8 +410,8 @@ pub struct ChoiceSpec {
 pub struct Phase {
     pub id: String,
     pub name: String,
-    pub pre: Vec<String>,
-    pub post: Vec<String>,
+    pub before: Vec<String>,
+    pub after: Vec<String>,
     pub meta: Option<serde_yaml::Value>,
     pub nodes: Vec<Node>,
 }
@@ -466,8 +466,8 @@ pub struct Node {
     pub precondition: Vec<String>,
     /// what must keep holding while it runs: the run's invariant and the atom's own, together
     pub invariant: crate::workflow::term::Invariant,
-    pub pre: Vec<String>,
-    pub post: Vec<String>,
+    pub before: Vec<String>,
+    pub after: Vec<String>,
     pub settings: Option<AtomSettings>,
     /// a text for the repair's brief when this atom fails
     pub constraints: Option<String>,

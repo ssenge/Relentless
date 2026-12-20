@@ -2,6 +2,6 @@
 atoms:
   hello:
     name: Say hello
-    prompt_file: prompts/hello.md          # in this module's folder
+    prompt: prompts/hello.md          # in this module's folder
     postcondition: [greeted]               # this module's evaluators/greeted.sh
     writes: [hello.txt]

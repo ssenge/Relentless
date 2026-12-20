@@ -80,7 +80,7 @@ impl Proc {
         Ok(true)
     }
 
-    /// Runs the commands of an atom's `pre` or `post`, each to its end: a failure fails the atom.
+    /// Runs the commands of an atom's `before` or `after`, each to its end: a failure fails the atom.
     pub fn commands(&self, ctx: &Ctx, list: &[String]) -> Result<(), Fatal> {
         for c in list {
             if let Err(e) = self.run_command(ctx, c) {

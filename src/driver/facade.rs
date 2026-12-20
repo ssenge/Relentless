@@ -1687,13 +1687,13 @@ impl Relentless {
     ///
     /// The base form. `options` is a **closed set**: it is recorded with the ask, so `rlt send
     /// answer` refuses anything not on the list and re-prints it, and this call cannot hand you a
-    /// value you did not offer. That boundary check is the reason `human_choose` exists next to
-    /// [`Relentless::human_input`], which cannot have one.
-    pub(crate) fn human_choose(&self, question: &str, options: &[&str]) -> Result<usize, Fatal> {
+    /// value you did not offer. That boundary check is the reason `gate_choose` exists next to
+    /// [`Relentless::gate_input`], which cannot have one.
+    pub(crate) fn gate_choose(&self, question: &str, options: &[&str]) -> Result<usize, Fatal> {
         let _call = self.call();
         if options.len() < 2 {
             return Err(Fatal::Other(anyhow::anyhow!(
-                "human_choose needs at least two options (got {}) — a question with one answer is not a question",
+                "gate_choose needs at least two options (got {}) — a question with one answer is not a question",
                 options.len()
             )));
         }
@@ -1706,12 +1706,12 @@ impl Relentless {
         })
     }
 
-    /// Ask a human a yes/no question. Sugar for a two-option [`Relentless::human_choose`].
+    /// Ask a human a yes/no question. Sugar for a two-option [`Relentless::gate_choose`].
     ///
     /// Carries most real usage, which is why it has a name: authorize a deploy, confirm a real-world
     /// change was made, hand a failed task over. A `false` is a legitimate outcome, not an error —
     /// the human said no, and a workflow that asked should handle it.
-    pub(crate) fn human_bool(&self, question: &str) -> Result<bool, Fatal> {
+    pub(crate) fn gate_bool(&self, question: &str) -> Result<bool, Fatal> {
         let _call = self.call();
         Ok(self.gate(AskCase::Bool, question, Some(vec!["yes".into(), "no".into()]))? == "yes")
     }
@@ -1724,8 +1724,8 @@ impl Relentless {
     /// ⛔ **Never route a secret through this.** The value would land in `asks.jsonl`, in the next
     /// session's `INSTRUCTIONS.md`, in `run.log`, and — because the bus is files on disk — in
     /// `rlt/private/bus/in/`. Ask the human to put the credential where credentials go and confirm
-    /// with [`Relentless::human_bool`] instead: **an answer may NAME a secret, never CONTAIN one.**
-    pub(crate) fn human_input(&self, question: &str) -> Result<String, Fatal> {
+    /// with [`Relentless::gate_bool`] instead: **an answer may NAME a secret, never CONTAIN one.**
+    pub(crate) fn gate_input(&self, question: &str) -> Result<String, Fatal> {
         let _call = self.call();
         self.gate(AskCase::Input, question, None)
     }

@@ -90,7 +90,7 @@ impl Proc {
     }
 
     /// One lane of a parallel `each`: the run's engine instance in the lane's worktree. It starts in `phase` (the phase
-    /// the run was in at the `each`: its `pre` commands ran once, not once per lane), leaves the evaluation cache the lanes
+    /// the run was in at the `each`: its `before` commands ran once, not once per lane), leaves the evaluation cache the lanes
     /// share alone, and ends only the processes its own steps left running; `begun`: the run had come to its `--from`, so the
     /// lane's steps run whatever `--from` names.
     pub fn new_lane(rlt: Relentless, run: Run, init: Init, (phase, begun): (Option<String>, bool)) -> Proc {
@@ -234,18 +234,18 @@ fn starting(shared: &Shared, flow: &Flow, name: &str) -> Result<(), String> {
     if let Some(p) = &previous {
         leaving(shared, flow, name, p)?;
     }
-    for c in phase_of(shared, &now).map(|p| p.pre.clone()).unwrap_or_default() {
+    for c in phase_of(shared, &now).map(|p| p.before.clone()).unwrap_or_default() {
         super::exec::run_plain(shared, &c, &now)?;
     }
     let commands = hook_commands(shared, &Scope::Phase(&now), When::Before);
     hooks::check(flow, name, &commands, &Scope::Phase(&now), When::Before, &|n| declared_evaluator(shared, n))
 }
 
-/// The phase `id` leaves: its after-hooks and its `post` commands.
+/// The phase `id` leaves: its after-hooks and its `after` commands.
 fn leaving(shared: &Shared, flow: &Flow, name: &str, id: &str) -> Result<(), String> {
     let commands = hook_commands(shared, &Scope::Phase(id), When::After);
     hooks::check(flow, name, &commands, &Scope::Phase(id), When::After, &|n| declared_evaluator(shared, n))?;
-    for c in phase_of(shared, id).map(|p| p.post.clone()).unwrap_or_default() {
+    for c in phase_of(shared, id).map(|p| p.after.clone()).unwrap_or_default() {
         super::exec::run_plain(shared, &c, id)?;
     }
     Ok(())

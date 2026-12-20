@@ -73,7 +73,7 @@ pub fn build(cfg: &RelentlessConfig, config_base: &Path, project: &Path) -> std:
         ));
     }
 
-    // `prompt_file` / `role_prompt_file`: one form per key, and a file that can be read.
+    // `prompt` / `role_prompt` lowered to a file: one that can be read.
     problems.extend(crate::core::prompts::problems(cfg, config_base));
 
     let named = run_set(cfg, driver, &mut problems);

@@ -35,7 +35,7 @@ fn main() -> Outcome {
 
 | | |
 |---|---|
-| `agent(prompt)` | an agent's work: a fresh session of the default agent (or its `role`, its `worker`). A path ending in `.md` is a prompt FILE in the workflow's folder, anything else the prompt's text |
+| `agent(prompt)` | an agent's work: a fresh session of the default agent (or its `role`, its `worker`). The workflow file's `prompt`: one word ending in `.md` is a FILE in the workflow's folder, anything else the prompt's text |
 | `script(command)` | a command in the project: met when it exits 0, what it wrote committed |
 | `gate(question)` | a human's decision: met on "yes". `gate(q).choose(&options)?` → the index of the option chosen, `gate(q).input()?` → a line of text |
 | `condition(check)` | a condition a human makes true outside the run: met when its check holds now |
@@ -58,11 +58,11 @@ fn main() -> Outcome {
 `.postcondition(check)`, `.invariant(inv)`, `.reads(globs)`, `.writes(globs)`), the run of an agent (`.max(n)`,
 `.role(name)`, `.worker(Role::agent("codex").model("…").effort("high"))`, `.isolation(Isolation::Sandbox)`, `.image(..)`,
 `.readonly(..)`, `.writable(..)`, `.tools(..)`, `.timeout(..)`, `.retry(..)`, `.state(..)`, `.role_prompt(..)`,
-`.role_prompt_file(..)`, …), its name (`.id(..)`, `.name(..)`), the commands around it (`.pre(..)`, `.post(..)`), a
+…), its name (`.id(..)`, `.name(..)`), the commands around it (`.before(..)`, `.after(..)`), a
 gate's `.doc(..)`, `.prepare(..)`, a combinator's companions (`.until(c)` on a `choice`, `.otherwise(w)`, `.keep_if(c)`,
 `.lanes(..)`, `.with(name, value)`, `.slots(..)`). A key that takes a list takes one (`.writes("add.py")`) or several
 (`.writes(["a.py", "b.py"])`). A key on a workflow it doesn't go with panics with the parser's words ("`writes` doesn't go
-with `seq`"). The keys given as a constructor's argument are an agent's `prompt`/`prompt_file`, a script's `run`, a
+with `seq`"). The keys given as a constructor's argument are an agent's `prompt`, a script's `run`, a
 gate's `question`, an exam's `examinee` and `grader`, and the body (`do`) of `until`/`when`/`each`.
 
 **Names** come from the files: an agent is named after its prompt file's stem (`prompts/fix.md` → `fix`), a script after
@@ -151,7 +151,7 @@ fn main() -> Outcome {
 | `rlt.fork()` `rlt.merge(fork)` | [forks](#forks-parallel-work) |
 
 An agent's prompt file is read at every session start and hashed into `rlt/private/prompts.jsonl`, like a loop's
-`prompt_file:`. `.retry(RetrySetting::…)` and `.timeout(Duration::from_secs(2700))` set how a session that failed for no
+`prompt:`. `.retry(RetrySetting::…)` and `.timeout(Duration::from_secs(2700))` set how a session that failed for no
 fault of the work (an overload, a dropped connection, a crash, a hang) is tried again
 ([WORKFLOW_FILES.md](WORKFLOW_FILES.md#retries-and-timeouts)). `.tools(["Bash", "Read", "Edit", "Write"])` limits a worker
 to these tools of its agent.

@@ -23,7 +23,7 @@ fn term(term: &str) -> Workflow {
 #[test]
 fn each_node_parses() {
     assert!(matches!(term("w"), Workflow::Ref(n) if n == "w"));
-    assert!(matches!(term("{ agent: { id: a, prompt_file: p.md, max: 2 } }"), Workflow::Agent(a) if a.max == Some(2)));
+    assert!(matches!(term("{ agent: { id: a, prompt: p.md, max: 2 } }"), Workflow::Agent(a) if a.max == Some(2)));
     assert!(matches!(term("{ script: { id: s, run: x.sh } }"), Workflow::Script(s) if s.run.as_deref() == Some("x.sh")));
     assert!(matches!(term("{ gate: { id: g, question: ok?, doc: d.md } }"), Workflow::Gate(g) if g.doc.as_deref() == Some("d.md")));
     assert!(matches!(term("{ condition: { id: c } }"), Workflow::Condition(_)));
@@ -99,7 +99,7 @@ fn the_loop_shape_lowers_onto_the_loop_engine() {
 /// as containers, a named atom by its name, the contract's keys as the atom's.
 #[test]
 fn a_process_shape_lowers_onto_the_process_runner() {
-    let f = parse("evaluators: { worked: { command: \"true\" } }\natoms: { named: { prompt_file: n.md } }\n\
+    let f = parse("evaluators: { worked: { command: \"true\" } }\natoms: { named: { prompt: n.md } }\n\
                    defaults: { max: 1, reads: [a] }\ntools: { run: t.sh, available: [codemod] }\n\
                    workflow:\n  seq:\n  - id: p\n    name: P\n    seq:\n    \
                    - { condition: { id: c } }\n    \

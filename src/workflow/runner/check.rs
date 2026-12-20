@@ -84,7 +84,7 @@ impl Ctx<'_> {
         if phase.nodes.is_empty() {
             self.out.push(format!("phase `{}`: no atoms", phase.id));
         }
-        for c in phase.pre.iter().chain(&phase.post) {
+        for c in phase.before.iter().chain(&phase.after) {
             self.command(&format!("phase `{}`", phase.id), c, false);
         }
         for step in &phase.nodes {
@@ -99,7 +99,7 @@ impl Ctx<'_> {
             self.out.push(format!("{at}: no name"));
         }
         self.keys(s, &at);
-        for c in s.pre.iter().chain(&s.post) {
+        for c in s.before.iter().chain(&s.after) {
             self.command(&at, c, in_each);
         }
         for w in s.when.iter().flat_map(|w| w.all()) {
@@ -130,7 +130,7 @@ impl Ctx<'_> {
         let set = |names: &[(&str, bool)]| -> Vec<String> {
             names.iter().filter(|(_, on)| *on).map(|(n, _)| (*n).to_string()).collect()
         };
-        let mine = set(&[("run", s.run.is_some()), ("prompt_file", s.prompt.is_some()), ("postcondition", !s.checks.is_empty()),
+        let mine = set(&[("run", s.run.is_some()), ("prompt", s.prompt.is_some()), ("postcondition", !s.checks.is_empty()),
                          ("review", s.review.is_some()), ("max", s.repairs.is_some()), ("sections", !s.sections.is_empty()),
                          ("quality", s.quality), ("on_fail", s.on_fail.is_some()), ("prepare", s.prepare.is_some()),
                          ("doc", s.doc.is_some()), ("question", s.question.is_some()), ("owner", s.owner.is_some()),
@@ -141,7 +141,7 @@ impl Ctx<'_> {
                          ("findings_ids", s.findings_ids.is_some()), ("dispute", s.dispute.is_some())]);
         let takes: &[&str] = match s.kind {
             Kind::Script => &["run"],
-            Kind::Agent => &["prompt_file", "postcondition", "review", "max", "sections", "quality", "on_fail"],
+            Kind::Agent => &["prompt", "postcondition", "review", "max", "sections", "quality", "on_fail"],
             Kind::Gate => &["prepare", "doc", "question", "owner", "go_live"],
             Kind::Each => &["each", "lanes", "do"],
             Kind::Par => &["lanes", "do"],

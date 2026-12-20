@@ -23,21 +23,6 @@ pub struct Contract {
     pub writes: Option<Vec<String>>,
 }
 
-impl Contract {
-    /// This contract with `condition` (the condition language: `tests_pass AND lint_clean`) added to its precondition.
-    pub fn pre(mut self, condition: impl Into<String>) -> Contract {
-        self.precondition.push(Condition(condition.into()));
-        self
-    }
-
-    /// This contract with `check` added to its postcondition: an evaluator's name (one given to the run, or a file of
-    /// `rlt/evaluators/`), else a command that is met when it exits 0.
-    pub fn post(mut self, check: impl Into<String>) -> Contract {
-        self.postcondition.push(Check::Command(check.into()));
-        self
-    }
-}
-
 /// What must keep holding: evaluators that stay met, numbers that must not get worse, no regression of what was met,
 /// and paths nobody changes.
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
@@ -85,14 +70,10 @@ pub struct AgentAtom {
     pub worker: Option<Role>,
     /// its critic: `false`, `true` or a role
     pub critic: Option<Critic>,
-    /// its task, as text
+    /// its task: a file (one word ending in `.md`, in the workflow's folder), else the text itself
     pub prompt: Option<String>,
-    /// its task, from a file
-    pub prompt_file: Option<String>,
-    /// the role's framing, as text
+    /// the role's framing: a file (one word ending in `.md`), else the text itself
     pub role_prompt: Option<String>,
-    /// the role's framing, from a file
-    pub role_prompt_file: Option<String>,
     /// the critic's rubric: `true` for the conventional file, or its path
     pub review: Option<Review>,
     /// more sections of its brief
@@ -132,10 +113,10 @@ pub struct AgentAtom {
     pub deny: Vec<String>,
     /// commands before it
     #[serde(default)]
-    pub pre: Vec<String>,
+    pub before: Vec<String>,
     /// commands after it
     #[serde(default)]
-    pub post: Vec<String>,
+    pub after: Vec<String>,
     /// held to the code-quality floor
     #[serde(default)]
     pub quality: bool,
@@ -165,9 +146,9 @@ pub struct ScriptAtom {
     #[serde(default)]
     pub deny: Vec<String>,
     #[serde(default)]
-    pub pre: Vec<String>,
+    pub before: Vec<String>,
     #[serde(default)]
-    pub post: Vec<String>,
+    pub after: Vec<String>,
     pub constraints: Option<String>,
     #[serde(default)]
     #[schemars(with = "Option<serde_json::Value>")]
@@ -201,9 +182,9 @@ pub struct GateAtom {
     #[serde(default)]
     pub deny: Vec<String>,
     #[serde(default)]
-    pub pre: Vec<String>,
+    pub before: Vec<String>,
     #[serde(default)]
-    pub post: Vec<String>,
+    pub after: Vec<String>,
     #[serde(default)]
     #[schemars(with = "Option<serde_json::Value>")]
     pub meta: Option<serde_yaml::Value>,
@@ -223,9 +204,9 @@ pub struct ConditionAtom {
     pub reads: Option<Vec<String>>,
     pub writes: Option<Vec<String>>,
     #[serde(default)]
-    pub pre: Vec<String>,
+    pub before: Vec<String>,
     #[serde(default)]
-    pub post: Vec<String>,
+    pub after: Vec<String>,
     #[serde(default)]
     #[schemars(with = "Option<serde_json::Value>")]
     pub meta: Option<serde_yaml::Value>,
@@ -262,9 +243,9 @@ pub struct ExamAtom {
     #[serde(default)]
     pub deny: Vec<String>,
     #[serde(default)]
-    pub pre: Vec<String>,
+    pub before: Vec<String>,
     #[serde(default)]
-    pub post: Vec<String>,
+    pub after: Vec<String>,
     pub constraints: Option<String>,
     #[serde(default)]
     #[schemars(with = "Option<serde_json::Value>")]
@@ -303,15 +284,14 @@ impl AgentAtom {
                   ("postcondition", !self.postcondition.is_empty()), ("invariant", self.invariant.is_some()),
                   ("reads", self.reads.is_some()), ("writes", self.writes.is_some()), ("max", self.max.is_some()),
                   ("role", self.role.is_some()), ("worker", self.worker.is_some()), ("critic", self.critic.is_some()),
-                  ("prompt", self.prompt.is_some()), ("prompt_file", self.prompt_file.is_some()),
-                  ("role_prompt", self.role_prompt.is_some()), ("role_prompt_file", self.role_prompt_file.is_some()),
+                  ("prompt", self.prompt.is_some()), ("role_prompt", self.role_prompt.is_some()),
                   ("review", self.review.is_some()), ("sections", !self.sections.is_empty()),
                   ("constraints", self.constraints.is_some()), ("note", self.note.is_some()), ("tools", self.tools.is_some()),
                   ("first", self.first.is_some()), ("retry", self.retry.is_some()), ("timeout", self.timeout.is_some()),
                   ("worker_args", self.worker_args.is_some()), ("state", self.state.is_some()), ("stage_only", self.stage_only),
                   ("isolation", self.isolation.is_some()), ("image", self.image.is_some()), ("readonly", !self.readonly.is_empty()),
-                  ("writable", !self.writable.is_empty()), ("deny", !self.deny.is_empty()), ("pre", !self.pre.is_empty()),
-                  ("post", !self.post.is_empty()), ("quality", self.quality), ("on_fail", self.on_fail.is_some()),
+                  ("writable", !self.writable.is_empty()), ("deny", !self.deny.is_empty()), ("before", !self.before.is_empty()),
+                  ("after", !self.after.is_empty()), ("quality", self.quality), ("on_fail", self.on_fail.is_some()),
                   ("meta", self.meta.is_some())];
         on.iter().filter(|(_, set)| *set).map(|(k, _)| *k).collect()
     }

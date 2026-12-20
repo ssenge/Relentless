@@ -79,7 +79,6 @@ fn loop_keys(f: &WorkflowFile) -> Vec<(&'static str, bool)> {
 fn defaults(d: &AtomDefaults, p: &mut Vec<Problem>) -> AtomSettings {
     foreign(p, ENGINE_PROCESS, &[("defaults.worker_args", d.worker_args.is_some()), ("defaults.state", d.state.is_some()),
                                  ("defaults.role_prompt", d.role_prompt.is_some()),
-                                 ("defaults.role_prompt_file", d.role_prompt_file.is_some()),
                                  ("defaults.isolation", d.isolation.is_some()), ("defaults.image", d.image.is_some())]);
     AtomSettings { worker: d.worker.clone(), critic: d.critic.clone(), repairs: d.max, inputs: d.reads.clone(), outputs: d.writes.clone(),
                    tools: d.tools.clone(), first: d.first.clone(), choice: None, note: d.note.clone(), retry: d.retry.clone(),
@@ -121,7 +120,7 @@ impl Lower<'_> {
 
     fn phase(&mut self, at: &str, head: &SeqHead, items: &[Workflow]) -> Phase {
         let id = head.id.clone().unwrap_or_default();
-        Phase { name: head.name.clone().unwrap_or_else(|| id.clone()), id, pre: head.pre.clone(), post: head.post.clone(),
+        Phase { name: head.name.clone().unwrap_or_else(|| id.clone()), id, before: head.before.clone(), after: head.after.clone(),
                 meta: head.meta.clone(), nodes: self.nodes(at, "seq", items) }
     }
 
@@ -268,7 +267,7 @@ impl Lower<'_> {
     }
 
     fn agent(&mut self, at: &str, a: &AgentAtom) -> Option<Node> {
-        const NOT: [&str; 11] = ["role", "prompt", "role_prompt", "role_prompt_file", "worker_args", "state", "stage_only", "isolation",
+        const NOT: [&str; 9] = ["role", "role_prompt", "worker_args", "state", "stage_only", "isolation",
                                  "image", "readonly", "writable"];
         let keys: Vec<(String, bool)> = a.keys().into_iter().map(|k| (format!("{at}.{k}"), NOT.contains(&k))).collect();
         foreign(&mut self.p, ENGINE_PROCESS, &keys);
@@ -278,28 +277,37 @@ impl Lower<'_> {
             (a.worker.clone(), a.critic.clone(), a.tools.clone(), a.first.clone(), a.note.clone(), a.retry.clone(), a.timeout);
         s.settings = (set != AtomSettings::default()).then_some(set);
         (s.prompt, s.review, s.repairs, s.sections, s.quality, s.on_fail) =
-            (a.prompt_file.clone(), a.review.clone(), a.max, a.sections.clone(), a.quality, a.on_fail.clone());
-        (s.constraints, s.deny, s.pre, s.post, s.meta) = (a.constraints.clone(), a.deny.clone(), a.pre.clone(), a.post.clone(), a.meta.clone());
+            (self.prompt_file(at, &a.prompt), a.review.clone(), a.max, a.sections.clone(), a.quality, a.on_fail.clone());
+        (s.constraints, s.deny, s.before, s.after, s.meta) = (a.constraints.clone(), a.deny.clone(), a.before.clone(), a.after.clone(), a.meta.clone());
         Some(s)
+    }
+
+    /// An agent atom's prompt as the runner takes it: a file; a prompt's text is not interpretable yet.
+    fn prompt_file(&mut self, at: &str, prompt: &Option<String>) -> Option<String> {
+        let (text, file) = crate::core::prompts::split(prompt);
+        if text.is_some() {
+            self.p.push(not_yet(&format!("{at}.prompt"), "a prompt's text on the runner (it takes a prompt file: one word ending in `.md`)"));
+        }
+        file
     }
 
     fn script(&mut self, at: &str, a: &ScriptAtom) -> Node {
         let mut s = self.base(at, &a.id, &a.name, Kind::Script, a.contract());
-        (s.run, s.constraints, s.deny, s.pre, s.post, s.meta) =
-            (a.run.clone(), a.constraints.clone(), a.deny.clone(), a.pre.clone(), a.post.clone(), a.meta.clone());
+        (s.run, s.constraints, s.deny, s.before, s.after, s.meta) =
+            (a.run.clone(), a.constraints.clone(), a.deny.clone(), a.before.clone(), a.after.clone(), a.meta.clone());
         s
     }
 
     fn gate(&mut self, at: &str, a: &GateAtom) -> Node {
         let mut s = self.base(at, &a.id, &a.name, Kind::Gate, a.contract());
         (s.question, s.doc, s.prepare, s.owner, s.go_live) = (a.question.clone(), a.doc.clone(), a.prepare.clone(), a.owner.clone(), a.go_live);
-        (s.deny, s.pre, s.post, s.meta) = (a.deny.clone(), a.pre.clone(), a.post.clone(), a.meta.clone());
+        (s.deny, s.before, s.after, s.meta) = (a.deny.clone(), a.before.clone(), a.after.clone(), a.meta.clone());
         s
     }
 
     fn condition(&mut self, at: &str, a: &ConditionAtom) -> Node {
         let mut s = self.base(at, &a.id, &a.name, Kind::Condition, a.contract());
-        (s.pre, s.post, s.meta) = (a.pre.clone(), a.post.clone(), a.meta.clone());
+        (s.before, s.after, s.meta) = (a.before.clone(), a.after.clone(), a.meta.clone());
         s
     }
 
@@ -311,7 +319,7 @@ impl Lower<'_> {
         (s.examinee, s.answers, s.grader, s.repairer, s.rounds) =
             (a.examinee.clone(), a.answers.clone(), a.grader.clone(), a.repairer.clone(), a.rounds);
         (s.fresh, s.findings_ids, s.dispute, s.repairs) = (a.fresh.clone(), a.findings_ids.clone(), a.dispute.clone(), a.max);
-        (s.constraints, s.deny, s.pre, s.post, s.meta) = (a.constraints.clone(), a.deny.clone(), a.pre.clone(), a.post.clone(), a.meta.clone());
+        (s.constraints, s.deny, s.before, s.after, s.meta) = (a.constraints.clone(), a.deny.clone(), a.before.clone(), a.after.clone(), a.meta.clone());
         s
     }
 

@@ -41,7 +41,7 @@ fn every_key_of_the_file_is_a_word_of_rust_and_back() {
 #[test]
 fn the_shared_keys_are_methods() {
     let _ = |w: Workflow, inv: Invariant| {
-        (w.clone().id("x").name("x").reads("x").pre("x").post("x").meta(serde_yaml::Value::Null).max(1).until("x"),
+        (w.clone().id("x").name("x").reads("x").before("x").after("x").meta(serde_yaml::Value::Null).max(1).until("x"),
          when("x", w.clone()).otherwise(w.clone()), attempt(w.clone()).keep_if("x"),
          import("m.e").with("k", "v").slots(Slots::default()), w.invariant(inv))
     };

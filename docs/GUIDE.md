@@ -393,10 +393,10 @@ workflow:
       - reconsider
 ```
 
-A long prompt does not have to live in the workflow file: `prompt_file: "prompts/reconsider.md"` (and
-`role_prompt_file:`) reads it from a file next to the workflow file instead — re-read at every session start,
+A long prompt does not have to live in the workflow file: `prompt: "prompts/reconsider.md"` (and
+`role_prompt:`) reads it from a file next to the workflow file instead — re-read at every session start,
 so an edit applies from the next session, with each version's hash recorded in `rlt/private/prompts.jsonl`
-([details](WORKFLOW_FILES.md#prompts-from-files--prompt_file-role_prompt_file)).
+([details](WORKFLOW_FILES.md#prompts--a-file-or-the-text)).
 
 An entry is tiny: an atom's `NAME`, or `{ until: <condition>, max: N, do: NAME }` (the `<condition>` is the
 same grammar as the top-level `until`, checked after each dispatch; the bound is mandatory). The `seq`

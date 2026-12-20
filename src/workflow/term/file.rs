@@ -163,8 +163,8 @@ pub struct AtomDefaults {
     pub state: Option<String>,
     pub retry: Option<crate::retry::RetrySetting>,
     pub timeout: Option<crate::retry::Dur>,
+    /// the role's framing: a file (one word ending in `.md`), else the text itself
     pub role_prompt: Option<String>,
-    pub role_prompt_file: Option<String>,
     pub isolation: Option<crate::isolation::Isolation>,
     pub image: Option<String>,
     pub worker: Option<Role>,

@@ -36,12 +36,11 @@ pub use crate::workflow::term::{Condition, Import, Invariant, Slots, Workflow};
 /// error). `?` passes the ending on; [`crate::main`] turns it into the run's exit code.
 pub type Outcome<T = ()> = Result<T, Fatal>;
 
-/// An agent's work: a fresh session of the default agent on `prompt` (a path ending in `.md` is a prompt FILE, in the
-/// workflow's folder; anything else is the prompt's text). Named after the file's stem unless `.id(..)` says otherwise.
+/// An agent's work: a fresh session of the default agent on `prompt`, the workflow file's `prompt`: one word ending in
+/// `.md` is a FILE in the workflow's folder, anything else the prompt's text. Named after the file's stem unless `.id(..)`
+/// says otherwise.
 pub fn agent(prompt: &str) -> Workflow {
-    let file = prompt.ends_with(".md");
-    let atom = AgentAtom { prompt_file: file.then(|| prompt.into()), prompt: (!file).then(|| prompt.into()), ..AgentAtom::default() };
-    Workflow::Agent(Box::new(atom))
+    Workflow::Agent(Box::new(AgentAtom { prompt: Some(prompt.into()), ..AgentAtom::default() }))
 }
 
 /// A command run in the project (`run`): met when it exits 0, what it wrote committed. Named after its first word's stem.
@@ -147,12 +146,12 @@ impl Workflow {
     /// A gate asking its question with `options`: the index of the option the human chose.
     pub fn choose<S: AsRef<str>>(&self, options: &[S]) -> Outcome<usize> {
         let options: Vec<&str> = options.iter().map(AsRef::as_ref).collect();
-        current::with(|rlt| rlt.human_choose(&self.question("choose"), &options))?
+        current::with(|run| run.gate_choose(&self.question("choose"), &options))?
     }
 
     /// A gate asking its question for a line of text: the human's answer.
     pub fn input(&self) -> Outcome<String> {
-        current::with(|rlt| rlt.human_input(&self.question("input")))?
+        current::with(|run| run.gate_input(&self.question("input")))?
     }
 
     /// The question of a gate; `what` names the call that needs one.
@@ -221,7 +220,7 @@ impl BitOr for Workflow {
 
 /// A `seq` that is not a phase: no id, name, commands, reads or view data.
 fn is_plain(h: &SeqHead) -> bool {
-    h.id.is_none() && h.name.is_none() && h.pre.is_empty() && h.post.is_empty() && h.meta.is_none() && h.reads.is_none()
+    h.id.is_none() && h.name.is_none() && h.before.is_empty() && h.after.is_empty() && h.meta.is_none() && h.reads.is_none()
 }
 
 #[cfg(test)]
@@ -237,11 +236,14 @@ mod tests {
         assert!(matches!(&items[2], Workflow::Choice { items, until: None } if items.len() == 3));
     }
 
-    /// `agent` takes a `.md` path as its prompt file and anything else as its prompt's text.
+    /// A prompt is a file when it is one word ending in `.md`, else its text.
     #[test]
-    fn an_agents_prompt_is_a_file_when_it_ends_in_md() {
-        let (Workflow::Agent(f), Workflow::Agent(t)) = (agent("prompts/fix.md"), agent("Fix it.")) else { panic!("agents") };
-        assert_eq!((f.prompt_file.as_deref(), f.prompt.as_deref()), (Some("prompts/fix.md"), None));
-        assert_eq!((t.prompt_file.as_deref(), t.prompt.as_deref()), (None, Some("Fix it.")));
+    fn a_prompt_is_a_file_when_it_is_one_word_ending_in_md() {
+        let split = |v: &str| crate::core::prompts::split(&Some(v.into()));
+        assert_eq!(split("prompts/fix.md"), (None, Some("prompts/fix.md".into())));
+        assert_eq!(split("Fix it."), (Some("Fix it.".into()), None));
+        assert_eq!(split("Update README.md"), (Some("Update README.md".into()), None), "text that ends in .md stays text");
+        let Workflow::Agent(a) = agent("prompts/fix.md") else { panic!("an agent") };
+        assert_eq!(a.prompt.as_deref(), Some("prompts/fix.md"));
     }
 }

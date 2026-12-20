@@ -15,8 +15,10 @@ pub(super) fn rebase(w: &mut Workflow, dir: &Path) {
     let r = Rebase(dir);
     match w {
         Workflow::Agent(a) => {
-            for f in [&mut a.prompt_file, &mut a.role_prompt_file] {
-                r.file_opt(f);
+            for f in [&mut a.prompt, &mut a.role_prompt] {
+                if f.as_deref().is_some_and(crate::core::prompts::is_file) {
+                    r.file_opt(f);
+                }
             }
             if let Some(Review::File(f)) = &mut a.review {
                 *f = r.file(f);
@@ -25,21 +27,21 @@ pub(super) fn rebase(w: &mut Workflow, dir: &Path) {
             r.checks(&mut a.postcondition);
             r.command_opt(&mut a.first);
             r.command_opt(&mut a.on_fail);
-            r.commands(&mut a.pre, &mut a.post);
+            r.commands(&mut a.before, &mut a.after);
         }
         Workflow::Script(s) => {
             r.command_opt(&mut s.run);
             r.checks(&mut s.postcondition);
-            r.commands(&mut s.pre, &mut s.post);
+            r.commands(&mut s.before, &mut s.after);
         }
         Workflow::Gate(g) => {
             r.command_opt(&mut g.prepare);
             r.checks(&mut g.postcondition);
-            r.commands(&mut g.pre, &mut g.post);
+            r.commands(&mut g.before, &mut g.after);
         }
         Workflow::Condition(c) => {
             r.checks(&mut c.postcondition);
-            r.commands(&mut c.pre, &mut c.post);
+            r.commands(&mut c.before, &mut c.after);
         }
         Workflow::Exam(e) => {
             for worker in [&mut e.examinee, &mut e.repairer].into_iter().flatten() {
@@ -48,9 +50,9 @@ pub(super) fn rebase(w: &mut Workflow, dir: &Path) {
             }
             r.file_opt(&mut e.grader);
             r.checks(&mut e.postcondition);
-            r.commands(&mut e.pre, &mut e.post);
+            r.commands(&mut e.before, &mut e.after);
         }
-        Workflow::Seq { head, .. } => r.commands(&mut head.pre, &mut head.post),
+        Workflow::Seq { head, .. } => r.commands(&mut head.before, &mut head.after),
         // on the runner a `when` is a command; a condition's words are left as they are
         Workflow::When { condition, .. } => {
             let one = |c: &mut Condition| c.0 = absolutize_in(dir, &c.0);
@@ -89,8 +91,8 @@ impl Rebase<'_> {
         }
     }
 
-    fn commands(&self, pre: &mut [String], post: &mut [String]) {
-        for c in pre.iter_mut().chain(post.iter_mut()) {
+    fn commands(&self, before: &mut [String], after: &mut [String]) {
+        for c in before.iter_mut().chain(after.iter_mut()) {
             *c = absolutize_in(self.0, c);
         }
     }

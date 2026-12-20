@@ -32,12 +32,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AskCase {
-    /// `human_bool` — sugar for a two-option `Choose`.
+    /// `gate_bool` — sugar for a two-option `Choose`.
     Bool,
-    /// `human_choose` — a CLOSED answer set. The options are recorded, so `rlt answer` can refuse
+    /// `gate_choose` — a CLOSED answer set. The options are recorded, so `rlt answer` can refuse
     /// anything not on the list and the caller cannot be handed a value it did not offer.
     Choose,
-    /// `human_input` — an OPEN set. Pair it with an evaluator; rlt cannot validate free text.
+    /// `gate_input` — an OPEN set. Pair it with an evaluator; rlt cannot validate free text.
     Input,
 }
 

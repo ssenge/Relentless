@@ -1,5 +1,6 @@
-//! Prompts from files: `prompt_file` / `role_prompt_file`, the file-backed twins of `prompt` /
-//! `role_prompt`.
+//! Prompts, from a file or as text: ONE key each, `prompt` and `role_prompt`. A value that is one word ending in `.md`
+//! (`prompts/fix.md`) names a file in the workflow's folder ([`is_file`]); anything else is the text itself. Lowered, a
+//! file is the run's `prompt_file` / `role_prompt_file`.
 //!
 //! A prompt kept in its own file is reviewed and diffed as a document instead of as a YAML string,
 //! and can be shared with other tooling. Three rules make that safe to rely on:
@@ -20,7 +21,7 @@ use std::path::{Path, PathBuf};
 /// One prompt file as a session read it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PromptFile {
-    /// the config key that named it: `prompt_file` or `role_prompt_file`.
+    /// the config key that named it: `prompt` or `role_prompt`.
     pub key: String,
     /// the resolved path that was read.
     pub path: String,
@@ -37,6 +38,19 @@ pub struct PromptRecord {
     pub ts: u64,
 }
 
+/// Whether a `prompt` value names a file: one word (no whitespace) ending in `.md`.
+pub fn is_file(value: &str) -> bool {
+    value.ends_with(".md") && !value.contains(char::is_whitespace)
+}
+
+/// A `prompt` value as its text and its file: one of them, by [`is_file`].
+pub fn split(value: &Option<String>) -> (Option<String>, Option<String>) {
+    match value {
+        Some(v) if is_file(v) => (None, Some(v.clone())),
+        other => (other.clone(), None),
+    }
+}
+
 /// Where a configured prompt file lives: absolute as written, else relative to `rlt/`.
 pub fn resolve(config_base: &Path, file: &str) -> PathBuf {
     let p = Path::new(file);
@@ -51,7 +65,7 @@ pub fn resolve(config_base: &Path, file: &str) -> PathBuf {
 /// file that cannot be read. `key` is the inline key's name (`prompt` / `role_prompt`).
 pub fn pair_problems(at: &str, key: &str, inline: Option<&str>, file: Option<&str>, config_base: &Path) -> Vec<Problem> {
     let Some(file) = file else { return Vec::new() };
-    let path = format!("{at}.{key}_file");
+    let path = format!("{at}.{key}");
     if inline.is_some() {
         return vec![Problem::new(
             path,
@@ -83,12 +97,12 @@ pub fn load(config_base: &Path, step: &ResolvedAtom) -> Result<(ResolvedAtom, Ve
     let mut out = step.clone();
     let mut files = Vec::new();
     if let Some(f) = &step.role_prompt_file {
-        let (text, pf) = read("role_prompt_file", config_base, f)?;
+        let (text, pf) = read("role_prompt", config_base, f)?;
         out.role_prompt = Some(text);
         files.push(pf);
     }
     if let Some(f) = &step.prompt_file {
-        let (text, pf) = read("prompt_file", config_base, f)?;
+        let (text, pf) = read("prompt", config_base, f)?;
         out.prompt = Some(text);
         files.push(pf);
     }
@@ -161,30 +175,19 @@ mod tests {
     }
 
     #[test]
-    fn both_forms_in_one_block_are_refused_at_the_file_key() {
-        let t = base();
-        let c = cfg(
-            "defaults: { role_prompt: x, role_prompt_file: role.md }\n\
-             atoms: { w: { prompt: x, prompt_file: steps/w.md, role_prompt: \"y\", role_prompt_file: role.md } }\n",
-        );
-        let paths: Vec<String> = problems(&c, t.path()).into_iter().map(|p| p.path).collect();
-        assert_eq!(paths, ["defaults.role_prompt_file", "atoms.w.role_prompt_file", "atoms.w.prompt_file"]);
-    }
-
-    #[test]
     fn a_missing_file_is_refused_and_a_present_one_is_not() {
         let t = base();
-        let c = cfg("atoms: { ok: { prompt_file: steps/w.md }, bad: { prompt_file: steps/nope.md } }\n");
+        let c = cfg("atoms: { ok: { prompt: steps/w.md }, bad: { prompt: steps/nope.md } }\n");
         let ps = problems(&c, t.path());
         assert_eq!(ps.len(), 1, "{ps:?}");
-        assert_eq!(ps[0].path, "atoms.bad.prompt_file");
+        assert_eq!(ps[0].path, "atoms.bad.prompt");
         assert!(ps[0].message.contains("cannot read `steps/nope.md`"), "{}", ps[0].message);
     }
 
     /// An atom's file overrides the defaults' INLINE role text — the pair inherits as a pair.
     #[test]
     fn an_atom_role_file_replaces_the_defaults_inline_role() {
-        let c = cfg("defaults: { role_prompt: inline }\natoms: { a: { role_prompt_file: role.md }, b: {} }\n");
+        let c = cfg("defaults: { role_prompt: inline }\natoms: { a: { role_prompt: role.md }, b: {} }\n");
         let a = c.resolve_atom("a").unwrap();
         assert_eq!((a.role_prompt.as_deref(), a.role_prompt_file.as_deref()), (None, Some("role.md")));
         let b = c.resolve_atom("b").unwrap();
@@ -197,11 +200,11 @@ mod tests {
     fn a_loaded_atom_equals_the_inline_form() {
         let t = base();
         let inline = cfg("atoms: { w: { role_prompt: \"you are a tester\\n\", prompt: \"do the work\\n\" } }\n");
-        let filed = cfg("atoms: { w: { role_prompt_file: role.md, prompt_file: steps/w.md } }\n");
+        let filed = cfg("atoms: { w: { role_prompt: role.md, prompt: steps/w.md } }\n");
         let (loaded, files) = load(t.path(), &filed.resolve_atom("w").unwrap()).unwrap();
         let want = inline.resolve_atom("w").unwrap();
         assert_eq!((loaded.role_prompt, loaded.prompt), (want.role_prompt, want.prompt));
-        assert_eq!(files.iter().map(|f| f.key.as_str()).collect::<Vec<_>>(), ["role_prompt_file", "prompt_file"]);
+        assert_eq!(files.iter().map(|f| f.key.as_str()).collect::<Vec<_>>(), ["role_prompt", "prompt"]);
         assert_eq!(files[1].sha256, crate::protect::sha256::hex(b"do the work\n"));
     }
 
@@ -218,7 +221,7 @@ mod tests {
     #[test]
     fn an_edited_file_applies_next_load_and_records_a_new_hash() {
         let t = base();
-        let step = cfg("atoms: { w: { prompt_file: steps/w.md } }\n").resolve_atom("w").unwrap();
+        let step = cfg("atoms: { w: { prompt: steps/w.md } }\n").resolve_atom("w").unwrap();
         let (_, first) = load(t.path(), &step).unwrap();
         record(t.path(), 1, "w", &first).unwrap();
         std::fs::write(t.path().join("steps/w.md"), "do it differently\n").unwrap();
@@ -234,7 +237,7 @@ mod tests {
     fn a_prompt_file_that_is_not_utf8_is_an_error() {
         let t = base();
         std::fs::write(t.path().join("bin.md"), [0xff, 0xfe, 0x00]).unwrap();
-        let step = cfg("atoms: { w: { prompt_file: bin.md } }\n").resolve_atom("w").unwrap();
+        let step = cfg("atoms: { w: { prompt: bin.md } }\n").resolve_atom("w").unwrap();
         let err = load(t.path(), &step).unwrap_err();
         assert!(format!("{err:#}").contains("not UTF-8"), "{err:#}");
     }
@@ -242,7 +245,7 @@ mod tests {
     #[test]
     fn a_file_gone_at_session_start_is_an_error_and_nothing_records_nothing() {
         let t = base();
-        let step = cfg("atoms: { w: { prompt_file: steps/gone.md } }\n").resolve_atom("w").unwrap();
+        let step = cfg("atoms: { w: { prompt: steps/gone.md } }\n").resolve_atom("w").unwrap();
         assert!(load(t.path(), &step).is_err());
         record(t.path(), 1, "w", &[]).unwrap();
         assert!(!crate::paths::prompts_jsonl(t.path()).exists());

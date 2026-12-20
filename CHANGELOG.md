@@ -41,6 +41,12 @@ Rust and YAML say a workflow with the same words; the API before it is removed, 
   the Rust interpreter (`src/driver/file.rs`), with `rlt check` and scenarios (`--scenario`) for it. Its run-level keys:
   `atoms`, `roles`, `vars`, `limits`, `memory`, `min_free_disk`, `user_settings`, `evaluator.timeout`,
   `invariant.no_regression`, `modules`; the rest are "not interpretable yet".
+- **One key for a prompt.** `prompt_file` and `role_prompt_file` are gone: `prompt` and `role_prompt` (atoms, `defaults`)
+  take a file when the value is one word ending in `.md` (in the workflow's folder, or absolute), else the text itself;
+  Rust's `agent(..)` and `.role_prompt(..)` take the same value (`.role_prompt_file` removed). `rlt check` locates a
+  missing file at `prompt`/`role_prompt`; `prompts.jsonl` names those keys.
+- **`before`/`after`** are the commands around an atom or a phase (were `pre`/`post`, too close to `precondition`/
+  `postcondition`), in YAML and Rust (`.before(..)`, `.after(..)`).
 - **The demo**: `examples/demo.rs` and `examples/demo/workflow.yaml`, one agent atom `until "tests AND readability >= 80"`
   then a gate, with a scenario (`examples/demo/scenario.yaml`) and `tests/demo.rs`. The examples, `README.md`,
   `AGENTS.md`, `docs/RUST_API.md`, `docs/WORKFLOW_FILES.md`, `docs/GUIDE.md` and `docs/CONCEPTS.md` speak the new API; the

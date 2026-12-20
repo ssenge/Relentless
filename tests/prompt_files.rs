@@ -1,9 +1,9 @@
-//! `prompt_file` / `role_prompt_file` end to end: the real `rlt` binary, a fake `claude` that saves
+//! `prompt` / `role_prompt` files end to end: the real `rlt` binary, a fake `claude` that saves
 //! every brief it is handed, and a prompt file OUTSIDE the repo that the fake edits mid-run.
 //!
 //! The acceptance criteria, each its own test: an atom using the file keys gets the same brief as the
 //! inline form; an edited file applies from the next session and shows a new hash in the ledger;
-//! naming both forms, or a file that does not exist, is refused at startup at its config path.
+//! a file that does not exist is refused at startup at its config path.
 
 mod common;
 
@@ -87,14 +87,14 @@ fn brief(out: &Path, n: u32) -> String {
     fs::read_to_string(out.join(format!("briefs/brief-{n}"))).unwrap()
 }
 
-/// The file keys produce byte-for-byte the brief the inline keys do.
+/// A prompt file produces byte-for-byte the brief its text does.
 #[test]
 fn an_atom_using_prompt_files_gets_the_same_brief_as_the_inline_form() {
     let role = "You are the tester.\nBreak things.\n";
     let task = "Write one failing test.\n";
     let inline = format!("  w: {{ role_prompt: {role:?}, prompt: {task:?} }}");
     let (a, a_out) = project(&inline, &[]);
-    let filed = "  w: { role_prompt_file: \"roles/tester.md\", prompt_file: \"steps/w.md\" }";
+    let filed = "  w: { role_prompt: \"roles/tester.md\", prompt: \"steps/w.md\" }";
     let (b, b_out) = project(filed, &[("roles/tester.md", role), ("steps/w.md", task)]);
     for (d, o) in [(&a, &a_out), (&b, &b_out)] {
         let r = rlt(d.path(), o.path(), None, &["run", "rlt/loop.yaml"]);
@@ -113,30 +113,29 @@ fn an_edited_prompt_file_applies_next_session_with_a_new_hash() {
     let shared = tempfile::tempdir().unwrap();
     let file = shared.path().join("task.md");
     fs::write(&file, "the first version of the task\n").unwrap();
-    let (p, out) = project(&format!("  w: {{ prompt_file: {:?} }}", file.display().to_string()), &[]);
+    let (p, out) = project(&format!("  w: {{ prompt: {:?} }}", file.display().to_string()), &[]);
     let r = rlt(p.path(), out.path(), Some(&file), &["run", "rlt/loop.yaml"]);
     assert_eq!(r.status.code(), Some(4), "{}", text(&r));
     assert!(brief(out.path(), 1).contains("the first version"));
     assert!(brief(out.path(), 2).contains("the second version"), "the edit applies from the next session");
     let rows = relentless::core::prompts::read_ledger(p.path());
     assert_eq!(rows.iter().map(|r| r.session).collect::<Vec<_>>(), [1, 2]);
-    assert_eq!(rows[0].files[0].key, "prompt_file");
+    assert_eq!(rows[0].files[0].key, "prompt");
     assert_eq!(rows[0].files[0].path, file.display().to_string());
     assert_ne!(rows[0].files[0].sha256, rows[1].files[0].sha256, "a changed file shows a new hash");
 }
 
-/// Both forms, and a missing file: `rlt check` lists each at its own config path, and `rlt run`
-/// refuses to start (no worker ever runs).
+/// A missing file: `rlt check` lists each at its own config path, and `rlt run` refuses to start (no worker ever runs).
 #[test]
-fn both_forms_or_a_missing_file_are_refused_at_startup_with_their_path() {
-    let steps = "  w: { prompt: \"x\", prompt_file: \"steps/w.md\" }\n  v: { role_prompt_file: \"roles/gone.md\" }";
+fn a_missing_file_is_refused_at_startup_with_its_path() {
+    let steps = "  w: { prompt: \"steps/gone.md\" }\n  v: { role_prompt: \"roles/gone.md\" }";
     let (p, out) = project(steps, &[("steps/w.md", "x\n")]);
     let c = rlt(p.path(), out.path(), None, &["check", "rlt/loop.yaml", "--json"]);
     assert_eq!(c.status.code(), Some(1), "{}", text(&c));
     let v: serde_json::Value = serde_json::from_slice(&c.stdout).unwrap();
     let paths: Vec<&str> = v["problems"].as_array().unwrap().iter().filter_map(|p| p["path"].as_str()).collect();
-    assert!(paths.contains(&"atoms.w.prompt_file"), "{paths:?}");
-    assert!(paths.contains(&"atoms.v.role_prompt_file"), "{paths:?}");
+    assert!(paths.contains(&"atoms.w.prompt"), "{paths:?}");
+    assert!(paths.contains(&"atoms.v.role_prompt"), "{paths:?}");
     let r = rlt(p.path(), out.path(), None, &["run", "rlt/loop.yaml"]);
     assert_eq!(r.status.code(), Some(1), "{}", text(&r));
     assert!(fs::read_dir(out.path().join("briefs")).unwrap().next().is_none(), "no worker ran");

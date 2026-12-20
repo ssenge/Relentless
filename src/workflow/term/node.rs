@@ -48,8 +48,8 @@ impl Conditions {
 pub struct SeqHead {
     pub id: Option<String>,
     pub name: Option<String>,
-    pub pre: Vec<String>,
-    pub post: Vec<String>,
+    pub before: Vec<String>,
+    pub after: Vec<String>,
     pub meta: Option<serde_yaml::Value>,
     /// what the workflow reads from outside it (globs): what an atom may read before any atom writes it
     pub reads: Option<Vec<String>>,
@@ -136,10 +136,10 @@ pub struct NodeMap {
     pub name: Option<String>,
     /// commands before a `seq` (a phase)
     #[serde(default)]
-    pub pre: Vec<String>,
+    pub before: Vec<String>,
     /// commands after a `seq` (a phase)
     #[serde(default)]
-    pub post: Vec<String>,
+    pub after: Vec<String>,
     /// what the views show of a `seq` (a phase)
     #[serde(default)]
     #[schemars(with = "Option<serde_json::Value>")]
@@ -168,7 +168,7 @@ impl NodeMap {
     fn companions(&self) -> Vec<&'static str> {
         let on = [("do", self.body.is_some()), ("otherwise", self.otherwise.is_some()), ("max", self.max.is_some()),
                   ("keep_if", self.keep_if.is_some()), ("id", self.id.is_some()), ("name", self.name.is_some()),
-                  ("pre", !self.pre.is_empty()), ("post", !self.post.is_empty()), ("meta", self.meta.is_some()),
+                  ("before", !self.before.is_empty()), ("after", !self.after.is_empty()), ("meta", self.meta.is_some()),
                   ("lanes", self.lanes.is_some()), ("until", self.until.is_some() && self.choice.is_some()),
                   ("with", !self.with.is_empty()), ("slots", self.slots.is_some()), ("reads", self.reads.is_some())];
         on.iter().filter(|(_, on)| *on).map(|(k, _)| *k).collect()
@@ -178,7 +178,7 @@ impl NodeMap {
 /// The keys that go with a head, and the ones it needs.
 fn takes(head: &str) -> (&'static [&'static str], &'static [&'static str]) {
     match head {
-        "seq" => (&["id", "name", "pre", "post", "meta", "reads"], &[]),
+        "seq" => (&["id", "name", "before", "after", "meta", "reads"], &[]),
         "until" => (&["do", "max"], &["do"]),
         "when" => (&["do", "otherwise"], &["do"]),
         "choice" => (&["until"], &[]),
@@ -217,7 +217,7 @@ impl Workflow {
     /// The term of a mapping already checked by [`Self::from_map`].
     fn build(head: &str, m: NodeMap) -> Workflow {
         let NodeMap { agent, script, gate, condition, exam, skip, seq, until, when, choice, par, each, attempt, import, with, slots,
-                      body, otherwise, max, keep_if, id, name, pre, post, meta, lanes, reads } = m;
+                      body, otherwise, max, keep_if, id, name, before, after, meta, lanes, reads } = m;
         let body = || body.expect("checked: the head needs `do`");
         match head {
             "agent" => Workflow::Agent(Box::new(agent.unwrap_or_default())),
@@ -226,7 +226,7 @@ impl Workflow {
             "condition" => Workflow::Condition(Box::new(condition.unwrap_or_default())),
             "exam" => Workflow::Exam(Box::new(exam.unwrap_or_default())),
             "skip" => Workflow::Skip(Box::new(skip.unwrap_or_default())),
-            "seq" => Workflow::Seq { head: SeqHead { id, name, pre, post, meta, reads }, items: seq.unwrap_or_default() },
+            "seq" => Workflow::Seq { head: SeqHead { id, name, before, after, meta, reads }, items: seq.unwrap_or_default() },
             "until" => Workflow::Until { condition: until.expect("the head"), body: body(), max },
             "when" => Workflow::When { condition: when.expect("the head"), body: body(), otherwise },
             "choice" => Workflow::Choice { items: choice.unwrap_or_default(), until },

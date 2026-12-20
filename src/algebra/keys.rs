@@ -13,10 +13,10 @@ use crate::workflow::term::{Condition, Invariant, Slots, Workflow};
 pub const HEADS: &[&str] = &["agent", "script", "gate", "condition", "exam", "skip", "seq", "until", "when", "choice", "par", "each",
                              "attempt", "import"];
 
-/// The keys given as a constructor's argument, not a builder method: an agent's prompt (`agent("prompts/fix.md")` is its
-/// `prompt_file`, `agent("Fix it.")` its `prompt`), a script's command, a gate's question, an exam's examinee and grader, the
+/// The keys given as a constructor's argument, not a builder method: an agent's prompt (`agent("prompts/fix.md")`, a file;
+/// `agent("Fix it.")`, the text), a script's command, a gate's question, an exam's examinee and grader, the
 /// body of `until`/`when`/`each` (`do`, a Rust keyword).
-pub const ARGS: &[&str] = &["prompt", "prompt_file", "run", "question", "examinee", "grader", "do"];
+pub const ARGS: &[&str] = &["prompt", "run", "question", "examinee", "grader", "do"];
 
 /// The calls Rust has and a workflow file has not: they return a value in direct style, which a file has nowhere to put.
 pub const RUST_ONLY: &[&str] = &["choose", "input"];
@@ -118,10 +118,8 @@ atom_keys! {
     worker(role: Role) [Agent, Exam] |a| a.worker = Some(role);
     /// Its critic: `Critic::On(false)`, `Critic::On(true)` or a role.
     critic(critic: Critic) [Agent, Exam] |a| a.critic = Some(critic);
-    /// The role's framing, as text.
-    role_prompt(text: &str) [Agent] |a| a.role_prompt = Some(text.into());
-    /// The role's framing, from a file in the workflow's folder.
-    role_prompt_file(path: &str) [Agent] |a| a.role_prompt_file = Some(path.into());
+    /// The role's framing: a file in the workflow's folder (one word ending in `.md`), else the text itself.
+    role_prompt(prompt: &str) [Agent] |a| a.role_prompt = Some(prompt.into());
     /// The critic's rubric: `Review::On(true)` for the conventional file, or its path.
     review(review: Review) [Agent] |a| a.review = Some(review);
     /// One more section of its brief.
@@ -181,7 +179,7 @@ atom_keys! {
 }
 
 /// The keys of atoms and combinators alike, and the companions of the combinators: builder methods written out.
-const SHARED_KEYS: &[&str] = &["id", "name", "reads", "pre", "post", "meta", "max", "until", "otherwise", "keep_if", "lanes", "with", "slots"];
+const SHARED_KEYS: &[&str] = &["id", "name", "reads", "before", "after", "meta", "max", "until", "otherwise", "keep_if", "lanes", "with", "slots"];
 
 /// Every key a workflow takes as a builder method.
 pub const KEYS: [&[&str]; 2] = [ATOM_KEYS, SHARED_KEYS];
@@ -234,14 +232,14 @@ impl Workflow {
     }
 
     /// Commands run before it; one that fails makes it unmet.
-    pub fn pre(mut self, commands: impl Strings) -> Workflow {
-        self.commands("pre").0.extend(commands.strings());
+    pub fn before(mut self, commands: impl Strings) -> Workflow {
+        self.commands("before").0.extend(commands.strings());
         self
     }
 
     /// Commands run after it; one that fails makes it unmet.
-    pub fn post(mut self, commands: impl Strings) -> Workflow {
-        self.commands("post").1.extend(commands.strings());
+    pub fn after(mut self, commands: impl Strings) -> Workflow {
+        self.commands("after").1.extend(commands.strings());
         self
     }
 
@@ -334,15 +332,15 @@ impl Workflow {
         }
     }
 
-    /// The `pre` and `post` command lists of an atom or a `seq` (`key` names the one asked for).
+    /// The `before` and `after` command lists of an atom or a `seq` (`key` names the one asked for).
     fn commands(&mut self, key: &str) -> (&mut Vec<String>, &mut Vec<String>) {
         match self {
-            Workflow::Agent(a) => (&mut a.pre, &mut a.post),
-            Workflow::Script(a) => (&mut a.pre, &mut a.post),
-            Workflow::Gate(a) => (&mut a.pre, &mut a.post),
-            Workflow::Condition(a) => (&mut a.pre, &mut a.post),
-            Workflow::Exam(a) => (&mut a.pre, &mut a.post),
-            Workflow::Seq { head, .. } => (&mut head.pre, &mut head.post),
+            Workflow::Agent(a) => (&mut a.before, &mut a.after),
+            Workflow::Script(a) => (&mut a.before, &mut a.after),
+            Workflow::Gate(a) => (&mut a.before, &mut a.after),
+            Workflow::Condition(a) => (&mut a.before, &mut a.after),
+            Workflow::Exam(a) => (&mut a.before, &mut a.after),
+            Workflow::Seq { head, .. } => (&mut head.before, &mut head.after),
             other => doesnt_go(key, other),
         }
     }

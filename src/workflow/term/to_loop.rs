@@ -82,8 +82,9 @@ fn defaults(d: &AtomDefaults, inv: &Invariant, p: &mut Vec<Problem>) -> Defaults
                               ("defaults.max", d.max.is_some()), ("defaults.reads", d.reads.is_some()),
                               ("defaults.writes", d.writes.is_some()), ("defaults.tools", d.tools.is_some()),
                               ("defaults.first", d.first.is_some()), ("defaults.note", d.note.is_some())]);
-    let mut out = Defaults { retry: d.retry.clone(), timeout: d.timeout, role_prompt: d.role_prompt.clone(),
-                             role_prompt_file: d.role_prompt_file.clone(), isolation: d.isolation, image: d.image.clone(),
+    let (role_prompt, role_prompt_file) = crate::core::prompts::split(&d.role_prompt);
+    let mut out = Defaults { retry: d.retry.clone(), timeout: d.timeout, role_prompt,
+                             role_prompt_file, isolation: d.isolation, image: d.image.clone(),
                              write_deny: inv.protected.clone(), ..Defaults::default() };
     set(&mut out.worker_args, d.worker_args.clone());
     set(&mut out.state, d.state.clone());
@@ -96,7 +97,7 @@ fn atoms(atoms: &BTreeMap<String, AgentAtom>, p: &mut Vec<Problem>) -> BTreeMap<
 }
 
 /// The keys of an agent atom the loop engine runs.
-const LOOP_KEYS: [&str; 19] = ["role", "prompt", "prompt_file", "role_prompt", "role_prompt_file", "retry", "timeout", "worker_args",
+const LOOP_KEYS: [&str; 17] = ["role", "prompt", "role_prompt", "retry", "timeout", "worker_args",
                                "state", "stage_only", "isolation", "image", "readonly", "writable", "invariant", "precondition",
                                "postcondition", "reads", "writes"];
 
@@ -105,9 +106,10 @@ fn step(at: &str, a: &AgentAtom, p: &mut Vec<Problem>) -> AtomBody {
     let keys: Vec<(String, bool)> = a.keys().into_iter().map(|k| (format!("{at}.{k}"), !LOOP_KEYS.contains(&k))).collect();
     foreign(p, ENGINE_LOOP, &keys);
     let inv = a.invariant.clone().unwrap_or_default();
+    let ((prompt, prompt_file), (role_prompt, role_prompt_file)) =
+        (crate::core::prompts::split(&a.prompt), crate::core::prompts::split(&a.role_prompt));
     AtomBody { role: a.role.clone(), worker_args: a.worker_args.clone(), state: a.state.clone(), retry: a.retry.clone(),
-               timeout: a.timeout, role_prompt: a.role_prompt.clone(), role_prompt_file: a.role_prompt_file.clone(),
-               prompt: a.prompt.clone(), prompt_file: a.prompt_file.clone(), stage_only: a.stage_only, isolation: a.isolation,
+               timeout: a.timeout, role_prompt, role_prompt_file, prompt, prompt_file, stage_only: a.stage_only, isolation: a.isolation,
                image: a.image.clone(), readonly: a.readonly.clone(), writable: a.writable.clone(), write_deny: inv.protected.clone(),
                contract: contract(at, a, inv, p), ..AtomBody::default() }
 }

@@ -204,7 +204,7 @@ fn reentered(flow: &Flow, name: &str, reason: &str, a: Answer) -> Result<(), Fat
         return flow.halt(format!("{reason} (repair: humans decide at {at}: {cause})"));
     }
     let trusted = flow.trusted.as_ref().is_some_and(|rule| rule(name, &at));
-    if !trusted && !flow.human_bool(&format!("{reason}\n\nRepair: {cause}\nRe-enter at {at}, with the note: {note}\nGo?"))? {
+    if !trusted && !flow.gate_bool(&format!("{reason}\n\nRepair: {cause}\nRe-enter at {at}, with the note: {note}\nGo?"))? {
         return flow.halt(reason.to_string());
     }
     let how = if trusted { " (a proposal the driver trusts, no ask)" } else { "" };

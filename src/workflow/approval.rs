@@ -23,7 +23,7 @@ impl Flow {
             return self.flush();
         }
         let question = format!("{question} First write any decision of yours, or what to change, into {decisions}.");
-        if !self.human_bool(&question)? {
+        if !self.gate_bool(&question)? {
             return self.halt(format!("{name}: not approved"));
         }
         let message = format!("{name} approved");

@@ -23,7 +23,7 @@ fn tree(body: &str) -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
     write(d.path(), &[
         ("greet/module.yaml", "name: greet\nversion: 0.1.0\nexports: { hello: atoms.yaml#hello, stamp: stamp.yaml }\n"),
-        ("greet/atoms.yaml", "atoms:\n  hello: { prompt_file: prompts/hello.md, postcondition: [greeted], writes: [hello.txt] }\n"),
+        ("greet/atoms.yaml", "atoms:\n  hello: { prompt: prompts/hello.md, postcondition: [greeted], writes: [hello.txt] }\n"),
         ("greet/stamp.yaml", "workflow: { script: { id: stamp, run: scripts/stamp.sh, reads: [hello.txt], writes: [stamp.txt] } }\n"),
         ("greet/evaluators/greeted.sh", "#!/bin/sh\n"),
         ("app/module.yaml", "name: app\nversion: 1.0.0\ndependencies: [{ name: greet, path: ../greet }]\nexports: { sign: sign.yaml }\n"),

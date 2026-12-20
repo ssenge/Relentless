@@ -96,7 +96,7 @@ fn the_words_before_the_algebra_are_gone_from_what_ships() {
 #[test]
 fn the_api_before_one_workflow_type_is_gone_from_what_ships() {
     let old = Regex::new(concat!(
-        r"\brun_workflow\b|\bgate_(bool|choose|input)\b|\bwhen_else\b|\bchoice_until\b|\battempt_keep_if\b|Workflow::Func\b",
+        r"\brun_workflow\b|\brlt\.gate_(bool|choose|input)\b|\bwhen_else\b|\bchoice_until\b|\battempt_keep_if\b|Workflow::Func\b",
         r"|\bfunc\(\s*\x22|driver::run\b|Contract::default\(\)\.(pre|post)\b|\bagent\(Atom::",
         r"|\b[a-z_]+\.value\s*(>=|<=|==|!=|>|<)\s*[0-9]|(^\s*|[{,]\s*)else:\s|^inputs:",
     ))
@@ -122,4 +122,15 @@ fn what_a_reader_copies_uses_the_workflow_api() {
     files.retain(|f| !f.ends_with("Cargo.toml"));
     let found = hits(&files, &old, |_, line| line.to_string());
     assert!(found.is_empty(), "the engine's calls in what a reader copies:\n{}", found.join("\n"));
+}
+
+/// The keys before one word per concept do not come back in a workflow file or a doc: `prompt_file`/`role_prompt_file`
+/// (one key `prompt` takes a file or the text) and `pre`/`post` (the commands around an atom are `before`/`after`).
+#[test]
+fn the_twin_keys_are_gone_from_files_and_docs() {
+    let old = Regex::new(r"\b(role_)?prompt_file:|(^\s*|[{,]\s*)(pre|post):\s").unwrap();
+    let mut files = shipped(&["plugin", "examples", "scripts", "docs"]);
+    files.retain(|f| matches!(f.extension().and_then(|x| x.to_str()), Some("yaml" | "yml" | "md")));
+    let found = hits(&files, &old, |_, line| line.to_string());
+    assert!(found.is_empty(), "a twin key is back:\n{}", found.join("\n"));
 }

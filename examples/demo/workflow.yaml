@@ -8,5 +8,5 @@ workflow:
   - until: "tests AND readability >= 80"
     max: 3
     do:
-      agent: { prompt_file: "prompts/fix.md", writes: ["add.py"] }
+      agent: { prompt: "prompts/fix.md", writes: ["add.py"] }
   - gate: { question: "Approve the change to add.py?" }

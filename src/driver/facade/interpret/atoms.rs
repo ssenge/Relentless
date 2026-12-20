@@ -57,7 +57,7 @@ fn stem(text: &str) -> Option<String> {
 pub(crate) fn atom_name(w: &Workflow) -> Option<String> {
     let given = |id: &Option<String>, name: &Option<String>| id.clone().or_else(|| name.clone());
     match w {
-        Workflow::Agent(a) => given(&a.id, &a.name).or_else(|| a.prompt_file.as_deref().and_then(stem)),
+        Workflow::Agent(a) => given(&a.id, &a.name).or_else(|| crate::core::prompts::split(&a.prompt).1.as_deref().and_then(stem)),
         Workflow::Script(a) => given(&a.id, &a.name).or_else(|| a.run.as_deref().and_then(stem)),
         Workflow::Gate(a) => given(&a.id, &a.name),
         Workflow::Condition(a) => given(&a.id, &a.name).or_else(|| a.postcondition.first().and_then(|c| c.command()).and_then(stem)),
@@ -101,7 +101,7 @@ impl Relentless {
             }
             Workflow::Script(s) => self.term_contracted(&name, &s.contract(), |r| r.term_script(&name, s)),
             Workflow::Gate(g) => self.term_contracted(&name, &g.contract(), |r| r.term_gate(&name, g)),
-            Workflow::Condition(c) => self.term_contracted(&name, &c.contract(), |r| r.term_around(&name, &c.pre, &c.post, |_| Ok(true))),
+            Workflow::Condition(c) => self.term_contracted(&name, &c.contract(), |r| r.term_around(&name, &c.before, &c.after, |_| Ok(true))),
             Workflow::Exam(e) => self.term_contracted(&name, &e.contract(), |r| r.term_exam(&name, e)),
             Workflow::Skip(_) => {
                 self.info(&format!("{name}: skipped"));
@@ -208,9 +208,9 @@ impl Relentless {
         Ok(true)
     }
 
-    /// `work` between the atom's `pre` and `post` commands; a command that fails makes the atom unmet.
-    fn term_around(&self, name: &str, pre: &[String], post: &[String], work: impl FnOnce(&Self) -> Result<bool, Fatal>) -> Result<bool, Fatal> {
-        Ok(self.term_commands(name, "pre", pre)? && work(self)? && self.term_commands(name, "post", post)?)
+    /// `work` between the atom's `before` and `after` commands; a command that fails makes the atom unmet.
+    fn term_around(&self, name: &str, before: &[String], after: &[String], work: impl FnOnce(&Self) -> Result<bool, Fatal>) -> Result<bool, Fatal> {
+        Ok(self.term_commands(name, "before", before)? && work(self)? && self.term_commands(name, "after", after)?)
     }
 
     /// The commands in order, each a script (`<name>-<what>-<i>`): whether all succeeded.
@@ -232,10 +232,10 @@ impl Relentless {
         Ok(met)
     }
 
-    /// A script atom: its `run` command, between its `pre` and `post` commands.
+    /// A script atom: its `run` command, between its `before` and `after` commands.
     fn term_script(&self, name: &str, s: &ScriptAtom) -> Result<bool, Fatal> {
         let run = s.run.as_deref().ok_or_else(|| Fatal::from_message(format!("script `{name}` needs `run`")))?;
-        self.term_around(name, &s.pre, &s.post, |r| r.term_command(name, run))
+        self.term_around(name, &s.before, &s.after, |r| r.term_command(name, run))
     }
 
     /// A gate: its document prepared, then the human's yes or no.
@@ -250,7 +250,7 @@ impl Relentless {
             Some(doc) => format!("{question} (read {doc})"),
             None => question,
         };
-        self.term_around(name, &g.pre, &g.post, |r| r.human_bool(&question))
+        self.term_around(name, &g.before, &g.after, |r| r.gate_bool(&question))
     }
 
     /// An agent's work: a fresh session, again until its postcondition holds, at most `max` sessions (default one).
@@ -259,7 +259,7 @@ impl Relentless {
         let rounds = a.max.unwrap_or(1).max(1);
         let contract = a.contract();
         let start = self.term_start(&contract)?;
-        self.term_around(name, &a.pre, &a.post, |r| {
+        self.term_around(name, &a.before, &a.after, |r| {
             for _ in 0..rounds {
                 r.run(&atom)?;
                 if r.term_kept(name, &contract, &start)? {
@@ -281,7 +281,7 @@ impl Relentless {
         let examinee = Atom::new(format!("{name}-examinee")).prompt_file(in_folder(&examinee.prompt));
         let repairer = e.repairer.as_ref().map(|w| Atom::new(format!("{name}-repairer")).prompt_file(in_folder(&w.prompt)));
         let rounds = e.rounds.or(e.max).unwrap_or(1).max(1);
-        self.term_around(name, &e.pre, &e.post, |r| {
+        self.term_around(name, &e.before, &e.after, |r| {
             for round in 0..rounds {
                 r.run(&examinee)?;
                 if r.ask_afresh(&grader, Ask::Evaluate).met() {
@@ -319,11 +319,11 @@ fn to_atom(name: &str, a: &AgentAtom, base: &std::path::Path, roles: impl FnOnce
     if let Some(inv) = &a.invariant {
         atom = atom.write_deny(&inv.protected);
     }
-    atom.prompt = a.prompt.clone();
-    let in_folder = |p: &Option<String>| p.as_ref().map(|p| base.join(p).to_string_lossy().into_owned());
-    atom.prompt_file = in_folder(&a.prompt_file);
-    atom.role_prompt = a.role_prompt.clone();
-    atom.role_prompt_file = in_folder(&a.role_prompt_file);
+    let in_folder = |p: Option<String>| p.map(|p| base.join(p).to_string_lossy().into_owned());
+    let ((prompt, prompt_file), (role_prompt, role_prompt_file)) =
+        (crate::core::prompts::split(&a.prompt), crate::core::prompts::split(&a.role_prompt));
+    (atom.prompt, atom.prompt_file) = (prompt, in_folder(prompt_file));
+    (atom.role_prompt, atom.role_prompt_file) = (role_prompt, in_folder(role_prompt_file));
     atom.tools = a.tools.clone();
     atom.state = a.state.clone();
     atom.image = a.image.clone();

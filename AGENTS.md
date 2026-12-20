@@ -152,9 +152,9 @@ isolation_policy:                # run-level confinement beyond the tier
 evaluator:                       # the evaluators' run settings: timeout, image, evidence_max_mb
   timeout: 300
 atoms:                           # named agent atoms. loop-engine keys: role worker_args state role_prompt prompt stage_only
-                                 #   isolation image readonly writable role_prompt_file prompt_file retry timeout invariant.protected
-                                 # *_file = the inline key read from a file (next to the workflow file, or absolute) at
-                                 # EVERY session start; both forms in one block = startup error; hash → private/prompts.jsonl
+                                 #   isolation image readonly writable retry timeout invariant.protected
+                                 # prompt/role_prompt: ONE word ending in `.md` = a file (next to the workflow file, or
+                                 # absolute), read at EVERY session start, hash → private/prompts.jsonl; else the text
   worker: {}                     # role: "worker" (the default)
 invariant:
   conditions: []                 # evaluator names that must STAY met
@@ -177,7 +177,7 @@ spelling for what both interpreters need: `roles:`, `evaluators:`, `defaults:`, 
 (`memory: { enabled }`, `min_free_disk`, `agents`, `evaluator: { timeout }`, `invariant: { no_regression }`, plus
 `user_settings`, `user_env`, `preflight`, `run`, `deny`, `repair`, `tools`, `ui`, `vars`, `dirs`, `settings`,
 `modules`); there `roles: { file, names }` defaults to `names: [worker, critic]`, and no `roles:` at all to the agents
-installed (`Roles::defaults`). What the workflow reads from outside is the `reads` of its outermost `seq`. An agent atom takes `prompt_file`,
+installed (`Roles::defaults`). What the workflow reads from outside is the `reads` of its outermost `seq`. An agent atom takes `prompt` (a file: one word ending in `.md`; else the text),
 `postcondition` (evaluators, or conditions), `review`, `max` (rounds), `reads`/`writes`, `worker`, `critic`,
 `sections`, …; a gate is `gate: { id, question, doc, owner }`; a condition made true outside the run is `condition:`,
 planned work `skip:`, ordered tries of an agent atom `choice:`; an export of a module `import: <module>.<export>` with
@@ -312,7 +312,7 @@ rlt/private/                 GITIGNORED runtime state RLT OWNS — carved OUT of
   report.json                  the end-of-run report — the STABLE interface for embedders (src/report/)
   violations.jsonl  protected/   write_deny: the rollback record + rlt's copies to restore from
   evidence/<run>/<session>/<evaluator>/  the files each evaluation cited, kept after its evaluator ran
-  prompts.jsonl                per session: sha256 of every prompt_file/role_prompt_file its brief read
+  prompts.jsonl                per session: sha256 of every prompt/role_prompt file its brief read
   container/                   `isolation: container` runtime: a fresh worker HOME per session, the
                                evaluators' homes, a containerized evaluator's scratch + cache (engine-visible)
 ```
@@ -353,7 +353,7 @@ imports; `to_loop.rs` lowers the loop shape onto `core::config::RelentlessConfig
 `not interpretable yet`; a file of neither shape runs on the Rust interpreter (`src/driver/file.rs`). Modules: `src/workflow/modules/` (load, resolve, rebase; `Modules::lookup` is an exact name).
 The Rust interpreter of a term is `src/driver/facade/interpret.rs` (+ `interpret/atoms.rs`): `Workflow::run` (via
 `driver::current`) runs every shape on the engine's calls (`run`, `evaluate`, `attempt`/`rollback`, `fork`/`merge`,
-`human_bool`); `src/algebra/` builds terms in Rust.
+`gate_bool`); `src/algebra/` builds terms in Rust.
 `rlt check` on a term: `src/check/term/` (wiring, parallel safety, conditions); contracts at run time: `src/core/contract.rs`;
 refresh: `src/workflow/refresh.rs`.
 
