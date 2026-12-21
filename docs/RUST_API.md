@@ -8,9 +8,9 @@ bound that changes with what the run learned, a loop that asks an expensive eval
 That is the general case.
 
 A YAML workflow file is a special case of it: its `workflow:` is the same term, every key of it a constructor or a
-builder method of the same name in Rust and back (`tests/symmetry.rs` holds the two to one vocabulary). `rlt run
-<file>` lowers a term of the loop shape onto the loop engine and one of the process shape (a `seq` of phases) onto the
-runner; every other term runs on this interpreter ([WORKFLOW_FILES.md](WORKFLOW_FILES.md)).
+builder method of the same name in Rust and back (`tests/symmetry.rs` holds the two to one vocabulary). One executor runs
+every term, built in Rust (`w.run()`) or read from a file (`rlt run <file>`), and makes the same library calls direct Rust
+makes ([WORKFLOW_FILES.md](WORKFLOW_FILES.md)).
 
 ```rust
 use relentless::prelude::*;
@@ -46,15 +46,15 @@ plain Rust `for`/`if`), `examples/demo.yaml` the same workflow as a file.
 | `import("module.export")` | an export of a module ([Modules](#modules)) |
 | `seq([a, b])`, `a >> b` | in order; the first item that is not met ends it |
 | `choice([a, b])`, `a \| b` | "or else": each item an attempt of its own, in order: an unmet try is rolled back, the first met one kept |
-| `par([a, b])`, `a & b` | at once, each in a fork of its own, merged in order; `.lanes(..)` bounds how many at once |
+| `par([a, b])`, `a & b` | at once, each a lane in a git worktree of its own, joined in order; `.lanes(..)` bounds how many at once |
 | `w.until(c)` | any workflow again while the condition `c` does not hold; `.max(n)` bounds it |
 | `when(c, w)` | `w` when `c` holds; `.otherwise(v)`, else nothing (met) |
 | `each(file, w)` | `w` once per item of the list in `file`, with `{{ item }}` and `{{ item.<field> }}` set |
 | `attempt(w)` | `w` as ONE attempt: kept when it is met (or its `.keep_if(c)` holds), else rolled back |
-| `w.run()` | run it on the run's project: `Ok(())` when it is met; `?` passes any other ending on |
+| `w.run()` | run it on the thread's current run (made when first needed, or the one a file run or a lane made current): `Ok(())` when it is met; at its top an unmet atom is `Err(Fatal::Unmet)`; `?` passes any other ending on |
 | `w.check()` | its static check, nothing run ([Checking a workflow](#checking-a-workflow)) |
 | `evaluator(name)` | the evaluator `name` (a value with `/` or an extension: its path in the workflow's folder); `.met()?`, `.value()?` ask it now; `&`, `\|`, `!`, `.at_least(n)`, `.at_most(n)` build a `Condition` |
-| `f.into()` | a direct-style function (`fn() -> Outcome`, or a closure) as an atom of a term: `fix() >> my_check.into()` |
+| `f.into()` | a direct-style function (`fn() -> Outcome`, or a closure) as an atom of a term: `fix() >> my_check.into()`; inside a `par` it runs in its lane's worktree (the lane's run is current on its thread) |
 
 **Builder methods** set the rest, one per key of the workflow file, named as the key: the contract (`.precondition(c)`,
 `.postcondition(check)`, `.invariant(inv)`, `.reads(globs)`, `.writes(globs)`), the run of an agent (`.max(n)`,
@@ -346,7 +346,7 @@ in its report.
 
 ## Workflow building blocks (`relentless::workflow`)
 
-The runner's own blocks, for a program that wants a process of named atoms — a script, an agent's work verified by a
+The library calls the executor makes, for a program that wants a process of named atoms — a script, an agent's work verified by a
 critic and repaired, a condition, a human's approval — with its history, re-entry and repair. `relentless::workflow` has them, built on the calls above (no second
 execution model). An atom's **key** (its step in the run) is the first word of its name (`"2.5"` of `"2.5 Resolve bindings"`).
 
@@ -460,8 +460,9 @@ Three consequences worth designing around:
 
 ## Forks: parallel work
 
-Work that doesn't depend on each other can run at once: `par([a, b])` runs workflows in forks and merges them all. For
-more (the best of several tries, a pool), a run forks itself. The parallelism is plain Rust (`rayon`, `std::thread::scope`, a thread
+Work that doesn't depend on each other can run at once: `par([a, b])` runs workflows as lanes, each in a worktree of its
+own, and joins them all. For more (the best of several tries, a pool), a program forks its run (`Relentless::fork`/`merge`,
+a direct-Rust API). The parallelism is plain Rust (`rayon`, `std::thread::scope`, a thread
 pool, tokio's blocking pool: `Relentless` is `Send + Sync`); what the engine adds is the one thing Rust can't know: two agents in
 one folder overwrite each other's files and git branch. So each parallel piece of work gets **a copy of the project of its own**,
 and its result comes back through git:
@@ -482,8 +483,8 @@ rlt.merge(guide)?;
 rlt.merge(slides)?;
 ```
 
-Workflows in forks are `par([a, b])` (and an `each` with `lanes`): each item runs in a fork of its own and is merged.
-`examples/forks.rs` runs these with plain functions (`rayon::join`, `std::thread::scope`, the best of three, a pool). The rules:
+A term's `par([a, b])` (and an `each` with `lanes`) uses lanes instead: each item runs in a git worktree of its own and is
+joined in the listed order (one merge commit each, `rlt: join <id> <key>`). `examples/forks.rs` runs these with plain functions (`rayon::join`, `std::thread::scope`, the best of three, a pool). The rules:
 
 1. **A program forks and merges on the thread that owns the run**, in the order its code has. A fork is named by the number its call has in the run's ledger (`4`; a fork of the fork `4` is `4-2`), which is how a
    resumed run finds it again. The worktree is `rlt/private/lanes/fork-<name>/`, the branch `rlt/<project>/lane-fork-<name>`, its
@@ -505,7 +506,7 @@ Workflows in forks are `par([a, b])` (and an `each` with `lanes`): each item run
    that was still running continues after its last kept attempt. The forks' spend is kept in `rlt/private/forks/spend.json`, so a
    resumed run's ceilings count what they spent before; work run again after a resume counts twice, which errs on the safe side.
 
-Not there yet: forks on another machine from Rust (use the process shape's `lanes.target`), and ending one fork from code.
+Not there yet: forks on another machine from Rust (use a lane's `lanes.target`), and ending one fork from code.
 
 ## Modules
 
@@ -564,7 +565,7 @@ order and the first unmet one decides (cheap checks first keep the `&&` cost gat
 its start; a file git ignores, rlt's `rlt/` and a file already changed are not its writes), `invariant.conditions` (met at
 its start: stays met) and `invariant.ratchet` hold after its work, and a broken part makes the atom unmet.
 `invariant.protected` is the atom's write-deny; an atom's own `invariant.no_regression` is refused (the run's rule is
-`Relentless::on_regression`). A key only the runner has (a critic, a review, a gate's `owner`) is refused by name.
+`Relentless::on_regression`). Every key of an atom applies here as in a file (a critic, a review, a gate's `owner`).
 
 ## Two rules that are easy to get wrong
 
@@ -586,5 +587,5 @@ style wants; a program that goes on after one matches `Err(Fatal::Unmet(_))` and
 | `examples/algebra.rs` | `examples/graph.rs`'s flow as a term: `task(..) \| task(..) \| task(..)` |
 | `examples/gate.rs` | every human-in-the-loop case on `gate` |
 | `examples/selfimprove.rs` | a program that improves the tool that runs it, and the hazards that come with it |
-| `examples/workflow.yaml` | a workflow file of the loop shape, with an honest list of what it loses |
+| `examples/workflow.yaml` | a workflow file whose goal is a top-level `until`, with an honest list of what it loses |
 | `docs/WORKFLOW_FILES.md` | every key of a workflow file |

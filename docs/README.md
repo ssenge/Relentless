@@ -10,7 +10,8 @@
 | [INSTALL.md](INSTALL.md) | install a binary, build from source, pin a version |
 | [schemas/](schemas/) | the JSON Schemas of the run report, the live status, answers and the wiki lint |
 
-Examples live in [`examples/`](../examples/): `hello/` (a first workflow with an agent atom and a gate, runnable without
-tokens), `hello-loop/` (the smallest loop shape), `process/` (a full workflow with phases, scripts and prompts),
-`modules/` (two modules and an import with a slot), `refresh/` (re-entry and refresh), `quality-gates/`, `p-vs-np/` and
+Examples live in [`examples/`](../examples/), each workflow file beside the folder of its name: `hello.yaml` (a first
+workflow with an agent atom and a gate, runnable without tokens), `hello-loop/` (the smallest loop: a goal `until` over
+one atom), `process.yaml` (a full workflow with phases, scripts and prompts), `modules.yaml` (two modules and an import
+with a slot), `refresh.yaml` (re-entry and refresh), `quality-gates/`, `p-vs-np/` and
 the Rust programs (`fix_add.rs` direct style, `algebra.rs` a term, `graph.rs`, `forks.rs`).

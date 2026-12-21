@@ -81,7 +81,7 @@ Three traps, each of which shipped once (`src/backend/mod.rs`, "Three traps"):
 And one more that is not a trap but a rule: **stdin is `/dev/null`**. `codex exec` blocks forever on
 stdin EOF as a non-TTY child; Copilot ignores piped stdin when `-p` is given. The prompt goes on argv.
 (rlt keeps the argv short: the worker's prompt is a fixed pointer at `rlt/private/INSTRUCTIONS.md`,
-`loop_engine::instructions_pointer`, and the backend does not need to care how long the brief is.)
+`session::instructions_pointer`, and the backend does not need to care how long the brief is.)
 
 ## The capability flags: refuse rather than degrade
 

@@ -138,7 +138,7 @@ workflow:
 ```
 
 A named `seq` (a phase) of an agent atom with its postcondition and a review by a second agent, then a gate where a
-human approves (`examples/hello/process.yaml`):
+human approves (`examples/hello.yaml`):
 
 ```yaml
 roles: { file: tools.yaml }            # in the project: which agent works (the worker) and which one reviews (the critic)
@@ -164,7 +164,7 @@ Try it without tokens: a scenario plays the workflow with scripted agents.
 
 <!-- check -->
 ```bash
-rlt run examples/hello/process.yaml --scenario examples/hello/scenario.yaml --projects examples/hello/projects
+rlt run examples/hello.yaml --scenario examples/hello/scenario.yaml --projects examples/hello/projects
 ```
 
 `rlt check <file>` checks a workflow file without running it: keys, conditions, wiring (every `reads` is written before),
@@ -173,7 +173,7 @@ parallel safety (`par` branches with overlapping `writes`), modules. Every key: 
 ## Modules
 
 A module is a folder with a `module.yaml` (name, version, dependencies, exports). A workflow lists the modules it uses
-and imports an export by `<module>.<export>`, binding its variables and filling its slots (`examples/modules/`):
+and imports an export by `<module>.<export>`, binding its variables and filling its slots (`examples/modules.yaml`, the modules in `examples/modules/`):
 
 ```yaml
 modules: [greet, app]

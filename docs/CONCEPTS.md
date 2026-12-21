@@ -14,7 +14,7 @@ long conversation: no context rot, no drift, no "where were we". Relentless is t
 Ralph community by DeepMind's [AlphaCode](https://arxiv.org/abs/2203.07814) and its open-source variant
 [CodeEvolve](https://arxiv.org/abs/2510.14150).)*
 
-The loop engine runs one agent atom in four stages:
+The executor runs one agent atom in four stages:
 
 <p align="center">
   <img src="../assets/loop.png" alt="The four stages of the rlt loop: INJECT, RUN, EVALUATE, ATTEMPT, arranged in a circle" width="620">
@@ -49,7 +49,7 @@ workflow, so it can be named, imported, and combined again.
 |---|---|
 | **task** | an agent's work in a fresh session, held to its contract; its own fix **rounds** are bounded by `max` |
 | **script** | a command run in the project; its last output line is its evaluation |
-| **gate** | a **human decision**: the run waits for an answer; a no ends the run blocked (on the runner, a decision can send the work back to the atom that wrote the document) |
+| **gate** | a **human decision**: the run waits for an answer; a no ends the run blocked (a decision can send the work back to the atom that wrote the document) |
 | **condition** | a condition a human makes true outside the run (the run records it and goes on; its contract is still checked) |
 | **exam** | an examinee, a grader and a repairer, in rounds |
 | **skip** | a place kept in the order, not run (planned work) |
@@ -115,8 +115,8 @@ named atom). A workflow lists the modules it uses and **imports** an export by `
 export's **slots** (for example, conditions added to its postcondition). A module imports only from its declared
 dependencies, and there are no cycles; `rlt check` enforces both.
 
-*The formal basis of the algebra (its laws and their proofs) is deferred; the semantics above are the ones both
-interpreters implement and the tests pin down.*
+*The formal basis of the algebra (its laws and their proofs) is deferred; the semantics above are the ones the
+executor implements and the tests pin down.*
 
 ## 1. Loop Engineering: the loop is code, not a conversation
 

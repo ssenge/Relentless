@@ -255,7 +255,7 @@ The high-level capabilities at a glance — deeper detail lives in the linked se
 - **Fresh session every iteration** — no context degradation; git + memory carry state, not a long chat.
 - **Incorruptible evaluators** — rlt runs them, the agent never grades itself ([script or rubric evaluator](#evaluators-and-conditions)).
 - **Evaluators-as-DoD** — compose evaluator names with `AND` / `OR` / `NOT` (an evaluator compared to a number is its value: `coverage >= 80`) into one `until` condition; resolved by name from disk, no registry.
-- **Per-atom agents** — a repeating `seq` of agent atoms, each on its own role (agent, model, effort), so a stall can step back on a *different vendor* ([the workflow file](#the-workflow-file-atoms-and-the-term)). Making that step-back **conditional** ("only when stalled") is an `if` in a [workflow in Rust](#workflows-in-rust) — the loop shape has no `when:`.
+- **Per-atom agents** — a repeating `seq` of agent atoms, each on its own role (agent, model, effort), so a stall can step back on a *different vendor* ([the workflow file](#the-workflow-file-atoms-and-the-term)). Making that step-back **conditional** ("only when stalled") is a `when:` in the file, or an `if` in a [workflow in Rust](#workflows-in-rust).
 - **Contracts** — every atom carries a precondition, a postcondition (its evaluators), an invariant and a frame (`reads`, `writes`), checked wherever it runs; `rlt check` reads the term before anything runs: every read is written earlier or is an input, `par` branches write apart, every condition resolves ([details](WORKFLOW_FILES.md#contracts-at-run-time)).
 - **Repair and refresh** — a failed atom goes to the repair, which fixes it in place or re-enters an earlier atom; after a re-entry an atom whose reads are unchanged and whose postcondition still holds is `refreshed`, not run again ([details](WORKFLOW_FILES.md#re-entry-and-refresh)).
 - **Modules** — a folder with a `module.yaml` exports workflows; `import: <module>.<export>` places one in a term, with `slots:` its caller fills ([details](WORKFLOW_FILES.md#modules)).
@@ -313,23 +313,21 @@ fn main() -> Workflow {
 }
 ```
 
-A workflow file is the same term as data: the **loop shape** (a top-level `until` on a `seq` of agent atoms: one job, repeated in
-fresh sessions until its condition holds; [below](#the-workflow-file-atoms-and-the-term)) is lowered onto the loop engine,
-the **process shape** (phases of atoms, gates, lists, choices; [WORKFLOW_FILES.md](WORKFLOW_FILES.md#the-process-shape))
-onto the runner, and every other term runs on the Rust interpreter. Four things the loop shape cannot do, each of which
-is an `if` or a `for` in Rust:
+A workflow file is the same term as data, and one executor runs both: a term read from a file and one built in Rust
+make the same library calls (a goal over named atoms, [below](#the-workflow-file-atoms-and-the-term); phases of atoms,
+gates, lists, choices, [WORKFLOW_FILES.md](WORKFLOW_FILES.md#phases-and-the-run)). Three things a file cannot say, each
+of which is an `if`, a `for` or a variable in Rust:
 
-| you want | the loop shape | Rust |
+| you want | a workflow file | Rust |
 |---|---|---|
-| skip an atom based on an evaluation | ✗ — a lap runs every entry | `if x.met()? { continue }` |
-| **not run** an expensive evaluator unless cheap ones pass | ✗ — every run-set evaluator runs after every verified session | `cheap.met()? && slow.met()?` |
+| **not run** an expensive evaluator unless cheap ones pass | ✗ — every run-set evaluator runs after every agent session | `cheap.met()? && slow.met()?` |
 | a bound that changes with what the run learned | ✗ — `max:` is a literal | any expression |
 | state that changes *within* a cycle | ✗ — evaluation rows land per attempt | a local variable |
 
-The second row is the one that costs money: a 40-minute load test in a YAML run-set executes after **every** verified
+The first row is the one that costs money: a 40-minute load test in a YAML run-set executes after **every** agent
 session; in Rust, `&&` short-circuits and it runs only where it matters.
 
-It is the **same machinery**: an agent atom runs through the identical primitive the loop engine does, so session
+It is the **same machinery**: an agent atom runs through the identical primitive whether the term came from a file or from Rust, so session
 isolation, the attempt (keep or roll back), memory, evaluators and the ledger all behave identically. Every atom is an
 attempt of its own: kept when it is met and nothing regressed, else rolled back. Evaluators are **memoized per atom**,
 which is what makes `&&` a real cost gate rather than a style choice.
@@ -366,12 +364,11 @@ of what it loses.
 
 ## The workflow file: atoms and the term
 
-A workflow file of the loop shape: the top-level `until` says *what done means*, the **term** under it *how the run spends its sessions
+A workflow file whose goal is a top-level `until`: the `until` says *what done means*, the **term** under it *how the run spends its sessions
 getting there*. Most projects need one plain atom; the power shows up on long, open-ended runs.
 
 An **agent atom** is a role (an agent, a model and an effort, declared under `roles:`) plus its prompts — a
-body of overrides over `defaults:`, named under `atoms:`. The term of the loop shape laps over entries naming
-them:
+body of overrides over `defaults:`, named under `atoms:`. The term laps over entries naming them:
 
 ```yaml
 roles:
@@ -401,16 +398,18 @@ so an edit applies from the next session, with each version's hash recorded in `
 
 An entry is tiny: an atom's `NAME`, or `{ seq: [NAME], until: <condition>, max: N }` (the `<condition>` is the
 same grammar as the top-level `until`, checked after each dispatch; the bound is mandatory). The `seq`
-repeats from the top until the top-level `until` holds or `abort_if` fires.
+repeats from the top until the top-level `until` holds or `abort_if` fires; the run ends as soon as the goal holds
+after a session.
 
 ⚠ **Two things about an entry's `until:` that decide whether a term does what you think.**
 
-**There is no `when:` in the loop shape** — a lap dispatches *every* entry, in order. `reconsider` above runs on every
-lap, not only after a stall. The loop shape cannot say "step back **only when** stalled"; that is
-conditional dispatch, and in a [workflow in Rust](RUST_API.md) it is an ordinary `if`.
+**A lap dispatches *every* entry, in order.** `reconsider` above runs on every lap, not only after a stall. To step
+back **only when** stalled, put it under a `when:` (`{ when: "stalled", do: reconsider }`); in a
+[workflow in Rust](RUST_API.md) it is an ordinary `if`.
 
 **`max:` is a contract, not a budget.** An entry that spends its whole bound with the condition still
-false has failed, and the run **aborts** naming the bound and the condition — it does not quietly
+false gives up: unmet. Inside a `choice` or an `attempt` that is a failed try; anywhere else the run **ends unmet**
+(exit 3) naming the bound and the condition (`until: X` exhausted `max: N` without holding) — it does not quietly
 advance. Exhaustion and convergence used to take the same branch, which meant an entry burning four
 sessions against an evaluator that was *timing out* looked exactly like an entry that had succeeded. Pick
 these numbers as the point at which a human should be told, because that is what they now mean.
@@ -432,7 +431,7 @@ The `stalled` builtin (a library evaluator over the evaluation history) is what 
 it does not *trigger* the next entry, since every entry runs every lap; a
 `stage_only: true` atom **stages** its work rather than merging it, and the next verified atom attempts the
 whole span — so a red-team detour can never get the *next* session rolled back in its place. See
-[`examples/p-vs-np/`](../examples/p-vs-np/) for a full term, and [`docs/WORKFLOW_FILES.md`](WORKFLOW_FILES.md#the-loop-shape)
+[`examples/p-vs-np/`](../examples/p-vs-np/) for a full term, and [`docs/WORKFLOW_FILES.md`](WORKFLOW_FILES.md#a-goal-over-named-atoms)
 for the complete grammar.
 
 ## Evaluators and conditions
@@ -617,7 +616,7 @@ bus every second, so `wake` (or `resume`) starts the next attempt and `stop` end
 away. If the agent is still limited, rlt notices and waits again. An interrupted run — Ctrl-C, `rlt
 stop`, a crash — continues with `rlt run <file> --resume`: same run id, the next session number, back to its
 last kept attempt; the cut-off session's work waits on `refs/rlt/partial/<run>/<session>`, and the next session of the same atom
-is told of it (an agent atom of the process shape: the section "Work a stopped session left", `docs/WORKFLOW_FILES.md`).
+is told of it (the section "Work a stopped session left", `docs/WORKFLOW_FILES.md`).
 
 ⚠ **Every `rlt send` needs a workflow running** — it is refused otherwise, naming the prerequisite.
 A steering message with nothing to steer is not queued, it is a landmine that fires at the startup of
@@ -637,8 +636,8 @@ Steering above is *you* interrupting the loop. This is the loop needing *you*: a
 deploy, a value only you have, a real-world action no agent can perform, a task the agent failed.
 
 > **Off by default.** Declare no human call and the run is fully unattended, exactly as before this
-> existed. Only a Rust driver can make the loop *wait*, and only where its author wrote the call;
-> a loop-shaped workflow has no `gate`. The worker's channel is opt-in per project and can never stop the loop.
+> existed. Only a `gate` can make the loop *wait*, and only where its author wrote it, in Rust or in a
+> workflow file. The worker's channel is opt-in per project and can never stop the loop.
 
 **The worker asks and exits** — once you have turned that channel on by adding the paragraph from
 [Letting the worker ask](WORKFLOW_FILES.md#letting-the-worker-ask) to your `RLT.md`. It never waits (a session
@@ -652,7 +651,7 @@ rlt gate input  "Which instance is prod?"
 ```
 
 **A program may block**, because its code runs *between* sessions, at a call site a human wrote (or a workflow
-file's `gate`) — a loop-shaped workflow has no `gate`, so it never blocks:
+file's `gate`); a workflow without one never blocks:
 
 ```rust
 gate("Deploy v2.3 to prod?").run()?;      // blocks until answered; met on yes
@@ -814,20 +813,20 @@ cd src/web && npm install && npm run dev   # the web UI on :5173
 
 ## CLI reference
 
-`<file>` is a workflow file, of any name and place: its term lowers onto the loop engine (a top-level `until`) or the runner (a `seq` of phases at the top
-level); `rlt run` tells them apart. Global flag, valid on every subcommand: `--dir <path>` (project root,
+`<file>` is a workflow file, of any name and place; every command takes any workflow file, and one executor runs its
+term. Global flag, valid on every subcommand: `--dir <path>` (project root,
 default `.`; `--project <path>` is the same flag).
 
 | Command | What it does | Flags |
 |---|---|---|
 | `rlt init` | Scaffold a **placeholder** workflow file you must then edit — a blank-slate fallback. Prefer `/rlt:new`, which fills it in from your project. Writes `rlt/loop.yaml` + `rlt/RLT.md` + a starter evaluator. | `--agent <a>` shape it for that agent · `--force` overwrite |
 | `rlt doctor [<file>]` | Diagnose the setup: **every agent the file names** is on PATH, the file parses, conditions valid, evaluators resolve, **the agents can do what the file asks**, skills installed | `--json` versioned report: every backend (installed, path, version, capability flags), the isolation tiers this host offers, every problem with its path in the file · `--containers` only the container side |
-| `rlt check <file>` | Validate a workflow file + its evaluators exactly as `rlt run` would at startup, listing **every** problem at once (each with a dotted path into the file). Runs no evaluator, no agent. Exit 1 on any problem; a file of the process shape prints its evaluation JSON | `--json` (loop shape) |
+| `rlt check <file>` | Validate a workflow file + its evaluators exactly as `rlt run` would at startup, listing **every** problem at once (each with a dotted path into the file). Runs no evaluator, no agent. Exit 1 on any problem. Prints the readable list on stderr and an evaluation JSON line (`{"met", "rationale", "problems", "warnings"}`) on stdout | `--json` prints the report document instead |
 | `rlt schema workflow` | Print the JSON Schema of a workflow file, generated from the types rlt parses into | |
 | `rlt skills install` | Install the `rlt-*` skills where your agent looks (`.claude/skills/` for Claude, `.agents/skills/` for Codex + Copilot) | `--agent <a>` (default: the agent whose shell you are in) · `--user` install under `$HOME` |
-| `rlt plan <file>` | Run every run-set evaluator of a loop-shaped workflow once and print the starting scoreboard (a dry run) | |
-| `rlt run <file> [<project>]` | Run a workflow file on a project (default: the current directory). The loop shape runs until its `until` holds (or `abort_if` fires); the process shape runs its phases. Writes `rlt/private/report.json` on every ending. A flag of the other engine is an error | both: `--resume` continues the last interrupted run (same run id, next session, back to its last kept attempt; refused for a different file) · the loop engine: `--max-sessions <n>` (0 = unlimited) · `--detach` / `-d` · `--report-json` logs to `rlt/private/run.log`, prints only the report · `--base-branch <ref>` overrides `session_isolation.base_branch` · the runner: `--from <step>` · `--until <step>` · `--note <text>` / `--note-file <f>` (`--decided`) · `--reset` · `--reentries <n>` · `--scenario <s.yaml>… --projects <dir>` ([details](WORKFLOW_FILES.md#the-process-shape)) |
-| `rlt show <file>` | The process shape's read-only views; runs nothing | `--list` the numbered steps as JSON · `--overview` a Markdown table per phase · `--brief <step> <project>` what an atom's worker and critic get · `--report map\|timeline\|profile <project>` what a run left |
+| `rlt plan <file>` | Run every run-set evaluator of a workflow file once (its goal, `abort_if`, `notify_if`, invariant) and print the starting scoreboard (a dry run) | |
+| `rlt run <file> [<project>]` | Run a workflow file on a project (default: the current directory). It runs until the term ends; with a top-level `until`, as soon as that goal holds after a session (or `abort_if` fires). Writes `rlt/private/report.json` on every ending. Every flag goes with every file | `--resume` continues the last interrupted run (same run id, next session, its call ledger replayed back to its last kept attempt; refused for a different file) · `--max-sessions <n>` (0 = `limits.sessions`) · `--detach` / `-d` · `--report-json` logs to `rlt/private/run.log`, prints only the report · `--base-branch <ref>` overrides `session_isolation.base_branch` · `--from <step>` · `--until <step>` · `--note <text>` / `--note-file <f>` (`--decided`) · `--reset` · `--reentries <n>` · `--scenario <s.yaml>… --projects <dir>` (`--keep`) ([details](WORKFLOW_FILES.md)) |
+| `rlt show <file>` | The workflow's read-only views; runs nothing | `--list` the numbered steps as JSON · `--overview` a Markdown table per phase · `--brief <step> <project>` what an atom's worker and critic get · `--report map\|timeline\|profile <project>` what a run left |
 | `rlt evaluate <file> <name>` | Resolve **one** evaluator of a workflow file by name and print its raw evaluation — for authoring evaluators | |
 | `rlt status` | The loop's latest scoreboard, from its snapshot (cheap; re-runs no evaluators) | `--json` the versioned live status (`docs/schemas/status.v3.json`) |
 | `rlt history` | This project's run history, newest first, plus lifetime totals | `--json` (each run with its usage totals) |
@@ -902,12 +901,12 @@ rlt --project ./svc answer "$id" sqlite --json | jq .accepted
 
 You don't normally write this by hand — `/rlt:new` generates `rlt/loop.yaml` (and the evaluator files
 under `rlt/evaluators/`) for your project, and `rlt run rlt/loop.yaml` runs it. A workflow file can have
-any name and place; one whose term is a `seq` of phases runs on the runner instead of the loop engine. When you want
+any name and place, and one executor runs any term. When you want
 to tune it: the `roles:` (see [Choosing an agent](#choosing-an-agent)), the `atoms` / `workflow` term,
 token and dollar ceilings, the rolling summary, cross-session memory, mandatory per-session git
 isolation with a rollback attempt, lifecycle hooks, watchdog thresholds, evaluators-by-name resolution, and
 the condition grammar of `until` / `abort_if` / `notify_if` are all documented in
-**[`docs/WORKFLOW_FILES.md`](WORKFLOW_FILES.md)**, the process shape's phases and atoms too.
+**[`docs/WORKFLOW_FILES.md`](WORKFLOW_FILES.md)**, phases, gates and atoms too.
 
 ## Examples
 
@@ -915,8 +914,8 @@ the condition grammar of `until` / `abort_if` / `notify_if` are all documented i
   minute, plus a walkthrough that drives a project to "all tests pass".
 - **[`examples/p-vs-np/`](../examples/p-vs-np/)** — the showcase: every feature aimed at one famous
   problem, with a Lean proof checker as the incorruptible evaluator.
-- **[`examples/mixed-agents/`](../examples/mixed-agents/)** — a workflow of the process shape whose worker is a command agent (any CLI, described in YAML)
+- **[`examples/mixed-agents.yaml`](../examples/mixed-agents.yaml)** — a workflow of phases whose worker is a command agent (any CLI, described in YAML)
   and whose reviewer is Claude; plays without tokens.
-- **[`examples/parallel/`](../examples/parallel/)** — eight units at four lanes, joined in item order; plays without tokens.
+- **[`examples/parallel.yaml`](../examples/parallel.yaml)** — eight units at four lanes, joined in item order; plays without tokens.
   [`examples/forks.rs`](../examples/forks.rs) is parallel work in a Rust driver, and
-  [`examples/remote-session/`](../examples/remote-session/) runs an atom on another machine over ssh.
+  [`examples/remote-session.yaml`](../examples/remote-session.yaml) runs an atom on another machine over ssh.

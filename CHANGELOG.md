@@ -4,6 +4,63 @@ Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; t
 
 ## Unreleased
 
+### Changed: one executor; the loop engine and the runner are gone (rework stage 11)
+Every workflow — a term built in Rust (`w.run()`) or a workflow file (`rlt run <file>`) — runs on ONE executor
+(`src/exec/`) that makes the same library calls direct Rust makes. Removed, not aliased: the loop engine
+(`loop_engine`, `core::walk`, the walk's `WalkEntry`/`Sequence::walk`, `features::resume`, `features::contract`,
+`AtomContract`), the runner (`workflow::runner`), the Rust interpreter (`driver::facade::interpret`, `driver::file`), the
+lowering onto them (`term::to_loop`, `term::to_runner`, `term::loop_config`, `term::program`), the routing between them
+(`workflow_file::Type`, `require`, `refuse_foreign_flags`) and every "not interpretable yet" error: any term shape runs.
+
+- **What moved where.** `workflow::runner` is `exec` (`proc.rs` → `context.rs` with `Proc` → `Exec`, `exec.rs` →
+  `commands.rs`, `to_runner.rs` → `listing.rs`: an atom's node and the numbered listing of any term); the term's walk is
+  `exec::term` (every combinator, from the interpreter, over the runner's atom kinds); a file's run-level keys are the
+  run's settings (`exec::config`, from the loop lowering); one atom's session is `session::step_once` (from
+  `loop_engine.rs`). `workflow::Flow` holds its run as an `Arc<Relentless>`; `driver::current` keeps an executor per
+  current run (`with_exec`, `enter_exec`). `RelentlessConfig::load` reads any file; `exec::config::of_text` replaces
+  `term::loop_config`.
+- **Every key on every file, every flag on every file.** A file's `abort_if`, `notify_if`/`notify`, `limits`, `groups`,
+  `oscillation_window`, `merge_requires_improvement`, `hooks`, `summary`, `watchdog`, `heartbeat_secs`,
+  `ratelimit_*`, `session_isolation`, `instructions`, `context`, `isolation_policy`, `prompt_includes`, `evaluator.*` and
+  every `defaults:` key configure the run, whatever its term; `vars`, `run`, `repair`, `tools`, `ui`, `deny`, `settings`,
+  `dirs`, `user_env`, `preflight` too. Every atom key runs (a task's `role`, `role_prompt`, `worker_args`, `state`,
+  `stage_only`, `isolation`, `image`, `readonly`, `writable`, a prompt's text). `rlt run` takes every flag for every
+  file (`--max-sessions`, `--detach`, `--report-json`, `--base-branch`, `--from`, `--until`, `--note`, `--note-file`,
+  `--decided`, `--reset`, `--reentries`, `--scenario`); `rlt plan`, `rlt evaluate`, `rlt show`, `rlt check` take any file.
+- **The run's goal** is the condition of the term's outermost `until`: every session is held to it with `abort_if`,
+  `notify_if` and the run's invariant (the run-set, after the session, before its attempt); the run ends met (exit 0) when
+  it holds after an atom (its work kept), and does not start when it holds at launch. The run's invariant is the run's
+  (no longer merged into every atom); an atom's own `invariant` is checked after it.
+- **`until` runs its body first**, then the condition (was: the condition first on the interpreter); a body that ends
+  unmet goes round again; past its `max` it gives up (`Fatal::Unmet`, "`until: C` exhausted `max: N` without holding"),
+  which a `choice`/`attempt` takes as a failed try and anything else passes on (the run ends unmet, exit 3).
+- **Unmet atoms.** An atom unmet where a `choice`, `until` or `attempt` takes it is unmet (`Ok(false)`): its session's work
+  rolled back, what it left uncommitted taken back; anywhere else a failure the repair takes, else the run halts. A
+  `when` condition is an expression or a command (its first word a script); a `choice` of tasks sharing one `id` is one
+  task's tries, any other `choice` ordered alternatives. `par` (and an `each` with `lanes`) runs lanes in worktrees,
+  joined in order ("rlt: join <id> <key>"), for a term built in Rust too (was: forks merged as "merge fork"). A script
+  atom is met by its evaluation line, else its exit code. A gate needs only its `question` (without a `doc` it is asked
+  as it is); a no ends the run blocked (was: halted on the runner). A precondition that does not hold ends the run blocked.
+  An agent atom without a prompt uses `<dirs.prompts>/<id>.md` when that exists, else the run's own brief.
+- **Defaults unified:** `invariant.no_regression` rolls back unless `false` (was: annotate for a file of phases),
+  `memory` on (was: off for a file of phases), `evaluator.timeout` 300 s (was: 3600 s for a file of phases),
+  `preflight` off (the reachability call is opt-in; was: on for a file of phases), `user_settings` off for a file (was: on for a loop file; a report says `setting_sources: project,local`).
+  A file's run holds `limits:` before every session (a program's stay opt-in through `check_limits`).
+- **The folder of its name, no fallback:** a workflow `x.yaml`/`x.rs` finds its prompts, evaluators, scripts, modules,
+  hooks files and brand file in `x/` beside it, then the project's `rlt/evaluators/` (was: the file's own folder when
+  `x/` was missing). The examples moved: `examples/<name>/process.yaml` is `examples/<name>.yaml` beside `examples/<name>/`.
+- **Fixed:** a direct-style function joined with `.into()` runs inside its lane's worktree within a `par` (the lane's
+  executor is made current on its thread); a rate-limited session that goes again is held to the session ceiling.
+- **Kept from the loop engine:** what a session's hooks and evaluators write after it goes into its span (a protected path
+  stays out, for the next session's start check to put back); an `evaluators:` entry with only `observe`, `inline`,
+  `timeout` or `yield_after` sets a file evaluator's settings; the run-set's inline evaluators nudge every session; a
+  prompt file read into a brief with sections is still hashed into the prompt ledger; `scope: changed` measures
+  against the base branch; `--resume` refuses a project with nothing to continue and continues the counters; `done`
+  beats `abort_if` in the same session; a panic inside rlt ends the run with an `error` report.
+- `rlt check` reports a file's run settings, its atoms and its term in one list (stderr) and one evaluation line
+  (stdout); `--json` prints the report document. At `rlt run` the term's own check is printed as warnings.
+  `tests/names.rs` holds the engines' words out of what ships.
+
 ### Changed: `task`, `block`, typed conditions, `&`, `until` on any node (rework stage 3c)
 The demo (`examples/demo.rs`, `examples/demo.yaml`) as the human accepted it; the forms before are removed, not aliased.
 
