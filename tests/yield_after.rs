@@ -75,7 +75,7 @@ fn an_evaluator_that_does_not_yield_counts_as_it_did() {
 /// A workflow file's check carries `yield_after` in each of its shapes, and the evaluator it makes yields.
 #[test]
 fn a_process_check_can_yield() {
-    use relentless::workflow::runner::format::Program;
+    use relentless::exec::format::Program;
     let p = Program::parse(
         "workflow: { seq: [{ id: p, seq: [{ task: { id: s, postcondition: [{ run: x.sh, yield_after: 3 }, { evaluator: t, yield_after: 1 }, y.sh] } }] }] }\n",
     )
@@ -97,7 +97,7 @@ fn rlt_process_check_refuses_what_a_yield_cannot_be() {
         "workflow: { seq: [{ id: p, name: P, seq: [{ task: { id: a, name: A, postcondition: [{ run: x.sh, yield_after: 0 }, { run: y.sh, observe: true, yield_after: 2 }, { run: z.sh, yield_after: 2 }] } }] }] }\n",
     )
     .unwrap();
-    let found = relentless::workflow::runner::check::check(&file);
+    let found = relentless::exec::check::check(&file);
     assert!(found.iter().any(|f| f.contains("`yield_after: 0` would never decide")), "{found:#?}");
     assert!(found.iter().any(|f| f.contains("observe-only or yields, not both")), "{found:#?}");
     assert_eq!(found.iter().filter(|f| f.contains("yield")).count(), 2, "the third check is fine: {found:#?}");
@@ -113,6 +113,6 @@ fn rlt_process_check_refuses_a_yield_on_an_exam_atom() {
         "workflow: { seq: [{ id: p, name: P, seq: [{ exam: { id: e, name: E, examinee: { prompt: p.md }, answers: a.sh, grader: g.md, repairer: { prompt: r.md }, postcondition: [{ run: y.sh, yield_after: 2 }] } }] }] }\n",
     )
     .unwrap();
-    let found = relentless::workflow::runner::check::check(&file);
+    let found = relentless::exec::check::check(&file);
     assert!(found.iter().any(|f| f.contains("`yield_after` is for an agent atom's checks")), "{found:#?}");
 }

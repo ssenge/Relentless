@@ -1,0 +1,20 @@
+# The smallest workflow: one agent atom with an evaluator and a review, then a gate where a human decides.
+# Run it:   rlt run examples/hello.yaml <project>        (the project is a git repo holding add.py and tools.yaml)
+# Try it without tokens: `rlt run examples/hello.yaml --scenario examples/hello/scenario.yaml --projects examples/hello/projects`.
+roles: { file: tools.yaml }            # in the project: which agent works (the worker) and which one reviews (the critic)
+run: { history: reports/steps.jsonl }     # the record of what ran, kept in git
+workflow:
+  seq:
+  - id: build
+    name: Build
+    seq:
+    - task:                           # the agent is told what to do by prompts/fix.md
+        id: fix
+        name: Fix add.py
+        postcondition: [evaluators/tests.sh]   # must be met: a script whose last output line is {"met": …, "rationale": …}
+        review: true                   # a second agent grades the result against evaluators/fix-review.md
+    - gate:
+        id: approve
+        name: Human approval
+        doc: add.py                    # what the human reads
+        question: "Approve the fix to add.py?"

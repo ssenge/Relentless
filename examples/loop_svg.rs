@@ -5,7 +5,7 @@
 //! plain, deterministic code. No sub-boxes, no branch arrows; the detail belongs in the docs.
 //!
 //! Drawn programmatically rather than hand-written so it can't drift from the real
-//! `src/loop_engine.rs` stage names.
+//! `src/session.rs` stage names.
 //!
 //! Usage:  cargo run --example loop_svg > assets/loop.svg
 //!         rsvg-convert -z 2 -o assets/loop.png assets/loop.svg

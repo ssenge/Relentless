@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use super::atoms::{TaskAtom, ConditionAtom, ExamAtom, GateAtom, ScriptAtom, SkipAtom};
 use super::import::{Import, Slots};
-use crate::workflow::runner::format::{Items, Parallel};
+use crate::exec::format::{Items, Parallel};
 
 /// A condition: an expression in the condition language of `abort_if` (`tests_pass AND lint_clean`,
 /// `coverage >= 80`); a bare evaluator name means "this evaluator is met", compared to a number its value; a name with a

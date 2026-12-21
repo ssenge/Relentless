@@ -1,13 +1,13 @@
 //! An exported term's paths rebased to its module's folder, so it runs from any caller: prompt, rubric and section files
-//! made absolute, every command's script made absolute (as the runner makes a command's script absolute against
-//! the workflow file's folder), and an evaluator named bare (`greeted`) that the module holds (`evaluators/greeted.sh`)
+//! made absolute, every command's script made absolute (as the executor makes a command's script absolute against
+//! the workflow's folder), and an evaluator named bare (`greeted`) that the module holds (`evaluators/greeted.sh`)
 //! named by its absolute path. Project paths (`reads`, `writes`, a gate's `doc`, an `each`'s list) stay the project's.
 //! An import's slots written in the module are the module's too; its resolved term is its own module's, never touched.
 
 use std::path::Path;
 
-use crate::workflow::runner::exec::absolutize_in;
-use crate::workflow::runner::format::{Check, Review, Section};
+use crate::exec::commands::absolutize_in;
+use crate::exec::format::{Check, Review, Section};
 use crate::workflow::term::{Condition, Workflow};
 
 /// `w` with every path of the module in `dir` made absolute.
@@ -53,7 +53,7 @@ pub(super) fn rebase(w: &mut Workflow, dir: &Path) {
             r.commands(&mut e.before, &mut e.after);
         }
         Workflow::Seq { head, .. } => r.commands(&mut head.before, &mut head.after),
-        // on the runner a `when` is a command; a condition's words are left as they are
+        // a `when` may be a command; a condition's words are left as they are
         Workflow::When { condition, .. } => {
             let one = |c: &mut Condition| c.0 = absolutize_in(dir, &c.0);
             match condition {

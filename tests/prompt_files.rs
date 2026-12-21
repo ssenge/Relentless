@@ -50,7 +50,7 @@ fn project(steps_yaml: &str, files: &[(&str, &str)]) -> (tempfile::TempDir, temp
     write(&dir.join("rlt/evaluators/never.sh"), "#!/bin/sh\necho '{\"met\":false,\"value\":0,\"max\":1}'\n");
     chmod_x(&dir.join("rlt/evaluators/never.sh"));
     for (rel, text) in files {
-        write(&dir.join("rlt").join(rel), text);
+        write(&dir.join("rlt/loop").join(rel), text);
     }
     write(
         &dir.join("rlt/loop.yaml"),
@@ -87,6 +87,16 @@ fn brief(out: &Path, n: u32) -> String {
     fs::read_to_string(out.join(format!("briefs/brief-{n}"))).unwrap()
 }
 
+/// `brief` with the project folder `dir` and the run's id (`run-<pid>-<n>`) written as placeholders.
+fn same_places(brief: &str, dir: &Path) -> String {
+    let dir = fs::canonicalize(dir).unwrap();
+    let text = brief.replace(&dir.display().to_string(), "<project>").replace(&dir.to_string_lossy().replacen("/private", "", 1), "<project>");
+    text.split("/run-").enumerate().map(|(i, part)| match i {
+        0 => part.to_string(),
+        _ => format!("/run-<id>{}", &part[part.find('/').unwrap_or(0)..]),
+    }).collect()
+}
+
 /// A prompt file produces byte-for-byte the brief its text does.
 #[test]
 fn an_atom_using_prompt_files_gets_the_same_brief_as_the_inline_form() {
@@ -100,7 +110,8 @@ fn an_atom_using_prompt_files_gets_the_same_brief_as_the_inline_form() {
         let r = rlt(d.path(), o.path(), None, &["run", "rlt/loop.yaml"]);
         assert_eq!(r.status.code(), Some(4), "{}", text(&r));
     }
-    let (ia, ib) = (brief(a_out.path(), 1), brief(b_out.path(), 1));
+    // each project's own path and run id stand where the brief names its scratch files
+    let (ia, ib) = (same_places(&brief(a_out.path(), 1), a.path()), same_places(&brief(b_out.path(), 1), b.path()));
     assert!(ia.contains("Break things.") && ia.contains("Write one failing test."), "{ia}");
     assert_eq!(ia, ib, "the inline and the file-backed brief differ");
     assert!(!relentless::paths::prompts_jsonl(a.path()).exists(), "an inline-only run records no prompt files");

@@ -2,7 +2,7 @@ use super::*;
 
 /// Parse a config body the way `RelentlessConfig::load` does (minus the env overrides): serde, then the roles.
 fn parse(body: &str) -> anyhow::Result<RelentlessConfig> {
-    let mut cfg = crate::workflow::term::loop_config(body)?;
+    let mut cfg = crate::exec::config::of_text(body)?;
     let problems = cfg.apply_roles(std::path::Path::new("."));
     assert!(problems.is_empty(), "the test config's roles must apply: {problems:?}");
     Ok(cfg)
@@ -11,34 +11,24 @@ fn parse(body: &str) -> anyhow::Result<RelentlessConfig> {
 /// A small config that parses — no key is required.
 const MINIMAL: &str = "atoms: { worker: {} }\nworkflow: { seq: [worker], until: all_goals }\n";
 
-/// THE NEW `sequence.atoms` SHAPE (RUST_API §11.1): serde fields, not a grammar. Both spellings
-/// land on the same struct, `deny_unknown_fields` still names a typo'd entry key, and the retired
-/// line syntax (`worker x4`, `if … then …`) is now just an atom NAME — caught later, by name, by
-/// `assemble`'s unknown-atom refusal.
+/// A loop-shaped workflow configures its run: the outermost `until` is the run's goal; a typo'd key inside a node is
+/// still REJECTED BY NAME, and there is no `if:` on a node.
 #[test]
-fn a_sequence_entry_parses_in_both_spellings() {
+fn the_outermost_until_is_the_runs_goal() {
     let cfg = parse(
         "atoms: { survey: {}, fix: {} }\n\
          workflow: { seq: [survey, { seq: [fix], until: tests_pass AND lint_clean, max: 8 }], until: all_goals }\n",
     )
-    .expect("both entry spellings must parse");
-    let (a, b) = (&cfg.sequence.walk[0], &cfg.sequence.walk[1]);
-    assert_eq!(a.atom, "survey");
-    assert!(a.until.is_none() && a.max.is_none(), "a bare name runs once");
-    assert_eq!(b.atom, "fix");
-    assert_eq!(b.until.as_deref(), Some("tests_pass AND lint_clean"), "conditions are UNQUOTED plain scalars");
-    assert_eq!(b.max, Some(8));
+    .expect("both node spellings must parse");
+    assert_eq!(cfg.sequence.until.as_deref(), Some("all_goals"));
+    assert!(cfg.atoms.contains_key("survey") && cfg.atoms.contains_key("fix"));
 
-    // a typo'd key inside an entry must still be REJECTED BY NAME (an untagged enum would report
-    // the useless "data did not match any variant" here — this is why the impl is hand-written).
     let err = parse("atoms: { fix: {} }\n\
                      workflow: { seq: [{ max: 2, untl: x, do: fix }], until: all_goals }\n")
-        .expect_err("a typo'd entry key must be a hard parse error")
+        .expect_err("a typo'd node key must be a hard parse error")
         .to_string();
     assert!(err.contains("untl"), "the parse error must name the unknown key, got: {err}");
 
-    // ⛔ there is NO `if:` on an entry (owner cut, 2026-08-04) — naming one is a parse error, not a
-    // silently ignored key.
     let err = parse("atoms: { fix: {} }\n\
                      workflow: { seq: [{ if: stalled, do: fix }], until: all_goals }\n")
         .expect_err("`if:` was CUT from the schema and must not parse")
@@ -46,13 +36,11 @@ fn a_sequence_entry_parses_in_both_spellings() {
     assert!(err.contains("if"), "got: {err}");
 }
 
-/// A workflow file with no `sequence:` at all is a DRIVER project (BUILD.md §3.6) and must LOAD —
-/// the key is `#[serde(default)]`, as is `sequence.atoms`.
+/// A workflow file with no term at all must LOAD, and declares no goal.
 #[test]
-fn a_config_with_no_sequence_at_all_parses_as_a_driver_project() {
-    let cfg = parse("").expect("a driver project's config need not declare a sequence");
-    assert!(cfg.sequence.walk.is_empty(), "an absent `sequence:` is the empty (driver) one");
-    assert_eq!(cfg.sequence.until, "all_goals", "…and every other sequence key keeps its default");
+fn a_config_with_no_term_at_all_parses_without_a_goal() {
+    let cfg = parse("").expect("a file need not declare a term");
+    assert_eq!(cfg.sequence.until, None, "no outermost `until`: no goal");
 }
 
 #[test]
@@ -61,7 +49,7 @@ fn the_minimal_config_parses_with_all_defaults() {
     assert_eq!(cfg.project, "", "the project's name is its folder's, set by `load`");
     assert_eq!(cfg.defaults.agent, "claude");
     assert_eq!(cfg.evaluator.timeout, 300);
-    assert_eq!(cfg.sequence.until, "all_goals");
+    assert_eq!(cfg.sequence.until.as_deref(), Some("all_goals"));
     assert!(cfg.sequence.gate_regressions, "gate_regressions defaults ON (the rename default)");
 }
 
@@ -200,7 +188,7 @@ fn the_embedded_new_scaffold_parses_as_a_current_config() {
     // …and it is the CURRENT shape, not a coincidental parse: the unified ceiling home + the
     // renamed Definition-of-Done keys are the ones a retired-key reversion would break.
     assert_eq!(cfg.sequence.limits.tokens, Some(100), "limits.tokens is the unified token-ceiling home");
-    assert_eq!(cfg.sequence.until, "all_tests_pass", "the workflow's `until` must carry the scaffold's DoD");
+    assert_eq!(cfg.sequence.until.as_deref(), Some("all_tests_pass"), "the workflow's `until` must carry the scaffold's DoD");
     assert_eq!(
         cfg.sequence.abort_if.as_deref(),
         Some("over_iterations"),
@@ -511,7 +499,7 @@ fn a_loops_roles_come_inline_or_from_a_file_in_the_project() {
     let project = tempfile::tempdir().unwrap();
     std::fs::write(project.path().join("tools.yaml"), "worker: { agent: codex }\nruler: { agent: claude, model: cheap }\nother: 1\n").unwrap();
     let mut cfg: RelentlessConfig =
-        crate::workflow::term::loop_config("roles: { file: tools.yaml, names: [worker, ruler] }\natoms: { w: {} }\n").unwrap();
+        crate::exec::config::of_text("roles: { file: tools.yaml, names: [worker, ruler] }\natoms: { w: {} }\n").unwrap();
     assert!(cfg.finish_load(project.path()).is_empty());
     assert_eq!((cfg.defaults.agent.as_str(), cfg.evaluator.agent.as_str(), cfg.evaluator.model.as_deref()), ("codex", "claude", Some("cheap")));
     assert_eq!(cfg.project, RelentlessConfig::project_name(project.path()), "the project is named by its folder");
@@ -528,7 +516,7 @@ fn a_loops_roles_come_inline_or_from_a_file_in_the_project() {
 #[test]
 fn a_roles_problem_is_located() {
     let at = |yaml: &str| {
-        let mut cfg: RelentlessConfig = crate::workflow::term::loop_config(yaml).unwrap();
+        let mut cfg: RelentlessConfig = crate::exec::config::of_text(yaml).unwrap();
         cfg.apply_roles(std::path::Path::new("/nowhere")).into_iter().map(|p| p.path).collect::<Vec<_>>()
     };
     assert_eq!(at("atoms: { w: { role: ghost } }\n"), ["atoms.w.role"]);

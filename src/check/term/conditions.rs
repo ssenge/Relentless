@@ -1,34 +1,28 @@
-//! The conditions of a term: each parses, and every evaluator it names resolves, as the engine that reads it resolves
-//! one: an evaluator given by name (`evaluators:`, `Relentless::evaluators`), else a file the project's evaluator
+//! The conditions of a term: each parses, and every evaluator it names resolves, as the executor resolves one: an evaluator given by name (`evaluators:`, `Relentless::evaluators`), else a file the project's evaluator
 //! folders hold (`rlt/evaluators/<name>.sh|.md`, then `~/.rlt/evaluators/`).
 
 use super::walk::Walk;
-use super::{Engine, Severity};
+use super::Severity;
 use crate::core::model::{Evaluation, Evaluator};
 use crate::workflow::term::{Contract, Invariant};
 
 impl Walk<'_> {
-    /// The condition of a combinator (`until`, `when`, a `choice`'s `until`, `keep_if`): only the interpreter reads one
-    /// (the loop engine's are the assembly's; the runner's `when` is a command its own check reads).
+    /// The condition of a combinator (`until`, `when`, `keep_if`): an expression over evaluators (a command, a `when`
+    /// can be, is its own check's: `rlt check` of the file reads it).
     pub(super) fn combinator_condition(&mut self, at: &str, expr: &str) {
-        if self.scope.engine == Engine::Interpreter {
+        if !crate::exec::term::is_command(expr) {
             self.condition(at, expr);
         }
     }
 
-    /// An atom's precondition, postcondition and invariant, where its engine reads them here.
+    /// An atom's precondition, postcondition (the evaluators it names) and invariant.
     pub(super) fn contract_conditions(&mut self, at: &str, c: &Contract) {
-        if self.scope.engine == Engine::Loop {
-            return;
-        }
         for (i, p) in c.precondition.iter().enumerate() {
             self.condition(&format!("{at}.precondition[{i}]"), p.as_str());
         }
-        if self.scope.engine == Engine::Interpreter {
-            for (i, check) in c.postcondition.iter().enumerate() {
-                if let Some(name) = check.evaluator() {
-                    self.evaluator(&format!("{at}.postcondition[{i}]"), name);
-                }
+        for (i, check) in c.postcondition.iter().enumerate() {
+            if let Some(name) = check.evaluator() {
+                self.evaluator(&format!("{at}.postcondition[{i}]"), name);
             }
         }
         if let Some(inv) = &c.invariant {

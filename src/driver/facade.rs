@@ -3,7 +3,7 @@
 //! # The load-bearing premise
 //!
 //! `rlt.run(&s)?` **IS** one iteration of `rlt run`'s loop body — the same hook dispatch, in the
-//! same order, hooks and all. It calls [`crate::loop_engine::step_once`]; it does not re-implement a loop.
+//! same order, hooks and all. It calls [`crate::session::step_once`]; it does not re-implement a loop.
 //! Any other answer would mean re-plumbing git session isolation, keep/rollback, memory, the
 //! summariser, notify, rate-limit backoff, per-agent accounting, `evaluations.jsonl`, `state.json`, the
 //! watchdog and the isolation tiers a second time, correctly, forever.
@@ -15,9 +15,9 @@
 //! the interior mutability below (`Slot`/`Locked`/`OnceLock`, locks that are never contended) is free and invisible.
 
 mod fork;
-mod interpret;
+mod named;
 
-pub(crate) use interpret::{atom_name, file_evaluator, foreign_keys};
+pub(crate) use named::file_evaluator;
 
 use crate::core::asks::AskCase;
 use super::locked::{Locked, Slot};
@@ -33,8 +33,8 @@ use crate::core::engine::GoalRuntime;
 use crate::core::model::{Evaluator, EvaluatorKind, EvaluatorSource, Evaluation};
 use crate::driver::{Agent, Fatal, AttemptFailure, AttemptOutcome, Group, GroupEvaluation, OnRegression, Opts, Atom, AtomOutcome};
 use crate::git::StagedSession;
-use crate::loop_engine::{
-    run_hook, RLTState, End, Flow, Handler, Lifecycle, LoopState, RunPidGuard, RunOutcome, StopHooks,
+use crate::session::{
+    run_hook, RLTScratch, RLTState, End, Flow, Handler, Lifecycle, LoopState, RunPidGuard, RunOutcome, StopHooks, SweepScratch,
 };
 
 /// How long `block()` naps between re-evaluating the ceilings. Short for the reason
@@ -118,14 +118,15 @@ pub struct Relentless {
     forks: OnceLock<std::sync::Arc<crate::lanes::Shared>>,
     /// paths the worktrees of this instance's forks are given — see [`Relentless::fork_seed`]
     fork_seed: Locked<Vec<String>>,
-    /// the atoms and evaluators a term names, beside the project's files — see [`Relentless::run_term`]
-    named: interpret::Named,
-    /// how many `choice`s and `attempt`s of a term are running: inside one, an atom is not an attempt of its own
-    spans: Slot<u32>,
+    /// the atoms and evaluators a term names, beside the project's files — see [`Relentless::holds`]
+    named: named::Named,
     /// the workflow's folder: its prompt files and evaluators by name are looked up here (none: `<project>/rlt/`)
     folder: Option<PathBuf>,
     /// the end of the run was written (a merge writes a fork's before its work is merged; the drop writes the rest once)
     wound: std::sync::atomic::AtomicBool,
+    /// a workflow file's run ([`Relentless::open_configured`]): its ceilings hold before every session, not only where
+    /// `check_limits` is called, and a `--resume` continues the previous run's counters
+    file_run: bool,
 }
 
 /// Everything that only exists once the run-level setup has run.
@@ -147,6 +148,8 @@ struct Started {
     /// `open()` meant a second driver opening a live project wiped the RUNNING driver's ledger before
     /// failing the guard a moment later.
     replay: Vec<CallRecord>,
+    /// the evaluators' scratch, removed at the run's end — BEFORE the `on_stop` hooks fire.
+    _sweep: SweepScratch,
     /// the Drop guards live HERE, so dropping the `Relentless` fires them on return, early return AND
     /// panic-unwind.
     _stop: StopHooks,
@@ -219,6 +222,16 @@ impl Relentless {
         Ok(Relentless::bare(cfg, dir, opts.resume))
     }
 
+    /// [`Relentless::open_with`] with the run settings `cfg` a workflow file configures ([`crate::exec::config`]).
+    pub(crate) fn open_configured(dir: impl AsRef<Path>, cfg: RelentlessConfig, opts: Opts) -> Result<Relentless, Fatal> {
+        let mut r = Relentless::open_with(dir, opts)?;
+        let project = std::mem::take(&mut r.cfg.project);
+        r.cfg = cfg;
+        r.cfg.project = project;
+        r.file_run = true;
+        Ok(r)
+    }
+
     /// An instance with nothing set but its config, its folder and whether it resumes.
     pub(super) fn bare(cfg: RelentlessConfig, dir: PathBuf, resume: bool) -> Relentless {
         Relentless {
@@ -247,10 +260,10 @@ impl Relentless {
             fork_of: None,
             forks: OnceLock::new(),
             fork_seed: Locked::new(Vec::new()),
-            named: interpret::Named::default(),
-            spans: Slot::new(0),
+            named: named::Named::default(),
             folder: None,
             wound: std::sync::atomic::AtomicBool::new(false),
+            file_run: false,
         }
     }
 
@@ -457,6 +470,21 @@ impl Relentless {
         self.vars.borrow().get(name).cloned()
     }
 
+    /// The workflow's variables as they are now.
+    pub(crate) fn vars_now(&self) -> BTreeMap<String, String> {
+        self.vars.borrow().clone()
+    }
+
+    /// `more` bound over the workflow's variables while a part of a term runs (an import's `with:`, an `each`'s item).
+    pub(crate) fn extend_vars(&self, more: BTreeMap<String, String>) {
+        self.vars.borrow_mut().extend(more);
+    }
+
+    /// The workflow's variables back to `all` ([`Self::vars_now`] before a part bound its own).
+    pub(crate) fn replace_vars(&self, all: BTreeMap<String, String>) {
+        *self.vars.borrow_mut() = all;
+    }
+
     /// EVERY evaluator's timeout in seconds, script and LLM alike — YAML's `evaluator.timeout` (default
     /// 300). A single evaluator overrides it with [`Evaluator::timeout`].
     pub fn evaluator_timeout(mut self, secs: u64) -> Relentless {
@@ -589,7 +617,7 @@ impl Relentless {
         Ok(self.started.get().expect("just set"))
     }
 
-    /// `loop_engine::run_with`'s whole pre-loop, in the same order (BUILD.md §3.2).
+    /// the run's whole setup, in order (BUILD.md §3.2).
     ///
     /// It is NOT in `open()` because at `open()` time the config is empty: the builder chain has not
     /// run yet, so `assemble`, `capability::check` and the banner would all read placeholder values.
@@ -606,7 +634,8 @@ impl Relentless {
         }
         let cfg = self.cfg.clone();
         let dir = self.dir.clone();
-        let config_base = crate::paths::config_base(&dir);
+        // a workflow file's inputs are in the folder of its name (`paths::workflow_folder`)
+        let config_base = if self.file_run { self.base() } else { crate::paths::config_base(&dir) };
 
         // the driver variant: an empty `sequence.atoms` means no entry list to validate, no
         // `until`, and an EMPTY run-set — evaluators are lazy and the driver asks.
@@ -632,6 +661,9 @@ impl Relentless {
         // behind the guard, like the YAML path: it deletes the previous run's report.
         // a resume reports under the id the run started with (A-18.3).
         let prior = if self.resume { crate::core::clock::Clock::recorded_run_id(&dir) } else { None };
+        // …and continues its counters: work after the last kept attempt re-executes, but its spend stays spent and its
+        // session numbers stay used (an interrupted session's partial ref is named after its number)
+        let spent = if self.resume && self.file_run { Some(resumable(&dir)?) } else { None };
         let report = crate::report::begin_as(&dir, prior);
 
         // THE LEDGER, decided here and nowhere else — and deliberately AFTER the double-run guard
@@ -721,8 +753,8 @@ impl Relentless {
             evaluator_timeout,
             dir: dir.clone(),
             config_base,
-            eng: asm.engine,
-            cursor: crate::core::walk::Walk::new(asm.walk),
+            // what the evaluators grade against: a `scope: changed` metric evaluator measures the changes since it
+            eng: crate::core::engine::Engine { base: Some(iso_base.clone()), ..asm.engine },
             cur_atom: None,
             next_atom: None,
             dash,
@@ -750,6 +782,9 @@ impl Relentless {
             scratch: crate::plugin::Extensions::default(),
         };
         st.ext.get::<RLTState>().git.iso_base = iso_base;
+        if let Some(prev) = spent {
+            (st.session, st.tokens_spent, st.cost_spent, st.per_agent) = (prev.session, prev.tokens_spent, prev.cost_spent, prev.per_agent);
+        }
         crate::features::evidence::begin(&mut st, report.run_id());
         crate::report::record_session(&mut st, &report, self.user_settings, crate::backend::user_env::take(&self.user_env));
         st.publish();
@@ -768,6 +803,7 @@ impl Relentless {
             st: Locked::new(st),
             lc: lifecycle,
             replay,
+            _sweep: SweepScratch(dir.clone()),
             _stop: stop_hooks,
             _policy: policy_guard,
             _pid: pid_guard,
@@ -792,6 +828,10 @@ impl Relentless {
         if let Some(o) = self.ended.get() {
             return Err(Fatal::Ended(o));
         }
+        // a workflow file's run holds its ceilings before every session (a program's are opt-in: `check_limits`)
+        if self.file_run {
+            self.check_limits()?;
+        }
         // 2. a fresh atom is a fresh world: this is what makes memoization PER-STEP.
         self.evaluations.borrow_mut().clear();
         let body = self.resolve(step)?;
@@ -810,9 +850,10 @@ impl Relentless {
                 // is a moat hole. These are CUMULATIVE as of that atom, so they are ASSIGNED, not
                 // added — `over_budget`/`over_cost`/`over_iterations` then survive the restart
                 // instead of getting the whole budget back for free.
-                st.session = outcome.session;
-                st.tokens_spent = outcome.tokens;
-                st.cost_spent = outcome.cost;
+                // never below what the interrupted run spent after it (restored at the start)
+                st.session = st.session.max(outcome.session);
+                st.tokens_spent = st.tokens_spent.max(outcome.tokens);
+                st.cost_spent = st.cost_spent.max(outcome.cost);
                 st.dash.pos = self.label_path();
                 st.publish();
             }
@@ -826,7 +867,11 @@ impl Relentless {
         // The protected-path check's "between sessions" reference can't tell that from a process a worker left
         // running, and would put the driver's writes back; a new atom starts from the world the driver left.
         // Between the sessions of ONE atom (the `NextSession` retry below) the check still applies.
-        st.ext.get::<RLTState>().protect.last = None;
+        // A workflow file's run has no driver code of its own between its sessions (only rlt's, which writes under
+        // `rlt/`): there the check holds across atoms too.
+        if !self.file_run {
+            st.ext.get::<RLTState>().protect.last = None;
+        }
         // The breadcrumb, stamped where the driver's flow ENTERS rlt. rlt cannot observe the
         // hand-written `for` between two `run()` calls, so this is the only moment the live
         // `PosFrame` stack and the snapshot are in the same place at the same time. `step_once`
@@ -837,16 +882,42 @@ impl Relentless {
             // retry (the rate-limit path) would otherwise find `None` and fall through to the
             // sequence cursor — which on a driver project is empty.
             st.next_atom = Some(body.clone());
-            let end = crate::loop_engine::step_once(&mut st, &started.lc)?;
+            // a panic inside rlt's own session code ends the run as an error with its report, as a returned one does
+            let end = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::session::step_once(&mut st, &started.lc)))
+                .unwrap_or_else(|panic| Err(anyhow::anyhow!("panic inside rlt: {}", crate::report::panic_message(&*panic))))?;
+            // what the run's goal and invariant said after the session joins what the next attempt holds
+            if let Some(o) = &end.outcome {
+                let dod: HashSet<&str> = st.eng.evaluators.iter().filter(|e| e.in_dod).map(|e| e.name.as_str()).collect();
+                let mut span = self.span.borrow_mut();
+                for (n, e) in o.evaluations.iter().filter(|(n, _)| dod.contains(n.as_str())) {
+                    span.insert(n.clone(), e.clone());
+                }
+            }
             match end.end {
-                Some(End::NextSession) => continue,
+                Some(End::NextSession) => {
+                    // a session that must go again (a rate limit) is one more session: the ceilings hold between them
+                    drop(st);
+                    self.check_limits()?;
+                    st = started.st.borrow_mut();
+                    continue;
+                }
                 Some(End::Stop(outcome)) => {
                     drop(st);
+                    // a session that ran to its end is on the ledger, whatever ended the run after it
+                    if let Some(done) = end.outcome {
+                        self.record(CallRecord::Run { ord: self.ord.get(), label: self.label_path(), outcome: done, ts: crate::util::now_epoch() })?;
+                    }
+                    // the run's goal met or `abort_if` true after this session: its work is attempted first, as every
+                    // session's is (an operator's stop leaves it staged)
+                    if matches!(outcome, RunOutcome::GoalsMet | RunOutcome::Halt) && self.unattempted_span().is_some() {
+                        self.attempt()?;
+                    }
                     self.ended.set(Some(outcome));
                     return Err(Fatal::Ended(outcome));
                 }
                 None => {
                     let outcome = end.outcome.expect("a step that ran to the end reports its outcome");
+                    let stop = run_set_check(&mut st).map_err(Fatal::Other)?;
                     // Recorded ON COMPLETION, and after `st` is released: a torn line means this call
                     // did not finish, which is exactly right — it must re-execute.
                     let label = self.label_path();
@@ -857,6 +928,14 @@ impl Relentless {
                         outcome: outcome.clone(),
                         ts: crate::util::now_epoch(),
                     })?;
+                    if let Some(o) = stop {
+                        // the session's work is attempted before the run ends, as every session's is
+                        if self.unattempted_span().is_some() {
+                            self.attempt()?;
+                        }
+                        self.ended.set(Some(o));
+                        return Err(Fatal::Ended(o));
+                    }
                     return Ok(outcome);
                 }
             }
@@ -939,7 +1018,7 @@ impl Relentless {
         let news = step.news.clone().filter(|_| matches!(resume, Some((_, false))));
         let user_settings = self.user_settings || !leaves_out_user_settings(&name, step);
         let system_prompt = self.system_prompt.clone().filter(|_| takes_system_prompt(&name, step));
-        let worker_args = worker_args(&self.cfg.defaults.worker_args, &name, step);
+        let worker_args = worker_args(step.worker_args.as_ref().unwrap_or(&self.cfg.defaults.worker_args), &name, step);
         Ok(ResolvedAtom {
             name,
             agent: step.agent.name().to_string(),
@@ -958,6 +1037,7 @@ impl Relentless {
             prompt: step.prompt.clone(),
             role_prompt_file: role.1.clone(),
             prompt_file: step.prompt_file.clone(),
+            prompt_source: step.prompt_source.clone(),
             // ⛔ ALWAYS. `run()` STAGES and `attempt()` decides, so the driver path takes today's
             // `stage_only` route unconditionally: `StageSpan` keeps the branch and extends the
             // span, while `StageMerge`/`RunEvaluators`/`AttemptKeepRollback` become no-ops. There is no
@@ -973,7 +1053,6 @@ impl Relentless {
             readonly: step.readonly.clone(),
             writable: step.writable.clone(),
             write_deny,
-            contract: Default::default(),
             custom: match &step.agent {
                 Agent::Custom(b) => Some(CustomBackend(b.clone())),
                 _ => None,
@@ -1059,6 +1138,13 @@ impl Relentless {
         // 4. FIVE results, and four of them are not `Staged`.
         let iso_base = st.ext.get::<RLTState>().git.iso_base.clone();
         let red_file = st.cfg.session_isolation.red_file.clone();
+        // what was written on the span's tip after its session (its session-end hooks, the run's evaluators) goes with it:
+        // left uncommitted it would keep the base from being checked out. A protected path is left out: a write to it
+        // after the session is the next session's start check's to catch and put back.
+        if crate::git::current_branch(&st.dir).as_deref() == Some(tip.as_str()) {
+            let protected = st.cur_atom.as_ref().map(|a| a.write_deny.clone()).unwrap_or_default();
+            crate::git::auto_commit_tracked_but(&st.dir, &format!("rlt: what was written after the session on {tip}"), &protected);
+        }
         let staged = crate::git::stage_session(&st.dir, &iso_base, &tip, &red_file);
 
         // ⚠ `Conflict` and `CheckoutFailed` KEEP the span, so they return HERE, above the shared
@@ -1085,12 +1171,24 @@ impl Relentless {
         //    iteration order.
         let mut fresh: Vec<(String, Evaluation)> =
             self.span.borrow().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        // a run that declares a run-set (its goal, its invariant): what the run's evaluators said after its last session
+        let run_set = !st.eng.evaluators.is_empty();
+        for g in st.eng.evaluators.iter().filter(|_| run_set) {
+            if let (Some(e), false) = (&g.last_evaluation, fresh.iter().any(|(n, _)| *n == g.name)) {
+                fresh.push((g.name.clone(), e.clone()));
+            }
+        }
         fresh.sort_by(|a, b| a.0.cmp(&b.0));
         //    An evaluator asked ONLY through `group()` is verified with its group, net (`core::groups`);
         //    everything else one by one — which, for a driver that never asks a group, is all of it.
         let landed = crate::core::evaluations::landed_met(&st.dir);
         self.warn_inline_not_asked(&fresh);
-        let progress = {
+        let progress = if run_set {
+            // the run-set's rule: its goal and invariant (the DoD-set) one by one, a goal's group net
+            let eng = &st.eng;
+            crate::core::groups::assess(&fresh, &landed, |n| eng.evaluators.iter().any(|g| g.in_dod && g.name == n) && !eng.groups.group_only(n),
+                                        &eng.groups.attempted_members())
+        } else {
             let direct = self.span_direct.borrow();
             let groups = self.span_groups.borrow();
             let members: Vec<&[String]> = groups.values().map(Vec::as_slice).collect();
@@ -1101,7 +1199,7 @@ impl Relentless {
         // reference. Same scope as the boolean rule — the driver decides what it asks.
         let ratchet =
             if matches!(staged, StagedSession::Staged) { st.eng.attempt.check(&fresh) } else { Vec::new() };
-        let signature = crate::core::ratchet::signature(&fresh, |_| true, &ratchet);
+        let signature = crate::core::ratchet::signature(&fresh, |n| !run_set || st.eng.evaluators.iter().any(|g| g.in_dod && g.name == n), &ratchet);
 
         // 6/7/8 — the policy, the merge, the `evaluations.jsonl` row and the span teardown, all in the
         // body the YAML path's `AttemptKeepRollback` runs. One decision, two call sites.
@@ -1130,6 +1228,8 @@ impl Relentless {
         // 9. the next span opens now, and it opens against the tree this attempt just decided on.
         *self.span_goals.borrow_mut() = st.eng.snapshot_goal_state();
         let attempt = Some(st.eng.attempt.state.clone());
+        // `abort_if` over the run's evaluators and counters as this attempt left them
+        let abort = abort_if_holds(&st);
         drop(st);
         self.clear_span_asks();
         // ⚠ and the PER-STEP cache too. An attempt is a state discontinuity inside an atom window: after
@@ -1146,6 +1246,9 @@ impl Relentless {
             attempt,
             ts: crate::util::now_epoch(),
         })?;
+        if let Some(a) = abort {
+            return Err(self.end_now(started, RunOutcome::Halt, format!("abort_if true: {a}"), &format!("abort:{a}")));
+        }
         Ok(outcome)
     }
 
@@ -1495,6 +1598,49 @@ impl Relentless {
     ///
     /// On EVERY call, breach or not, it also drains the operator bus (so `rlt stop` is seen) and
     /// checks for Ctrl-C — both end the run exactly as the shipped loop does.
+    /// Ends the run when its `abort_if` holds now (after a session nothing attempts: a `stage_only` task's).
+    pub(crate) fn check_abort(&self) -> Result<(), Fatal> {
+        let Some(started) = self.started.get() else { return Ok(()) };
+        let abort = abort_if_holds(&started.st.borrow());
+        match abort {
+            Some(a) => Err(self.end_now(started, RunOutcome::Halt, format!("abort_if true: {a}"), &format!("abort:{a}"))),
+            None => Ok(()),
+        }
+    }
+
+    /// The run ends met: its goal holds after an atom's sessions (said and recorded as a goal's end is).
+    pub(crate) fn end_goal_met(&self) -> Fatal {
+        if let Some(started) = self.started.get() {
+            let mut st = started.st.borrow_mut();
+            let ((m, t), n) = (st.eng.tally(), st.session);
+            eprintln!("\n✔ until satisfied — {m}/{t} goals met. Done after {n} session(s).");
+            st.emit(crate::plugin::LifecycleEvent::Finished { reason: format!("{m}/{t} goals met after {n} session(s)"),
+                                                              ledger_tag: "goals-met".into() });
+        }
+        self.ended.set(Some(RunOutcome::GoalsMet));
+        Fatal::Ended(RunOutcome::GoalsMet)
+    }
+
+    /// The settings a workflow file configured this run with ([`Self::open_configured`]); none for a program's run.
+    pub(crate) fn file_config(&self) -> Option<RelentlessConfig> {
+        self.file_run.then(|| self.cfg.clone())
+    }
+
+    /// The run's goal: the condition of its workflow's outermost `until`, when its file has one.
+    pub(crate) fn goal(&self) -> Option<&str> {
+        self.cfg.sequence.until.as_deref()
+    }
+
+    /// Whether the run's goal (its workflow's outermost `until`) holds as its evaluators read after its last session;
+    /// none when it has no goal or has not started.
+    pub(crate) fn goal_holds(&self) -> Option<bool> {
+        let started = self.started.get()?;
+        let st = started.st.borrow();
+        let goal = st.cfg.sequence.until.clone()?;
+        let rs = st.run_state();
+        crate::core::stop::evaluate(&goal, &crate::features::inject::stop_context(&st.eng, &rs, &[])).ok()
+    }
+
     pub fn check_limits(&self) -> Result<(), Fatal> {
         let _call = self.call();
         let started = self.ready()?;
@@ -1520,7 +1666,7 @@ impl Relentless {
                 return Err(self.end_now(
                     started,
                     RunOutcome::MaxSessions,
-                    format!("reached limits.sessions={max}"),
+                    format!("reached max_sessions={max} (limits.sessions)"),
                     "max-sessions",
                 ));
             }
@@ -1558,7 +1704,9 @@ impl Relentless {
 
     /// LATCH FIRST, then `Err` — so a driver that swallows the error still spends nothing after it.
     fn end_now(&self, started: &Started, outcome: RunOutcome, reason: String, tag: &str) -> Fatal {
-        eprintln!("\n⚠ {reason} — stopping the run.");
+        // a ceiling that ends the run unmet is an abort (exit 3), and says so as `abort_if` does
+        let abort = if outcome == RunOutcome::Halt { "ABORT — " } else { "" };
+        eprintln!("\n⚠ {abort}{reason} — stopping the run.");
         {
             let mut st = started.st.borrow_mut();
             st.emit(crate::plugin::LifecycleEvent::Finished { reason, ledger_tag: tag.to_string() });
@@ -2280,6 +2428,36 @@ fn evaluator_ruler(
 }
 
 /// Whether the atom's agent can start a worker without the operator's own settings; says so when it can't.
+/// After a session of a run that declares a run-set (its goal, `abort_if`, `notify_if`, its invariant: a workflow file's
+/// run-level keys), which the session evaluated ([`crate::session::step_once`]): a notification sent when `notify_if`
+/// holds, and the run's end decided — its goal met, `abort_if` true or a stop asked for. A run that declares none (its
+/// evaluators are lazy) asks nothing.
+/// The run's `abort_if` when it holds over the run's evaluators (an evaluator that erred counts as one) and its counters
+/// now.
+fn abort_if_holds(st: &LoopState) -> Option<String> {
+    let a = st.cfg.sequence.abort_if.clone()?;
+    let errors: Vec<String> = st.eng.evaluators.iter()
+        .filter(|g| g.last_evaluation.as_ref().is_some_and(|v| v.error.is_some())).map(|g| g.name.clone()).collect();
+    let rs = st.run_state();
+    // done beats aborted: a goal that holds at the same point ends the run met
+    let goal = st.cfg.sequence.until.as_ref().and_then(|g| crate::core::stop::evaluate(g, &crate::features::inject::stop_context(&st.eng, &rs, &[])).ok());
+    if goal == Some(true) {
+        return None;
+    }
+    crate::core::stop::evaluate(&a, &crate::features::inject::stop_context(&st.eng, &rs, &errors)).unwrap_or(false).then_some(a)
+}
+
+fn run_set_check(st: &mut LoopState) -> anyhow::Result<Option<RunOutcome>> {
+    if st.eng.evaluators.is_empty() || st.scratch.get::<RLTScratch>().res.is_none() {
+        return Ok(None);
+    }
+    crate::features::notify::NotifyOnStuck.run(st)?;
+    Ok(match crate::features::finalize::CheckRunStop.run(st)? {
+        Flow::Stop(o) => Some(o),
+        _ => None,
+    })
+}
+
 fn leaves_out_user_settings(name: &str, step: &Atom) -> bool {
     let can = match &step.agent {
         Agent::Custom(b) => b.capabilities().supports_project_settings_only,
@@ -2342,6 +2520,21 @@ fn resume_of(name: &str, step: &Atom) -> Option<(String, bool)> {
     None
 }
 
+
+/// What a `--resume` continues from: the previous run's counters as it left them, refusing a project with nothing to
+/// continue (no run, or one that met its goal).
+fn resumable(dir: &std::path::Path) -> Result<crate::state::DashboardState, Fatal> {
+    let Some(last) = crate::project::Project::load(dir).runs.pop() else {
+        return Err(Fatal::from_message("--resume: this project has no previous run to continue — start one with `rlt run`".into()));
+    };
+    if last.end_reason == "goals-met" {
+        return Err(Fatal::from_message(format!("--resume: the last run (#{}) already met its `until` — there is nothing to continue", last.run)));
+    }
+    let state = crate::state::DashboardState::read(dir)
+        .ok_or_else(|| Fatal::from_message(format!("--resume: no {} from the previous run to continue from", crate::paths::state_json(dir).display())))?;
+    eprintln!("  [resume] continuing run #{} after session #{}", last.run, state.session);
+    Ok(state)
+}
 #[cfg(test)]
 mod tests {
     use super::*;

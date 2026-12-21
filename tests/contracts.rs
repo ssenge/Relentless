@@ -1,6 +1,6 @@
-//! Contracts at run time on the three paths that run an atom: the loop engine (`rlt run` of a loop-shaped file, a fake
-//! `claude` that writes `src/lib.txt` and an ignored `build.log`), the runner (`rlt run` of a process-shaped
-//! file of script atoms) and the Rust interpreter (`Workflow::run` of script atoms). Each path: a
+//! Contracts at run time on three kinds of workflow, all on the one executor: `rlt run` of a goal over a named agent atom
+//! (a fake `claude` that writes `src/lib.txt` and an ignored `build.log`), `rlt run` of a file of phases of script atoms,
+//! and `Workflow::run` of script atoms. Each path: a
 //! precondition that does not hold keeps the atom from running; a write outside `writes` fails the atom (inside, and
 //! ignored files, pass; no `writes`, no check); an atom's invariant holds beside the run's.
 
@@ -86,7 +86,7 @@ fn landed(d: &Path) -> bool {
 }
 
 #[test]
-fn the_loop_engine_keeps_work_inside_writes_and_ignores_ignored_files() {
+fn a_goals_atom_keeps_work_inside_writes_and_ignores_ignored_files() {
     let d = loop_project("{ writes: [\"src/**\"] }", "");
     let (code, text) = run_loop(d.path());
     assert_eq!(code, Some(0), "{text}");
@@ -94,7 +94,7 @@ fn the_loop_engine_keeps_work_inside_writes_and_ignores_ignored_files() {
 }
 
 #[test]
-fn the_loop_engine_rolls_back_a_write_outside_writes() {
+fn a_goals_atom_rolls_back_a_write_outside_writes() {
     let d = loop_project("{ writes: [\"docs/**\"] }", "");
     let (code, text) = run_loop(d.path());
     assert_eq!(code, Some(4), "{text}");
@@ -103,15 +103,15 @@ fn the_loop_engine_rolls_back_a_write_outside_writes() {
 }
 
 #[test]
-fn the_loop_engine_rolls_back_an_unmet_postcondition() {
+fn a_goals_atom_rolls_back_an_unmet_postcondition() {
     let d = loop_project("{ postcondition: [no] }", "");
     let (code, text) = run_loop(d.path());
     assert_eq!(code, Some(4), "{text}");
-    assert!(!landed(d.path()) && text.contains("its postcondition `no` does not hold"), "{text}");
+    assert!(!landed(d.path()) && text.contains("worker: not met yet, round 2: no"), "{text}");
 }
 
 #[test]
-fn the_loop_engine_does_not_run_an_atom_whose_precondition_does_not_hold() {
+fn a_goals_atom_does_not_run_an_atom_whose_precondition_does_not_hold() {
     let d = loop_project("{ precondition: [no] }", "");
     let (code, text) = run_loop(d.path());
     assert_eq!(code, Some(3), "{text}");
@@ -121,7 +121,7 @@ fn the_loop_engine_does_not_run_an_atom_whose_precondition_does_not_hold() {
 
 /// The atom's invariant is added to the run's: `clean` (met before the work, unmet after) is the atom's, `yes` the run's.
 #[test]
-fn the_loop_engine_holds_an_atoms_invariant_beside_the_runs() {
+fn a_goals_atom_holds_an_atoms_invariant_beside_the_runs() {
     let d = loop_project("{ invariant: { conditions: [clean] } }", "invariant: { conditions: [yes] }\n");
     let (code, text) = run_loop(d.path());
     assert_eq!(code, Some(4), "{text}");
@@ -141,8 +141,9 @@ fn process_project(steps: &str) -> (tempfile::TempDir, std::path::PathBuf) {
     git(&d, &["add", "-A"]);
     git(&d, &["commit", "-qm", "base"]);
     let file = tmp.path().join("process.yaml");
-    write(tmp.path(), "step.sh", "#!/bin/sh\nfor f in \"$@\"; do mkdir -p \"$(dirname \"$f\")\"; echo x > \"$f\"; done\necho '{\"met\":true}'\n");
-    chmod_x(&tmp.path().join("step.sh"));
+    // the script in the folder of the workflow file's name, beside it
+    write(&tmp.path().join("process"), "step.sh", "#!/bin/sh\nfor f in \"$@\"; do mkdir -p \"$(dirname \"$f\")\"; echo x > \"$f\"; done\necho '{\"met\":true}'\n");
+    chmod_x(&tmp.path().join("process/step.sh"));
     write(tmp.path(), "process.yaml", &format!(
         "evaluators: {{ yes: {{ command: \"true\" }}, no: {{ command: \"false\" }}, clean: {{ command: \"test ! -f dirt\" }} }}\n\
          workflow:\n  seq:\n  - id: p\n    name: P\n    seq:\n{steps}"));
@@ -196,7 +197,7 @@ fn the_runner_holds_a_steps_invariant() {
     assert!(text.contains("invariant `clean` was met before the atom") && text.contains("messy"), "{text}");
 }
 
-/// A git project on `main` for the interpreter.
+/// A git project on `main` for a term built in Rust.
 fn repo() -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
     for args in [&["init", "-q", "-b", "main"][..], &["config", "user.email", "t@t"], &["config", "user.name", "t"]] {

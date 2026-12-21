@@ -6,7 +6,6 @@ use crate::backend::AgentBackend;
 use crate::bus::Bus;
 use crate::core::config::{RelentlessConfig, ResolvedAtom};
 use crate::core::engine::{Engine, RunState};
-use crate::core::walk::Walk;
 use crate::features::state::RLTState;
 use crate::plugin::{Extensions, RunOutcome, LifecycleEvent};
 use crate::state::{DashboardState, LiveState};
@@ -36,13 +35,9 @@ pub struct LoopState {
     pub config_base: PathBuf,
 
     pub eng: Engine,
-    /// the sequence walk — yields the next atom name each cycle (`core::walk`).
-    pub cursor: Walk,
     /// the atom being run THIS cycle (set by INJECT).
     pub cur_atom: Option<ResolvedAtom>,
-    /// the atom a Rust DRIVER handed to `rlt.run(&s)`. `PickAtom` `take()`s it BEFORE it consults
-    /// anything else, which is how a driver's flow replaces the `sequence:` list without a second
-    /// dispatch path existing anywhere. Always `None` on the YAML path.
+    /// the atom `rlt.run(&s)` was handed: `PickAtom` `take()`s it and runs it.
     ///
     /// It is a [`ResolvedAtom`] and not a `AtomBody` because `AtomBody` has no `name` (names are the
     /// `atoms:` map keys) and `PickAtom` needs one for the banner, the dashboard and `cur_atom`.

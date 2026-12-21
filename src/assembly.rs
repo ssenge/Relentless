@@ -1,18 +1,17 @@
-//! Building the engine + parsed sequence from config.
+//! Building the run's engine from its config: the run-set of evaluators every session is held to (the run's goal, its
+//! invariant, `abort_if`, `notify_if`, its ratchets and groups), each resolved, and the expressions checked.
 
 use std::path::Path;
 use anyhow::Result;
-use crate::core::config::{RelentlessConfig, WalkEntry};
+use crate::core::config::RelentlessConfig;
 use crate::core::engine::Engine;
 use crate::core::model::Evaluator;
 use crate::core::stop;
 use crate::problem::{self, Problem};
 
-/// The engine + the sequence entries, assembled from config. Built once, before the loop (and by
-/// `rlt plan`).
+/// The engine, assembled from config. Built once, when the run starts (and by `rlt plan`).
 pub struct Assembly {
     pub engine: Engine,
-    pub walk: Vec<WalkEntry>,
 }
 
 /// A refused [`build`]: EVERY problem found, plus the evaluators that did resolve — so `rlt check` can
@@ -22,22 +21,9 @@ pub struct Refused {
     pub evaluators: Vec<Evaluator>,
 }
 
-/// Build the run-set engine + validate the sequence from `cfg` (§5.3/§5.4). Refuses at startup:
-/// an unknown atom name, an all-`stage_only` sequence (nothing could ever merge), an unbounded or
-/// zero repetition, an evaluator name that resolves to no file, or a ratchet that cannot mean anything.
-///
-/// The startup face of [`build`]: every problem in ONE error (a lone problem reads exactly as it
-/// did when the first error won).
-///
-/// # The DRIVER variant (BUILD.md §3.6)
-///
-/// An EMPTY `sequence.atoms` **is** a Rust-driver project: the flow lives in the driver's own
-/// `for`/`if`, so there is no entry list to validate and no `until` for rlt to evaluate. Every
-/// refusal below is about the entry list, so with no entries there is nothing to refuse — and the
-/// all-`stage_only` guard would otherwise reject every driver project outright.
-/// The resulting run-set is EMPTY (nothing is declared to rlt on that path: no `abort_if`, no
-/// `notify_if`, no `invariants`), which is correct rather than a gap — driver evaluators are LAZY and
-/// the driver asks for them by hand.
+/// Build the run-set engine from `cfg`: every problem in ONE error (a lone problem reads exactly as it did when the
+/// first error won). A run without a goal (no outermost `until`) declares none: its evaluators are lazy, asked where the
+/// workflow names them; `abort_if`, `notify_if` and the invariant still join the run-set.
 pub fn assemble(cfg: &RelentlessConfig, config_base: &Path, project: &Path) -> Result<Assembly> {
     build(cfg, config_base, project).map_err(|r| anyhow::anyhow!(problem::render(&r.problems)))
 }
@@ -54,24 +40,8 @@ pub fn build(cfg: &RelentlessConfig, config_base: &Path, project: &Path) -> std:
         eprintln!("  ⚠ could not refresh ~/.rlt/evaluators: {e}");
     }
 
-    let entries = &cfg.sequence.walk;
-    let driver = entries.is_empty();
+    let driver = cfg.sequence.until.is_none();
     let mut problems: Vec<Problem> = Vec::new();
-
-    for (i, e) in entries.iter().enumerate() {
-        problems.extend(entry_problems(cfg, i, e));
-    }
-    // an all-`stage_only` sequence never merges, so `until` can never fire (§5.7) — refuse.
-    let has_verified = entries
-        .iter()
-        .any(|e| cfg.atoms.get(&e.atom).map(|b| !b.stage_only).unwrap_or(false));
-    if !driver && !has_verified {
-        problems.push(Problem::new(
-            "workflow",
-            "every atom of the workflow is stage_only — nothing can ever merge and its `until` can \
-             never hold (§5.7). At least one verified atom is required.",
-        ));
-    }
 
     // `prompt` / `role_prompt` lowered to a file: one that can be read.
     problems.extend(crate::core::prompts::problems(cfg, config_base));
@@ -135,7 +105,7 @@ pub fn build(cfg: &RelentlessConfig, config_base: &Path, project: &Path) -> std:
     // The expressions themselves — the checks `Engine::new` makes, one per key so each problem is
     // located. An expression naming an unresolved evaluator is skipped: its one real problem (the
     // missing file) is already listed, and "unknown identifier" would only repeat it.
-    let until = (!driver).then(|| cfg.sequence.until.clone());
+    let until = cfg.sequence.until.clone();
     let attempt = crate::core::ratchet::Attempt::new(declared.ratchets, cfg.sequence.oscillation_window).with_bases(declared.bases);
     let groups = groups_for(cfg, until.as_deref());
 
@@ -173,7 +143,7 @@ pub fn build(cfg: &RelentlessConfig, config_base: &Path, project: &Path) -> std:
         return Err(Refused { problems, evaluators: evaluators_vec });
     }
     match Engine::with_attempt(evaluators_vec, until, cfg.sequence.abort_if.clone(), cfg.sequence.notify_if.clone(), attempt, groups) {
-        Ok(engine) => Ok(Assembly { engine, walk: cfg.sequence.walk.clone() }),
+        Ok(engine) => Ok(Assembly { engine }),
         Err(e) => Err(Refused { problems: vec![Problem::new("workflow", format!("{e:#}"))], evaluators: vec![] }),
     }
 }
@@ -188,34 +158,6 @@ fn groups_for(cfg: &RelentlessConfig, until: Option<&str>) -> crate::core::group
     }
     g.direct.extend(cfg.sequence.invariants.iter().cloned());
     g
-}
-
-/// The refusals for ONE entry of the walk: an unknown atom name, and a repetition that is unbounded or zero.
-fn entry_problems(cfg: &RelentlessConfig, i: usize, e: &WalkEntry) -> Vec<Problem> {
-    let at = cfg.sequence.entry_path(i);
-    let mut out = Vec::new();
-    // every atom name must be a key in `atoms:` (§5.4).
-    if !cfg.atoms.contains_key(&e.atom) {
-        let defined: Vec<&str> = cfg.atoms.keys().map(String::as_str).collect();
-        out.push(Problem::new(
-            at.clone(),
-            format!("the workflow names unknown atom `{}` — defined atoms: {}", e.atom, defined.join(", ")),
-        ));
-    }
-    // the repetition must be BOUNDED and non-zero, or the walk either spins forever on one
-    // entry or dispatches nothing at all. `max` is required with `until` (§11.1): an unbounded
-    // `until` in a config file is a run that cannot be reasoned about, and `limits:` is a
-    // RUN-level ceiling, not a per-entry one.
-    if e.until.is_some() && e.max.is_none() {
-        out.push(Problem::new(
-            format!("{at}.until"),
-            format!("atom `{}`: `until:` requires `max:` — an unbounded repetition is not expressible in a workflow file.", e.atom),
-        ));
-    }
-    if e.max == Some(0) {
-        out.push(Problem::new(format!("{at}.max"), format!("atom `{}`: `max: 0` dispatches nothing — it must be >= 1.", e.atom)));
-    }
-    out
 }
 
 /// One run-set member: the evaluator NAME, the config key that first named it, and DoD membership.
@@ -241,8 +183,8 @@ struct Named {
 fn run_set(cfg: &RelentlessConfig, driver: bool, problems: &mut Vec<Problem>) -> Vec<Named> {
     let seq = &cfg.sequence;
     let mut out: Vec<Named> = Vec::new();
-    if !driver {
-        add_names(&mut out, problems, "workflow.until".into(), &seq.until, true, &seq.groups);
+    if let Some(until) = &seq.until {
+        add_names(&mut out, problems, "workflow.until".into(), until, true, &seq.groups);
     }
     for (i, inv) in seq.invariants.iter().enumerate() {
         add_name(&mut out, inv, format!("invariant.conditions[{i}]"), true);
@@ -252,16 +194,6 @@ fn run_set(cfg: &RelentlessConfig, driver: bool, problems: &mut Vec<Problem>) ->
     }
     if let Some(n) = &seq.notify_if {
         add_names(&mut out, problems, "notify_if".into(), n, false, &seq.groups);
-    }
-    for (i, e) in seq.walk.iter().enumerate() {
-        if let Some(c) = &e.until {
-            add_names(&mut out, problems, format!("{}.until", seq.entry_path(i)), c, false, &seq.groups);
-        }
-    }
-    if !driver {
-        for (name, body) in &cfg.atoms {
-            contract_names(&mut out, problems, &format!("atoms.{name}"), &body.contract, &seq.groups);
-        }
     }
     // A RATCHETED evaluator joins the run-set on the same terms as an `until:` evaluator: it must EXECUTE
     // every verified atom or there is no value to hold to its reference — and it stays OUT of the
@@ -298,32 +230,6 @@ fn run_set(cfg: &RelentlessConfig, driver: bool, problems: &mut Vec<Problem>) ->
         ));
     }
     out
-}
-
-/// The evaluators an atom's contract names join the run-set on the terms of an `until:` evaluator (machinery, never a
-/// goal): they must execute every verified atom for the engine to read its precondition, postcondition and invariant.
-/// An atom's ratchet must say its `direction`.
-fn contract_names(
-    out: &mut Vec<Named>,
-    problems: &mut Vec<Problem>,
-    at: &str,
-    c: &crate::core::contract::AtomContract,
-    groups: &std::collections::BTreeMap<String, Vec<String>>,
-) {
-    for (key, list) in [("precondition", &c.precondition), ("postcondition", &c.postcondition), ("invariant.conditions", &c.stays)] {
-        for (i, expr) in list.iter().enumerate() {
-            add_names(out, problems, format!("{at}.{key}[{i}]"), expr, false, groups);
-        }
-    }
-    for (name, spec) in &c.ratchet {
-        let path = format!("{at}.invariant.ratchet.{name}");
-        if spec.direction.is_none() {
-            problems.push(Problem::new(path.clone(), "an atom's ratchet says its `direction` (`up` or `down`)"));
-        } else if let Err(e) = spec.validate(name) {
-            problems.push(Problem::new(path.clone(), format!("{e:#}")));
-        }
-        add_name(out, name, path, false);
-    }
 }
 
 /// Add every evaluator an expression names — bare, or as a member of a group it uses as a subset (a
@@ -376,16 +282,7 @@ mod tests {
     /// is always the evaluator `goal`.
     fn cfg_with(extra: &str) -> RelentlessConfig {
         let body = format!("atoms: {{ worker: {{}} }}\nworkflow: {{ seq: [worker], until: goal }}\n{extra}");
-        crate::workflow::term::loop_config(&body).unwrap_or_else(|e| panic!("test config must parse: {e}\n--- body ---\n{body}"))
-    }
-
-    /// `cfg_with`'s twin for the entry shape: `seq_steps` is the whole `sequence.atoms` list as it
-    /// would be written inline in YAML. One verified atom (`worker`) is always defined.
-    fn cfg_with_atoms(seq_steps: &str) -> RelentlessConfig {
-        let body = format!(
-            "atoms: {{ worker: {{}} }}\nworkflow: {{ seq: {seq_steps}, until: goal }}\n"
-        );
-        crate::workflow::term::loop_config(&body).unwrap_or_else(|e| panic!("test config must parse: {e}\n--- body ---\n{body}"))
+        crate::exec::config::of_text(&body).unwrap_or_else(|e| panic!("test config must parse: {e}\n--- body ---\n{body}"))
     }
 
     /// The message of an `assemble` that must FAIL. Hand-rolled because `Assembly` is deliberately
@@ -397,35 +294,7 @@ mod tests {
         }
     }
 
-    /// THE PORTED REFUSAL (BUILD.md §4 row 12, RUST_API §11.3(2)). An all-`stage_only` sequence can
-    /// never merge, so `until` can never fire — and the failure is INVISIBLE until the ceiling
-    /// fires hours later, which is why this stays a STARTUP check. It now reads the serde entry
-    /// structs (`e.step`) instead of a parsed statement list; the fixture is all that changed.
-    #[test]
-    fn an_all_stage_only_sequence_is_refused_at_startup() {
-        let tmp = base_with_evaluators(&["goal"]);
-        // the atom alone, and in a `seq`.
-        for steps in ["[stage]", "[stage, stage]"] {
-            let body = format!("atoms: {{ stage: {{ stage_only: true }} }}\nworkflow: {{ seq: {steps}, until: goal }}\n");
-            let cfg: RelentlessConfig = crate::workflow::term::loop_config(&body).expect("the fixture must parse");
-            let err = assemble_err(&cfg, tmp.path());
-            assert!(
-                err.contains("stage_only") && err.contains("never hold"),
-                "an all-stage_only sequence must be refused at STARTUP, got: {err}"
-            );
-        }
-    }
 
-    /// The other half of the same rule: ONE verified atom is enough, whatever the entry looks like.
-    /// A repeated (`times:`) or bounded (`until:`+`max:`) entry is still a verified atom.
-    #[test]
-    fn one_verified_atom_anywhere_in_the_sequence_is_enough() {
-        let tmp = base_with_evaluators(&["goal"]);
-        let body = "atoms: { stage: { stage_only: true }, worker: {} }\n\
-                    workflow: { seq: [stage, { seq: [worker], until: goal, max: 3 }], until: goal }\n";
-        let cfg: RelentlessConfig = crate::workflow::term::loop_config(body).expect("the fixture must parse");
-        assemble(&cfg, tmp.path(), tmp.path()).expect("one verified step must be enough");
-    }
 
     /// BUILD.md §3.6 / §12.6: an EMPTY `sequence:` is a DRIVER project — it starts, and NEITHER
     /// startup refusal fires (the all-`stage_only` one would otherwise reject every driver project,
@@ -434,54 +303,14 @@ mod tests {
     fn an_empty_sequence_assembles_and_neither_refusal_fires() {
         let tmp = base_with_evaluators(&["goal"]);
         for body in ["", "workflow: { seq: [], until: all_goals }\n"] {
-            let cfg: RelentlessConfig = crate::workflow::term::loop_config(body).expect("an empty sequence must parse");
+            let cfg: RelentlessConfig = crate::exec::config::of_text(body).expect("an empty sequence must parse");
             let asm = assemble(&cfg, tmp.path(), tmp.path()).expect("an empty sequence is a driver project and must assemble");
             assert!(asm.engine.evaluators.is_empty(), "a driver project declares nothing to rlt — the run-set is EMPTY");
         }
     }
 
-    /// A name in an entry that is not a key in `atoms:` is the same hard startup error it always was
-    /// (§5.4) — the check moved from a statement's `step_names()` to the one `e.step` field, not away.
-    #[test]
-    fn an_entry_naming_an_unknown_atom_is_refused() {
-        let tmp = base_with_evaluators(&["goal"]);
-        let cfg = cfg_with_atoms("[worker, ghost]");
-        let err = assemble_err(&cfg, tmp.path());
-        assert!(err.contains("ghost"), "the refusal must NAME the unknown step, got: {err}");
-    }
 
-    /// The bounds that keep the walk finite. `until:` without `max:` is an unbounded repetition in a
-    /// config file (§11.1: "`max` is required"), and a zero count dispatches nothing — the old
-    /// parser refused `worker x0` for the same reason.
-    #[test]
-    fn the_repetition_bounds_are_validated_at_startup() {
-        let tmp = base_with_evaluators(&["goal"]);
-        for (steps, needle) in [
-            ("[{ seq: [worker], until: goal }]", "max"),
-            ("[{ seq: [worker], until: goal, max: 0 }]", ">= 1"),
-        ] {
-            let err = assemble_err(&cfg_with_atoms(steps), tmp.path());
-            assert!(err.contains(needle), "`{steps}` must be refused mentioning `{needle}`, got: {err}");
-        }
-    }
 
-    /// An `until:` expression is a RUN-SET member on exactly the terms the old `if` condition was:
-    /// its evaluator must EXECUTE every atom or the condition could never become true, and it must stay
-    /// out of the DoD-set (it is machinery, not a goal).
-    #[test]
-    fn an_until_condition_evaluator_joins_the_run_set_but_never_the_dod() {
-        let tmp = base_with_evaluators(&["goal", "converged"]);
-        let cfg = cfg_with_atoms("[{ seq: [worker], until: \"converged >= 85\", max: 3 }]");
-        let asm = assemble(&cfg, tmp.path(), tmp.path()).expect("an until-condition evaluator must assemble");
-        let c = asm
-            .engine
-            .evaluators
-            .iter()
-            .find(|g| g.name == "converged")
-            .expect("`converged` must be in the run-set — it has to EXECUTE or `until:` can never fire");
-        assert!(!c.in_dod, "an until-condition evaluator is machinery, not a goal");
-        assert_eq!(asm.engine.tally(), (0, 1), "the scoreboard counts the goal only");
-    }
 
     /// THE §12.1 REGRESSION — the gap that would have made the whole feature dead on arrival. An evaluator
     /// named ONLY in `notify_if` (in no `until`, no `invariants`, no `abort_if`, no `if` condition)
@@ -555,7 +384,7 @@ mod tests {
         assert!(err.contains("oscillation_window"), "{err}");
         let bad = "invariant: { ratchet: { cc: { direction: up, best: true } } }\n";
         let body = format!("atoms: {{ worker: {{}} }}\nworkflow: {{ seq: [worker], until: goal }}\n{bad}");
-        assert!(crate::workflow::term::loop_config(&body).is_err(), "deny_unknown_fields: {bad}");
+        assert!(crate::exec::config::of_text(&body).is_err(), "deny_unknown_fields: {bad}");
         // a script evaluator states no direction of its own, so leaving it out is refused at startup —
         // at the key to edit (only a metric or score evaluator may leave it to the evaluator).
         let cfg = cfg_with("invariant: { ratchet: { cc: { tolerance: 1 } } }\n");
@@ -611,14 +440,11 @@ mod tests {
                     invariant: { conditions: [lost] }\n\
                     abort_if: \"(\"\n\
                     notify_if: goal\n\
-                    workflow: { seq: [ghost, { seq: [worker], until: goal, max: 0 }, { seq: [worker], until: goal }], until: goal AND missing }\n";
-        let cfg: RelentlessConfig = crate::workflow::term::loop_config(body).expect("the fixture must parse");
+                    workflow: { seq: [worker], until: goal AND missing }\n";
+        let cfg: RelentlessConfig = crate::exec::config::of_text(body).expect("the fixture must parse");
         assert_eq!(
             refused_paths(&cfg, tmp.path()),
             [
-                "workflow.seq[0]",
-                "workflow.seq[1].max",
-                "workflow.seq[2].until",
                 "workflow.until",
                 "invariant.conditions[0]",
                 "notify_if",
@@ -632,13 +458,13 @@ mod tests {
     #[test]
     fn a_refusal_keeps_the_resolved_evaluators_and_renders_every_problem() {
         let tmp = base_with_evaluators(&["goal"]);
-        let cfg = cfg_with_atoms("[ghost, { seq: [worker], until: goal, max: 0 }]");
+        let cfg: RelentlessConfig = crate::exec::config::of_text("invariant: { conditions: [ghost, lost] }\nworkflow: { seq: [w], until: goal }\n").unwrap();
         match build(&cfg, tmp.path(), tmp.path()) {
             Ok(_) => panic!("must refuse"),
             Err(r) => assert_eq!(r.evaluators.iter().map(|j| j.name.as_str()).collect::<Vec<_>>(), ["goal"]),
         }
         let err = assemble_err(&cfg, tmp.path());
-        assert!(err.starts_with("2 problems") && err.contains("ghost") && err.contains(">= 1"), "{err}");
+        assert!(err.starts_with("2 problems") && err.contains("ghost") && err.contains("lost"), "{err}");
     }
 
     /// A bad EXPRESSION over resolved evaluators is located at its key (`Engine::new`'s check, split).
@@ -670,7 +496,7 @@ mod tests {
             "invariant: { conditions: [a] }\ngroups: { qs: [a, b, c], ops: [d], spare: [e] }\nabort_if: count_met(ops) == 0\n",
         );
         let mut cfg = cfg;
-        cfg.sequence.until = "goal AND count_met(qs) >= 2".into();
+        cfg.sequence.until = Some("goal AND count_met(qs) >= 2".into());
         let asm = assemble(&cfg, tmp.path(), tmp.path()).expect("groups must assemble");
         let dod = |n: &str| asm.engine.evaluators.iter().find(|j| j.name == n).map(|j| j.in_dod);
         assert_eq!([dod("a"), dod("b"), dod("c")], [Some(true); 3], "a until group is its members");
@@ -703,7 +529,7 @@ mod tests {
         assert_eq!(refused_paths(&cfg, tmp.path()), ["abort_if"]);
 
         let mut cfg = cfg_with("groups: { q: [a, b] }\n");
-        cfg.sequence.until = "count_met(q) >= 3".into();
+        cfg.sequence.until = Some("count_met(q) >= 3".into());
         assert_eq!(refused_paths(&cfg, tmp.path()), ["workflow.until"]);
         assert!(assemble_err(&cfg, tmp.path()).contains("can never hold"));
     }
@@ -714,12 +540,12 @@ mod tests {
     fn merge_requires_improvement_needs_something_that_can_improve() {
         let tmp = base_with_evaluators(&["goal", "cc"]);
         let mut cfg = cfg_with("merge_requires_improvement: true\n");
-        cfg.sequence.until = "over_iterations".into();
+        cfg.sequence.until = Some("over_iterations".into());
         assert_eq!(refused_paths(&cfg, tmp.path()), ["merge_requires_improvement"]);
         cfg.sequence.ratchet.insert("cc".into(), crate::core::ratchet::Ratchet::down(0.0).into());
         assemble(&cfg, tmp.path(), tmp.path()).expect("a ratchet can improve");
         assemble(&cfg_with("merge_requires_improvement: true\n"), tmp.path(), tmp.path()).expect("a DoD evaluator can improve");
-        let driver: RelentlessConfig = crate::workflow::term::loop_config("merge_requires_improvement: true\n").unwrap();
+        let driver: RelentlessConfig = crate::exec::config::of_text("merge_requires_improvement: true\n").unwrap();
         assemble(&driver, tmp.path(), tmp.path()).expect("a driver project declares no DoD");
     }
 }

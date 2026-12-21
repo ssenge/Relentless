@@ -1,7 +1,6 @@
 //! The atoms of a workflow term: an agent's work (a task), a script, a human's gate, a condition made true outside the run, an
 //! exam, and a skipped place. Each carries its [`Contract`] (precondition, postcondition, invariant, reads, writes) as
-//! keys of its own body, so a typo is refused by name. Which keys an engine can run is the lowering's business
-//! (`to_loop`, `to_runner`), never the parser's.
+//! keys of its own body, so a typo is refused by name. The executor runs every key of every atom ([`crate::exec`]).
 
 use std::collections::BTreeMap;
 
@@ -9,8 +8,8 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::node::Condition;
-use crate::workflow::runner::format::{Check, Dispute, FindingsIds, Review, Section, Worker};
-use crate::workflow::runner::settings::{Critic, Role};
+use crate::exec::format::{Check, Dispute, FindingsIds, Review, Section, Worker};
+use crate::exec::settings::{Critic, Role};
 
 /// What an atom promises: what must hold before it, what holds after it (its evaluators), what it keeps, what it
 /// reads and what it writes.

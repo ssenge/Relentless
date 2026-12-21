@@ -10,10 +10,10 @@ use std::process::Command;
 
 use serde_json::{json, Value};
 
-use crate::workflow::runner::gate::decisions_file;
-use crate::workflow::runner::exec::absolutize_in;
-use crate::workflow::runner::format::{Kind, Program, Node, UiSpec};
-use crate::workflow::runner::{number::number, template};
+use crate::exec::gate::decisions_file;
+use crate::exec::commands::absolutize_in;
+use crate::exec::format::{Kind, Program, Node, UiSpec};
+use crate::exec::{number::number, template};
 
 /// A refusal: its HTTP status and why.
 pub type Refused = (u16, String);
@@ -166,7 +166,7 @@ pub fn create(root: &Path, file: &Path, body: &Value) -> Result<Value, Refused> 
         return Err((409, format!("{name} exists already")));
     }
     let mut cmd = Command::new("sh");
-    let home = file.parent().unwrap_or(Path::new("."));
+    let home = &crate::paths::inputs_base(file);
     cmd.arg("-c").arg(format!("{} \"$0\"", absolutize_in(home, &form.command))).arg(root.join(name)).current_dir(root);
     for f in &form.fields {
         let value = body[&f.name].as_str().unwrap_or_default().trim().to_string();
@@ -205,7 +205,7 @@ pub fn waiting(project: &Path, file: Option<&Path>) -> Value {
 fn gate_of(file: &Path, project: &Path, question: &str) -> Option<(String, String, String)> {
     let process = spec(file).ok()?;
     let list = number(&process);
-    let home = file.parent().unwrap_or(Path::new("."));
+    let home = &crate::paths::inputs_base(file);
     let vars = template::variables(&process, &list, home, &project.display().to_string()).ok()?;
     let mut steps: Vec<&Node> = Vec::new();
     for p in &process.phases {
@@ -260,7 +260,7 @@ pub fn overlaid(mut report: Value, project: &Path, file: Option<&Path>, kind: &s
 
 /// The overlay command's facts: run in the project with the report on stdin.
 fn overlay(file: &Path, command: &str, project: &Path, kind: &str, report: &Value) -> Result<Value, String> {
-    let home = file.parent().unwrap_or(Path::new("."));
+    let home = &crate::paths::inputs_base(file);
     let mut cmd = Command::new("sh");
     cmd.arg("-c").arg(format!("{} \"$0\" \"$1\"", absolutize_in(home, command))).arg(project).arg(kind).current_dir(project);
     let out = crate::os::proc::run_with_input(cmd, report.to_string().as_bytes(), 120)?;

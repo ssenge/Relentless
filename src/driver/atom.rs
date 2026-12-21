@@ -63,6 +63,9 @@ pub struct Atom {
     /// [`Self::prompt`] read from a FILE at every session start — relative to `rlt/`, or absolute.
     /// See [`Atom::prompt_file`].
     pub prompt_file: Option<String>,
+    /// the file [`Self::prompt`] was read from before a section of the brief joined it (`workflow::brief`): hashed into
+    /// the prompt ledger as [`Self::prompt_file`] would be.
+    pub prompt_source: Option<String>,
     /// the forward-state file this atom's worker rewrites. `None` = `"state/STATE.md"` under the
     /// config base, as YAML's `defaults.state` resolves it.
     pub state: Option<String>,
@@ -84,6 +87,8 @@ pub struct Atom {
     /// how a session that failed for no fault of the work is tried again. `None` = the default policy (three tries on
     /// transient failures, crashes and timeouts); `Some(false)` = none. See [`Atom::retry`].
     pub retry: Option<crate::retry::RetrySetting>,
+    /// extra arguments of the agent CLI, in place of the run's `defaults.worker_args`
+    pub worker_args: Option<Vec<String>>,
     /// the longest one try may run; the session is killed after it (and retried by the policy). `None` = no limit.
     pub timeout: Option<std::time::Duration>,
 }

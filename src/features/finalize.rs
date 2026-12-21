@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 
-use crate::loop_engine::{RLTScratch, RLTState, Flow, Handler, LifecycleEvent, LoopState, RunOutcome};
+use crate::session::{RLTScratch, RLTState, Flow, Handler, LifecycleEvent, LoopState, RunOutcome};
 
 /// Institutional memory: the post-evaluator refinement fold. Attempted on the floor fold (`scratch.mem_folded`)
 /// and reads `scratch.rolled_back` + the summary — exactly the old post-evaluator fold.

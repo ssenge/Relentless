@@ -334,7 +334,7 @@ pub fn sample_state() -> DashboardState {
             ActivityEvent { ts: "14:31:02".into(), kind: "init".into(), text: "session #3 · atom `reconsider` [claude] · Reconsider role".into() },
             ActivityEvent { ts: "14:31:04".into(), kind: "think".into(), text: "coverage stalled at 64%, no_todos evaluator erroring — diagnose before continuing".into() },
             ActivityEvent { ts: "14:31:09".into(), kind: "tool".into(), text: "$ cat evaluators/no_todos.sh".into() },
-            ActivityEvent { ts: "14:31:16".into(), kind: "tool_result".into(), text: "rg not found — evaluator depends on a tool the runner lacks".into() },
+            ActivityEvent { ts: "14:31:16".into(), kind: "tool_result".into(), text: "rg not found — evaluator depends on a tool the host lacks".into() },
             ActivityEvent { ts: "14:31:22".into(), kind: "think".into(), text: "rewrite the evaluator to use grep -rn instead of rg".into() },
         ],
         summary_cumulative: "17 lifetime sessions. Endpoints wired, build green since session 2. Coverage climbing (52%→64%). no_todos evaluator broken since session 2. Codex handled the implement atoms; Claude handles reconsider + rules the evaluators.".into(),

@@ -1,7 +1,7 @@
-//! The loop engine's configuration: what a workflow file of the loop shape (a top-level `until`) LOWERS to
-//! ([`crate::workflow::term`]), and what a Rust driver builds in code. An evaluator IS a goal, resolved by name from disk.
+//! A run's settings: what a workflow file's run-level keys configure ([`crate::exec::config`]), and what a Rust program
+//! builds in code. An evaluator IS a goal, resolved by name from disk.
 //!
-//! [`RelentlessConfig`] and its atom/sequence structs are lowering targets, not a file format: no file is parsed into
+//! [`RelentlessConfig`] and its atom/sequence structs are the run's settings, not a file format: no file is parsed into
 //! them. The blocks a workflow file spells the same (`limits`, `notify`, `hooks`, `watchdog`, `memory`, …) are
 //! deserialized from the file, and `#[serde(deny_unknown_fields)]` is on EVERY one of them (§4.1): without it a stale
 //! key is silently ignored — an autonomous loop whose spend ceiling is a decorative key.
@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 mod methods;
 
-/// The loop engine's configuration: a workflow file of the loop shape, lowered; or a Rust driver's.
+/// A run's settings: a workflow file's run-level keys ([`crate::exec::config`]), or a Rust program's.
 #[derive(Debug, Clone)]
 pub struct RelentlessConfig {
     /// The project's name — its folder's, set at load ([`Self::load`]); not a key of the file. Branch names, the run
@@ -401,34 +401,12 @@ pub struct AtomBody {
     /// MORE protected paths for this atom, ADDED to `defaults.write_deny` (union). `writable:` never
     /// subtracts from these — see [`Defaults::write_deny`].
     pub write_deny: Vec<String>,
-    /// its contract beyond the run's: pre- and postcondition, reads, writes, its own invariant ([`crate::core::contract`]).
-    pub contract: crate::core::contract::AtomContract,
 }
 
-/// One entry of the loop's walk — an atom's name, or `{ until, max, do: <name> }` of the workflow term
-/// ([`crate::workflow::term`] lowers it here). A lap dispatches EVERY entry, in order.
-///
-/// `until` needs `max`: an unbounded repetition is a run that cannot be reasoned about, and `limits:` is a
-/// RUN-level ceiling, not a per-entry one. [`crate::assembly::assemble`] refuses anything else at startup.
-#[derive(Debug, Clone)]
-pub struct WalkEntry {
-    /// the atom to dispatch — a key in `atoms:`.
-    pub atom: String,
-    /// repeat until this expression holds (the §5.3 `stop::` grammar), re-evaluated after each
-    /// dispatch. Requires `max`.
-    pub until: Option<String>,
-    /// the ceiling on `until`'s repetition.
-    pub max: Option<u32>,
-}
-
-/// The sequence: a repeating atom list + the run-level ceilings and Definition of Done. The
-/// three ceilings (tokens, cost, sessions) are UNIFIED under one `limits:` block (§4.1) — previously
-/// separate `budget:`/`cost:`/`max_sessions:` keys.
+/// The run-level conditions: the run's goal, its ceilings, its invariant, its groups. The three ceilings (tokens, cost,
+/// sessions) are UNIFIED under one `limits:` block (§4.1).
 #[derive(Debug, Clone)]
 pub struct Sequence {
-    /// the entries, walked top to bottom and wrapped forever. EMPTY is legal and meaningful: it
-    /// marks a Rust-driver project (BUILD.md §3.6), where the flow is the driver's own `for`/`if`.
-    pub walk: Vec<WalkEntry>,
     /// the run-level ceilings — tokens (worker AND evaluator spend), dollars, sessions. Each null/absent
     /// = unlimited. The loop reads these into the `budget_total`/`cost_limit`/`max_sessions` fields
     /// that back the stable `over_budget`/`over_cost`/`over_iterations` grammar.
@@ -437,8 +415,10 @@ pub struct Sequence {
     pub gate_regressions: bool,
     /// evaluators that must STAY met.
     pub invariants: Vec<String>,
-    /// the Definition of Done — success stop (exit 0). RENAME of `stop_when`.
-    pub until: String,
+    /// the run's goal: the condition of the workflow's outermost `until` — the run ends met (exit 0) when it holds, and
+    /// its evaluators are the ones every session is held to. None: the workflow has none, and the run is done when its
+    /// term is.
+    pub until: Option<String>,
     /// the giving-up guard (exit 3). RENAME of `halt_when`.
     pub abort_if: Option<String>,
     /// the NON-TERMINAL twin of `abort_if` (STUCK_NOTIFY §3): same grammar, but firing it runs
@@ -462,25 +442,15 @@ pub struct Sequence {
     /// tolerance. A session that improved nothing is not merged and is recorded `no_improvement` —
     /// not a regression (it never counts for `rollbacks`), but it does count for `stalled`.
     pub merge_requires_improvement: bool,
-    /// where each entry of `steps` is in the workflow file (`workflow.seq[1]`), for the problems about it.
-    pub paths: Vec<String>,
-}
-
-impl Sequence {
-    /// Where entry `i` is in the workflow file.
-    pub fn entry_path(&self, i: usize) -> String {
-        self.paths.get(i).cloned().unwrap_or_else(|| format!("workflow.seq[{i}]"))
-    }
 }
 
 impl Default for Sequence {
     fn default() -> Self {
         Sequence {
-            walk: vec![],
             limits: Limits::default(),
             gate_regressions: default_true(),
             invariants: vec![],
-            until: default_until(),
+            until: None,
             abort_if: None,
             notify_if: None,
             notify: None,
@@ -488,7 +458,6 @@ impl Default for Sequence {
             oscillation_window: default_oscillation_window(),
             groups: BTreeMap::new(),
             merge_requires_improvement: false,
-            paths: vec![],
         }
     }
 }
@@ -708,9 +677,6 @@ fn default_wd_idle() -> u64 {
 fn default_wd_cpu() -> u64 {
     180
 }
-fn default_until() -> String {
-    "all_goals".into()
-}
 fn default_oscillation_window() -> usize {
     crate::core::ratchet::DEFAULT_OSCILLATION_WINDOW
 }
@@ -788,6 +754,8 @@ pub struct ResolvedAtom {
     pub role_prompt_file: Option<String>,
     /// the file `prompt` is read from at session start, as written.
     pub prompt_file: Option<String>,
+    /// the file `prompt` was read from before the brief's sections joined it (`Atom::prompt_source`).
+    pub prompt_source: Option<String>,
     pub stage_only: bool,
     /// the inline evaluators of this atom beside the run-set's own (a driver atom's [`Atom::inline`](crate::driver::Atom::inline)).
     /// Always empty on the YAML path, where the run-set's inline evaluators apply.
@@ -806,9 +774,6 @@ pub struct ResolvedAtom {
     /// the protected paths: `defaults.write_deny ∪` this atom's own, normalised
     /// ([`crate::protect::union`]). Read by the kernel layer AND by the attempt check.
     pub write_deny: Vec<String>,
-    /// the atom's contract beyond the run's, checked by the loop engine ([`crate::core::contract`]). Always empty on
-    /// the driver path, where the interpreter checks a contract itself.
-    pub contract: crate::core::contract::AtomContract,
     /// a backend the DRIVER implements itself (`Agent::Custom`), consulted by [`Self::backend`]
     /// BEFORE `backend::for_name`. Always `None` on the YAML path — `agent:` is a string there and
     /// an `Arc<dyn AgentBackend>` cannot be `Deserialize`, which is the documented break in the

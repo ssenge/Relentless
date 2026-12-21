@@ -1,0 +1,30 @@
+# Mixed agents: the worker is a command agent (any CLI, described below), the reviewer is Claude.
+# Run it:   rlt run examples/mixed-agents.yaml <project>   (the project is a git repo holding task.md)
+# Try it without tokens: see examples/mixed-agents/README.md (a scenario plays the reviewer).
+agents:                            # a CLI of your own: `{brief_file}` holds the atom's brief, `{workdir}` is the project
+  shell-worker:
+    command: [sh, "{workdir}/agents/worker.sh", "{brief_file}"]
+    output: text                   # each output line is shown; the exit code decides success
+roles: { file: tools.yaml }            # in the project: which agent works, which one reviews
+run:
+  history: reports/steps.jsonl       # the record of every step (default: rlt/private/steps.jsonl, which git ignores)
+  own: [task.md, tools.yaml, reports/steps.jsonl]   # files a reset never takes back
+workflow:
+  reads: [task.md, cp-fix-decisions.md]   # what it reads from outside: what a human writes: the task, and the decisions taken at the gate
+  seq:
+  - id: build
+    name: Build
+    seq:
+    - task:
+        id: fix
+        name: Fix add
+        review: true                   # a second agent grades the result against evaluators/fix-review.md
+        postcondition: [evaluators/tests.sh]   # a script evaluator: its last line is {"met": …, "rationale": …}
+        reads: [task.md, cp-fix-decisions.md]
+        writes: [add.py]
+    - gate:
+        id: cp-fix
+        name: Fix approved
+        doc: add.py                    # what the human reads
+        question: "{{ gate.cp-fix }}: approve {{ step.fix }}?"
+        owner: fix

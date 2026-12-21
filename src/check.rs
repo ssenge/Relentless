@@ -1,6 +1,6 @@
-//! `rlt check <workflow file>` — validate a workflow file of the loop shape (lowered onto the loop engine) and the
-//! evaluators it names exactly as `rlt run` does at startup, and report EVERY problem at once, each at its dotted path
-//! in the file. Runs no evaluator and no agent
+//! `rlt check <workflow file>` — validate a workflow file and the evaluators it names exactly as `rlt run` does at
+//! startup (its run settings, the run's evaluators, the agents; its atoms, [`crate::exec::check`]; its term,
+//! [`term`]), and report EVERY problem at once, each at its dotted path in the file. Runs no evaluator and no agent
 //! (the only subprocess is each agent CLI's `--version`, the same probe startup makes).
 //!
 //! Startup refuses at the first error of each stage; that is right for a run and wrong for a
@@ -61,12 +61,16 @@ impl Validation {
     }
 }
 
-/// Run every startup check on the workflow file `config` (of the loop shape) for the project at `project` (its inputs resolved
+/// Run every startup check of the run settings of the workflow file `config` for the project at `project` (its inputs resolved
 /// against `config_base`, the file's folder), collecting all problems.
 pub fn validate(config_base: &Path, config: &Path, project: &Path) -> Validation {
     let mut v = Validation::default();
     let Some(mut cfg) = parse(config, &mut v.problems) else { return v };
-    v.problems.extend(cfg.finish_load(project));
+    // a roles file is the project's: one the folder checked here has not is the run's to find
+    let (missing, found): (Vec<Problem>, Vec<Problem>) = cfg.finish_load(project).into_iter()
+        .partition(|p| p.path == "roles" && p.message.contains("No such file"));
+    v.problems.extend(found);
+    v.warnings.extend(missing);
 
     let evaluators: Vec<Evaluator> = match assembly::build(&cfg, config_base, project) {
         Ok(asm) => {
@@ -143,14 +147,9 @@ fn parse(config: &Path, problems: &mut Vec<Problem>) -> Option<RelentlessConfig>
         problems.push(Problem::new(doc.as_ref().map(removed_key_path).unwrap_or_default(), format!("{e:#}")));
         return None;
     }
-    let file = parse_file(&text, doc, problems)?;
-    match crate::workflow::term::to_loop(&file) {
-        Ok(cfg) => Some(cfg),
-        Err(p) => {
-            problems.extend(p);
-            None
-        }
-    }
+    let mut file = parse_file(&text, doc, problems)?;
+    problems.extend(crate::workflow::term::resolve_imports(&mut file, &crate::paths::inputs_base(config)));
+    Some(crate::exec::config::of(&file, ""))
 }
 
 /// The workflow file, listing EVERY parse problem; when the only problems were unknown keys or refused values, they
@@ -235,8 +234,16 @@ fn remove_at(doc: &mut Yaml, path: &str) -> bool {
 pub fn run(config_base: &Path, config: &Path, project: &Path, json: bool) -> anyhow::Result<bool> {
     let v = validate(config_base, config, project);
     let mut r = v.report(config);
+    // the atoms' own problems, of a file that parses (one that doesn't has its problems above)
+    if crate::workflow::term::load(config).is_ok() {
+        for p in crate::exec::check::check(config) {
+            problem::push_unique(&mut r.problems, Problem::new("", p));
+        }
+    }
     let (errors, warnings) = term::split(term::file(config, project));
-    r.problems.extend(errors);
+    for p in errors {
+        problem::push_unique(&mut r.problems, p);
+    }
     r.warnings.extend(warnings);
     r.ok = r.problems.is_empty();
     if json {
@@ -254,6 +261,10 @@ pub fn run(config_base: &Path, config: &Path, project: &Path, json: bool) -> any
         (Some(a), true) => eprintln!("✔ valid — {} evaluator(s) resolve; nothing was run.", a.engine.evaluators.len()),
         _ => eprintln!("✗ {} problem(s) — `rlt run` would refuse to start.", r.problems.len()),
     }
+    let said: Vec<String> = r.problems.iter().map(ToString::to_string).collect();
+    let warned: Vec<String> = r.warnings.iter().map(ToString::to_string).collect();
+    let rationale = if r.ok { "the workflow file is sound".to_string() } else { said.join("; ") };
+    println!("{}", serde_json::json!({"met": r.ok, "rationale": rationale, "problems": said, "warnings": warned}));
     Ok(r.ok)
 }
 

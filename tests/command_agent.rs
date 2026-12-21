@@ -201,7 +201,7 @@ fn the_mixed_agents_example_plays_through() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/mixed-agents");
     let out = Command::new(env!("CARGO_BIN_EXE_rlt"))
         .arg("run")
-        .arg(root.join("process.yaml"))
+        .arg(root.with_extension("yaml"))
         .arg("--scenario")
         .arg(root.join("scenario.yaml"))
         .arg("--projects")

@@ -26,6 +26,8 @@ fn fixture(process: &[(&str, &str)], worker: &[(&str, &str)], plan: Option<&str>
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/parallel");
     let home = tmp.path().join("home");
     copy(&src, &home);
+    // the workflow file beside the folder of its name, as the example is
+    fs::copy(src.with_extension("yaml"), tmp.path().join("home.yaml")).unwrap();
     let project = tmp.path().join("demo");
     fs::rename(home.join("projects/demo"), &project).unwrap();
     let patch = |file: &Path, pairs: &[(&str, &str)]| {
@@ -36,7 +38,7 @@ fn fixture(process: &[(&str, &str)], worker: &[(&str, &str)], plan: Option<&str>
         }
         fs::write(file, text).unwrap();
     };
-    patch(&home.join("process.yaml"), process);
+    patch(&tmp.path().join("home.yaml"), process);
     patch(&project.join("agents/worker.sh"), worker);
     if let Some(p) = plan {
         fs::write(project.join("plan.yaml"), p).unwrap();
@@ -45,7 +47,7 @@ fn fixture(process: &[(&str, &str)], worker: &[(&str, &str)], plan: Option<&str>
                  &["config", "commit.gpgsign", "false"], &["add", "-A"], &["commit", "-qm", "start"]] {
         git(&project, args);
     }
-    Fixture { process: home.join("process.yaml"), project, _tmp: tmp }
+    Fixture { process: tmp.path().join("home.yaml"), project, _tmp: tmp }
 }
 
 fn copy(from: &Path, to: &Path) {
@@ -251,7 +253,7 @@ fn stop_reaches_the_lanes_and_the_run_ends_stopped() {
 fn the_parallel_example_plays_through_its_scenario() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/parallel");
     let out = Command::new(env!("CARGO_BIN_EXE_rlt"))
-        .arg("run").arg(root.join("process.yaml"))
+        .arg("run").arg(root.with_extension("yaml"))
         .arg("--scenario").arg(root.join("scenario.yaml"))
         .arg("--projects").arg(root.join("projects"))
         .output_for(600).unwrap();
@@ -419,7 +421,7 @@ esac
 /// The remote-session example is a valid process (it needs a host to run).
 #[test]
 fn the_remote_session_example_checks() {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/remote-session/process.yaml");
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/remote-session.yaml");
     let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("check").arg(&file).output_bounded().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{said}");

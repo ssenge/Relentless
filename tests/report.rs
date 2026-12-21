@@ -261,7 +261,7 @@ fn done_prints_only_the_report_on_stdout_and_logs_to_run_log() {
     assert_eq!(r["outcome"], "done");
     assert_eq!(r["exit_code"], 0);
     assert_eq!(r["error"], Value::Null);
-    assert_eq!(r["session"], serde_json::json!({"rlt_version": env!("CARGO_PKG_VERSION"), "setting_sources": "all", "user_env": []}));
+    assert_eq!(r["session"], serde_json::json!({"rlt_version": env!("CARGO_PKG_VERSION"), "setting_sources": "project,local", "user_env": []}), "a workflow file runs without the operator's settings by default");
     assert_eq!(r["sessions"]["total"], 1);
     assert_eq!(r["sessions"]["merged"], 1);
     assert_eq!(r["evaluators"]["worked"]["last"]["met"], true);

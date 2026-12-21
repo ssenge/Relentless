@@ -31,7 +31,7 @@ fn lanes_table(dir: &Path) -> String {
 
 /// The process run's current phase and atom as one line, when the project runs a process (A-38).
 fn process_line(dir: &Path) -> String {
-    let Some(map) = crate::workflow::runner::report::of(dir, "map") else { return String::new() };
+    let Some(map) = crate::exec::report::of(dir, "map") else { return String::new() };
     let Some(current) = map["current"].as_str() else { return String::new() };
     let found = map["phases"].as_array().into_iter().flatten().find_map(|p| {
         let s = p["steps"].as_array()?.iter().find(|s| s["id"] == current)?;

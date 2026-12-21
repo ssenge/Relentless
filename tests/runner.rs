@@ -65,7 +65,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 
 /// The example process's file.
 fn program_file() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/process/process.yaml")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/process.yaml")
 }
 
 /// A project: a git repo on `main` with its roles, its task, the project's settings (the gates approved by the
@@ -479,7 +479,7 @@ fn check_and_list_read_only_the_file_and_a_bad_process_is_not_run() {
 fn mini_home() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
-    std::fs::create_dir_all(d.join("scripts")).unwrap();
+    std::fs::create_dir_all(d.join("process/scripts")).unwrap();
     std::fs::write(d.join("process.yaml"), "run: { history: reports/steps.jsonl, declared: true, scripts_runnable: [scripts-out], commit_inputs: { branch: main, message: Inputs at run start } }\n\
                                             workflow: { seq: [{ id: one, name: One, seq: [{ script: { id: write, name: Write, run: scripts/write.sh, writes: [out/result.txt] } }, { script: { id: drop, name: Drop, run: scripts/drop.sh } }, { script: { id: read, name: Read, run: scripts/read.sh, reads: [out/result.txt] } }] }] }\n").unwrap();
     for (name, body) in [
@@ -487,7 +487,7 @@ fn mini_home() -> tempfile::TempDir {
         ("drop.sh", "[ -f .drop ] && rm -f out/result.txt\necho '{\"met\": true, \"rationale\": \"dropped\"}'\n"),
         ("read.sh", "cat out/result.txt > read.log\necho '{\"met\": true, \"rationale\": \"read\"}'\n"),
     ] {
-        write_exe(&d.join("scripts").join(name), &format!("#!/bin/sh\n{body}"));
+        write_exe(&d.join("process/scripts").join(name), &format!("#!/bin/sh\n{body}"));
     }
     tmp
 }
@@ -651,9 +651,9 @@ fn the_run_report_has_a_map_a_timeline_and_a_profile() {
     assert!(said(&text).contains("wall ") && said(&text).contains("rounds 0"), "{}", said(&text));
     assert!(!show(d, &["--report", "nonsense"]).status.success());
     // what `rlt serve` and `rlt status` read: the project noted its workflow file
-    assert_eq!(relentless::workflow::runner::report::of(d, "map").unwrap()["ended"], true);
-    assert!(relentless::workflow::runner::report::of(d, "nonsense").is_none());
-    assert!(relentless::workflow::runner::report::of(tmp.path().join("nowhere").as_path(), "map").is_none());
+    assert_eq!(relentless::exec::report::of(d, "map").unwrap()["ended"], true);
+    assert!(relentless::exec::report::of(d, "nonsense").is_none());
+    assert!(relentless::exec::report::of(tmp.path().join("nowhere").as_path(), "map").is_none());
 }
 
 // ---- A-38: standing texts ---------------------------------------------------------------------------------------------
@@ -821,9 +821,14 @@ impl Hosted {
         let (bin, _) = &*ENV;
         let root = tempfile::tempdir().unwrap();
         let (home, shims, config) = (root.path().join("home"), root.path().join("shims"), root.path().join("config"));
-        let copy = Command::new("cp").arg("-R").arg(program_file().parent().unwrap()).arg(&home).status().unwrap();
+        // the workflow file beside the folder of its name, as the example is
+        std::fs::create_dir_all(&home).unwrap();
+        let copy = Command::new("cp").arg("-R").arg(program_file().with_extension("")).arg(home.join("process")).status().unwrap();
         assert!(copy.success());
+        std::fs::copy(program_file(), home.join("process.yaml")).unwrap();
         let file = std::fs::read_to_string(home.join("process.yaml")).unwrap();
+        // the preflight is on here unless the test says otherwise
+        let extra = if extra.contains("preflight:") { extra.to_string() } else { format!("preflight: true\n{extra}") };
         std::fs::write(home.join("process.yaml"), file.replace("evaluator: { timeout: 60 }", &format!("evaluator: {{ timeout: 60 }}\n{extra}"))).unwrap();
         std::fs::create_dir_all(&shims).unwrap();
         std::fs::create_dir_all(&config).unwrap();

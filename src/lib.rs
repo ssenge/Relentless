@@ -16,8 +16,8 @@
 //!   ui/       read-only views on a run     dashboard · status · serve · localtime
 //! ```
 //!
-//! Everything else sits at the top level because it spans the groups (`loop_engine` orchestrates all
-//! four) or is a leaf they all lean on (`util`, `paths`, `state`, `bus`, `git`).
+//! Everything else sits at the top level because it spans the groups (`exec` runs a term on all
+//! four, `session` runs one atom's session) or is a leaf they all lean on (`util`, `paths`, `state`, `bus`, `git`).
 //!
 //! The pure cores — `core::model`, `core::engine`, `core::stop`, `core::config`, `util`, `paths`,
 //! and `git`'s decision logic — are the most valuable to test directly.
@@ -38,6 +38,7 @@ pub mod capability;
 pub mod check;
 pub mod context;
 pub mod doctor;
+pub mod exec;
 pub mod driver;
 pub mod features;
 pub mod git;
@@ -47,7 +48,7 @@ pub mod lanes;
 pub mod hooks;
 pub mod init;
 pub mod isolation;
-pub mod loop_engine;
+pub mod session;
 pub mod metrics;
 pub mod observed;
 pub mod paths;

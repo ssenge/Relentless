@@ -67,41 +67,23 @@ fn the_yaml_sample_loads() {
     assert_eq!(cfg.evaluators["p99_ok"].timeout, Some(60));
     assert_eq!(cfg.evaluator.timeout, 300, "the RUN-level default is untouched by a per-evaluator override");
 
-    // ---- sequence: the walk, the DoD, the ceilings ----
+    // ---- the term: each atom in order, with its own `until`; the run's goal and ceilings ----
     let seq = &cfg.sequence;
-    /// one entry of the walk, flattened: name · until · max — an atom's name or `{ until, max, do: <name> }`.
-    type Entry<'a> = (&'a str, Option<&'a str>, Option<u32>);
-    let walk: Vec<Entry<'_>> = seq.walk.iter().map(|e| (e.atom.as_str(), e.until.as_deref(), e.max)).collect();
+    let laps = walk(&sample("workflow.yaml"));
     assert_eq!(
-        walk,
+        laps,
         [
-            ("survey", Some("survey_good >= 85"), Some(3)),
-            ("spec", Some("spec_sound"), Some(2)),
-            ("implement", None, None),
-            ("fix", Some("tests_pass AND lint_clean"), Some(8)),
-            ("harden", None, None),
-            ("document", None, None),
+            ("survey".to_string(), Some("survey_good >= 85".to_string()), Some(3)),
+            ("spec".to_string(), Some("spec_sound".to_string()), Some(2)),
+            ("implement".to_string(), None, None),
+            ("fix".to_string(), Some("tests_pass AND lint_clean".to_string()), Some(8)),
+            ("harden".to_string(), None, None),
+            ("document".to_string(), None, None),
         ],
-        "the lap runs every entry in order — there is no `if:` in YAML since the 2026-08-04 cut"
+        "the goal's body runs every atom in order — there is no `if:` in YAML since the 2026-08-04 cut"
     );
-    // …and `spec` carries an `until:` for a reason beyond retrying: the run-set is
-    // `until ∪ abort_if ∪ invariants ∪ every until:`, so this is the ONLY thing that puts
-    // `spec_sound` in it. Without it the rubric file shipped, resolved, and never ran — the Rust
-    // sample graded the spec and this one did not.
-    // `stop::evaluator_names` is the exact function `assembly.rs` folds over every `until:` to build the
-    // run-set, so this asks the real question rather than restating the line above.
-    let from_until: Vec<String> = seq
-        .walk
-        .iter()
-        .filter_map(|e| e.until.as_deref())
-        .flat_map(|c| relentless::core::stop::evaluator_names(c).expect("every sample `until:` must parse"))
-        .collect();
-    assert!(
-        from_until.iter().any(|n| n == "spec_sound"),
-        "the spec rubric must reach the run-set, or it ships and never runs: {from_until:?}"
-    );
-
-    assert_eq!(seq.until, "tests_pass AND lint_clean AND load_ok AND p99_ok");
+    // `spec` carries an `until:` for a reason beyond retrying: it is what asks the spec rubric after the atom.
+    assert_eq!(seq.until.as_deref(), Some("tests_pass AND lint_clean AND load_ok AND p99_ok"));
     assert_eq!(seq.abort_if.as_deref(), Some("over_budget OR work_time >= 43200 OR any_regressed(invariants)"));
     assert_eq!(seq.invariants, ["builds"]);
     assert_eq!(seq.notify_if.as_deref(), Some("stalled"));
@@ -132,12 +114,32 @@ fn the_yaml_sample_loads() {
 #[test]
 fn the_yaml_samples_expressions_name_real_evaluators() {
     let cfg = RelentlessConfig::load(&sample("workflow.yaml"), &sample("")).unwrap();
-    let names = relentless::core::stop::evaluator_names(&cfg.sequence.until).expect("until parses");
+    let names = relentless::core::stop::evaluator_names(cfg.sequence.until.as_deref().unwrap()).expect("until parses");
     assert_eq!(names, ["tests_pass", "lint_clean", "load_ok", "p99_ok"]);
 
     let names = relentless::core::stop::evaluator_names(cfg.sequence.abort_if.as_deref().unwrap()).expect("abort_if parses");
     assert!(names.is_empty(), "over_budget/wall_hours are run-level scalars and any_regressed(invariants) is an aggregate, not an evaluator name: {names:?}");
 
-    let names = relentless::core::stop::evaluator_names(cfg.sequence.walk[0].until.as_deref().unwrap()).unwrap();
-    assert_eq!(names, ["survey_good"], "`until:` evaluators join the run-set — they must execute every step");
+    let names = relentless::core::stop::evaluator_names(walk(&sample("workflow.yaml"))[0].1.as_deref().unwrap()).unwrap();
+    assert_eq!(names, ["survey_good"], "an atom's `until:` names the evaluators asked after it");
+}
+
+/// The atoms of the workflow file's goal, in order, each with its own `until` and `max`.
+fn walk(path: &std::path::Path) -> Vec<(String, Option<String>, Option<u32>)> {
+    use relentless::workflow::term::Workflow;
+    let f = relentless::workflow::term::load(path).unwrap();
+    let Some(Workflow::Until { body, .. }) = f.workflow else { panic!("the sample's term is an `until`") };
+    let Workflow::Seq { items, .. } = *body else { panic!("a seq") };
+    items.into_iter().map(|t| match t {
+        Workflow::Ref(n) => (n, None, None),
+        Workflow::Until { condition, body, max } => match *body {
+            Workflow::Seq { items, .. } => match items.as_slice() {
+                [Workflow::Ref(n)] => (n.clone(), Some(condition.as_str().to_string()), max),
+                _ => panic!("one atom"),
+            },
+            Workflow::Ref(n) => (n, Some(condition.as_str().to_string()), max),
+            _ => panic!("an atom's name"),
+        },
+        _ => panic!("an atom's name or its `until`"),
+    }).collect()
 }

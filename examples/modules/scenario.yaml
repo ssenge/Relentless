@@ -1,5 +1,5 @@
-# Plays examples/modules/process.yaml with a scripted agent, no tokens:
-#   rlt run examples/modules/process.yaml --scenario examples/modules/scenario.yaml --projects examples/modules/projects
+# Plays examples/modules.yaml with a scripted agent, no tokens:
+#   rlt run examples/modules.yaml --scenario examples/modules/scenario.yaml --projects examples/modules/projects
 # The first greeting lacks the "please" the caller's slot adds to greet.hello's postcondition, so the atom works a
 # second round; then greet.stamp (imported by app.sign) and app's own sign run.
 project: demo

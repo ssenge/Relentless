@@ -9,7 +9,7 @@
 use relentless::core::{config, engine, evaluator};
 use relentless::os::{detach, spawns};
 use relentless::ui::{dashboard, status};
-use relentless::{bus, doctor, init, loop_engine, project, skills, state, workflow_file};
+use relentless::{bus, doctor, init, project, skills, state, workflow_file};
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -60,8 +60,8 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Evaluate every evaluator of a workflow file (of the loop engine) once and print the starting scoreboard (a dry run —
-    /// RE-RUNS evaluators).
+    /// Evaluate the run's evaluators of a workflow file (its goal, `abort_if`, `notify_if`, its invariant) once and print
+    /// the starting scoreboard (a dry run — RE-RUNS evaluators).
     Plan {
         /// the workflow file
         file: PathBuf,
@@ -109,8 +109,8 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Run a workflow file: its term lowered onto the loop engine (a top-level `until`: until it holds, or
-    /// `abort_if` fires) or the runner (a `seq` of phases); a flag of the other engine is an error.
+    /// Run a workflow file: its term, on the run its keys configure (its outermost `until` the run's goal; `abort_if`,
+    /// `limits` its ceilings).
     Run(RunArgs),
     /// Run ONE evaluator of a workflow file once (resolved by NAME next to the file, then the project's
     /// rlt/evaluators/, then ~/.rlt/evaluators/) and print its raw evaluation JSON + a human line — for
@@ -250,7 +250,7 @@ enum Cmd {
     Wiki(WikiCmd),
 }
 
-/// `rlt run <file> [<project>]` and its flags: the loop engine's, the runner's, and `--resume` for both.
+/// `rlt run <file> [<project>]` and its flags.
 #[derive(clap::Args)]
 struct RunArgs {
     /// the workflow file
@@ -263,83 +263,61 @@ struct RunArgs {
     #[arg(long)]
     resume: bool,
 
-    /// the loop engine: stop after this many sessions regardless (0 = unlimited)
-    #[arg(long, help_heading = "Loop engine")]
+    /// stop after this many sessions regardless (0 = unlimited)
+    #[arg(long, help_heading = "The run")]
     max_sessions: Option<u32>,
-    /// the loop engine: run in the background — detach, write rlt/private/run.pid, log to rlt/private/run.log.
-    #[arg(long, short = 'd', help_heading = "Loop engine")]
+    /// run in the background — detach, write rlt/private/run.pid, log to rlt/private/run.log.
+    #[arg(long, short = 'd', help_heading = "The run")]
     detach: bool,
-    /// the loop engine, headless: send every log line to rlt/private/run.log and print ONLY the run report
+    /// headless: send every log line to rlt/private/run.log and print ONLY the run report
     /// (rlt/private/report.json) on stdout when the run ends.
-    #[arg(long, conflicts_with = "detach", help_heading = "Loop engine")]
+    #[arg(long, conflicts_with = "detach", help_heading = "The run")]
     report_json: bool,
-    /// the loop engine: the branch the run bases its sessions on and merges into; overrides
+    /// the branch the run bases its sessions on and merges into; overrides
     /// `session_isolation.base_branch`. Must name an existing commit.
-    #[arg(long, help_heading = "Loop engine")]
+    #[arg(long, help_heading = "The run")]
     base_branch: Option<String>,
 
-    /// the runner: start at this atom (its id, number or gate name)
-    #[arg(long, help_heading = "Runner")]
+    /// start at this atom (its id, number or gate name)
+    #[arg(long, help_heading = "Re-entry")]
     from: Option<String>,
-    /// the runner: end after this atom
-    #[arg(long, help_heading = "Runner")]
+    /// end after this atom
+    #[arg(long, help_heading = "Re-entry")]
     until: Option<String>,
-    /// the runner: the note the step `--from` starts with
-    #[arg(long, help_heading = "Runner")]
+    /// the note the step `--from` starts with
+    #[arg(long, help_heading = "Re-entry")]
     note: Option<String>,
-    /// the runner: the note, read from a file (no shell quoting)
-    #[arg(long, conflicts_with = "note", help_heading = "Runner")]
+    /// the note, read from a file (no shell quoting)
+    #[arg(long, conflicts_with = "note", help_heading = "Re-entry")]
     note_file: Option<PathBuf>,
-    /// the runner: the note is the humans' decision (it doesn't count against the repair's limit)
-    #[arg(long, help_heading = "Runner")]
+    /// the note is the humans' decision (it doesn't count against the repair's limit)
+    #[arg(long, help_heading = "Re-entry")]
     decided: bool,
-    /// the runner: take back what the atoms from `--from` on changed before starting there
-    #[arg(long, help_heading = "Runner")]
+    /// take back what the atoms from `--from` on changed before starting there
+    #[arg(long, help_heading = "Re-entry")]
     reset: bool,
-    /// the runner: the repair's re-entries so far (set by a re-entry's restart)
-    #[arg(long, help_heading = "Runner")]
+    /// the repair's re-entries so far (set by a re-entry's restart)
+    #[arg(long, help_heading = "Re-entry")]
     reentries: Option<u32>,
-    /// the runner: play these scenarios with scripted agents instead of running on a project
-    #[arg(long, num_args = 1.., help_heading = "Runner")]
+    /// play these scenarios with scripted agents instead of running on a project
+    #[arg(long, num_args = 1.., help_heading = "Re-entry")]
     scenario: Vec<PathBuf>,
-    /// the runner with `--scenario`: the folder of the projects the scenarios copy
-    #[arg(long, help_heading = "Runner")]
+    /// with `--scenario`: the folder of the projects the scenarios copy
+    #[arg(long, help_heading = "Re-entry")]
     projects: Option<PathBuf>,
-    /// the runner with `--scenario`: keep each scenario's folder
-    #[arg(long, help_heading = "Runner")]
+    /// with `--scenario`: keep each scenario's folder
+    #[arg(long, help_heading = "Re-entry")]
     keep: bool,
 }
 
 impl RunArgs {
-    /// Every type-specific flag: its name, the type it belongs to, and whether it was given. The scenario flags belong to
-    /// the Rust interpreter too (`ty`, the file's type).
-    fn typed_flags(&self, ty: workflow_file::Type) -> Vec<(&'static str, workflow_file::Type, bool)> {
-        use workflow_file::Type::{Loop, Runner, Rust};
-        let played = if ty == Rust { Rust } else { Runner };
-        vec![
-            ("--max-sessions", Loop, self.max_sessions.is_some()),
-            ("--detach", Loop, self.detach),
-            ("--report-json", Loop, self.report_json),
-            ("--base-branch", Loop, self.base_branch.is_some()),
-            ("--from", Runner, self.from.is_some()),
-            ("--until", Runner, self.until.is_some()),
-            ("--note", Runner, self.note.is_some()),
-            ("--note-file", Runner, self.note_file.is_some()),
-            ("--decided", Runner, self.decided),
-            ("--reset", Runner, self.reset),
-            ("--reentries", Runner, self.reentries.is_some()),
-            ("--scenario", played, !self.scenario.is_empty()),
-            ("--projects", played, self.projects.is_some()),
-            ("--keep", played, self.keep),
-        ]
-    }
-
-    /// A process run's arguments as the interpreter reads them: the file, the project, then the flags.
+    /// A run's arguments as the executor reads them: the file, the project, then the flags.
     fn process_args(&self, project: &std::path::Path) -> Vec<String> {
         let mut args = vec![self.file.display().to_string(), project.display().to_string()];
         let valued = [("--from", self.from.clone()), ("--until", self.until.clone()), ("--note", self.note.clone()),
                       ("--note-file", self.note_file.as_ref().map(|f| f.display().to_string())),
-                      ("--reentries", self.reentries.map(|n| n.to_string()))];
+                      ("--reentries", self.reentries.map(|n| n.to_string())),
+                      ("--max-sessions", self.max_sessions.map(|n| n.to_string())), ("--base-branch", self.base_branch.clone())];
         for (flag, value) in valued {
             if let Some(v) = value {
                 args.extend([flag.to_string(), v]);
@@ -482,7 +460,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// The real CLI body. `rlt run` maps its [`loop_engine::RunOutcome`] to an exit code so automation can
+/// The real CLI body. `rlt run` maps how its run ended to an exit code so automation can
 /// branch on the result; every other subcommand exits 0 on success (errors bubble up as 1).
 fn run_cli() -> Result<ExitCode> {
     let cli = Cli::parse();
@@ -501,21 +479,16 @@ fn run_cli() -> Result<ExitCode> {
         }
         Cmd::Check { file, json } => {
             // a file that can't be read goes the loop's way, whose report names the one root problem
-            match workflow_file::type_of(file).ok() {
-                Some(workflow_file::Type::Runner) => return Ok(relentless::workflow::runner::check_command(file, &dir)),
-                Some(workflow_file::Type::Rust) => return Ok(relentless::driver::file::check(file, &dir)),
-                _ => {}
-            }
             let p = Paths::of(&dir, file);
             let ok = relentless::check::run(&p.config_base, &p.config, &p.dir, *json)?;
             return Ok(if ok { ExitCode::SUCCESS } else { ExitCode::from(1) });
         }
-        Cmd::Show { args } => return relentless::workflow::runner::show(args),
+        Cmd::Show { args } => return relentless::exec::show(args),
         Cmd::Wiki(WikiCmd::Lint { path, json }) => {
             let ok = relentless::wiki::run(&dir, path.as_deref(), *json)?;
             return Ok(if ok { ExitCode::SUCCESS } else { ExitCode::from(1) });
         }
-        Cmd::Cached { args } => return Ok(relentless::workflow::runner::cache::command(args)),
+        Cmd::Cached { args } => return Ok(relentless::exec::cache::command(args)),
         Cmd::InstallRemote { args } => return Ok(relentless::images::install_remote(args)),
         Cmd::Images { args } => {
             return Ok(match args.first().map(String::as_str) {
@@ -530,24 +503,23 @@ fn run_cli() -> Result<ExitCode> {
                 }
             })
         }
-        Cmd::Lane { spec } => return Ok(relentless::workflow::runner::lane_main::command(spec)),
+        Cmd::Lane { spec } => return Ok(relentless::exec::lane_main::command(spec)),
         Cmd::InlineHook { spec } => {
             // the hook's input (the stop event) is not needed, but is read so its writer never meets a closed pipe
             let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
             print!("{}", relentless::inline::hook(spec));
             return Ok(ExitCode::SUCCESS);
         }
-        Cmd::ScriptedAgent { args } => return Ok(relentless::workflow::runner::scripted::command(args)),
+        Cmd::ScriptedAgent { args } => return Ok(relentless::exec::scripted::command(args)),
         Cmd::Schema { which: _ } => {
             println!("{}", serde_json::to_string_pretty(&relentless::schema::workflow_schema())?);
             Ok(())
         }
         Cmd::Plan { file } => {
             let p = Paths::of(&dir, file);
-            workflow_file::require(&p.config, workflow_file::Type::Loop, "rlt plan")?;
             let cfg = config::RelentlessConfig::load(&p.config, &p.dir)?;
             // build the run-set engine exactly as the loop does (resolves evaluators by name).
-            let asm = loop_engine::assemble(&cfg, &p.config_base, &p.dir)?;
+            let asm = relentless::assembly::assemble(&cfg, &p.config_base, &p.dir)?;
             // `plan` RE-RUNS the evaluators, so an rubric evaluator would make a real model call — refuse a
             // config the chosen agent(s) cannot honour first.
             relentless::capability::check(&cfg, &asm.engine.evaluators, &p.dir)?;
@@ -610,7 +582,6 @@ fn run_cli() -> Result<ExitCode> {
         }
         Cmd::Evaluate { file, name } => {
             let p = Paths::of(&dir, file);
-            workflow_file::require(&p.config, workflow_file::Type::Loop, "rlt evaluate")?;
             // resolve the evaluator by NAME from disk (§5.1) — no goals.yaml. Ensure the standard
             // library exists so a library evaluator name resolves.
             let _ = relentless::core::evaluators::ensure_library();
@@ -764,137 +735,86 @@ fn run_cli() -> Result<ExitCode> {
     .map(|()| ExitCode::SUCCESS)
 }
 
-/// `rlt run <file> [<project>]`: the file's type decides what runs; a flag of the other type is refused.
+/// `rlt run <file> [<project>]`: its scenarios (scripted agents, no project), in the background (`--detach`), headless
+/// (`--report-json`), else the workflow on the project — a fresh start noting its file, a `--resume` refused for another
+/// file.
 fn run_file(run: &RunArgs, dir: PathBuf) -> Result<ExitCode> {
-    // a file that can't be read goes the loop's way, whose report says why (also on stdout with `--report-json`)
-    let ty = workflow_file::type_of(&run.file).unwrap_or(workflow_file::Type::Loop);
-    workflow_file::refuse_foreign_flags(&run.file, ty, &run.typed_flags(ty))?;
-    match ty {
-        workflow_file::Type::Runner => return run_process(run, &dir),
-        workflow_file::Type::Rust => return run_rust(run, &dir),
-        workflow_file::Type::Loop => {}
+    if !run.scenario.is_empty() {
+        return relentless::exec::scenarios(&run.file, &run.scenario, run.projects.as_deref(), run.keep);
     }
-    let p = Paths::of(&dir, &run.file);
     if run.detach {
-        // validated in the FOREGROUND — a typo fails loudly here, not inside a detached child
-        // the user can't see.
-        prepare_run(&p, run.base_branch.as_deref(), run.resume)?;
+        // validated in the FOREGROUND — a typo fails loudly here, not inside a detached child the user can't see.
+        let problems = relentless::exec::check::check(&run.file);
+        if !problems.is_empty() {
+            anyhow::bail!("{} has {} problem(s):\n{}", run.file.display(), problems.len(), problems.join("\n"));
+        }
+        let p = Paths::of(&dir, &run.file);
         return detach::spawn_detached(&p.dir, &detached_args(run, &p)?).map(|_| ExitCode::SUCCESS);
     }
-    let opts = loop_engine::RunOpts { max_sessions: run.max_sessions.unwrap_or(0), resume: run.resume };
-    Ok(ExitCode::from(run_reported(&p, opts, run.report_json, run.base_branch.as_deref())))
+    if run.resume {
+        workflow_file::resume_check(&dir, &run.file)?;
+    } else if run.file.is_file() && dir.is_dir() && detach::live_pid(&dir).is_none() {
+        workflow_file::record(&dir, &run.file)?;
+    }
+    if run.report_json {
+        return Ok(ExitCode::from(run_reported(run, &dir)));
+    }
+    Ok(relentless::exec::run::start(run.file.clone(), dir.clone(), run.process_args(&dir)))
 }
 
 /// The detached child's command: this run's without `--detach`, the file and the project absolute (it runs in the
 /// project folder).
 fn detached_args(run: &RunArgs, p: &Paths) -> Result<Vec<String>> {
     let absolute = |f: &std::path::Path| std::path::absolute(f).map(|f| f.display().to_string());
-    let mut args = vec!["run".to_string(), absolute(&p.config)?, absolute(&p.dir)?];
-    if let Some(n) = run.max_sessions {
-        args.extend(["--max-sessions".to_string(), n.to_string()]);
-    }
-    if let Some(b) = &run.base_branch {
-        args.extend(["--base-branch".to_string(), b.clone()]);
-    }
-    if run.resume {
-        args.push("--resume".into());
-    }
+    let mut args = vec!["run".to_string()];
+    args.extend(run.process_args(&std::path::PathBuf::from(absolute(&p.dir)?)).into_iter().skip(2));
+    args.insert(1, absolute(&p.config)?);
+    args.insert(2, absolute(&p.dir)?);
     Ok(args)
 }
 
-/// A process run: its scenarios (scripted agents, no project), else the process on the project — a fresh start noting its
-/// file, a `--resume` refused for another file.
-fn run_process(run: &RunArgs, dir: &std::path::Path) -> Result<ExitCode> {
-    if !run.scenario.is_empty() {
-        return relentless::workflow::runner::scenarios(&run.file, &run.scenario, run.projects.as_deref(), run.keep);
-    }
-    if run.resume {
-        workflow_file::resume_check(dir, &run.file)?;
-    } else if dir.is_dir() && detach::live_pid(dir).is_none() {
-        workflow_file::record(dir, &run.file, workflow_file::Type::Runner)?;
-    }
-    Ok(relentless::workflow::runner::run::start(run.file.clone(), dir.to_path_buf(), run.process_args(dir)))
-}
-
-/// A run on the Rust interpreter: its scenarios (scripted agents, no project), else the term on the project — a fresh
-/// start noting its file, a `--resume` refused for another file.
-fn run_rust(run: &RunArgs, dir: &std::path::Path) -> Result<ExitCode> {
-    if !run.scenario.is_empty() {
-        return relentless::workflow::runner::scenarios(&run.file, &run.scenario, run.projects.as_deref(), run.keep);
-    }
-    if run.resume {
-        workflow_file::resume_check(dir, &run.file)?;
-    } else if dir.is_dir() {
-        workflow_file::record(dir, &run.file, workflow_file::Type::Rust)?;
-    }
-    Ok(relentless::driver::file::run(&run.file, dir, run.resume))
-}
-
-/// Load, override, assemble and preflight a run — everything that can refuse it before it starts.
-fn prepare_run(p: &Paths, base_branch: Option<&str>, resume: bool) -> Result<(config::RelentlessConfig, loop_engine::Assembly)> {
-    if resume {
-        workflow_file::resume_check(&p.dir, &p.config)?;
-    }
-    let mut rlt_cfg = config::RelentlessConfig::load(&p.config, &p.dir)?;
-    if let Some(b) = base_branch {
-        // refused here rather than at the first `git checkout -b`, which would fail every session.
-        if relentless::git::rev_parse(&p.dir, b).is_none() {
-            anyhow::bail!("--base-branch `{b}` does not name a commit in {}", p.dir.display());
-        }
-        rlt_cfg.session_isolation.base_branch = b.to_string();
-    }
-    // build the run-set engine + parse the sequence (validates atom names / evaluator files / the
-    // not-all-skip rule).
-    let asm = loop_engine::assemble(&rlt_cfg, &p.config_base, &p.dir)?;
-    // …then REFUSE anything the config asks for that the chosen agent(s) cannot do.
-    relentless::capability::check(&rlt_cfg, &asm.engine.evaluators, &p.dir)?;
-    // EVERY agent that runs on the host must be on PATH (§7.3), before launching the loop — a
-    // container atom's agent was checked in its image by `capability::check`.
-    for (_, name) in relentless::capability::host_agents(&rlt_cfg, &asm.engine.evaluators) {
-        relentless::backend::for_name(&name)?.preflight()?;
-    }
-    Ok((rlt_cfg, asm))
-}
-
-/// A foreground `rlt run`, under the report contract: whatever happens — a refused config, a fault,
-/// a panic inside rlt — it ends with `rlt/private/report.json` and the exit code that report states.
-fn run_reported(p: &Paths, opts: loop_engine::RunOpts, report_json: bool, base_branch: Option<&str>) -> u8 {
-    use relentless::report::headless::{conclude, Headless};
-    // only with a workflow file and a project folder: without them there is no run and nowhere to put a log.
-    let is_run = p.config.is_file() && p.dir.is_dir();
-    let headless = if report_json && is_run {
-        match Headless::redirect(&p.dir) {
+/// A headless `rlt run --report-json`: every log line to `rlt/private/run.log`, the run report (and nothing else) on
+/// stdout when it ends; the exit code is the report's.
+fn run_reported(run: &RunArgs, dir: &std::path::Path) -> u8 {
+    use relentless::report::headless::Headless;
+    let is_run = run.file.is_file() && dir.is_dir();
+    let headless = match is_run {
+        true => match Headless::redirect(dir) {
             Ok(h) => Some(h),
             Err(e) => {
-                eprintln!("error: cannot send the logs to {}: {e}", relentless::paths::run_log(&p.dir).display());
+                eprintln!("error: cannot send the logs to {}: {e}", relentless::paths::run_log(dir).display());
                 return 1;
             }
-        }
-    } else {
-        None
+        },
+        false => Headless::redirect_none().ok(),
     };
-    // Another live run owns the report file, so a refused second start must not touch it; and a
-    // directory that is not a project gets no `rlt/private/` scaffolded into it.
-    let may_write = is_run && detach::live_pid(&p.dir).is_none_or(|pid| pid == std::process::id());
+    // Another live run owns the report file, so a refused second start must not touch it.
+    let may_write = is_run && detach::live_pid(dir).is_none_or(|pid| pid == std::process::id());
     if may_write {
-        relentless::report::clear(&p.dir);
+        relentless::report::clear(dir);
     }
-    let mut project = String::new();
-    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if may_write && !opts.resume {
-            workflow_file::record(&p.dir, &p.config, workflow_file::Type::Loop)?;
+    let (mut code, said) = relentless::exec::run::start_said(run.file.clone(), dir.to_path_buf(), run.process_args(dir));
+    // the reason reaches the operator's stderr too, not only run.log
+    if let (Some(h), Some(e)) = (&headless, &said) {
+        h.emit_error(&format!("error: {e}"));
+    }
+    let text = match relentless::report::read_text(dir).filter(|_| may_write) {
+        Some(t) => t,
+        None => {
+            let project = config::RelentlessConfig::project_name(dir);
+            let why = said.clone().unwrap_or_else(|| format!("the run ended and left no report (see {})", relentless::paths::run_log(dir).display()));
+            let (report, _) = relentless::report::write_fallback(dir, &project, &why, may_write);
+            code = 1;
+            serde_json::to_string_pretty(&report).unwrap_or_default()
         }
-        let (cfg, asm) = prepare_run(p, base_branch, opts.resume)?;
-        project = cfg.project.clone();
-        loop_engine::run(cfg, asm, &p.dir, &p.config_base, opts)
-    }))
-    .unwrap_or_else(|panic| Err(anyhow::anyhow!("panic inside rlt: {}", relentless::report::panic_message(&*panic))));
-    // `--report-json` outside a project still answers on stdout, through a printer on the real fds.
-    let printer = match (&headless, report_json) {
-        (None, true) => Headless::redirect_none().ok(),
-        _ => None,
     };
-    conclude(&p.dir, &project, res, may_write, headless.as_ref().or(printer.as_ref()))
+    if let Some(h) = &headless {
+        if let Err(e) = h.emit_report(&text) {
+            h.emit_error(&format!("error: cannot print the report: {e}"));
+            code = 1;
+        }
+    }
+    code
 }
 
 /// The RULER — the backend that runs rubric evaluators — for a command that may have a broken loop

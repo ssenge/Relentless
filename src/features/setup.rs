@@ -4,7 +4,7 @@ use anyhow::Result;
 use std::time::{Duration, Instant};
 
 use crate::bus::Bus;
-use crate::loop_engine::{RLTState, Flow, Handler, LoopState, RunOutcome, indent};
+use crate::session::{RLTState, Flow, Handler, LoopState, RunOutcome, indent};
 use crate::state::Phase;
 use crate::util::now_epoch;
 
@@ -156,7 +156,7 @@ mod tests {
         use crate::core::config::RelentlessConfig;
         use crate::isolation::Isolation;
         let load = |iso: &str| -> RelentlessConfig {
-            crate::workflow::term::loop_config(&format!(
+            crate::exec::config::of_text(&format!(
                 "atoms: {{ worker: {{ isolation: \"{iso}\" }} }}\n\
                  workflow: {{ seq: [worker], until: ok }}\n"
             ))

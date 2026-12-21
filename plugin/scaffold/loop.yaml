@@ -1,5 +1,5 @@
 # loop.yaml — a WORKFLOW FILE, run with `rlt run rlt/loop.yaml`. Its `workflow:` is a term: here a top-level `until`
-# over one atom, which runs on the loop engine — a fresh worker session each lap until the condition holds. An
+# over one atom, the run's goal — a fresh worker session each lap until the condition holds. An
 # evaluator IS a goal, resolved by NAME next to this file (evaluators/<name>.{sh,md}), then ~/.rlt/evaluators/.
 # The project is the folder you run it in; its name comes from that folder.
 
@@ -53,8 +53,8 @@ workflow:
   seq: [worker]
 
 # ── IF THIS FILE EVER STOPS BEING ENOUGH ─────────────────────────────────────────────────────
-# The term above laps in a fixed order. Other terms (`seq` of phases, `when`, `choice`, `par`, `each`, gates) run on
-# the runner (docs/WORKFLOW_FILES.md). When you need control flow neither expresses, the same engine has a
+# The term above laps in a fixed order. Any other term (`seq` of phases, `when`, `choice`, `par`, `each`, gates) runs
+# too (docs/WORKFLOW_FILES.md). When you need control flow a file can't express, the same executor has a
 # Rust driver API: `rlt.run()` / `rlt.evaluate()` / `rlt.attempt()` from ordinary Rust, where `&&` short-circuits
 # and an `if` skips an atom. → docs/RUST_API.md, examples/workflow.rs
 # (COMMENTED ON PURPOSE: this file must run with zero edits.)

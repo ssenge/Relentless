@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 
-use crate::loop_engine::{RLTState, RLTScratch, Flow, Handler, LoopState, LifecycleEvent, RunOutcome, indent};
+use crate::session::{RLTState, RLTScratch, Flow, Handler, LoopState, LifecycleEvent, RunOutcome, indent};
 use crate::core::engine::{CycleResult, GoalRuntime};
 use crate::core::model::Evaluation;
 use crate::core::ratchet::{AttemptDecision, RatchetRegression};
@@ -92,11 +92,7 @@ impl Handler for AttemptKeepRollback {
             |n| ctx.eng.evaluators.iter().any(|g| g.in_dod && g.name == n),
             &ratchet,
         );
-        // the atom's own contract: its postcondition, its invariant and its writes, checked against the staged merge
-        let rejected = match &staged {
-            Some((br, StagedSession::Staged)) => crate::features::contract::broken(ctx, &pre_cycle_goals, progress.regressed || !ratchet.is_empty(), br),
-            _ => None,
-        };
+        let rejected = None;
         let verified = Verified {
             fresh: &res.fresh_evaluations,
             regressed: progress.regressed || !ratchet.is_empty(),

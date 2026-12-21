@@ -165,3 +165,29 @@ pub(crate) mod tests {
         assert!(take_back(dir.path(), "3.1", &[]).is_err(), "a step that never ran has nothing to go back to");
     }
 }
+
+/// What is changed and not committed in a project at a moment: its modified tracked files, its untracked ones (git-ignored
+/// files are neither).
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Uncommitted {
+    modified: Vec<String>,
+    untracked: Vec<String>,
+}
+
+/// What is changed and not committed in `project` now.
+pub fn uncommitted(project: &Path) -> Uncommitted {
+    let lines = |args: &[&str]| git_out(project, args).unwrap_or_default().lines().map(String::from).collect::<Vec<_>>();
+    Uncommitted { modified: lines(&["diff", "--name-only", "HEAD"]), untracked: lines(&["ls-files", "--others", "--exclude-standard"]) }
+}
+
+/// Takes back what was changed and not committed in `project` since `before`: an unmet atom's leftovers. What was
+/// already changed then stays as it is.
+pub fn take_back_since(project: &Path, before: &Uncommitted) {
+    let now = uncommitted(project);
+    for f in now.modified.iter().filter(|f| !before.modified.contains(f)) {
+        let _ = git(project, &["checkout", "-q", "HEAD", "--", f]);
+    }
+    for f in now.untracked.iter().filter(|f| !before.untracked.contains(f)) {
+        let _ = std::fs::remove_file(project.join(f));
+    }
+}

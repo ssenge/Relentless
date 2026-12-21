@@ -217,7 +217,7 @@ mod tests {
     use super::*;
 
     fn cfg(yaml: &str) -> RelentlessConfig {
-        let mut cfg: RelentlessConfig = crate::workflow::term::loop_config(yaml).unwrap();
+        let mut cfg: RelentlessConfig = crate::exec::config::of_text(yaml).unwrap();
         assert!(cfg.apply_roles(std::path::Path::new(".")).is_empty(), "the test config's roles must apply");
         cfg
     }

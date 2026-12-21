@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::workflow::runner::format::{BrandRef, BrandSpec};
+use crate::exec::format::{BrandRef, BrandSpec};
 
 /// The largest logo file served.
 const MAX_LOGO: u64 = 512 * 1024;

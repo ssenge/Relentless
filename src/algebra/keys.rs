@@ -5,8 +5,8 @@
 
 use crate::isolation::Isolation;
 use crate::retry::{Dur, RetrySetting};
-use crate::workflow::runner::format::{Check, Dispute, FindingsIds, Parallel, Review, Section, Worker};
-use crate::workflow::runner::settings::{Critic, Role};
+use crate::exec::format::{Check, Dispute, FindingsIds, Parallel, Review, Section, Worker};
+use crate::exec::settings::{Critic, Role};
 use crate::workflow::term::{Condition, Invariant, Slots, Workflow};
 
 /// The head keys: each one a constructor of the same name (`task(..)`, `seq(..)`, …).

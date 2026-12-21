@@ -29,11 +29,11 @@ pub(crate) use keys::head;
 
 use crate::core::model::{Evaluation, Evaluator};
 use crate::driver::{current, Fatal};
-use crate::workflow::runner::format::{Check, Items, Worker};
+use crate::exec::format::{Check, Items, Worker};
 use crate::workflow::term::atoms::{ConditionAtom, ExamAtom, GateAtom, ScriptAtom, SkipAtom, TaskAtom};
 use crate::workflow::term::node::{Direct, SeqHead};
 pub use crate::workflow::modules::Module;
-pub use crate::workflow::runner::settings::Role;
+pub use crate::exec::settings::Role;
 pub use crate::workflow::term::{Condition, Import, Invariant, Slots, Workflow};
 
 /// How a workflow ended: `Ok` when it was met, else why not ([`Fatal`]: not met, blocked, a ceiling, `rlt stop`, an
@@ -133,7 +133,7 @@ impl Workflow {
     /// Run this workflow on the run's project: `Ok` when it is met. Every atom is an attempt of its own: its work is kept
     /// when it is met and nothing regressed, else rolled back.
     pub fn run(&self) -> Outcome {
-        let met = current::with(|rlt| rlt.run_term(self))??;
+        let met = current::with_exec(|exec| exec.term(self, None))??;
         if met { Ok(()) } else { Err(Fatal::Unmet(format!("`{}` was not met", self.label()))) }
     }
 
@@ -164,7 +164,7 @@ impl Workflow {
 
     /// What a message calls this workflow: an atom's name, else its head.
     pub fn label(&self) -> String {
-        crate::driver::atom_name(self).unwrap_or_else(|| head(self).to_string())
+        crate::exec::term::atom_name(self).unwrap_or_else(|| head(self).to_string())
     }
 }
 

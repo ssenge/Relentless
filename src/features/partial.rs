@@ -3,7 +3,7 @@
 //! `refs/rlt/partial/<run>/<session>` and the tree goes back to where the session started.
 
 use crate::features::inject::base_ref;
-use crate::loop_engine::{RLTState, LoopState};
+use crate::session::{RLTState, LoopState};
 
 /// Remember the untracked files that exist right before the worker starts, so a later reset removes
 /// only the files the SESSION created. Called by `LaunchWorker`.

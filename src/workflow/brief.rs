@@ -11,13 +11,19 @@ pub fn with_section(step: &Atom, section: &str) -> Result<Atom, Fatal> {
     if section.trim().is_empty() {
         return Ok(step.clone());
     }
-    Ok(step.clone().prompt(format!("{}\n\n{section}\n", prompt_of(step)?)))
+    Ok(joined(step, format!("{}\n\n{section}\n", prompt_of(step)?)))
+}
+
+/// `step` with `text` as its prompt, remembering the file its prompt was read from for the prompt ledger.
+fn joined(step: &Atom, text: String) -> Atom {
+    let source = step.prompt_file.clone().or_else(|| step.prompt_source.clone());
+    Atom { prompt_source: source, ..step.clone().prompt(text) }
 }
 
 /// The atom's own task with `section` before it, and `section` as the atom's news: a session that continues
 /// the atom's own gets it in its opening message too.
 pub fn with_lead(step: &Atom, section: &str) -> Result<Atom, Fatal> {
-    Ok(step.clone().prompt(format!("{section}\n\n{}\n", prompt_of(step)?)).news(section))
+    Ok(joined(step, format!("{section}\n\n{}\n", prompt_of(step)?)).news(section))
 }
 
 /// The brief's section on the work stopped sessions of step `step` left (none when they left nothing to take): the

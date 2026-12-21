@@ -21,7 +21,7 @@
 use anyhow::{bail, Context, Result};
 
 use crate::core::config::ResolvedAtom;
-use crate::loop_engine::{RLTScratch, RLTState, LoopState};
+use crate::session::{RLTScratch, RLTState, LoopState};
 use crate::protect::snapshot::{self, Snapshot};
 use crate::protect::{PatternSet, ViolationRecord, VIOLATION};
 

@@ -101,6 +101,11 @@ pub(crate) fn fail(flow: &Flow, name: &str, why: &str, again: Option<Again>) -> 
 /// short: it stays in the tree, so the next repair's checks see the whole change.
 fn fail_from(flow: &Flow, name: &str, why: &str, again: Option<Again>, base: Option<&str>) -> Result<(), Fatal> {
     let reason = format!("{name}: {why}");
+    // a combinator above the atom takes an unmet one (a `choice` tries the next, an `until` goes round again)
+    if flow.handled.get() > 0 {
+        flow.flush()?;
+        return Err(Fatal::Unmet(reason));
+    }
     let Some((force, max)) = flow.repair.as_ref() else {
         return flow.halt(reason);
     };
@@ -292,14 +297,24 @@ fn answer(file: &std::path::Path) -> Answer {
 /// running then; when the repair sent it back, starts it again at the atom it chose, with the note and one more
 /// re-entry, keeping the call log the new run would replace.
 pub fn run(drive: impl FnOnce() -> Result<(), Fatal>) -> ExitCode {
-    let code = crate::driver::current::exit(drive().inspect_err(|e| {
+    ExitCode::from(run_code(drive))
+}
+
+/// [`run`], its exit code as a number.
+pub fn run_code(drive: impl FnOnce() -> Result<(), Fatal>) -> u8 {
+    let outcome = drive().inspect_err(|e| {
         if !matches!(e, Fatal::Ended(_)) {
             super::history::ended_by(&e.to_string());
         }
-    }));
+    });
+    let code = match &outcome {
+        Ok(()) => 0,
+        Err(e) => e.exit_code(),
+    };
+    let _ = crate::driver::current::exit(outcome);
     let (reentry, spent) = take_requests();
     if spent {
-        return ExitCode::from(SPENT_EXIT);
+        return SPENT_EXIT;
     }
     let Some((at, note, project, decided)) = reentry else {
         return code;
@@ -311,7 +326,7 @@ pub fn run(drive: impl FnOnce() -> Result<(), Fatal>) -> ExitCode {
     let again = Command::new(std::env::current_exe().unwrap_or_else(|_| "rlt-driver".into()))
         .args(rerun(&args, &at, &note, decided)).status();
     match again {
-        Ok(status) => ExitCode::from(status.code().unwrap_or(1) as u8),
+        Ok(status) => status.code().unwrap_or(1) as u8,
         Err(_) => code,
     }
 }

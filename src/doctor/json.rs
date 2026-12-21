@@ -100,11 +100,13 @@ pub struct Tier {
 pub fn report(dir: &Path, file: Option<&Path>) -> DoctorReport {
     let v = match file {
         None => Validation::default(),
-        Some(f) if crate::workflow_file::type_of(f).ok() == Some(crate::workflow_file::Type::Runner) => Validation {
-            problems: crate::workflow::runner::check::check(f).into_iter().map(|p| Problem::new("", p)).collect(),
-            ..Validation::default()
-        },
-        Some(f) => check::validate(&crate::paths::inputs_base(f), f, dir),
+        Some(f) => {
+            let mut v = check::validate(&crate::paths::inputs_base(f), f, dir);
+            if crate::workflow::term::load(f).is_ok() {
+                v.problems.extend(crate::exec::check::check(f).into_iter().map(|p| Problem::new("", p)));
+            }
+            v
+        }
     };
     let mut problems = v.problems.clone();
     if let Some(c) = &v.cfg {

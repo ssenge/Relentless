@@ -1181,31 +1181,6 @@ fn an_unknown_atom_in_the_sequence_is_a_startup_error() {
     );
 }
 
-/// §5.7: a sequence of ONLY `stage_only` atoms never merges, so `until` can never fire — this is
-/// refused at startup rather than spinning forever staging work nothing ever attempts.
-#[test]
-fn a_sequence_of_only_stage_only_is_refused_at_startup() {
-    let (tmp, path) = project_with_fake_claude();
-    let dir = tmp.path();
-    write_evaluator(dir, "worked", "#!/bin/sh\necho '{\"met\":true}'\n");
-    write(
-        dir,
-        "rlt/loop.yaml",
-        "roles: { worker: { agent: claude, model: fake } }\n\
-         atoms: { stage: { stage_only: true } }\n\
-         workflow: { seq: [stage], until: worked }\n\
-         summary: { enabled: false }\n",
-    );
-    write_state_md(dir, "do work\n");
-
-    let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "3"]).output_bounded().unwrap();
-    assert!(!out.status.success(), "an all-stage_only sequence must refuse to start");
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        err.contains("stage_only") && err.contains("verified atom"),
-        "the error must explain that at least one verified step is required, got:\n{err}"
-    );
-}
 
 /// §5.7: a `stage_only` atom STAGES its work (nothing merges); the NEXT verified atom attempts the whole
 /// span — pass ⇒ the entire span merges. Proof: the skip atom's commit AND the verified atom's commit
@@ -1969,9 +1944,9 @@ exit 0
 /// condition still false has BROKEN A CONTRACT, and the run aborts naming the bound and the
 /// condition — it does not advance to the next entry as though it had converged.
 ///
-/// This is the engine-level half of `core::walk`'s unit test: it proves the walk's error survives the
-/// handler pipeline and ends the process, rather than being swallowed on the way. Exit 3 (abort), not
-/// 4 (max-sessions), is the whole assertion — the run stops at the BOUND, with sessions to spare.
+/// The executor gives up at the bound (`Fatal::Unmet`) and the run ends there, rather than going round the goal
+/// again. Exit 3 (not met), not 4 (max-sessions), is the whole assertion — the run stops at the BOUND, with sessions to
+/// spare.
 ///
 /// The 2026-08-05 real run is why this exists: `survey` burned its `max: 3` against an evaluator that was
 /// timing out, the walk moved on silently, and the worker went on to shrink the artefact by 61% so

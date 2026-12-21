@@ -8,7 +8,7 @@
 //! All operations shell out to `git` (no libgit2 dependency — rlt stays lean). Every call is
 //! best-effort-logged: a git failure is surfaced but never panics the loop. Isolation can only
 //! proceed on a usable repo (a git repo, a clean tree, a non-detached HEAD), so `rlt run`
-//! REFUSES to start otherwise (see `loop_engine::run`) rather than degrading — isolation is the
+//! REFUSES to start otherwise (see the run's `boot`, `driver::facade`) rather than degrading — isolation is the
 //! product's correctness guarantee, not an enhancement.
 
 use std::path::{Path, PathBuf};
@@ -197,8 +197,16 @@ pub fn discard_uncommitted_tracked(dir: &Path) -> bool {
 /// `--no-verify` so a project's pre-commit hook can't block rlt's mechanical commit. Returns true if
 /// it made a commit (for logging).
 pub fn auto_commit_tracked(dir: &Path, message: &str) -> bool {
+    auto_commit_tracked_but(dir, message, &[])
+}
+
+/// [`auto_commit_tracked`], leaving the paths `kept_out` matches (globs, as protected paths are written) uncommitted.
+pub fn auto_commit_tracked_but(dir: &Path, message: &str, kept_out: &[String]) -> bool {
     // stage tracked modifications, deletions, AND new files — but never rlt's runtime state.
-    let _ = git(dir, &["add", "-A", "--", ".", ":(exclude)rlt/state/**", ":(exclude)rlt/private/**"]);
+    let excluded: Vec<String> = kept_out.iter().map(|g| format!(":(exclude,glob){g}")).collect();
+    let mut args = vec!["add", "-A", "--", ".", ":(exclude)rlt/state/**", ":(exclude)rlt/private/**"];
+    args.extend(excluded.iter().map(String::as_str));
+    let _ = git(dir, &args);
     // commit only if the index actually differs from HEAD (worker already committed / did nothing).
     if git(dir, &["diff", "--cached", "--name-only"]).1.is_empty() {
         return false;

@@ -192,7 +192,7 @@ pub fn run_session(
     // SIGINT/SIGTERM on `rlt run` kills the worker's whole tree instead of orphaning it, and lets
     // the loop unwind through its Drop guards. Unregistered right after child.wait() below.
     let group = crate::os::signals::register_worker_pgid(pid);
-    crate::workflow::runner::leftovers::own(pid);   // its run's own process: a lane's watch notes what it leaves
+    crate::exec::leftovers::own(pid);   // its run's own process: a lane's watch notes what it leaves
 
     let sh = Arc::new(Shared::new());
 

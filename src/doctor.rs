@@ -21,15 +21,13 @@ pub fn run(dir: &Path, file: Option<&Path>) -> Result<()> {
     let mut fail = 0;
     let worker = match file {
         None => host(&mut fail),
-        Some(f) if crate::workflow_file::type_of(f).ok() == Some(crate::workflow_file::Type::Runner) => {
-            let problems = crate::workflow::runner::check::check(f);
+        Some(f) => {
+            let problems = if crate::workflow::term::load(f).is_ok() { crate::exec::check::check(f) } else { vec![] };
             for p in &problems {
                 check(false, p, "", &mut fail);
             }
-            check(problems.is_empty(), &format!("the workflow file {} is sound", f.display()), "", &mut fail);
-            host(&mut fail)
+            loop_file(dir, f, &mut fail)
         }
-        Some(f) => loop_file(dir, f, &mut fail),
     };
 
     // are the /rlt:* skills where the worker agent looks? Reported, never failed. Report on the
@@ -114,7 +112,7 @@ fn loop_file(dir: &Path, config: &Path, fail: &mut u32) -> String {
 
     // 3) build the run-set engine + parse the sequence exactly as `rlt run` does — this resolves
     //    every evaluator name to a file, validates the sequence, and checks the done/abort expressions.
-    match crate::loop_engine::assemble(c, &base, dir) {
+    match crate::session::assemble(c, &base, dir) {
         Ok(asm) => {
             check(true, &format!("workflow + evaluators resolve ({} evaluator(s))", asm.engine.evaluators.len()), "", fail);
             // 3b) the chosen agent(s) can do what the config asks.

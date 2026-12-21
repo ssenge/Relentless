@@ -1,5 +1,5 @@
-//! The README's process workflow, in Rust: the same atoms as `examples/hello/process.yaml` (an agent atom with an evaluator and a
-//! critic, then a human's approval), written with the building blocks the runner itself is made of.
+//! The README's process workflow, in Rust: the same atoms as `examples/hello.yaml` (an agent atom with an evaluator and a
+//! critic, then a human's approval), written with the building blocks the executor itself is made of.
 //!
 //! Run it in a git repository that holds `add.py` and `tools.yaml` (copy `examples/hello/projects/demo`):
 //!     cargo run --example process_flow          (the approval waits for `rlt answer`)

@@ -8,11 +8,8 @@
 //!   An atom without `writes` may write anything; one without `reads` has nothing to check.
 //! - PARALLEL SAFETY: the branches of a `par` (and the lanes of an `each` with `lanes`) write disjoint paths: overlapping
 //!   or undecidable `writes` are an error, a branch without `writes` a warning.
-//! - CONDITIONS: each condition parses and every evaluator it names resolves, where the engine reads conditions (the
-//!   loop engine's are the assembly's, a process's `when` is a command its own check reads).
-//!
-//! The "not interpretable yet" problems of a workflow file are the lowering's ([`crate::workflow::term`]): a term built in
-//! Rust runs on the interpreter, which runs every shape, so they never apply to it.
+//! - CONDITIONS: each condition parses and every evaluator it names resolves (a `when` that is a command is the file's
+//!   own check's).
 
 mod conditions;
 mod walk;
@@ -25,7 +22,6 @@ use std::path::{Path, PathBuf};
 
 use crate::problem::Problem;
 use crate::workflow::term::{Workflow, WorkflowFile};
-use crate::workflow_file::Type;
 
 /// How bad a finding is: an error fails `rlt check`, a warning is reported only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,18 +44,6 @@ impl Finding {
     }
 }
 
-/// What runs the term, which decides where its conditions are conditions.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Engine {
-    /// the Rust interpreter (`Relentless::run_term`): every condition of every shape
-    #[default]
-    Interpreter,
-    /// the loop engine: its conditions are checked by the assembly
-    Loop,
-    /// the runner: preconditions and invariants (a `when` is a command, a postcondition its own check's)
-    Program,
-}
-
 /// What a term's names resolve to and what it may read from the start.
 #[derive(Debug, Clone, Default)]
 pub struct Scope {
@@ -73,7 +57,6 @@ pub struct Scope {
     pub project: PathBuf,
     /// the workflow's folder, where an evaluator's file is looked up first (none: the project's `rlt/`)
     pub folder: Option<PathBuf>,
-    pub engine: Engine,
     /// the `reads` and `writes` an atom without its own inherits (a file's `defaults:`)
     pub default_reads: Option<Vec<String>>,
     pub default_writes: Option<Vec<String>>,
@@ -100,26 +83,19 @@ pub fn file(path: &Path, project: &Path) -> Vec<Finding> {
     let mut scope = scope_of(&f, project);
     scope.folder = Some(crate::paths::inputs_base(path));
     let mut walk = walk::Walk::new(&scope);
-    if scope.engine == Engine::Program {
-        walk.invariant("invariant", &f.invariant);
-    }
+    walk.invariant("invariant", &f.invariant);
     if let Some(w) = &f.workflow {
         walk.term("workflow", w, scope.inputs.clone());
     }
     walk.out
 }
 
-/// The scope of a workflow file: its inputs, named atoms, declared evaluators, defaults and engine.
+/// The scope of a workflow file: its inputs, named atoms, declared evaluators and defaults.
 fn scope_of(f: &WorkflowFile, project: &Path) -> Scope {
-    let engine = match crate::workflow::term::shape(f) {
-        Type::Loop => Engine::Loop,
-        Type::Runner => Engine::Program,
-        Type::Rust => Engine::Interpreter,
-    };
     let atoms = f.atoms.iter().map(|(n, a)| (n.clone(), Workflow::named_atom(a))).collect();
     let inputs = f.workflow.as_ref().map(inputs_of).unwrap_or_default();
     Scope { inputs, atoms, evaluators: f.evaluators.keys().cloned().collect(), project: project.to_path_buf(),
-            engine, default_reads: f.defaults.reads.clone(), default_writes: f.defaults.writes.clone(), ..Scope::default() }
+            default_reads: f.defaults.reads.clone(), default_writes: f.defaults.writes.clone(), ..Scope::default() }
 }
 
 /// What the workflow `w` reads from outside it: the `reads` of its outermost term (a `seq`'s, or an atom's own).

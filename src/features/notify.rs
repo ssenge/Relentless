@@ -10,7 +10,7 @@
 
 use anyhow::Result;
 
-use crate::loop_engine::{RLTScratch, RLTState, Flow, Handler, LoopState};
+use crate::session::{RLTScratch, RLTState, Flow, Handler, LoopState};
 
 /// POSIX-quote a value so the shell parses it as exactly ONE argv element, whatever it contains
 /// (`;`, `$(…)`, backticks, newlines, `&&`). Nothing inside `'…'` is special to `sh`, so there is no
@@ -306,7 +306,6 @@ mod tests {
             dir: dir.to_path_buf(),
             config_base: dir.to_path_buf(),
             eng,
-            cursor: crate::core::walk::Walk::new(vec![]),
             next_atom: None,
             cur_atom: Some(crate::core::config::ResolvedAtom {
                 name: "worker".into(),
@@ -326,6 +325,7 @@ mod tests {
                 prompt: None,
                 role_prompt_file: None,
                 prompt_file: None,
+                prompt_source: None,
                 stage_only: false,
                 inline: vec![],
                 isolation: tier,
@@ -333,7 +333,6 @@ mod tests {
                 readonly: vec![],
                 writable: vec![],
                 write_deny: vec![],
-                contract: Default::default(),
                 custom: None,
             }),
             live: crate::state::LiveState::new(dir, loop_start, dash.clone()),

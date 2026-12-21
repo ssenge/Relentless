@@ -1,4 +1,4 @@
-//! `kind: parallel` through the real binary: `examples/parallel-atoms` copied into a temp project, a writer that sleeps,
+//! `kind: parallel` through the real binary: `examples/parallel-steps` copied into a temp project, a writer that sleeps,
 //! different atoms at once in lanes of their own, joined in the order they are listed.
 
 mod common;
@@ -19,17 +19,20 @@ struct Fixture {
     project: PathBuf,
 }
 
-/// `examples/parallel-atoms` as a git project in a temp folder; `patches` are `(file, from, to)` edits of the example's files
+/// `examples/parallel-steps` as a git project in a temp folder; `patches` are `(file, from, to)` edits of the example's files
 /// (paths relative to the process's folder, or `demo/…` for the project's).
 fn fixture(patches: &[(&str, &str, &str)]) -> Fixture {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
     copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/parallel-steps"), &home);
+    // the workflow file beside the folder of its name, as the example is
+    fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/parallel-steps.yaml"), tmp.path().join("home.yaml")).unwrap();
     let project = tmp.path().join("demo");
     fs::rename(home.join("projects/demo"), &project).unwrap();
     for (file, from, to) in patches {
         let path = match file.strip_prefix("demo/") {
             Some(rest) => project.join(rest),
+            None if *file == "process.yaml" => tmp.path().join("home.yaml"),
             None => home.join(file),
         };
         let text = fs::read_to_string(&path).unwrap();
@@ -40,7 +43,7 @@ fn fixture(patches: &[(&str, &str, &str)]) -> Fixture {
                  &["config", "commit.gpgsign", "false"], &["add", "-A"], &["commit", "-qm", "start"]] {
         git(&project, args);
     }
-    Fixture { process: home.join("process.yaml"), project, _tmp: tmp }
+    Fixture { process: tmp.path().join("home.yaml"), project, _tmp: tmp }
 }
 
 fn copy(from: &Path, to: &Path) {
@@ -142,7 +145,7 @@ fn a_child_that_is_skipped_by_its_when_merges_nothing() {
                        "      - when: scripts/never.sh\n        do: { task: { id: guide, name: Write the guide, sections: [{ text: \"FILE=guide.md\" }], writes: [guide.md], postcondition: [evaluators/guide-made.sh] } }\n"),
                       ("scripts/collect.sh", "cat guide.md slides.md > docs.txt", "cat slides.md > docs.txt"),
                       ("demo/agents/worker.sh", "sleep 2", "sleep 1")]);
-    let never = f.process.parent().unwrap().join("scripts/never.sh");
+    let never = f.process.with_extension("").join("scripts/never.sh");
     fs::write(&never, "#!/bin/sh\nprintf '{\"met\": false, \"rationale\": \"not today\"}\\n'\n").unwrap();
     fs::set_permissions(&never, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let (code, said) = rlt(&f, &[]);
@@ -209,13 +212,13 @@ fn a_parallel_atom_inside_an_each_gives_every_lane_the_item() {
     assert_eq!(joins.lines().count(), 4, "{joins}");
 }
 
-/// `examples/parallel-atoms` plays through its scenario without tokens: two different lanes, joined in the listed order, then the
+/// `examples/parallel-steps` plays through its scenario without tokens: two different lanes, joined in the listed order, then the
 /// script atom.
 #[test]
 fn the_parallel_atoms_example_plays_through_its_scenario() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/parallel-steps");
     let out = Command::new(env!("CARGO_BIN_EXE_rlt"))
-        .arg("run").arg(root.join("process.yaml"))
+        .arg("run").arg(root.with_extension("yaml"))
         .arg("--scenario").arg(root.join("scenario.yaml"))
         .arg("--projects").arg(root.join("projects"))
         .output_for(600).unwrap();

@@ -2,7 +2,7 @@
 //! writes), each atom's `reads` held to it, each `par`'s branches held apart, and each condition handed to
 //! [`super::conditions`].
 
-use super::{Engine, Finding, Scope, Severity};
+use super::{Finding, Scope, Severity};
 use crate::problem::Problem;
 use crate::protect::overlap::{relate, Relation};
 use crate::workflow::term::{Contract, Workflow};
@@ -83,13 +83,11 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// The atom named `name`: its findings at `atoms.<name>`. One nothing names is the lowering's problem in a file and
-    /// an error of a term built in Rust.
+    /// The atom named `name`: its findings at `atoms.<name>`; one nothing names is an error.
     fn named(&mut self, at: &str, name: &str, avail: Vec<String>) -> Vec<String> {
         let Some(target) = self.scope.atoms.get(name) else {
-            if self.scope.engine == Engine::Interpreter {
-                self.find(Severity::Error, at, format!("no atom named `{name}` (give it with `Relentless::atoms`)"));
-            }
+            let known: Vec<&str> = self.scope.atoms.keys().map(String::as_str).collect();
+            self.find(Severity::Error, at, format!("no atom `{name}` under `atoms:` (there: {})", known.join(", ")));
             return avail;
         };
         if self.expanding.iter().any(|n| n == name) {

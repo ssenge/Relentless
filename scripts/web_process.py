@@ -2,7 +2,7 @@
 """Isolated browser check of the process page (A-39): can a human start a project, answer its gate with a decision,
 read a step's overlay facts and stop the run, all from the web UI?
 
-Self-contained: a projects folder with fake agents, its own `rlt serve --projects --process examples/process/process.yaml`
+Self-contained: a projects folder with fake agents, its own `rlt serve --projects --process examples/process.yaml`
 and SvelteKit app on free ports, Chromium driven through the page. Nothing is shared with the other web fixtures.
 
     scripts/web_process.py [--root <repo>] [--shots DIR]      exit 0 = every check passed
@@ -55,7 +55,7 @@ def port():
 env = {**os.environ, "PATH": f"{P}/bin:{os.environ['PATH']}", "HOME": str(P / "home")}
 aport, wport = port(), port()
 srv = subprocess.Popen([str(RLT), "serve", "--port", str(aport), "--projects", str(P / "projects"), "--process",
-                        str(ROOT / "examples/process/process.yaml")], cwd=P / "projects", env=env,
+                        str(ROOT / "examples/process.yaml")], cwd=P / "projects", env=env,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 web = subprocess.Popen(["node", "build/index.js"], cwd=ROOT / "src/web",
                        env={**os.environ, "RLT_API": f"http://127.0.0.1:{aport}", "PORT": str(wport)},

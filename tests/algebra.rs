@@ -1,7 +1,7 @@
-//! `Workflow::run`, the Rust interpreter of a term, against a real project (a git repository) and a fake agent: the order
+//! `Workflow::run`, the executor of a term, against a real project (a git repository) and a fake agent: the order
 //! of a `seq`, a guarded choice (`when`/`otherwise`), `until` (stops when met, keeps to its `max`), `choice` (the first try
-//! that is met is kept, the others rolled back), `attempt` (rolled back when its `keep_if` does not hold), `par` (forks
-//! merged), every atom an attempt of its own, and an abort that ends the whole term as an `Err`.
+//! that is met is kept, the others rolled back), `attempt` (rolled back when its `keep_if` does not hold), `par` (lanes
+//! joined), every atom an attempt of its own, and an abort that ends the whole term as an `Err`.
 
 mod common;
 
@@ -56,6 +56,8 @@ fn project() -> tempfile::TempDir {
     git(d.path(), &["config", "user.name", "t"]);
     git(d.path(), &["config", "user.email", "t@t"]);
     std::fs::write(d.path().join("README"), "x").unwrap();
+    // the marks' log is ignored: an unmet mark's line stays where an unmet atom's other changes are taken back
+    std::fs::write(d.path().join(".gitignore"), "log.txt\n").unwrap();
     git(d.path(), &["add", "-A"]);
     git(d.path(), &["commit", "-qm", "base"]);
     d
@@ -169,7 +171,19 @@ fn par_runs_its_items_in_forks_and_merges_them_in_order() {
     let _rlt = open(d.path());
     assert!(met(&par([work("a"), work("b")])));
     assert_eq!(on_main(d.path()), 2, "both forks' work is on main");
-    assert_eq!(git(d.path(), &["log", "--merges", "--format=%s", "main"]).lines().filter(|s| s.contains("merge fork")).count(), 2);
+    assert_eq!(git(d.path(), &["log", "--merges", "--format=%s", "main"]).lines().filter(|s| s.starts_with("rlt: join par")).count(), 2,
+               "each lane joined in order");
+}
+
+/// A direct-style function joined into a `par` runs in its lane: what its own `.run()` calls do lands in the lane's
+/// worktree and comes back with the lane's join.
+#[test]
+fn a_rust_function_in_a_par_runs_in_its_lane() {
+    let d = project();
+    let _rlt = open(d.path());
+    let mine = || script("echo mine > mine.txt").run();
+    assert!(met(&par([Workflow::from(mine), mark("other", true)])));
+    assert_eq!(git(d.path(), &["show", "main:mine.txt"]), "mine", "the function's script ran in its lane and was joined");
 }
 
 /// A precondition that does not hold ends the whole term as an `Err`, before its atom runs: what follows does not run.

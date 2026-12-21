@@ -120,6 +120,14 @@ fn read(key: &str, config_base: &Path, file: &str) -> Result<(String, PromptFile
     Ok((text, PromptFile { key: key.into(), path: path.display().to_string(), sha256 }))
 }
 
+/// The prompt file a brief's text was read from ([`ResolvedAtom::prompt_source`]), hashed as it is now; none when it is
+/// gone.
+pub fn source(config_base: &Path, file: &str) -> Option<PromptFile> {
+    let path = resolve(config_base, file);
+    let bytes = std::fs::read(&path).ok()?;
+    Some(PromptFile { key: "prompt".into(), path: path.display().to_string(), sha256: crate::protect::sha256::hex(&bytes) })
+}
+
 /// Append one row to `rlt/private/prompts.jsonl`. Nothing to record (no file-backed prompt) writes
 /// nothing.
 pub fn record(dir: &Path, session: u32, step: &str, files: &[PromptFile]) -> Result<()> {
@@ -155,7 +163,7 @@ mod tests {
     use super::*;
 
     fn cfg(yaml: &str) -> RelentlessConfig {
-        let mut cfg: RelentlessConfig = crate::workflow::term::loop_config(yaml).unwrap();
+        let mut cfg: RelentlessConfig = crate::exec::config::of_text(yaml).unwrap();
         assert!(cfg.apply_roles(std::path::Path::new(".")).is_empty(), "the test config's roles must apply");
         cfg
     }

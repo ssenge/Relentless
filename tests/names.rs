@@ -3,7 +3,9 @@
 //!   failed atom went to a "task force", and a human answered through `hil_*` calls;
 //! - before the algebra (the rework), a workflow was a loop file or a process file, a run ended on `done_if`, a human's
 //!   decision was a checkpoint (`CP<k>`), an agent's escalation was a ladder of tiers, and the inline evaluators were a
-//!   stop guard. The interpreters' modules were `loop_` and `workflow::process`, and the lowered types carried "step".
+//!   stop guard. The interpreters' modules were `loop_` and `workflow::process`, and the lowered types carried "step";
+//! - before one executor (rework stage 11), a term was lowered onto the loop engine or the runner, or ran on the Rust
+//!   interpreter, and a shape none of them ran was refused as not yet interpretable.
 //!
 //! This scans what ships: sources (the web UI's included), tests, plugin, examples, scripts, the docs and the top-level
 //! texts. The CHANGELOG is history and says what was said; the recorded streams under `tests/fixtures/` likewise.
@@ -151,4 +153,21 @@ fn the_forms_before_task_and_typed_conditions_are_gone_from_what_ships() {
     let files = shipped(&["src", "tests", "plugin", "examples", "scripts", ".github", "docker", "docs"]);
     let found = hits(&files, &old, |_, line| line.to_string());
     assert!(found.is_empty(), "a form before `task` and typed conditions is back:\n{}", found.join("\n"));
+}
+
+/// The engines before the one executor (rework stage 11) do not come back: the loop engine, the runner, the Rust
+/// interpreter, the lowering onto them and a shape none of them ran. Another tool's runner (swe-metrics', GitHub
+/// Actions', a test runner, the timeout runner of `os::proc`) is no engine of rlt's.
+#[test]
+fn the_engines_before_one_executor_are_gone_from_what_ships() {
+    // (each word with a bracketed letter, so a plain search of the tree for the old names finds none here either)
+    let old = Regex::new(r"(?i)loop_[e]ngine|loop engine\b|workflow::[r]unner|\brunner\b|rust interpreter|not [i]nterpretable yet|\bto_(loop|runner)\b|driver::file\b|core::walk\b|two engines").unwrap();
+    let files = shipped(&["src", "tests", "plugin", "examples", "scripts", ".github", "docker", "docs"]);
+    let found = hits(&files, &old, |f, line| {
+        let foreign = ["runner.os", "@vitest/runner", "runner/measure.py", "swe-metrics' runner", "timeout runner", "timeout-runner",
+                       "command runner", "aware runner", "than the runner", "test runner", "keeps the runner"];
+        let lock = f.ends_with("package-lock.json");
+        if lock || foreign.iter().any(|w| line.contains(w)) { String::new() } else { line.to_string() }
+    });
+    assert!(found.is_empty(), "an engine before the one executor is back:\n{}", found.join("\n"));
 }

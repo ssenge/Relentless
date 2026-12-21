@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use crate::backend::worker::SessionOutcome;
-use crate::loop_engine::{RLTScratch, RLTState, Flow, Handler, LifecycleEvent, LoopState, indent};
+use crate::session::{RLTScratch, RLTState, Flow, Handler, LifecycleEvent, LoopState, indent};
 
 /// The early ENFORCED memory floor — FIRST on on_evaluate, BEFORE any verifying, so the session's facts
 /// survive a later panic (R1). Sets `scratch.mem_folded` for the post-evaluator refine fold in ATTEMPT.
@@ -158,7 +158,7 @@ impl Handler for RunEvaluators {
 /// The early ENFORCED memory floor (so the session's facts survive a later panic). Writes a
 /// mechanical session-start note to LOG.md before any verifying runs.
 pub fn fold_memory_floor(ctx: &mut LoopState, outcome: &SessionOutcome) -> bool {
-    if ctx.cfg.memory.enabled && crate::loop_engine::keeps_memory(ctx) && !outcome.rate_limited {
+    if ctx.cfg.memory.enabled && crate::session::keeps_memory(ctx) && !outcome.rate_limited {
         let scoreboard_now = ctx.eng.scoreboard();
         let ended = crate::util::now_epoch();
         let body = crate::core::memory::mechanical_note(

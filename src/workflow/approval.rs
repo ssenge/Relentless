@@ -22,10 +22,14 @@ impl Flow {
         if self.refreshed(name, &["approval"], ReadSet { reads: Some(&watched), writes: None }, &|| None) {
             return self.flush();
         }
-        let question = format!("{question} First write any decision of yours, or what to change, into {decisions}.");
-        if !self.gate_bool(&question)? {
-            return self.halt(format!("{name}: not approved"));
+        // a gate without a document asks its question as it is
+        let asked = if document.is_empty() { question.to_string() }
+                    else { format!("{question} First write any decision of yours, or what to change, into {decisions}.") };
+        if !self.gate_bool(&asked)? {
+            self.flush()?;
+            return Err(Fatal::Blocked(format!("`{name}`: not approved, the answer to \"{question}\" was no")));
         }
+        let question = asked;
         let message = format!("{name} approved");
         if !commit(self.project(), &["."], &message)? {
             git(self.project(), &["commit", "-q", "--allow-empty", "-m", &message])?;

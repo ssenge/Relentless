@@ -1,8 +1,8 @@
 # SAMPLE — the YAML path.
 #
 # ✅ THIS LOADS. `tests/samples.rs::the_yaml_sample_loads` parses this exact file through
-# `RelentlessConfig::load` — the same call `rlt run` makes: the one workflow-file form, its term lowered onto the
-# loop engine — and asserts the atoms, evaluators, limits, walk and regression policy below. Every struct of the
+# `RelentlessConfig::load` — the same call `rlt run` makes: the one workflow-file form, its run-level keys the run's
+# settings — and asserts the atoms, evaluators, limits, the term's atoms and the regression policy below. Every struct of the
 # file is `deny_unknown_fields`, so a key that stopped existing fails that test rather than being silently ignored. It is not meant to be
 # RUN as-is (the evaluator files it names are illustrative); it is meant to be COPIED from.
 #
@@ -258,7 +258,7 @@ evaluators:
 #
 # WHAT A REGRESSION MEANS. `no_regression: false` = annotate: always merge, and tell the next session
 # what regressed plus the commit SHA to revert to; the AGENT decides what to do about it. `true` (the
-# loop engine's default) discards the session. The RUST path spells the same knob
+# default) discards the session. The RUST path spells the same knob
 # `.on_regression(OnRegression::Annotate)`.
 invariant:
   conditions: [builds]

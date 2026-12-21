@@ -178,7 +178,7 @@ pub fn host_agents(cfg: &RelentlessConfig, evaluators: &[Evaluator]) -> Vec<(Str
 /// The demands ONE atom makes of its worker agent.
 fn atom_demands(cfg: &RelentlessConfig, step_name: &str, a: &mut Assessment) {
     let named = |p: &str| {
-        cfg.sequence.until.contains(p) || cfg.sequence.abort_if.as_deref().unwrap_or("").contains(p)
+        cfg.sequence.until.as_deref().unwrap_or("").contains(p) || cfg.sequence.abort_if.as_deref().unwrap_or("").contains(p)
     };
     let budget_wanted = cfg.sequence.limits.tokens.is_some() || named("over_budget");
     let cost_wanted = cfg.sequence.limits.cost.is_some() || named("over_cost");
@@ -339,7 +339,7 @@ fn origin(cfg: &RelentlessConfig, step: &str, key: &str, in_body: bool, in_defau
 fn guard_at(cfg: &RelentlessConfig, limit_set: bool, key: &str, term: &str) -> String {
     if limit_set {
         format!("limits.{key}")
-    } else if cfg.sequence.until.contains(term) {
+    } else if cfg.sequence.until.as_deref().unwrap_or("").contains(term) {
         "workflow.until".into()
     } else {
         "abort_if".into()
@@ -352,7 +352,7 @@ mod tests {
     use crate::core::model::{Evaluator, EvaluatorKind, Lifecycle};
 
     fn cfg_yaml(body: &str) -> RelentlessConfig {
-        let mut cfg: RelentlessConfig = crate::workflow::term::loop_config(body).expect("test config parse");
+        let mut cfg: RelentlessConfig = crate::exec::config::of_text(body).expect("test config parse");
         assert!(cfg.apply_roles(Path::new(".")).is_empty(), "the test config's roles must apply");
         cfg
     }

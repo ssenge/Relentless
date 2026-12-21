@@ -1,11 +1,9 @@
-//! Contracts at run time (rework stage 4): the rules every path that runs an atom — the loop engine, the runner
-//! and the Rust interpreter — applies the same way. A PRECONDITION that does not hold keeps the atom from running and
+//! Contracts at run time (rework stage 4): the rules the executor ([`crate::exec`]) applies to every atom. A PRECONDITION that does not hold keeps the atom from running and
 //! ends the run with [`unmet_precondition`]'s reason. The WRITE CHECK holds the files an atom changed (new and deleted
 //! ones included; git-ignored ones, rlt's own `rlt/` and the `.gitignore` rlt keeps never count) to its declared `writes`. An INVARIANT's conditions
 //! must stay met ([`broken_condition`]) and its ratcheted numbers must not get worse ([`broken_ratchet`]). How each path
 //! asks its evaluators is its own; the rules are these.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{anyhow, Result};
@@ -19,20 +17,6 @@ const OWN: &str = "rlt/";
 /// The file rlt keeps ignoring its runtime folders (`git::ensure_rlt_gitignored`), uncommitted at a run's start.
 /// shortcut: an atom's own edit of `.gitignore` is not checked either; split it from rlt's lines if that matters.
 const GITIGNORE: &str = ".gitignore";
-
-/// What an atom of the loop engine promises beyond the run's (lowered from its contract): its precondition and
-/// postcondition (each a condition of the condition language), what it reads and writes, and its own invariant's
-/// conditions, ratchets and regression rule, added to the run's.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct AtomContract {
-    pub precondition: Vec<String>,
-    pub postcondition: Vec<String>,
-    pub reads: Option<Vec<String>>,
-    pub writes: Option<Vec<String>>,
-    pub stays: Vec<String>,
-    pub ratchet: BTreeMap<String, RatchetCfg>,
-    pub no_regression: bool,
-}
 
 /// The reason a run ends when atom `atom`'s precondition `condition` does not hold.
 pub fn unmet_precondition(atom: &str, condition: &str) -> String {

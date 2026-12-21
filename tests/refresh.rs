@@ -1,7 +1,7 @@
 //! Refresh by read set (`refresh(s) = u_s + ¬u_s·s`) on a chain of script atoms, a → b → c: a reads `input.txt` and writes
 //! `a.txt`, b reads `a.txt` and writes `b.txt` (its first character), c reads `b.txt` and writes `c.txt`. Every atom logs
 //! that it ran to `.git/ran`, so each assertion reads what really ran. No agent is involved. And `examples/refresh` played
-//! through its scenario: the same rule on the runner, an agent atom and an `each` refreshed per item.
+//! through its scenario: the same rule for a file, an agent atom and an `each` refreshed per item.
 
 mod common;
 
@@ -129,7 +129,7 @@ fn a_changed_write_a_reset_and_a_new_read_run_the_atom_again() {
 fn the_refresh_example_plays_through_its_scenario() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/refresh");
     let out = Command::new(env!("CARGO_BIN_EXE_rlt"))
-        .arg("run").arg(root.join("process.yaml"))
+        .arg("run").arg(root.with_extension("yaml"))
         .arg("--scenario").arg(root.join("scenario.yaml"))
         .arg("--projects").arg(root.join("projects"))
         .output_for(600).unwrap();

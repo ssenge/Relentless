@@ -1,17 +1,18 @@
 //! Modules on files: loading one, resolving an import (its atom inlined, its paths rebased, its own imports resolved), a
-//! slot that strengthens the postcondition, `with:` on the runner, rule 1, rule 2, an unknown module, export or
+//! slot that strengthens the postcondition, `with:`, rule 1, rule 2, an unknown module, export or
 //! slot, and the check seeing what an imported atom reads and writes.
 
 use std::path::Path;
 
 use super::*;
-use crate::workflow::runner::format::{Check, Kind, Program};
+use crate::exec::format::{Check, Kind, Program};
 use crate::workflow::term::{self, Workflow};
 
 /// The files `(path, text)` written under `root`.
 fn write(root: &Path, files: &[(&str, &str)]) {
     for (path, text) in files {
-        let p = root.join(path);
+        // the workflow file `top.yaml`; everything else in `top/`, the folder of its name
+        let p = if *path == "top.yaml" { root.join(path) } else { root.join("top").join(path) };
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, text).unwrap();
     }
@@ -42,17 +43,17 @@ fn process(d: &Path) -> Result<Program, String> {
 #[test]
 fn a_module_loads_from_its_folder() {
     let d = tree("[]");
-    let m = Module::load(&d.path().join("app")).unwrap();
+    let m = Module::load(&d.path().join("top/app")).unwrap();
     assert_eq!((m.name.as_str(), m.version.as_str(), m.declared()), ("app", "1.0.0", vec!["greet".to_string()]));
     assert!(matches!(&m.exports["sign"], Export::File { file, atom: None } if file == "sign.yaml"));
-    let g = Module::load(&d.path().join("greet")).unwrap();
+    let g = Module::load(&d.path().join("top/greet")).unwrap();
     assert!(matches!(&g.exports["hello"], Export::File { atom: Some(a), .. } if a == "hello"));
-    assert!(Module::load(&d.path().join("nowhere")).unwrap_err().contains("module.yaml"));
+    assert!(Module::load(&d.path().join("top/nowhere")).unwrap_err().contains("module.yaml"));
     write(d.path(), &[("bad/module.yaml", "name: a.b\nversion: 1\n")]);
-    assert!(Module::load(&d.path().join("bad")).unwrap_err().contains("without dots"));
+    assert!(Module::load(&d.path().join("top/bad")).unwrap_err().contains("without dots"));
 }
 
-/// An import becomes its export's term on the runner: the atom inlined with its id, its prompt, script and bare
+/// An import becomes its export's term in the listing: the atom inlined with its id, its prompt, script and bare
 /// evaluator rebased to the module's folder; a `seq` export spliced into the phase, its own import resolved in it.
 #[test]
 fn an_import_is_resolved_and_rebased() {
@@ -61,17 +62,17 @@ fn an_import_is_resolved_and_rebased() {
     let steps = &p.phases[0].nodes;
     let ids: Vec<&str> = steps.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(ids, ["hello", "stamp", "sign"]);
-    let greet = std::fs::canonicalize(d.path().join("greet")).unwrap();
+    let greet = std::fs::canonicalize(d.path().join("top/greet")).unwrap();
     assert_eq!(steps[0].prompt.as_deref(), Some(greet.join("prompts/hello.md").to_str().unwrap()));
     assert_eq!(steps[0].checks[0].command(), Some(greet.join("evaluators/greeted.sh").to_str().unwrap()));
     assert_eq!(steps[1].run.as_deref(), Some(greet.join("scripts/stamp.sh").to_str().unwrap()));
-    let app = std::fs::canonicalize(d.path().join("app")).unwrap();
+    let app = std::fs::canonicalize(d.path().join("top/app")).unwrap();
     assert_eq!(steps[2].run.as_deref(), Some(app.join("scripts/sign.sh").to_str().unwrap()));
     assert_eq!(steps[0].kind, Kind::Agent);
 }
 
 /// The `postcondition` slot adds the caller's conditions to an atom export's own, unrebased (they are the caller's); on
-/// an export that is no atom the runner can't place it.
+/// an export that is no atom it is checked after the export.
 #[test]
 fn a_slot_adds_to_the_postcondition() {
     let d = tree("[{ import: greet.hello, slots: { postcondition: [evaluators/polite.sh] } }]");
@@ -79,19 +80,17 @@ fn a_slot_adds_to_the_postcondition() {
     assert_eq!(checks.len(), 2);
     assert!(matches!(&checks[1], Check::Command(c) if c == "evaluators/polite.sh"), "the caller's, as written");
     let d = tree("[{ import: app.sign, slots: { postcondition: [x.sh] } }]");
-    let err = process(d.path()).unwrap_err();
-    assert!(err.contains("workflow.seq[0].seq[0].slots.postcondition") && err.contains("not interpretable yet"), "{err}");
+    assert!(process(d.path()).is_ok(), "on an export that is no atom, the slot is checked after it");
 }
 
-/// `with:` binds the import's variables: on the runner they join the run's variables; the same name bound to
+/// `with:` binds the import's variables: each import its own while it runs; the same name bound to
 /// two values can't be placed.
 #[test]
 fn with_binds_variables() {
     let d = tree("[{ import: greet.hello, with: { who: team } }]");
     assert_eq!(process(d.path()).unwrap().vars["who"], "team");
     let d = tree("[{ import: greet.hello, with: { who: team } }, { import: greet.stamp, with: { who: all } }]");
-    let err = process(d.path()).unwrap_err();
-    assert!(err.contains("seq[1].with.who") && err.contains("one value per variable"), "{err}");
+    assert!(process(d.path()).is_ok(), "each import binds its own while it runs");
 }
 
 /// Rule 1: the top-level workflow imports only from its `modules:`, a module only from its dependencies.
@@ -153,6 +152,7 @@ fn modules_built_in_rust_resolve() {
     let mut w = crate::algebra::import("m.e");
     assert!(set.resolve(&mut w, "workflow").is_empty());
     assert!(matches!(&w, Workflow::Import(i) if matches!(i.resolved.as_deref(), Some(Workflow::Skip(_)))));
-    let err = term::program("workflow: { seq: [{ id: p, seq: [{ import: m.e }] }] }\n").unwrap_err().to_string();
-    assert!(err.contains("unresolved `import`"), "{err}");
+    let unresolved = term::parse("workflow: { seq: [{ id: p, seq: [{ import: m.e }] }] }\n").unwrap().workflow.unwrap();
+    let found = crate::check::term::workflow(&unresolved, &crate::check::term::Scope::default());
+    assert!(found.iter().any(|f| f.is_error() && f.problem.to_string().contains("m")), "{found:?}");
 }

@@ -1,5 +1,5 @@
-# Plays examples/refresh/process.yaml three times with a scripted agent, no tokens:
-#   rlt run examples/refresh/process.yaml --scenario examples/refresh/scenario.yaml --projects examples/refresh/projects
+# Plays examples/refresh.yaml three times with a scripted agent, no tokens:
+#   rlt run examples/refresh.yaml --scenario examples/refresh/scenario.yaml --projects examples/refresh/projects
 # 1. the whole run; 2. re-entered at `fetch`, whose output doesn't change: `draft` and both builds are refreshed;
 # 3. re-entered at `draft` with a note that changes part U2 only: build-U1 is refreshed, build-U2 is stale and runs.
 project: demo

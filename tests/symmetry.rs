@@ -47,5 +47,5 @@ fn the_shared_keys_are_methods() {
          when(evaluator("x"), w.clone()).otherwise(w.clone()), attempt(w.clone()).keep_if(evaluator("x")),
          import("m.e").with("k", "v").slots(Slots::default()), w.invariant(inv))
     };
-    let _ = |w: Workflow, p: relentless::workflow::runner::format::Parallel| par([w]).lanes(p);
+    let _ = |w: Workflow, p: relentless::exec::format::Parallel| par([w]).lanes(p);
 }

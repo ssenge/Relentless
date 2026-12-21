@@ -12,19 +12,19 @@ use std::process::Command;
 fn a_script_step_of_a_workflow_file_named_by_a_relative_path_is_found() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
-    fs::create_dir_all(d.join("workflow")).unwrap();
-    fs::create_dir_all(d.join("scripts")).unwrap();
+    fs::create_dir_all(d.join("workflow/process/scripts")).unwrap();
     fs::create_dir_all(d.join("project")).unwrap();
     fs::write(
         d.join("workflow/process.yaml"),
         "run: { history: reports/steps.jsonl }\n\
-         workflow: { seq: [{ id: p, name: P, seq: [{ script: { id: s, name: S, run: ../scripts/s.sh } }] }] }\n",
+         workflow: { seq: [{ id: p, name: P, seq: [{ script: { id: s, name: S, run: scripts/s.sh } }] }] }\n",
     )
     .unwrap();
-    fs::write(d.join("scripts/s.sh"), "#!/bin/sh\necho '{\"met\": true, \"rationale\": \"ran\"}'\n").unwrap();
-    let mut mode = fs::metadata(d.join("scripts/s.sh")).unwrap().permissions();
+    // `scripts/s.sh` in `workflow/process/`, the folder of the file's name
+    fs::write(d.join("workflow/process/scripts/s.sh"), "#!/bin/sh\necho '{\"met\": true, \"rationale\": \"ran\"}'\n").unwrap();
+    let mut mode = fs::metadata(d.join("workflow/process/scripts/s.sh")).unwrap().permissions();
     std::os::unix::fs::PermissionsExt::set_mode(&mut mode, 0o755);
-    fs::set_permissions(d.join("scripts/s.sh"), mode).unwrap();
+    fs::set_permissions(d.join("workflow/process/scripts/s.sh"), mode).unwrap();
     for args in [&["init", "-q", "-b", "main"][..], &["config", "user.email", "t@t"], &["config", "user.name", "t"], &["commit", "-q", "--allow-empty", "-m", "base"]] {
         let out = Command::new("git").args(args).current_dir(d.join("project")).output_bounded().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

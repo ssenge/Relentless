@@ -29,8 +29,8 @@ pub struct Declared {
 pub fn declare(cfg: &RelentlessConfig, run_set: &[String], config_base: &Path, project: &Path, probe: bool) -> Declared {
     let mut d = Declared::default();
     for (name, o) in &cfg.evaluators {
+        // a template evaluator is the executor's (`exec::declared`): an atom's check or a hook names it
         if o.template.is_some() {
-            d.problems.push(Problem::new(format!("evaluators.{name}"), "a `template:` evaluator is declared in a workflow file of the process shape, not of the loop shape"));
             continue;
         }
         let shape = Shape {
@@ -187,7 +187,7 @@ mod tests {
     fn cfg(evaluators: &str, ratchet: &str) -> RelentlessConfig {
         let ratchet = if ratchet.is_empty() { " {}\n".to_string() } else { format!("\n{ratchet}") };
         let body = format!("evaluators:\n{evaluators}invariant:\n  ratchet:{ratchet}");
-        crate::workflow::term::loop_config(&body).unwrap_or_else(|e| panic!("{e}\n{body}"))
+        crate::exec::config::of_text(&body).unwrap_or_else(|e| panic!("{e}\n{body}"))
     }
 
     fn names(v: &[&str]) -> Vec<String> {

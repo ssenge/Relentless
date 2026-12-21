@@ -81,7 +81,7 @@ pub(crate) type FixChecks = dyn Fn(&Flow, &str, &str) -> Vec<Evaluator>;
 
 /// A workflow run on rlt: what every block of [`super`] works through.
 pub struct Flow {
-    rlt: Relentless,
+    rlt: std::sync::Arc<Relentless>,
     project: PathBuf,
     /// where the run starts and ends.
     pub run: Run,
@@ -103,6 +103,11 @@ pub struct Flow {
     pub(crate) constraints: Option<Box<Constraints>>,
     /// the checks a repair in place must pass before the failed atom goes on.
     pub(crate) fix_checks: Option<Box<FixChecks>>,
+    /// how many `choice`s and `attempt`s of a term are running: inside one, an atom is no attempt of its own
+    pub(crate) spans: Cell<u32>,
+    /// how many combinators that take an unmet atom (`choice`, `until`, `attempt`) are running: inside one, a failed
+    /// atom is unmet (`Fatal::Unmet`), not a failure the repair takes
+    pub(crate) handled: Cell<u32>,
 }
 
 impl Drop for Flow {
@@ -143,7 +148,8 @@ impl Flow {
 
     /// A run of `rlt` in its project, starting and ending as `run` says.
     /// The repair's count of re-entries and repairs goes on from the processes of the run before this one.
-    pub fn new(rlt: Relentless, mut run: Run) -> Flow {
+    pub fn new(rlt: impl Into<std::sync::Arc<Relentless>>, mut run: Run) -> Flow {
+        let rlt = rlt.into();
         let project = rlt.dir().to_path_buf();
         // under the project's worker half, where a confined or containerised worker can write what its brief names
         let base = crate::paths::rlt_dir(&project).join("flow");
@@ -153,7 +159,8 @@ impl Flow {
         run.reentries = reentries;
         Flow { started: Cell::new(run.from.is_none()), history: History::new(&project, DEFAULT), project, run,
                scratch, seen: RefCell::new(vec![]), own: vec![], hooks: None, on_start: None, repair: None,
-               fixes: Cell::new(fixes), trusted: None, order: vec![], constraints: None, fix_checks: None, rlt }
+               fixes: Cell::new(fixes), trusted: None, order: vec![], constraints: None, fix_checks: None, rlt,
+               spans: Cell::new(0), handled: Cell::new(0) }
     }
 
     /// The history in `path` (relative to the project) instead of `rlt/private/steps.jsonl`.
@@ -232,6 +239,11 @@ impl Flow {
     pub fn on_start(mut self, f: impl Fn(&Flow, &str) -> Result<(), String> + 'static) -> Flow {
         self.on_start = Some(Box::new(f));
         self
+    }
+
+    /// The run this flow runs on, shared (a lane's thread makes it current there).
+    pub fn relentless(&self) -> std::sync::Arc<Relentless> {
+        self.rlt.clone()
     }
 
     /// The project folder.
@@ -361,6 +373,10 @@ impl Flow {
     pub fn scratch(&self, file: &str) -> Result<PathBuf, Fatal> {
         std::fs::create_dir_all(&self.scratch).map_err(|e| anyhow!("creating {}: {e}", self.scratch.display()))?;
         let path = self.scratch.join(file);
+        // a key may hold a `/` (an atom named after its path)
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| anyhow!("creating {}: {e}", dir.display()))?;
+        }
         let _ = std::fs::remove_file(&path);
         Ok(path)
     }
@@ -393,7 +409,8 @@ impl Flow {
         }
         let said = RefCell::new(String::new());
         let attempt = || {
-            let evaluation = self.rlt.evaluate(script);
+            // asked afresh: an atom run again (an `until`) does its work again
+            let evaluation = self.rlt.ask_afresh(script, true);
             said.replace(evaluation.rationale().to_string());
             if evaluation.met() { self.check(name, When::After).err() } else { Some(evaluation.rationale().into()) }
         };

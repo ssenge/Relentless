@@ -1,5 +1,5 @@
-//! Build a run's [`RunPolicy`] from its config and register it for the project — the one call both
-//! front ends (`loop_engine::run_with`, the driver's `boot`) make before anything is confined.
+//! Build a run's [`RunPolicy`] from its config and register it for the project — the one call a
+//! run makes in its `boot` (`driver::facade`) before anything is confined.
 //!
 //! [`resolve`] is ALSO what startup validation reports from ([`crate::capability::assess`]), so
 //! `rlt check` and the run cannot disagree about what is wrong. Registering re-checks and fails
@@ -98,7 +98,7 @@ mod tests {
     use super::*;
 
     fn cfg(yaml: &str) -> RelentlessConfig {
-        let mut cfg: RelentlessConfig = crate::workflow::term::loop_config(yaml).unwrap();
+        let mut cfg: RelentlessConfig = crate::exec::config::of_text(yaml).unwrap();
         assert!(cfg.apply_roles(std::path::Path::new(".")).is_empty(), "the test config's roles must apply");
         cfg
     }

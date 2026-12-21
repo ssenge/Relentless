@@ -293,6 +293,7 @@ impl Flow {
     /// One repair round: a fresh session fixes the points (or disputes one), then the review.
     fn repair(&self, name: &str, step: &Atom, round: usize, (evaluation, by_critic): (&Evaluation, bool), evaluators: &Evaluators)
               -> Result<(Evaluation, bool), Fatal> {
+        self.info(&format!("{name}: not met yet, round {}: {}", round + 1, evaluation.rationale()));
         self.record(name, "round", false, evaluation.rationale());
         let disputed = self.scratch(&format!("{}-disputes-{round}.md", self.key_of(name)))?;
         self.run(&with_lead(step, &format!(
@@ -316,6 +317,10 @@ impl Flow {
 
     /// Lands the atom's work on the base branch.
     fn keep(&self, name: &str) -> Result<(), Fatal> {
+        // inside a `choice` or an `attempt`, the combinator decides what is kept
+        if self.spans.get() > 0 {
+            return Ok(());
+        }
         match self.attempt()? {
             AttemptOutcome::Kept | AttemptOutcome::Nothing => Ok(()),
             other => self.fail(name, &format!("the attempt did not keep the work ({other:?})")),
@@ -325,6 +330,7 @@ impl Flow {
     /// An unmet end: returned to a caller that climbs, the work kept for its next attempt; else a failure,
     /// which `evaluators` evaluator again after a repair in place.
     fn unmet(&self, name: &str, climbs: bool, why: &str, evaluators: Option<&Evaluators>) -> Result<Outcome, Fatal> {
+        self.info(&format!("{name}: not met: {why}"));
         if !climbs {
             return self.failed(name, why, evaluators);
         }

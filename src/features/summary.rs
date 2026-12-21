@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use anyhow::Result;
 
-use crate::loop_engine::{RLTScratch, RLTState, Flow, Handler, LoopState};
+use crate::session::{RLTScratch, RLTState, Flow, Handler, LoopState};
 use crate::summary;
 
 pub struct Summarize;
@@ -19,7 +19,7 @@ impl Handler for Summarize {
             .last_summary
             .map(|t| t.elapsed().as_secs() >= min_interval)
             .unwrap_or(true); // None only before Setup primes it — treat as due (matches old init)
-        if !(ctx.cfg.summary.enabled && due && crate::loop_engine::keeps_memory(ctx)) {
+        if !(ctx.cfg.summary.enabled && due && crate::session::keeps_memory(ctx)) {
             return Ok(Flow::Continue);
         }
         let model = ctx.ruler.default_summary_model().to_string();

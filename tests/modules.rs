@@ -1,7 +1,7 @@
-//! Modules on both interpreters. The Rust interpreter (`Workflow::run`) runs an `import` of a module built in
+//! Modules on the executor. A term built in Rust (`Workflow::run`) runs an `import` of a module built in
 //! Rust (its `with:` variables bound for it, its `postcondition` slot strengthening the export's postcondition) and of a
 //! module loaded from its folder (its script rebased there); a run and `check` report an unknown export. The
-//! YAML path: `examples/modules` checks clean and plays through its scenario on the runner.
+//! YAML path: `examples/modules` checks clean and plays through its scenario.
 
 mod common;
 
@@ -86,7 +86,7 @@ fn an_unknown_export_is_an_error() {
     assert!(import("greet.hello").check().unwrap().is_empty());
 }
 
-/// A module loaded from its folder runs on the Rust interpreter: `greet.stamp` is a script of `examples/modules/greet`,
+/// A module loaded from its folder runs from Rust: `greet.stamp` is a script of `examples/modules/greet`,
 /// run from that folder's `scripts/` in the project.
 #[test]
 fn a_module_from_its_folder_runs_on_the_rust_interpreter() {
@@ -102,10 +102,10 @@ fn a_module_from_its_folder_runs_on_the_rust_interpreter() {
 #[test]
 fn the_modules_example_checks_and_plays() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/modules");
-    let check = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("check").arg(root.join("process.yaml")).output_for(120).unwrap();
+    let check = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("check").arg(root.with_extension("yaml")).output_for(120).unwrap();
     assert!(check.status.success(), "{}", String::from_utf8_lossy(&check.stderr));
     let out = Command::new(env!("CARGO_BIN_EXE_rlt"))
-        .arg("run").arg(root.join("process.yaml"))
+        .arg("run").arg(root.with_extension("yaml"))
         .arg("--scenario").arg(root.join("scenario.yaml"))
         .arg("--projects").arg(root.join("projects"))
         .output_for(600).unwrap();

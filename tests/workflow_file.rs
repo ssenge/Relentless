@@ -1,5 +1,5 @@
-//! One workflow format, one command: `rlt run <file>` runs a loop or a process, told apart by the file's keys, and every
-//! command that takes a file says which type it wants when it gets the other.
+//! One workflow format, one executor: `rlt run <file>` runs any term, and every command that takes a file takes any
+//! workflow file.
 
 mod common;
 
@@ -10,15 +10,18 @@ use std::process::{Command, Output};
 const LOOP: &str = "atoms: { w: {} }\nworkflow: { seq: [w], until: g }\nsummary: { enabled: false }\n";
 const PROCESS: &str = "workflow: { seq: [{ id: p, name: P, seq: [{ script: { id: s, name: S, run: s.sh } }] }] }\n";
 
-/// A folder holding a workflow file (with its evaluator beside it) and a workflow file (with its script).
+/// A folder holding a loop-shaped workflow file and a process-shaped one, each with the folder of its name beside it (the
+/// evaluator, the script).
 fn files() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
-    std::fs::create_dir_all(d.join("evaluators")).unwrap();
+    for folder in ["loop", "process"] {
+        std::fs::create_dir_all(d.join(folder).join("evaluators")).unwrap();
+        std::fs::write(d.join(folder).join("evaluators/g.sh"), "#!/bin/sh\necho '{\"met\":true}'\n").unwrap();
+    }
     std::fs::write(d.join("loop.yaml"), LOOP).unwrap();
-    std::fs::write(d.join("evaluators/g.sh"), "#!/bin/sh\necho '{\"met\":true}'\n").unwrap();
     std::fs::write(d.join("process.yaml"), PROCESS).unwrap();
-    std::fs::write(d.join("s.sh"), "#!/bin/sh\necho '{\"met\": true, \"rationale\": \"ran\"}'\n").unwrap();
+    std::fs::write(d.join("process/s.sh"), "#!/bin/sh\necho '{\"met\": true, \"rationale\": \"ran\"}'\n").unwrap();
     tmp
 }
 
@@ -45,38 +48,33 @@ fn check_takes_either_type() {
     assert_eq!(evaluation["met"], true, "{}", said(&out));
 }
 
-/// `show` takes a workflow file, `plan` and `evaluate` a workflow file; each refuses the other type, naming it.
+/// `show`, `plan` and `evaluate` take any workflow file: a loop-shaped one is listed, a process-shaped one planned and
+/// its evaluator asked.
 #[test]
-fn a_command_of_one_type_refuses_a_file_of_the_other() {
+fn every_command_takes_any_workflow_file() {
     let tmp = files();
     let d = tmp.path();
-    for (args, want) in [
-        (&["show", "loop.yaml", "--list"][..], "rlt show takes a workflow of the runner; loop.yaml runs on the loop engine"),
-        (&["plan", "process.yaml"][..], "rlt plan takes a workflow of the loop engine; process.yaml runs on the runner"),
-        (&["evaluate", "process.yaml", "g"][..], "rlt evaluate takes a workflow of the loop engine; process.yaml runs on the runner"),
-    ] {
-        let out = rlt(d, args);
-        assert!(!out.status.success() && said(&out).contains(want), "{args:?}: {}", said(&out));
-    }
+    let out = rlt(d, &["show", "loop.yaml", "--list"]);
+    let list: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", said(&out)));
+    assert_eq!(list[0]["id"], "w", "{list}");
     let out = rlt(d, &["show", "process.yaml", "--list"]);
     let list: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", said(&out)));
     assert_eq!(list[0]["label"], "1.1 S", "{list}");
+    let out = rlt(d, &["plan", "process.yaml"]);
+    assert!(out.status.success(), "{}", said(&out));
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(d.join("process/evaluators/g.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = rlt(d, &["evaluate", "process.yaml", "g"]);
+    assert!(said(&out).contains("\"met\":true"), "{}", said(&out));
 }
 
-/// `rlt run` takes a flag of the file's type only; one of the other type is an error naming the file's type.
+/// `rlt run` takes every flag for every file: a re-entry's `--from` on a loop-shaped file names no step of it.
 #[test]
-fn a_flag_of_the_other_type_is_refused_naming_the_files_type() {
+fn every_flag_goes_with_every_file() {
     let tmp = files();
     let d = tmp.path();
-    for (args, want) in [
-        (&["run", "loop.yaml", "--from", "s"][..], "`--from` is a flag of the runner; loop.yaml runs on the loop engine"),
-        (&["run", "loop.yaml", "--scenario", "x.yaml"][..], "`--scenario` is a flag of the runner; loop.yaml runs on the loop engine"),
-        (&["run", "process.yaml", "--max-sessions", "1"][..], "`--max-sessions` is a flag of the loop engine; process.yaml runs on the runner"),
-        (&["run", "process.yaml", "--detach"][..], "`--detach` is a flag of the loop engine; process.yaml runs on the runner"),
-    ] {
-        let out = rlt(d, args);
-        assert!(!out.status.success() && said(&out).contains(want), "{args:?}: {}", said(&out));
-    }
+    let out = rlt(d, &["run", "loop.yaml", "--from", "nosuch"]);
+    assert!(!out.status.success() && said(&out).contains("--from `nosuch` names no step"), "{}", said(&out));
 }
 
 /// What is gone stays gone: `rlt process`, the global `--config`, `rlt run`'s show flags, and a `rlt schema` that
@@ -116,11 +114,8 @@ fn a_resume_with_another_file_is_refused_naming_both() {
     std::fs::write(d.join("other.yaml"), LOOP).unwrap();
     std::fs::write(d.join("other-process.yaml"), PROCESS).unwrap();
     let p = project.to_str().unwrap();
-    for (started, ty, resumed) in [
-        ("loop.yaml", relentless::workflow_file::Type::Loop, "other.yaml"),
-        ("process.yaml", relentless::workflow_file::Type::Runner, "other-process.yaml"),
-    ] {
-        relentless::workflow_file::record(&project, &d.join(started), ty).unwrap();
+    for (started, resumed) in [("loop.yaml", "other.yaml"), ("process.yaml", "other-process.yaml")] {
+        relentless::workflow_file::record(&project, &d.join(started)).unwrap();
         let out = rlt(d, &["run", resumed, p, "--resume"]);
         let text = said(&out);
         assert!(!out.status.success() && text.contains("--resume: the run in"), "{resumed}: {text}");

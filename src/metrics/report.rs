@@ -451,7 +451,7 @@ pub(crate) mod tests {
         assert_eq!(none(&changed(3, &[skip("lizard")])), Some(vec!["lizard".into()]), "only docs changed");
         // nothing changed at all: the structural signal holds whatever the reason text.
         assert!(none(&changed(0, &[("lizard", "skipped", "worded differently", CX)])).is_some());
-        // …but with files changed, only the runner's exact reason counts.
+        // …but with files changed, only swe-metrics' exact reason counts.
         assert_eq!(none(&changed(3, &[("lizard", "skipped", "no SAST rules given", CX)])), None);
         assert_eq!(none(&changed(3, &[("lizard", "skipped", "No applicable files.", CX)])), None, "exact, not fuzzy");
         assert_eq!(none(&changed(0, &[skip("lizard"), ("complexipy", "failed", "complexipy is not installed", CX)])), None);

@@ -6,7 +6,7 @@
 use anyhow::Result;
 
 use crate::backend::worker::{self, SessionOutcome};
-use crate::loop_engine::{RLTScratch, RLTState, Flow, Handler, LoopState};
+use crate::session::{RLTScratch, RLTState, Flow, Handler, LoopState};
 
 /// A session that failed without a word: not rate-limited, a non-zero exit, no output.
 fn is_dud(outcome: &SessionOutcome) -> bool {
@@ -19,13 +19,12 @@ fn failed(outcome: &SessionOutcome) -> bool {
 }
 
 /// The flags that run inline evaluators at this session's stop, when the atom has inline evaluators and its agent can run them: those of the atom
-/// (a driver's `Atom::inline`) and, on the YAML path, those of the run-set. An inline evaluator that cannot be set says why and the session
+/// (a driver's `Atom::inline`) and those of the run-set. An inline evaluator that cannot be set says why and the session
 /// runs without it: the attempt is the contract, the inline evaluator only a nudge.
 fn inline_args(ctx: &mut LoopState, agent: &crate::backend::BackendRef, step: &crate::core::config::ResolvedAtom) -> Vec<String> {
     let mut evaluators = step.inline.clone();
-    if !step.stage_only {
-        evaluators.extend(ctx.eng.evaluators.iter().filter(|v| v.inline.is_some()).cloned());
-    }
+    // every session is held to the run-set (`session::step_once`), so its inline evaluators nudge every session
+    evaluators.extend(ctx.eng.evaluators.iter().filter(|v| v.inline.is_some()).cloned());
     if evaluators.is_empty() {
         return vec![];
     }

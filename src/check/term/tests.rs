@@ -17,7 +17,7 @@ fn f(name: &str, reads: Option<&[&str]>, writes: Option<&[&str]>) -> Workflow {
     w
 }
 
-/// A scope of the interpreter with `inputs` and the evaluator `x` given.
+/// A scope with `inputs` and the evaluator `x` given.
 fn scope(inputs: &[&str]) -> Scope {
     Scope { inputs: inputs.iter().map(|s| s.to_string()).collect(), evaluators: ["x".to_string()].into(), ..Scope::default() }
 }
@@ -127,16 +127,13 @@ fn a_condition_parses_and_resolves_to_a_name_or_a_file() {
     assert!(typed[0].problem.message.contains("is a bool"), "{typed:?}");
 }
 
-/// Where conditions are read: a process's `when` is a command and its `until` the lowering's; the loop engine's
-/// conditions are the assembly's. A name nothing gives is the lowering's problem in a file, the interpreter's error.
+/// Where conditions are read: a `when` that is a command is the file's own check's; a precondition is an expression, and
+/// a name nothing gives is an error.
 #[test]
-fn each_engine_checks_the_conditions_it_reads() {
+fn the_conditions_the_executor_reads_are_checked() {
     let w = term("{ seq: [{ when: \"scripts/has.sh x\", do: { script: { id: s, precondition: [nope] } } }, ghost] }");
-    let process = Scope { engine: Engine::Program, ..scope(&[]) };
-    assert_eq!(found(&w, &process), [(Severity::Error, "workflow.seq[0].do.script.precondition[0]".to_string())]);
-    assert!(found(&w, &Scope { engine: Engine::Loop, ..scope(&[]) }).is_empty());
-    let interpreted: Vec<String> = found(&w, &scope(&[])).into_iter().map(|(_, p)| p).collect();
-    assert_eq!(interpreted, ["workflow.seq[0].when", "workflow.seq[0].do.script.precondition[0]", "workflow.seq[1]"]);
+    let found: Vec<String> = found(&w, &scope(&[])).into_iter().map(|(_, p)| p).collect();
+    assert_eq!(found, ["workflow.seq[0].do.script.precondition[0]", "workflow.seq[1]"]);
 }
 
 /// A file: what its workflow `reads` from outside, its named atoms (at `atoms.<name>`), its `defaults:` and its run-level invariant.
@@ -151,7 +148,7 @@ fn a_file_is_checked_with_its_inputs_atoms_and_defaults() {
     assert_eq!(got, [(Severity::Error, "invariant.conditions[0]".to_string()),
                      (Severity::Error, "workflow.seq[0].seq[1].script".to_string())]);
     std::fs::write(&file, "atoms: { w: { reads: [x.md] } }\nworkflow: { seq: [w], until: done }\n").unwrap();
-    assert_eq!(file_findings(&file, dir.path()), [(Severity::Error, "atoms.w.reads[0]".to_string())]);
+    assert_eq!(file_findings(&file, dir.path()), [(Severity::Error, "workflow.until".to_string()), (Severity::Error, "atoms.w.reads[0]".to_string())]);
     std::fs::write(&file, "workflow: [not, a, term]\n").unwrap();
     assert!(file_findings(&file, dir.path()).is_empty(), "a file that doesn't parse is the parse's problem");
 }

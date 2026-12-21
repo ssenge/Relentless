@@ -1,16 +1,12 @@
-//! The workflow file's term: each node parsed, the refusals at their paths, the loop shape and a process shape lowered,
-//! and a shape neither engine runs refused as "not interpretable yet".
+//! The workflow file's term: each node parsed, the refusals at their paths, the loop shape lowered, and the listing of
+//! any shape.
 
 use super::*;
-use crate::workflow::runner::format::Kind;
+use crate::exec::format::{Kind, Program};
 
 /// The file's problems as `(path, message)`.
 fn problems(text: &str) -> Vec<(String, String)> {
-    let p = match parse(text) {
-        Ok(f) if shape(&f) == Type::Loop => to_loop(&f).err().unwrap_or_default(),
-        Ok(f) => to_runner(&f).err().unwrap_or_default(),
-        Err(p) => p,
-    };
+    let p = parse(text).err().unwrap_or_default();
     p.into_iter().map(|p| (p.path, p.message)).collect()
 }
 
@@ -86,35 +82,28 @@ fn a_malformed_node_is_refused_at_its_path() {
     assert_eq!(problems("atoms: { w: { isolation: jail } }\nworkflow: { seq: [w], until: x }\n")[0].0, "atoms.w.isolation");
 }
 
-/// The loop shape lowers onto the loop engine's walk: the top-level `until` is the Definition of Done, each entry an
-/// atom's name or a bounded `until`, and the run-level blocks land where the engine reads them.
+/// A workflow file configures its run: the outermost `until` is the run's goal, and the run-level blocks land where the
+/// run reads them.
 #[test]
-fn the_loop_shape_lowers_onto_the_loop_engine() {
+fn a_workflow_configures_its_run() {
     let f = parse("atoms: { w: { prompt: go, invariant: { protected: [x] } }, r: { role: reconsider } }\n\
                    invariant: { conditions: [lint], ratchet: { cc: { direction: down } }, no_regression: false, protected: [o/**] }\n\
                    limits: { sessions: 3 }\nabort_if: over_iterations\ngroups: { q: [a, b] }\n\
                    workflow: { seq: [w, { seq: [r], until: green, max: 4 }], until: \"done AND lint\" }\n").unwrap();
-    assert_eq!(shape(&f), Type::Loop);
-    let cfg = to_loop(&f).unwrap();
+    let cfg = crate::exec::config::of(&f, "p");
     let s = &cfg.sequence;
-    assert_eq!(s.until, "done AND lint");
-    assert_eq!(s.walk.iter().map(|e| (e.atom.as_str(), e.until.as_deref(), e.max)).collect::<Vec<_>>(),
-               [("w", None, None), ("r", Some("green"), Some(4))]);
-    assert_eq!(s.entry_path(1), "workflow.seq[1]");
+    assert_eq!(s.until.as_deref(), Some("done AND lint"));
     assert_eq!((s.invariants.clone(), s.gate_regressions, s.limits.sessions), (vec!["lint".to_string()], false, Some(3)));
     assert!(s.ratchet.contains_key("cc") && s.groups.contains_key("q") && s.abort_if.is_some());
     assert_eq!((cfg.defaults.write_deny.clone(), cfg.atoms["w"].write_deny.clone()), (vec!["o/**".to_string()], vec!["x".to_string()]));
     assert_eq!(cfg.atoms["w"].prompt.as_deref(), Some("go"));
-    let one = parse("atoms: { w: {} }\nworkflow: { seq: [w], until: ok }\n").unwrap();
-    assert_eq!(to_loop(&one).unwrap().sequence.entry_path(0), "workflow.seq[0]");
-    let none = to_loop(&parse("atoms: { w: {} }\n").unwrap()).unwrap();
-    assert!(none.sequence.walk.is_empty() && none.sequence.until == "all_goals", "no term: a file of evaluators");
+    assert_eq!(crate::exec::config::of(&parse("atoms: { w: {} }\n").unwrap(), "p").sequence.until, None, "no term: no goal");
 }
 
-/// A process shape lowers onto the runner's phases of atoms: atoms by kind, `when` around an atom, `each` and `par`
-/// as containers, a named atom by its name, the contract's keys as the atom's.
+/// The listing of a workflow: atoms by kind, `when` around an atom, `each` and `par` as containers, a named atom by its
+/// name, the contract's keys as the atom's.
 #[test]
-fn a_process_shape_lowers_onto_the_process_runner() {
+fn a_workflow_is_listed_in_phases_of_atoms() {
     let f = parse("evaluators: { worked: { command: \"true\" } }\natoms: { named: { prompt: n.md } }\n\
                    defaults: { max: 1, reads: [a] }\ntools: { run: t.sh, available: [codemod] }\n\
                    workflow:\n  seq:\n  - id: p\n    name: P\n    seq:\n    \
@@ -126,8 +115,7 @@ fn a_process_shape_lowers_onto_the_process_runner() {
                    - named\n    \
                    - { exam: { id: ex, rounds: 2 } }\n    \
                    - { skip: { id: later } }\n").unwrap();
-    assert_eq!(shape(&f), Type::Runner);
-    let p = to_runner(&f).unwrap();
+    let p = crate::exec::listing::program(&f);
     let steps = &p.phases[0].nodes;
     let kinds: Vec<Kind> = steps.iter().map(|s| s.kind).collect();
     assert_eq!(kinds, [Kind::Condition, Kind::Agent, Kind::Script, Kind::Each, Kind::Par, Kind::Agent, Kind::Exam, Kind::Skip]);
@@ -147,7 +135,7 @@ fn a_process_shape_lowers_onto_the_process_runner() {
 /// A `choice` of tries of one agent atom is that atom's choice: the atom first, then each later try's worker and `max`.
 #[test]
 fn a_choice_of_tries_lowers_onto_the_atoms_tries() {
-    use crate::workflow::runner::choice::TrySpec;
+    use crate::exec::choice::TrySpec;
     let p = Program::parse("workflow: { seq: [{ id: p, seq: [{ choice: [{ task: { id: a } }, \
                             { task: { id: a, worker: { model: large }, max: 4 } }] }] }] }\n").unwrap();
     let tries = p.phases[0].nodes[0].settings.as_ref().unwrap().choice.clone().unwrap();
@@ -155,59 +143,33 @@ fn a_choice_of_tries_lowers_onto_the_atoms_tries() {
     assert!(matches!(&tries[1], TrySpec::Agent(t) if t.model.as_deref() == Some("large") && t.repairs == Some(4)));
 }
 
-/// A shape neither engine can run is refused at its path, saying so.
+/// Every shape has a listing: an `attempt`, an `until` and an `otherwise` list their atoms where they stand, a `block`
+/// none; atoms outside a phase are in the phase `workflow`; an atom without an id is called by its prompt's stem.
 #[test]
-fn a_shape_neither_engine_runs_is_not_interpretable_yet() {
-    let not_yet = |text: &str| {
-        let p = problems(text);
-        assert!(!p.is_empty() && p.iter().all(|(_, m)| m.starts_with("not interpretable yet")), "{text}: {p:?}");
-        p.into_iter().map(|(at, _)| at).collect::<Vec<_>>()
+fn every_shape_has_a_listing() {
+    let listed = |text: &str| {
+        let p = crate::exec::listing::program(&parse(text).unwrap());
+        p.phases.iter().map(|ph| (ph.id.clone(), ph.nodes.iter().map(|n| n.id.clone()).collect::<Vec<_>>())).collect::<Vec<_>>()
     };
     let phase = |t: &str| format!("workflow: {{ seq: [{{ id: p, seq: [{t}] }}] }}\n");
-    assert_eq!(not_yet(&phase("{ attempt: w }")), ["workflow.seq[0].seq[0]"]);
-    assert_eq!(not_yet(&phase("{ seq: [w], until: x }")), ["workflow.seq[0].seq[0]"]);
-    assert_eq!(not_yet(&phase("{ when: x, do: { script: { id: s, run: r } }, otherwise: w }")), ["workflow.seq[0].seq[0].otherwise"]);
-    assert_eq!(not_yet(&phase("{ task: { id: a, isolation: sandbox } }")), ["workflow.seq[0].seq[0].task.isolation"]);
-    assert_eq!(not_yet(&phase("{ block: stop }")), ["workflow.seq[0].seq[0]"]);
-    assert_eq!(not_yet("workflow: { par: [a] }\n"), ["workflow"]);
-    assert_eq!(not_yet("workflow: { seq: [{ task: { id: a } }], until: x }\n"), ["workflow.seq[0]"]);
-    assert_eq!(not_yet("atoms: { w: { review: true } }\nworkflow: { seq: [w], until: x }\n"), ["atoms.w.review"]);
-    assert_eq!(not_yet("run: { history: h }\nworkflow: { seq: [w], until: x }\n"), ["run"]);
-    assert_eq!(not_yet(&format!("hooks: {{ on_start: [x] }}\n{}", phase("{ script: { id: s, run: r } }"))), ["hooks"]);
+    assert_eq!(listed(&phase("{ attempt: { task: { id: a } } }")), [("p".to_string(), vec!["a".to_string()])]);
+    assert_eq!(listed(&phase("{ when: x, do: { script: { id: s, run: r } }, otherwise: { skip: { id: k } } }")),
+               [("p".to_string(), vec!["s".to_string(), "k".to_string()])]);
+    assert_eq!(listed(&phase("{ block: stop }")), [("p".to_string(), vec![])]);
+    assert_eq!(listed("workflow: { seq: [{ task: { prompt: prompts/fix.md } }], until: x }\n"),
+               [("workflow".to_string(), vec!["fix".to_string()])]);
 }
 
-/// An atom's contract lowers onto the loop engine: its precondition and postcondition as conditions, its reads and
-/// writes, its invariant's conditions, ratchets and regression rule beside its protected paths. A postcondition that is
-/// no condition, and a postcondition or `writes` on a `stage_only` atom (never verified on its own), are refused.
+/// An atom carries its precondition and its own invariant; the run's is the run's (its engine holds every session to it).
 #[test]
-fn an_atoms_contract_lowers_onto_the_loop_engine() {
-    let f = parse("atoms: { w: { precondition: [ready], postcondition: [built, \"cov >= 80\"], reads: [in/**], writes: [src/**], \
-                   invariant: { conditions: [lint], ratchet: { cc: { direction: down } }, no_regression: true, protected: [o/**] } } }\n\
-                   workflow: { seq: [w], until: done }\n").unwrap();
-    let c = &to_loop(&f).unwrap().atoms["w"].contract;
-    assert_eq!((c.precondition.clone(), c.postcondition.clone()), (vec!["ready".to_string()], vec!["built".to_string(), "cov >= 80".to_string()]));
-    assert_eq!((c.reads.clone(), c.writes.clone()), (Some(vec!["in/**".to_string()]), Some(vec!["src/**".to_string()])));
-    assert_eq!((c.stays.clone(), c.ratchet.contains_key("cc"), c.no_regression), (vec!["lint".to_string()], true, true));
-    let refused = problems("atoms: { w: { postcondition: [{ run: x.sh }] }, s: { stage_only: true, writes: [a], postcondition: [b] } }\n\
-                            workflow: { seq: [w, s], until: done }\n");
-    let at: Vec<&str> = refused.iter().map(|(at, _)| at.as_str()).collect();
-    assert_eq!(at, ["atoms.s.postcondition", "atoms.s.writes", "atoms.w.postcondition[0]"]);
-}
-
-/// On the runner an atom carries its precondition, and its invariant is the run's with its own added (the run's
-/// protected paths and ratchets too); an atom's own regression rule and a ratchet without a direction are refused.
-#[test]
-fn a_steps_invariant_on_the_runner_is_the_runs_and_its_own() {
+fn an_atoms_invariant_is_its_own() {
     let p = Program::parse("invariant: { conditions: [lint], protected: [o/**] }\n\
                             workflow: { seq: [{ id: p, seq: [{ script: { id: s, run: r, precondition: [ready], \
                             invariant: { conditions: [types], ratchet: { cc: { direction: down } }, protected: [x] } } }, \
                             { script: { id: t, run: r } }] }] }\n").unwrap();
     let (s, t) = (&p.phases[0].nodes[0], &p.phases[0].nodes[1]);
     assert_eq!(s.precondition, ["ready"]);
-    assert_eq!((s.invariant.conditions.clone(), s.invariant.protected.clone()), (vec!["lint".to_string(), "types".to_string()], vec!["o/**".to_string(), "x".to_string()]));
+    assert_eq!((s.invariant.conditions.clone(), s.invariant.protected.clone()), (vec!["types".to_string()], vec!["x".to_string()]));
     assert!(s.invariant.ratchet.contains_key("cc"));
-    assert_eq!((t.invariant.conditions.clone(), t.invariant.protected.clone()), (vec!["lint".to_string()], vec!["o/**".to_string()]));
-    let refused = problems("workflow: { seq: [{ id: p, seq: [{ script: { id: s, run: r, invariant: { no_regression: true, ratchet: { cc: {} } } } }] }] }\n");
-    let at: Vec<&str> = refused.iter().map(|(at, _)| at.as_str()).collect();
-    assert_eq!(at, ["workflow.seq[0].seq[0].script.invariant.no_regression", "workflow.seq[0].seq[0].script.invariant.ratchet.cc"]);
+    assert!(t.invariant.conditions.is_empty() && t.invariant.protected.is_empty());
 }

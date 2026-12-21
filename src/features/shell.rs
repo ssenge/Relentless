@@ -5,7 +5,7 @@
 use anyhow::Result;
 
 use crate::isolation::Isolation;
-use crate::loop_engine::{Flow, Handler, LoopState};
+use crate::session::{Flow, Handler, LoopState};
 
 pub struct ShellHook {
     pub label: &'static str,

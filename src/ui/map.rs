@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::workflow::runner::format::Program;
-use crate::workflow::runner::{number::number, template};
+use crate::exec::format::Program;
+use crate::exec::{number::number, template};
 
 /// The most events one `/api/activity` answer carries.
 const PAGE: usize = 2000;
@@ -45,7 +45,7 @@ pub struct Resolved {
 pub fn resolve(file: &Path, project: &Path) -> Result<Option<Resolved>, String> {
     let process = Program::load(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let Some(map) = process.ui.as_ref().and_then(|u| u.map.clone()) else { return Ok(None) };
-    let home = file.parent().unwrap_or(Path::new(".")).to_path_buf();
+    let home = crate::paths::inputs_base(file);
     let vars = template::variables(&process, &number(&process), &home, &project.display().to_string())?;
     let fill = |l: &[String]| l.iter().map(|s| template::render(s, &vars)).collect::<Result<Vec<_>, _>>();
     Ok(Some(Resolved { before: fill(&map.before)?, after: fill(&map.after)?, before_name: map.before_name, after_name: map.after_name, trace: map.trace, peek: map.peek, home }))
@@ -299,7 +299,7 @@ fn trace(project: &Path, home: &Path, command: &str) -> Result<Value, String> {
 
 fn run_trace(project: &Path, home: &Path, command: &str) -> Result<Value, String> {
     let mut cmd = Command::new("sh");
-    cmd.arg("-c").arg(format!("{} \"$0\"", crate::workflow::runner::exec::absolutize_in(home, command))).arg(project).current_dir(project);
+    cmd.arg("-c").arg(format!("{} \"$0\"", crate::exec::commands::absolutize_in(home, command))).arg(project).current_dir(project);
     let out = crate::os::proc::run_with_input(cmd, b"", 60)?;
     if !out.success {
         return Err(format!("`{command}` failed: {}", String::from_utf8_lossy(&out.stderr).trim().lines().last().unwrap_or_default()));

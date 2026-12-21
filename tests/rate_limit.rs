@@ -268,7 +268,8 @@ fn sigint_during_the_wait_exits_5_and_resume_continues_with_the_next_session() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "the resumed run finishes:\n{err}");
     assert!(err.contains("session #3") && err.contains("atom `second`"), "session n+1, same step:\n{err}");
-    assert!(!err.contains("session #1 ") && !err.contains("atom `first`"), "kept work is not redone:\n{err}");
+    // (the kept atom is only named as fast-forwarded, never as a session's)
+    assert!(!err.contains("session #1 ") && !err.contains("atom `first` ["), "kept work is not redone:\n{err}");
     let second = p.report();
     assert_eq!(second["run_id"], run_id.as_str(), "a resume keeps the run id");
     assert_eq!(second["sessions"]["total"], 3, "…and the session counter");

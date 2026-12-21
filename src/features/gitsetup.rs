@@ -4,7 +4,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use crate::loop_engine::{Bootstrap, PreStart};
+use crate::session::{Bootstrap, PreStart};
 
 /// The `pre_start` feature: rlt's run-start git preconditions, in order — recover a stranded merge
 /// from a prior crash, require a clean git repo (session isolation is MANDATORY), ensure BOTH

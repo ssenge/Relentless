@@ -5,8 +5,8 @@ use std::path::Path;
 use anyhow::Result;
 use crate::bus::Command;
 use crate::core::config::ResolvedAtom;
-use crate::core::stop::{self, StopContext};
-use crate::loop_engine::{keeps_memory, RLTScratch, RLTState, Flow, Handler, LoopState, EXIT_FOOTER, EXIT_FOOTER_NO_MEMORY, opening, wait_for_resume};
+use crate::core::stop::StopContext;
+use crate::session::{keeps_memory, RLTScratch, RLTState, Flow, Handler, LoopState, EXIT_FOOTER, EXIT_FOOTER_NO_MEMORY, opening, wait_for_resume};
 
 /// Drain the operator bus at the session boundary (inject / pause / set-budget / stop / note).
 pub struct BusDrain;
@@ -73,55 +73,14 @@ impl Handler for BusDrain {
     }
 }
 
-/// Advance the sequence walk → resolve the next atom; then (ONLY on a resolved atom) bump the
-/// session counter, update the ledger, print the banner, and set `cur_atom` + `scratch.stage_only`.
-///
-/// A Rust driver hands its atom in through `ctx.next_atom`, which is consulted FIRST — the walk,
-/// its `until:` conditions and `resolve_atom` are then never reached on that path (BUILD.md §3.8).
+/// The atom `rlt.run(&s)` handed in (`ctx.next_atom`): bump the session counter, update the ledger, print the banner,
+/// and set `cur_atom` + `scratch.stage_only`. With none handed in there is nothing to run.
 pub struct PickAtom;
 impl Handler for PickAtom {
     fn run(&self, ctx: &mut LoopState) -> Result<Flow> {
-        if let Some(step) = ctx.next_atom.take() {
-            announce(ctx, step);
-            return Ok(Flow::Continue);
-        }
-        let step_name = {
-            let rs = ctx.run_state();
-            let eng = &ctx.eng;
-            // The evaluators that ERRORED on the atom this `until:` is verifying. `PickAtom` runs at the
-            // top of the next session, so each evaluator's `last_evaluation` is exactly that fresh state.
-            // Hardcoding `&[]` here (what this did until 2026-08-05) left `any_evaluator_error`
-            // permanently false at the ONE site where an operator can act on it — a timing-out evaluator
-            // and an evaluator reporting a genuine miss were the same event to every `until:` expression.
-            let evaluator_errors: Vec<String> = eng
-                .evaluators
-                .iter()
-                .filter(|g| g.last_evaluation.as_ref().is_some_and(|v| v.error.is_some()))
-                .map(|g| g.name.clone())
-                .collect();
-            let picked = ctx.cursor.next_atom(&mut |cond| stop::evaluate(cond, &stop_context(eng, &rs, &evaluator_errors)));
-            match picked {
-                Ok(n) => n,
-                Err(e) => {
-                    // Name the errored evaluators in the abort. An entry that exhausted `max` because
-                    // its evaluator kept timing out and one that exhausted it because the work was
-                    // genuinely not there otherwise read identically — and only the first is a
-                    // fault in the harness rather than in the work.
-                    let mut reason = format!("sequence error: {e}");
-                    if !evaluator_errors.is_empty() {
-                        reason.push_str(&format!(" — evaluators that errored: {}", evaluator_errors.join(", ")));
-                    }
-                    return Ok(Flow::Stop(ctx.abort_now(&reason)));
-                }
-            }
+        let Some(step) = ctx.next_atom.take() else {
+            return Ok(Flow::Stop(ctx.abort_now("no atom was handed to the session")));
         };
-        let step = match ctx.cfg.resolve_atom(&step_name) {
-            Ok(s) => s,
-            Err(e) => return Ok(Flow::Stop(ctx.abort_now(&format!("{e}")))),
-        };
-        if let Some(why) = unmet_precondition(ctx, &step) {
-            return Ok(Flow::Stop(ctx.abort_now(&why)));
-        }
         announce(ctx, step);
         Ok(Flow::Continue)
     }
@@ -147,17 +106,6 @@ pub(crate) fn stop_context<'a>(eng: &'a crate::core::engine::Engine, rs: &crate:
         attempt: Some(&eng.attempt),
         groups: &eng.groups,
     }
-}
-
-/// Why `step` does not run: the first condition of its precondition that does not hold over the evaluators as they last
-/// evaluated (the baseline pass before the first session), or that can't be read. None: it runs.
-fn unmet_precondition(ctx: &mut LoopState, step: &ResolvedAtom) -> Option<String> {
-    let rs = ctx.run_state();
-    step.contract.precondition.iter().find_map(|c| match stop::evaluate(c, &stop_context(&ctx.eng, &rs, &[])) {
-        Ok(true) => None,
-        Ok(false) => Some(crate::core::contract::unmet_precondition(&step.name, c)),
-        Err(e) => Some(format!("`{}`: its precondition `{c}` can't be read: {e:#}", step.name)),
-    })
 }
 
 /// The half of `PickAtom` that runs once an atom is RESOLVED, whichever path resolved it: bump the
@@ -227,7 +175,8 @@ impl Handler for WriteInstructions {
         // prompt files are read NOW, every session — an edit applies from the next one — and each
         // read is hashed into the prompt ledger. A file gone mid-run fails the run: a brief without
         // its task would send the worker off on the wrong work.
-        let (step, files) = crate::core::prompts::load(&ctx.config_base, &step)?;
+        let (step, mut files) = crate::core::prompts::load(&ctx.config_base, &step)?;
+        files.extend(step.prompt_source.as_deref().and_then(|f| crate::core::prompts::source(&ctx.config_base, f)));
         for f in &files {
             eprintln!("  [prompt] {} {} (sha256 {})", f.key, f.path, &f.sha256[..12]);
         }

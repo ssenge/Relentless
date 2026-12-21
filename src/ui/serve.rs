@@ -173,8 +173,8 @@ fn handle_file(site: &Site, dir: &Path, url: &str, origin: &str) -> Response<std
 /// `GET /api/brand/logo` — the image of the process's `ui.brand.logo`; 404 when it has none.
 fn handle_logo(site: &Site, dir: &Path, origin: &str) -> Response<std::io::Cursor<Vec<u8>>> {
     let found = site.process_of(dir).and_then(|f| {
-        let brand = crate::workflow::runner::format::Program::load(&f).ok()?.ui?.brand?;
-        crate::ui::brand::logo(f.parent()?, &brand)
+        let brand = crate::exec::format::Program::load(&f).ok()?.ui?.brand?;
+        crate::ui::brand::logo(&crate::paths::inputs_base(&f), &brand)
     });
     let Some((bytes, kind)) = found else { return json_resp(404, &err_json("the process has no brand logo"), origin) };
     let mut r = Response::from_data(bytes);
@@ -194,7 +194,7 @@ fn handle_process(site: &Site, dir: &Path, url: &str, origin: &str) -> Response<
     if kind == "brief" {
         return handle_brief(file.as_deref(), dir, runs::query(url, "step").unwrap_or_default(), origin);
     }
-    match file.as_deref().and_then(|f| crate::workflow::runner::report::of_file(f, dir, &kind)) {
+    match file.as_deref().and_then(|f| crate::exec::report::of_file(f, dir, &kind)) {
         Some(report) => json_resp(200, &runs::overlaid(report, dir, file.as_deref(), &kind).to_string(), origin),
         None => json_resp(404, &err_json("the project has no process run, or the report is none of map, timeline, profile"), origin),
     }
@@ -204,7 +204,7 @@ fn handle_process(site: &Site, dir: &Path, url: &str, origin: &str) -> Response<
 /// when the project has no process, 400 when the atom has no brief (not an agent atom, or no such atom).
 fn handle_brief(file: Option<&Path>, dir: &Path, step: String, origin: &str) -> Response<std::io::Cursor<Vec<u8>>> {
     let Some(file) = file else { return json_resp(404, &err_json("the project has no process"), origin) };
-    match crate::workflow::runner::brief::json(file, dir, &step) {
+    match crate::exec::brief::json(file, dir, &step) {
         Ok(v) => json_resp(200, &v.to_string(), origin),
         Err(e) => json_resp(400, &err_json(&e.to_string()), origin),
     }

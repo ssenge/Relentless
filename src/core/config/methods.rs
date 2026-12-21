@@ -61,6 +61,7 @@ impl RelentlessConfig {
             role_prompt_file: role.1.clone(),
             prompt: body.prompt.clone(),
             prompt_file: body.prompt_file.clone(),
+            prompt_source: None,
             stage_only: body.stage_only,
             inline: vec![],
             // Copy type → no clone. atom overrides defaults; both absent ⇒ Isolation::None.
@@ -80,7 +81,6 @@ impl RelentlessConfig {
             writable: crate::isolation::normalize_paths(&body.writable),
             // UNION, never override: an atom can add protected paths, never drop the default ones.
             write_deny: crate::protect::union(&self.defaults.write_deny, &body.write_deny),
-            contract: body.contract.clone(),
             // YAML cannot name a driver-supplied backend; `agent:` is a string there.
             custom: None,
         })
@@ -160,8 +160,8 @@ impl RelentlessConfig {
         read_agent(path, "ruler")
     }
 
-    /// Load the workflow file at `path` — a term of the loop shape, lowered onto the loop engine
-    /// ([`crate::workflow::term`]) — for the project at `project` (which names it, and holds a roles file).
+    /// Load the run settings of the workflow file at `path` ([`crate::exec::config`]) for the project at `project` (which
+    /// names it, and holds a roles file).
     pub fn load(path: &Path, project: &Path) -> Result<Self> {
         if !path.exists() {
             anyhow::bail!("no workflow file {} — `rlt init` scaffolds `rlt/loop.yaml`, `/rlt:new` writes one from your plans", path.display());
@@ -170,8 +170,8 @@ impl RelentlessConfig {
         // and the reader would "fix" it by renaming — which is the one migration that silently
         // breaks. Checked on the RAW text so it catches the key AND the condition term in one pass.
         Self::reject_removed_keys(path)?;
-        let text = std::fs::read_to_string(path).map_err(|e| anyhow!("reading {}: {e}", path.display()))?;
-        let mut cfg = crate::workflow::term::loop_config(&text).map_err(|e| anyhow!("{}: {e:#}", path.display()))?;
+        let f = crate::workflow::term::load(path).map_err(|p| anyhow!("{}: {:#}", path.display(), crate::workflow::term::render(p)))?;
+        let mut cfg = crate::exec::config::of(&f, "");
         let problems = cfg.finish_load(project);
         if !problems.is_empty() {
             anyhow::bail!("{}: {}", path.display(), crate::problem::render(&problems));
@@ -306,8 +306,8 @@ impl RelentlessConfig {
             }
         }
 
-        let mut exprs: Vec<(&str, &str)> = vec![("workflow.until", self.sequence.until.as_str())];
-        for (what, e) in [("abort_if", &self.sequence.abort_if), ("notify_if", &self.sequence.notify_if)] {
+        let mut exprs: Vec<(&str, &str)> = vec![];
+        for (what, e) in [("workflow.until", &self.sequence.until), ("abort_if", &self.sequence.abort_if), ("notify_if", &self.sequence.notify_if)] {
             if let Some(e) = e.as_deref() {
                 exprs.push((what, e));
             }

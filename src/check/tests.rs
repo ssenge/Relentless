@@ -30,7 +30,7 @@ fn a_missing_config_is_one_problem_at_the_root() {
 }
 
 /// THE acceptance criterion: problems from EVERY stage, in one pass — two unknown keys (parse), an unknown agent
-/// (roles), an unbounded `until:` and an evaluator with no file (assembly).
+/// (roles) and an evaluator with no file (assembly).
 #[test]
 fn every_stage_reports_in_one_pass() {
     let v = check(
@@ -41,7 +41,7 @@ fn every_stage_reports_in_one_pass() {
         &["goal"],
     );
     let ps = paths(&v);
-    for want in ["defaults.agnet", "atoms.w.evaluator_x", "workflow.seq[1].until", "workflow.until", "roles"] {
+    for want in ["defaults.agnet", "atoms.w.evaluator_x", "workflow.until", "roles"] {
         assert!(ps.contains(&want), "missing `{want}` in {ps:?}");
     }
     let robot = v.problems.iter().find(|p| p.path == "roles").unwrap();
@@ -113,7 +113,7 @@ fn a_valid_config_assembles_and_reports_ok_json() {
 
 #[test]
 fn agent_sites_name_each_agent_once_at_its_first_key() {
-    let mut cfg: RelentlessConfig = crate::workflow::term::loop_config(
+    let mut cfg: RelentlessConfig = crate::exec::config::of_text(
         "roles: { worker: { agent: claude }, ruler: { agent: claude }, a: { agent: codex }, b: { agent: codex } }\n\
          atoms: { a: { role: a }, b: { role: b } }\n",
     )

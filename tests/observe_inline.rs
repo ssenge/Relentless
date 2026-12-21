@@ -308,7 +308,7 @@ fn an_observed_evaluation_reads_met_and_keeps_what_was_said() {
 #[test]
 fn a_process_check_can_be_observed_or_inline() {
     use relentless::core::model::Inline;
-    use relentless::workflow::runner::format::Program;
+    use relentless::exec::format::Program;
     let p = Program::parse(
         "workflow: { seq: [{ id: p, seq: [{ task: { id: s, postcondition: [{ run: x.sh, observe: true }, \
          { evaluator: t, inline: { max_blocks: 2 } }, { evaluator: u, inline: true }, y.sh] } }] }] }\n",
@@ -330,7 +330,7 @@ fn rlt_process_check_refuses_what_a_check_cannot_be() {
          workflow: { seq: [{ id: p, name: P, seq: [{ task: { id: a, name: A, postcondition: [{ run: x.sh, observe: true, inline: true }, { evaluator: size, inline: true }] } }] }] }\n",
     )
     .unwrap();
-    let found = relentless::workflow::runner::check::check(&file);
+    let found = relentless::exec::check::check(&file);
     assert!(found.iter().any(|f| f.contains("observe-only or an inline evaluator, not both")), "{found:#?}");
     assert!(found.iter().any(|f| f.contains("`template:` evaluator cannot be an inline evaluator")), "{found:#?}");
 }
@@ -348,7 +348,7 @@ fn the_marks_of_a_check_survive_the_evaluator_cache() {
     std::fs::write(d.path().join("tools.yaml"), "worker: { agent: claude, model: fake }\ncritic: { agent: codex }\n").unwrap();
     std::fs::write(d.path().join(".gitignore"), "rlt/state/\nrlt/private/\n").unwrap();
     std::fs::write(
-        home.join("process.yaml"),
+        home.with_extension("yaml"),
         "roles: { file: tools.yaml }\n\
          run: { evaluator_cache: { ignore: [] } }\n\
          workflow: { seq: [{ id: p, name: P, seq: [{ task: { id: work, name: Work, postcondition: [{ run: evaluators/ok.sh, inline: true }, { run: evaluators/bad.sh, observe: true }] } }] }] }\n",
@@ -356,7 +356,7 @@ fn the_marks_of_a_check_survive_the_evaluator_cache() {
     .unwrap();
     git(d.path(), &["add", "-A"]);
     git(d.path(), &["commit", "-qm", "process"]);
-    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("run").arg(home.join("process.yaml")).arg(d.path()).current_dir(d.path()).output_bounded().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("run").arg(home.with_extension("yaml")).arg(d.path()).current_dir(d.path()).output_bounded().unwrap();
     let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_eq!(out.status.code(), Some(0), "the observed check never holds the step back:\n{log}");
     let args = std::fs::read_to_string(args_log(d.path())).unwrap_or_default();
@@ -375,7 +375,7 @@ fn a_check_that_yields_ends_the_atom_and_leaves_an_open_point() {
     std::fs::write(d.path().join("tools.yaml"), "worker: { agent: claude, model: fake }\ncritic: { agent: codex }\n").unwrap();
     std::fs::write(d.path().join(".gitignore"), "rlt/state/\nrlt/private/\n").unwrap();
     std::fs::write(
-        home.join("process.yaml"),
+        home.with_extension("yaml"),
         "roles: { file: tools.yaml }\n\
          run: { open_points: open-points.md }\n\
          workflow: { seq: [{ id: p, name: P, seq: [{ task: { id: work, name: Work, max: 5, postcondition: [{ run: evaluators/bad.sh, yield_after: 2 }] } }] }] }\n",
@@ -383,7 +383,7 @@ fn a_check_that_yields_ends_the_atom_and_leaves_an_open_point() {
     .unwrap();
     git(d.path(), &["add", "-A"]);
     git(d.path(), &["commit", "-qm", "process"]);
-    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("run").arg(home.join("process.yaml")).arg(d.path()).current_dir(d.path()).output_bounded().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("run").arg(home.with_extension("yaml")).arg(d.path()).current_dir(d.path()).output_bounded().unwrap();
     let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_eq!(out.status.code(), Some(0), "the yielded check no longer holds the step back:\n{log}");
     let points = std::fs::read_to_string(d.path().join("open-points.md")).unwrap_or_default();

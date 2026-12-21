@@ -14,7 +14,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::bus::Command;
-use crate::loop_engine::{RLTScratch, Flow, Handler, LifecycleEvent, LoopState, RunOutcome};
+use crate::session::{RLTScratch, Flow, Handler, LifecycleEvent, LoopState, RunOutcome};
 use crate::state::{Waiting, RATE_LIMIT};
 
 /// Slack added to a reported reset time, so the next attempt lands after the boundary, not on it.
