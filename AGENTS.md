@@ -12,11 +12,13 @@ part. Each agent atom runs in a **fresh session** on its own git branch, and the
 **evaluators** do, run by rlt, which the agent cannot run or edit. **An evaluator IS a goal.**
 
 **The vocabulary** (use these words; the old ones are gone, `tests/names.rs` enforces it):
-- **atoms**: `agent` (its own fix **rounds**, bounded by `max`), `script`, `gate` (a **human decision**), `condition`
-  (made true by a human outside the run), `exam`, `skip`.
-- **combinators**: `seq` (with `id` + `name`: a phase), `choice` (ORDERED tries, each an attempt, until one holds),
-  `until` (+ `max`), `when` (+ `otherwise`), `par` (lanes), `each` (once per item), `attempt` (+ `keep_if`), `import`
-  (`<module>.<export>`, dot separator, one word in Rust and YAML).
+- **atoms**: `task` (an agent's work: its own fix **rounds**, bounded by `max`), `script`, `gate` (a **human decision**;
+  a no ends the run blocked), `condition` (made true by a human outside the run), `exam`, `skip`, `block` (the run ends
+  blocked, with a reason). "task" means only this atom.
+- **combinators**: `seq` (with `id` + `name`: a phase), `choice` ("or else": ORDERED tries, each an attempt, until one
+  holds), `when` (+ `otherwise`), `par` (lanes), `each` (once per item), `attempt` (+ `keep_if`), `import`
+  (`<module>.<export>`, dot separator, one word in Rust and YAML). `until` (+ `max`) goes on ANY node: again until the
+  condition holds (inside an atom's mapping, `task: { prompt, until, max }`; beside a combinator's head).
 - **contract** of an atom: `precondition`, `postcondition`, `invariant` (`conditions`, `ratchet`, `no_regression`,
   `protected`), and its **frame**: `reads`, `writes`.
 - **evaluator → evaluation → condition**: an evaluator, run, gives an evaluation (`met`, `value`, `rationale`,
@@ -27,16 +29,23 @@ part. Each agent atom runs in a **fresh session** on its own git branch, and the
 - **module** (a folder with `module.yaml`), **export**, **slot** (an export's parameter, filled by the caller).
 
 **Rust is the general case, YAML a special case of it.** ONE type, `Workflow` (`src/algebra/`), is an atom or a term:
-constructors `agent(prompt)` (a `.md` path is a prompt file, else text), `script(cmd)`, `gate(question)`,
-`condition(check)`, `exam(..)`, `skip(id)`, `import(name)`, `seq`, `choice`, `until`, `when`, `par`, `each`, `attempt`, `>>`
-(seq), `|` (choice); builder methods named as the YAML keys (`.writes`, `.until`, `.max`, `.role`, …; `KEYS`/`HEADS`/`ARGS`
-in `src/algebra/keys.rs`, held to the schema by `tests/symmetry.rs`). `w.run()` runs any workflow on the thread's run
-(`driver::current`: the one `Relentless::enter` made current, else the cwd); it returns `Outcome` (`Result<(), Fatal>`,
-`Fatal::Unmet` when not met). `#[relentless::main]` (the `macros/` crate) on `fn main() -> Outcome` ends the run with the
-exit code. `evaluator(name).met()?`/`.value()?`, `gate(q).choose(&opts)?`/`.input()?`, `block(reason)`. Every atom is an
-attempt of its own (`term_atom`), unless a `choice`/`attempt` spans it. A YAML **workflow file** is run-level settings +
-`workflow:`, the same term (`src/workflow/term/`). `rlt run <file>` LOWERS a top-level `until` over atom names (the **loop
-shape**) onto **the loop engine** (`crate::loop_engine`), a `seq` of phases (the **process shape**) onto **the runner**
+constructors `task(prompt)` (a `.md` path is a prompt file, else text), `script(cmd)`, `gate(question)`,
+`condition(check)`, `exam(..)`, `skip(id)`, `block(reason)`, `import(name)`, `seq`, `choice`, `par` (lists), `when`, `each`,
+`attempt`; `>>` (seq), `|` (choice, "or else"), `&` (par); builder methods named as the YAML keys (`.writes`, `.until`,
+`.max` on any workflow, `.role`, …; `KEYS`/`HEADS`/`ARGS` in `src/algebra/keys.rs`, held to the schema by
+`tests/symmetry.rs`). Conditions are TYPED in Rust: `evaluator(name_or_path)` (a value with `/` or an extension is a path
+in the workflow's folder) `&`/`|`/`!` and `.at_least(n)`/`.at_most(n)` build a `Condition` (`src/algebra/conditions.rs`),
+the same type a file's `until: "tests AND readability >= 80"` reads into; nothing is evaluated until it runs. `w.run()`
+runs any workflow on the thread's run (`driver::current`: the one `Relentless::enter` made current, else the cwd); it
+returns `Outcome` (`Result<(), Fatal>`, `Fatal::Unmet` when not met, `Fatal::Blocked` when a `block` or a gate's no
+ended it, exit 3). `#[relentless::main]` (the `macros/` crate) on `fn main() -> Workflow` (rlt runs it) or `fn main() ->
+Outcome` (direct style) ends the run with the exit code. Direct style: `evaluator(name).met()?`/`.value()?`,
+`gate(q).choose(&opts)?`/`.input()?`; a direct-style `fn() -> Outcome` joins a term as `f.into()` (an opaque Rust atom).
+A workflow `x.rs` / `x.yaml` finds its prompts and evaluators in the folder of its name, `x/`, beside it
+(`paths::workflow_folder`), then the project's `rlt/evaluators/`. Every atom is an attempt of its own (`term_atom`),
+unless a `choice`/`attempt` spans it. A YAML **workflow file** is run-level settings +
+`workflow:`, the same term (`src/workflow/term/`). `rlt run <file>` LOWERS a top-level `until` on a `seq` of atom names (the **loop
+shape**, `{ seq: [worker], until: "tests" }`) onto **the loop engine** (`crate::loop_engine`), a `seq` of phases (the **process shape**) onto **the runner**
 (`crate::workflow::runner`), and runs every other term on **the Rust interpreter** (`driver::file`); a key its engine
 can't run is a `rlt check` error "not interpretable yet" at its path. A workflow file has any name and place
 (`rlt/loop.yaml`, `release_v3.yaml`).
@@ -169,18 +178,17 @@ notify_if: "stalled"             # OPTIONAL, NON-TERMINAL: fire notify.cmd, KEEP
 notify: { cooldown_sessions: 3, cmd: ["curl -s --max-time 10 -d {{reason}} ntfy.sh/my-topic"] }
 workflow:                        # THE TERM. A top-level `until` = the loop engine; its condition = SUCCESS (exit 0)
   until: "tests_pass"
-  do:
-    seq: ["worker"]              # entries: an atom's name, or { until: X, max: 4, do: w }
+  seq: ["worker"]              # entries: an atom's name, or { seq: [w], until: X, max: 4 }
 ```
 The runner's shapes (`workflow: { seq: [ { id, name, seq: [atoms…] } ] }` and the other combinators) use the same
 spelling for what both interpreters need: `roles:`, `evaluators:`, `defaults:`, and the run settings at the top level
 (`memory: { enabled }`, `min_free_disk`, `agents`, `evaluator: { timeout }`, `invariant: { no_regression }`, plus
 `user_settings`, `user_env`, `preflight`, `run`, `deny`, `repair`, `tools`, `ui`, `vars`, `dirs`, `settings`,
 `modules`); there `roles: { file, names }` defaults to `names: [worker, critic]`, and no `roles:` at all to the agents
-installed (`Roles::defaults`). What the workflow reads from outside is the `reads` of its outermost `seq`. An agent atom takes `prompt` (a file: one word ending in `.md`; else the text),
-`postcondition` (evaluators, or conditions), `review`, `max` (rounds), `reads`/`writes`, `worker`, `critic`,
-`sections`, …; a gate is `gate: { id, question, doc, owner }`; a condition made true outside the run is `condition:`,
-planned work `skip:`, ordered tries of an agent atom `choice:`; an export of a module `import: <module>.<export>` with
+installed (`Roles::defaults`). What the workflow reads from outside is the `reads` of its outermost `seq`. A task (`task:`) takes `prompt` (a file: one word ending in `.md`; else the text),
+`postcondition` (evaluators, or conditions), `review`, `max` (rounds; with `until`, the repeats), `until`, `reads`/`writes`,
+`worker`, `critic`, `sections`, …; a gate is `gate: { id, question, doc, owner }`; a condition made true outside the run is
+`condition:`, planned work `skip:`, the run's end with a reason `block: "<reason>"`, ordered tries `choice:`; an export of a module `import: <module>.<export>` with
 `with:` and `slots:`.
 
 ### Condition grammar (`until` / `abort_if` / `notify_if`)

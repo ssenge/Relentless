@@ -1,8 +1,8 @@
 # The Rust API
 
 Relentless is Rust. A workflow is a value of ONE type, `Workflow`: an atom (an agent's work, a script, a human's gate, a
-condition, an exam, a skipped place, an import) or a combinator of workflows (`seq`, `choice`, `until`, `when`, `par`,
-`each`, `attempt`). Any workflow runs with `.run()`. Written in **direct style** (`a.run()?; b.run()?;`, `if`, `while`,
+condition, an exam, a skipped place, a block, an import) or a combinator of workflows (`seq`, `choice`, `when`, `par`,
+`each`, `attempt`; `until` on any of them). Any workflow runs with `.run()`. Written in **direct style** (`a.run()?; b.run()?;`, `if`, `while`,
 `?`), a program has any control flow: a branch that depends on an evaluator's number, the best of several tries, a
 bound that changes with what the run learned, a loop that asks an expensive evaluator only when three cheap ones passed.
 That is the general case.
@@ -16,18 +16,19 @@ runner; every other term runs on this interpreter ([WORKFLOW_FILES.md](WORKFLOW_
 use relentless::prelude::*;
 
 #[relentless::main]
-fn main() -> Outcome {
-    agent("prompts/fix.md")                       // an agent's work; its name `fix`, from the file
-        .writes("add.py")                         // its contract: what it may change
-        .until("tests AND readability >= 80")     // again until the evaluators say so…
-        .max(3)                                   // …at most three rounds
-        .run()?;
-    gate("Approve the change to add.py?").run()  // a human's yes
+fn main() -> Workflow {                                  // rlt runs the workflow `main` returns
+    let tests = evaluator("tests");                       // `demo/evaluators/tests.sh`, by convention
+    let readability = evaluator("evaluators/readability.md");      // or by its path
+    let fix = task("prompts/fix.md")                      // an agent's work; its name `fix`, from the file
+        .until(tests & readability.at_least(80))          // again until the evaluators say so…
+        .max(3);                                          // …at most three rounds
+    let give_up = block("the fix did not reach the bar in three rounds");
+    (fix | give_up) >> gate("Approve the change to add.py?")      // or else stop with a reason; then a human's yes
 }
-// as one term:  (agent("prompts/fix.md").writes("add.py").until("…").max(3) >> gate("…")).run()
 ```
 
-`examples/demo.rs` is this program, `examples/demo/workflow.yaml` the same workflow as a file.
+`examples/demo.rs` is this program four ways (as a term from functions, from `let` values, in direct style, and with
+plain Rust `for`/`if`), `examples/demo.yaml` the same workflow as a file.
 
 ---
 
@@ -35,35 +36,36 @@ fn main() -> Outcome {
 
 | | |
 |---|---|
-| `agent(prompt)` | an agent's work: a fresh session of the default agent (or its `role`, its `worker`). The workflow file's `prompt`: one word ending in `.md` is a FILE in the workflow's folder, anything else the prompt's text |
+| `task(prompt)` | an agent's work: a fresh session of the default agent (or its `role`, its `worker`). The workflow file's `prompt`: one word ending in `.md` is a FILE in the workflow's folder, anything else the prompt's text |
 | `script(command)` | a command in the project: met when it exits 0, what it wrote committed |
-| `gate(question)` | a human's decision: met on "yes". `gate(q).choose(&options)?` → the index of the option chosen, `gate(q).input()?` → a line of text |
+| `gate(question)` | a human's decision: met on "yes", a "no" ends the run blocked. `gate(q).choose(&options)?` → the index of the option chosen, `gate(q).input()?` → a line of text |
 | `condition(check)` | a condition a human makes true outside the run: met when its check holds now |
 | `exam(examinee, grader)` | an examinee (a prompt file) answers about the work, a grader (a rubric) grades it |
 | `skip(id)` | a place kept in the order, not run (met) |
+| `block(reason)` | the run ends here, blocked, with `reason` (`Fatal::Blocked`, exit 3): `fix \| block("..")` |
 | `import("module.export")` | an export of a module ([Modules](#modules)) |
 | `seq([a, b])`, `a >> b` | in order; the first item that is not met ends it |
-| `choice([a, b])`, `a \| b` | each item an attempt of its own, in order: an unmet try is rolled back, the first met one kept |
-| `until(c, w)`, `w.until(c)` | `w` again while the condition `c` does not hold; `.max(n)` bounds it |
+| `choice([a, b])`, `a \| b` | "or else": each item an attempt of its own, in order: an unmet try is rolled back, the first met one kept |
+| `par([a, b])`, `a & b` | at once, each in a fork of its own, merged in order; `.lanes(..)` bounds how many at once |
+| `w.until(c)` | any workflow again while the condition `c` does not hold; `.max(n)` bounds it |
 | `when(c, w)` | `w` when `c` holds; `.otherwise(v)`, else nothing (met) |
-| `par([a, b])` | at once, each in a fork of its own, merged in order; `.lanes(..)` bounds how many at once |
 | `each(file, w)` | `w` once per item of the list in `file`, with `{{ item }}` and `{{ item.<field> }}` set |
 | `attempt(w)` | `w` as ONE attempt: kept when it is met (or its `.keep_if(c)` holds), else rolled back |
 | `w.run()` | run it on the run's project: `Ok(())` when it is met; `?` passes any other ending on |
 | `w.check()` | its static check, nothing run ([Checking a workflow](#checking-a-workflow)) |
-| `evaluator(name)` | the evaluator `name`; `.met()?`, `.value()?` ask it now |
-| `block(reason)` | stop for a human: wait until an operator answers `rlt send resume` |
+| `evaluator(name)` | the evaluator `name` (a value with `/` or an extension: its path in the workflow's folder); `.met()?`, `.value()?` ask it now; `&`, `\|`, `!`, `.at_least(n)`, `.at_most(n)` build a `Condition` |
+| `f.into()` | a direct-style function (`fn() -> Outcome`, or a closure) as an atom of a term: `fix() >> my_check.into()` |
 
 **Builder methods** set the rest, one per key of the workflow file, named as the key: the contract (`.precondition(c)`,
 `.postcondition(check)`, `.invariant(inv)`, `.reads(globs)`, `.writes(globs)`), the run of an agent (`.max(n)`,
 `.role(name)`, `.worker(Role::agent("codex").model("…").effort("high"))`, `.isolation(Isolation::Sandbox)`, `.image(..)`,
 `.readonly(..)`, `.writable(..)`, `.tools(..)`, `.timeout(..)`, `.retry(..)`, `.state(..)`, `.role_prompt(..)`,
 …), its name (`.id(..)`, `.name(..)`), the commands around it (`.before(..)`, `.after(..)`), a
-gate's `.doc(..)`, `.prepare(..)`, a combinator's companions (`.until(c)` on a `choice`, `.otherwise(w)`, `.keep_if(c)`,
+gate's `.doc(..)`, `.prepare(..)`, `.until(c)` and `.max(n)` on any workflow, a combinator's companions (`.otherwise(w)`, `.keep_if(c)`,
 `.lanes(..)`, `.with(name, value)`, `.slots(..)`). A key that takes a list takes one (`.writes("add.py")`) or several
 (`.writes(["a.py", "b.py"])`). A key on a workflow it doesn't go with panics with the parser's words ("`writes` doesn't go
 with `seq`"). The keys given as a constructor's argument are an agent's `prompt`, a script's `run`, a
-gate's `question`, an exam's `examinee` and `grader`, and the body (`do`) of `until`/`when`/`each`.
+gate's `question`, an exam's `examinee` and `grader`, and the body (`do`) of `when`/`each`.
 
 **Names** come from the files: an agent is named after its prompt file's stem (`prompts/fix.md` → `fix`), a script after
 its command's (`scripts/build.sh` → `build`), unless `.id(..)` says otherwise.
@@ -72,25 +74,28 @@ its command's (`scripts/build.sh` → `build`), unless `.id(..)` says otherwise.
 otherwise; inside an `attempt(..)` or a `choice(..)`, the enclosing attempt decides instead. There is no `attempt()` or
 `rollback()` to call.
 
-**The workflow's folder.** A workflow's prompt files and its evaluators by name are looked up in its folder first: a
-workflow file's own folder; a Rust program's the folder of its source file's name beside it (`examples/demo.rs` →
-`examples/demo/`), as a Rust module's. Then the project's `rlt/`. An evaluator `tests` is `evaluators/tests.sh` (a script)
+**The workflow's folder.** A workflow's prompt files and its evaluators by name are looked up in its folder first: the
+folder of its name beside it, one rule for a Rust program and a workflow file (`examples/demo.rs` and `examples/demo.yaml`
+→ `examples/demo/`), as a Rust module's; a workflow file without one, its own folder. Then the project's `rlt/`. An evaluator `tests` is `evaluators/tests.sh` (a script)
 or `evaluators/tests.md` (a rubric) there, the kind from the extension.
 
-**Conditions** are the condition language of a workflow file: evaluator names with `AND`, `OR`, `NOT` and parentheses. A
-bare name is its evaluator being met (`tests`); a name compared to a number is the value it gave (`readability >= 80`).
-Each evaluator is asked afresh where a condition reads it; one that cannot tell ends the run.
+**Conditions** are typed values, `Condition`, built from evaluators: `tests & readability.at_least(80)` (`&` AND, `|` OR,
+`!` NOT, `.at_least(n)`/`.at_most(n)` its value against a number); an evaluator alone is its being met. Building one
+evaluates nothing. A workflow file writes the same condition as text (`tests AND readability >= 80`), read into the same
+type and checked by `rlt check`. Each evaluator is asked afresh where a condition reads it; one that cannot tell ends the
+run.
 
 ### `main` and the run
 
-`#[relentless::main]` on `fn main() -> Outcome` is the whole entry: the program runs on the project in the current
-directory, opened at its first `.run()`; `?` passes an ending on; when `main` returns, the run ends (its report written)
-and the process exits with the run's code:
+`#[relentless::main]` on `fn main() -> Workflow` (rlt runs the workflow it returns) or `fn main() -> Outcome` (direct
+style) is the whole entry: the program runs on the project in the current directory, opened at its first `.run()`; `?`
+passes an ending on; when `main` returns, the run ends (its report written) and the process exits with the run's code:
 
 | `Outcome` | exit |
 |---|---|
 | `Ok(())` — met | **0** |
-| `Err(Fatal::Unmet(why))` — not met (an agent's rounds spent, a gate answered no) | **3** |
+| `Err(Fatal::Unmet(why))` — not met (an agent's rounds spent) | **3** |
+| `Err(Fatal::Blocked(why))` — a `block`, or a gate answered no | **3** |
 | `Err(Fatal::Ended(o))` — a ceiling (**3**), `rlt stop` or Ctrl-C (**5**), free disk below the floor (**7**) | the run's |
 | any other `Err` — a fault | **1** |
 
@@ -111,7 +116,7 @@ fn main() -> Outcome {
                          wall_time: Some(10.0 * 3600.0), work_time: None })   // SECONDS
         .on_regression(OnRegression::Rollback)
         .enter();                                  // this thread's workflows run on it
-    let implement = agent("Make the failing tests pass.").id("implement");
+    let implement = task("Make the failing tests pass.").id("implement");
     let (tests, load) = (evaluator("tests_pass"), evaluator("load_ok").timeout(45 * 60));
     let cycle = rlt.pos("cycle", 20);              // the breadcrumb readers render
     for c in 1..=20 {
@@ -198,7 +203,7 @@ whichever atom happens to be current, because an evaluator's confinement follows
 its caller.
 
 ```rust
-let build = agent("prompts/implement.md").isolation(Isolation::Sandbox);   // ← this confines the EVALUATORS too
+let build = task("prompts/implement.md").isolation(Isolation::Sandbox);   // ← this confines the EVALUATORS too
 ```
 
 A context dir or a network allow-list needs EVERY atom confined: an `Isolation::None` agent atom is refused when the run
@@ -234,7 +239,7 @@ let rlt = Relentless::open_with(".", Opts::default())?
     .ratchet("cc_p95", Ratchet::down(0.5))                        // lower is better, ±0.5
     .ratchet("mutation", Ratchet::up(1.0).baseline(71.0))         // higher is better, seeded
     .enter();
-let implement = agent("prompts/implement.md").postcondition("cc_p95").postcondition("mutation");
+let implement = task("prompts/implement.md").postcondition("cc_p95").postcondition("mutation");
 for _ in 0..20 {
     let _ = implement.run();        // asked in the atom ⇒ held by the ratchet at its attempt; a regression rolls it back
     let g = rlt.attempt_state();
@@ -311,7 +316,7 @@ One word, `gate`, one behaviour: **block until a human answers.** No timeout, no
 tokens, and waiting is cheaper than the machinery that avoids waiting.
 
 ```rust
-gate("Deploy to prod?").run()?;                                        // met on "yes"; a "no" is not met
+gate("Deploy to prod?").run()?;                                        // met on "yes"; a "no" ends the run blocked
 let i = gate("Which store?").choose(&["postgres", "sqlite"])?;        // -> usize  (closed set)
 let v = gate("Which instance is prod?").input()?;                     // -> String (open set)
 ```
@@ -336,7 +341,8 @@ Four rules, and they are the whole design:
    end-to-end deadline.
 
 `rlt stop` and Ctrl-C interrupt a wait — the bus is drained on every poll — which is why no timeout is needed to escape a
-question nobody will answer. `block(reason)` is the doorbell: it waits for `rlt send resume` and returns nothing.
+question nobody will answer. `block(reason)` is the end with a reason: the run stops there, blocked (exit 3), the reason
+in its report.
 
 ## Workflow building blocks (`relentless::workflow`)
 
@@ -346,7 +352,7 @@ execution model). An atom's **key** (its step in the run) is the first word of i
 
 ```rust
 use relentless::prelude::*;
-use relentless::workflow::{self, Flow, Run, Task, Roles};
+use relentless::workflow::{self, Flow, Run, Assignment, Roles};
 
 fn main() -> std::process::ExitCode {
     workflow::run(drive)                       // starts the run again where the repair sent it (--from, --note)
@@ -360,11 +366,11 @@ fn drive() -> Outcome {
         .own(["task.md"])                      // what --reset never takes back
         .on_failure(roles.atom("worker", "repair", "/abs/repair.md"), 3);
     flow.script_atom("1 Fetch", &Evaluator::script("fetch", "scripts/fetch.sh"))?;
-    let design = Task::new(roles.atom("worker", "2 Design", "/abs/design.md"))
+    let design = Assignment::new(roles.atom("worker", "2 Design", "/abs/design.md"))
         .check(Evaluator::script("design-ok", "evaluators/design.py"))
         .critic(roles.evaluator("critic", "design-review", "/abs/design-review.md"))
         .repairs(2);
-    if let workflow::Outcome::Accepted(point) = flow.task(&design)? {
+    if let workflow::Outcome::Accepted(point) = flow.assign(&design)? {
         // the critic's point after its repair round: the work is kept; put it before the next approval
     }
     flow.approval("3 Sign-off", "design.md", "Approve the design?", "decisions.md", &[])?;
@@ -380,7 +386,7 @@ fn drive() -> Outcome {
 | `flow.script_atom(name, &evaluator, ReadSet { reads, writes })` | a script atom: the script does the work; met: its changes are committed, recorded `tool`; unmet: the atom fails, and after the repair in place the script runs again. After a re-entry, `reads` (`Some`) and `writes` unchanged since its result: `refreshed`, the script doesn't run (`ReadSet::default()`: it reads everything, always runs) |
 | `flow.recover(name, why, &again)` | the driver's own failure that `again` can verify again (`Ok(None)`: met now): the repair may repair it in place, and when `again` is met the call returns and the atom goes on; `flow.fail(name, why)` for one it can't verify again |
 | `flow.applies(name, &when)` | the atom applies when `when` is met; otherwise recorded `skipped` with the reason, no session; a condition that errs fails the atom |
-| `flow.task(&Task)` | an agent atom: `Task::new(atom)` `.check(j)` (several, in order) `.critic(j)` `.critic_context(t)` `.repairs(n)` `.first(script)` `.inputs(paths)` `.outputs(paths)` `.section(text)` `.voices(roles)`; returns `Outcome::{Done, Refreshed, Unchanged, Accepted(point), Unmet(why), NotReached}` |
+| `flow.assign(&Assignment)` | an agent atom with its checks: `Assignment::new(atom)` `.check(j)` (several, in order) `.critic(j)` `.critic_context(t)` `.repairs(n)` `.first(script)` `.inputs(paths)` `.outputs(paths)` `.section(text)` `.voices(roles)`; returns `Outcome::{Done, Refreshed, Unchanged, Accepted(point), Unmet(why), NotReached}` |
 | `flow.approval(name, doc, question, decisions, inputs)` | a human approves `doc`, writing their decisions first; after a re-entry before it, unchanged inputs (else the document): `refreshed`, the approval stands without asking |
 | `flow.reenter(key, note)` | the driver itself sends the run back with a decision: it ends this run and starts it again at an atom the run has seen, with `note` and `--decided`, as after a proposal a human said yes to (counts as a re-entry, recorded `reentry`); e.g. a decision taken at an approval that an earlier atom's result doesn't carry yet |
 | `workflow::run(drive)` | the exit of `#[relentless::main]`, then starts the run again at the atom the repair or `reenter` chose, with its note |
@@ -512,7 +518,7 @@ A module names, versions and ships workflows; its exports are terms other workfl
 use relentless::prelude::*;
 
 let greet = Module::new("greet", "0.1.0", "modules/greet")         // its files (prompts, scripts) resolve in this folder
-    .export("hello", agent("prompts/hello.md").postcondition("greeted"))   // `{{ who }}` in its prompt: a `with` variable
+    .export("hello", task("prompts/hello.md").postcondition("greeted"))   // `{{ who }}` in its prompt: a `with` variable
     .export_file("stamp", "stamp.yaml");                               // a workflow file of the module (`#atom`: one of its atoms)
 let app = Module::load(Path::new("modules/app"))?;                     // module.yaml: name, version, dependencies, exports
 
@@ -546,7 +552,7 @@ each evaluator name resolved as a run resolves it. Each `Finding` has a `severit
 with its dotted path (`workflow.seq[1].script.reads[0]`):
 
 ```rust
-let w = seq([script("scripts/plan.sh").writes("plan.md"), agent("prompts/build.md").reads("plan.md").writes("src/**")])
+let w = seq([script("scripts/plan.sh").writes("plan.md"), task("prompts/build.md").reads("plan.md").writes("src/**")])
     .reads("task.md");                                        // what the workflow takes from outside
 let errors: Vec<_> = w.check()?.into_iter().filter(|f| f.is_error()).collect();
 assert!(errors.is_empty(), "{errors:?}");
@@ -575,9 +581,9 @@ style wants; a program that goes on after one matches `Err(Fatal::Unmet(_))` and
 
 | | |
 |---|---|
-| `examples/demo.rs` | the smallest program: one agent until its evaluators hold, then a gate; and the same as one term |
+| `examples/demo.rs` | the smallest program four ways: a task until its evaluators hold, or else a block, then a gate |
 | `examples/workflow.rs` | the surface in use — atoms, the three evaluator kinds, the `&&` cost gate, run settings |
-| `examples/algebra.rs` | `examples/graph.rs`'s flow as a term: `agent(..) \| agent(..) \| agent(..)` |
+| `examples/algebra.rs` | `examples/graph.rs`'s flow as a term: `task(..) \| task(..) \| task(..)` |
 | `examples/gate.rs` | every human-in-the-loop case on `gate` |
 | `examples/selfimprove.rs` | a program that improves the tool that runs it, and the hazards that come with it |
 | `examples/workflow.yaml` | a workflow file of the loop shape, with an honest list of what it loses |

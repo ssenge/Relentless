@@ -2,32 +2,32 @@
 
 Relentless is Rust: a workflow is a value of one type, `Workflow`, run with `.run()`, with any control flow around it:
 `if`, the best of several tries, cycles, forks ([RUST_API.md](RUST_API.md)). A **workflow file** is the same thing as data: ONE
-form, whose `workflow:` key is a **term** of the algebra — atoms (an agent's work, a script, a human's gate, …) combined by
-`seq`, `until`, `when`, `choice`, `par`, `each` and `attempt` ([The term](#the-term)). The rest of the file is the
+form, whose `workflow:` key is a **term** of the algebra — atoms (a task: an agent's work, a script, a human's gate, a
+block, …) combined by `seq`, `when`, `choice`, `par`, `each` and `attempt`, `until` on any of them ([The term](#the-term)). The rest of the file is the
 run-level settings ([The file](#the-file)).
 
 A workflow file has any name and any place (`rlt/loop.yaml`, `my_process_v3.yaml`). rlt reads its term and **lowers** it
 onto the machinery it already has ([Which engine runs a term](#which-engine-runs-a-term)):
 
-- **the loop shape** — a top-level `until` over named agent atoms: one job, repeated in fresh sessions until the condition
+- **the loop shape** — a top-level `until` on a `seq` of named agent atoms: one job, repeated in fresh sessions until the condition
   holds, runs on the loop engine ([The loop shape](#the-loop-shape)).
 - **the process shape** — a `seq` of phases, each a `seq` of atoms, `when`s, `each`es, `par`s and `choice`s: atoms each
   verified, gates for humans, loops over lists, runs on the runner ([The process shape](#the-process-shape)).
 - **every other term** — runs on the Rust interpreter, as `Workflow::run` runs it in Rust: any combinator anywhere, atoms
-  without ids (named after their prompt's or script's file), every atom an attempt of its own. `examples/demo/workflow.yaml`:
+  without ids (named after their prompt's or script's file), every atom an attempt of its own. `examples/demo.yaml`, its
+  prompt and evaluators in `examples/demo/`, the folder of its name:
 
 ```yaml
 workflow:
   seq:
-  - until: "tests AND readability >= 80"
-    max: 3
-    do:
-      agent: { prompt: "prompts/fix.md", writes: ["add.py"] }
+  - choice:
+    - task: { prompt: prompts/fix.md, until: "tests AND readability >= 80", max: 3 }
+    - block: "the fix did not reach the bar in three rounds"
   - gate: { question: "Approve the change to add.py?" }
 ```
 
 A key of a term its engine can't run is a `rlt check` error at its path (`not interpretable yet: …`). Every key of the term
-is a word of Rust's too, a constructor or a builder method of the same name (`agent(..)`, `.writes(..)`, `.max(..)`;
+is a word of Rust's too, a constructor or a builder method of the same name (`task(..)`, `.writes(..)`, `.max(..)`;
 `tests/symmetry.rs`). The sections every shape
 needs are spelled the same: The sections every shape
 needs are spelled the same: [roles](#roles), [evaluator declarations](#evaluator-declarations) and the
@@ -84,10 +84,9 @@ abort_if: "over_budget OR consecutive_rollbacks >= 3"      # give up (exit 3)
 limits: { tokens: 5000000 }                    # the run's ceilings
 workflow:                                      # THE term
   until: "tests_pass AND lint_clean"
-  do:
-    seq:
-      - { until: tests_pass, max: 4, do: worker }
-      - reconsider
+  seq:
+    - { seq: [worker], until: tests_pass, max: 4 }
+    - reconsider
 ```
 
 | key | engine | what |
@@ -116,23 +115,28 @@ go with it.
 
 | head | keys that go with it | what it does |
 |---|---|---|
-| `agent: { … }` | — | an agent's work: a fresh session of its role's agent, verified by its postcondition, up to `max` rounds |
+| `task: { … }` | — | an agent's work: a fresh session of its role's agent, verified by its postcondition, up to `max` rounds (with `until`: again until the condition holds, at most `max` times) |
 | `script: { id, run, … }` | — | a command run in the project |
 | `gate: { id, question, doc, prepare, owner, go_live }` | — | a human's decision ([`G<k>` names](#identity-numbers-and-names)) |
 | `condition: { id, … }` | — | a condition a human makes true outside the run (the run records it and goes on) |
 | `exam: { id, examinee, answers, grader, repairer, rounds, … }` | — | an examinee answers, a grader grades, a repairer repairs |
 | `skip: { id, name }` | — | a place kept in the order, not run (planned work) |
+| `block: "<reason>"` | — | the run ends here, blocked, with the reason (exit 3; on the runner a gate's no halts instead) |
 | `seq: [terms]` | `id`, `name`, `before`, `after`, `meta`, `reads` | the terms in order; with an `id` and a `name`, a **phase**. At `workflow:`, its `reads` are what the workflow reads from outside it (a human's files, the project as it is) |
-| `until: <condition>` | `do` (required), `max` | `do` again and again until the condition holds, at most `max` times |
 | `when: <condition(s)>` | `do` (required), `otherwise` | `do` when the condition holds, else `otherwise` (or nothing) |
-| `choice: [terms]` | `until` | the terms in order, each try an attempt, until one meets its condition |
+| `choice: [terms]` | — | "or else": the terms in order, each try an attempt, until one is met |
 | `par: [terms]` | `id`, `name`, `lanes` | the terms at once, as lanes |
 | `each: { file, list, items, key }` | `do` (required), `id`, `name`, `lanes` | `do` once per item of a list |
 | `attempt: <term>` | `keep_if` | one attempt of the term: kept when `keep_if` holds, else rolled back |
 | `import: <module>.<export>` | `with`, `slots` | an export of a module the file declares, where the node stands ([Modules](#modules)) |
 
+**`until` (+ `max`) goes on any node**: the node again and again until the condition holds, at most `max` times. On an
+atom it is a key of the atom's own mapping (`task: { prompt: prompts/fix.md, until: tests, max: 3 }`; a task's `max`
+alone is its rounds); on a combinator it stands beside the head (`{ seq: [worker], until: tests, max: 4 }`). A `max`
+without `until` is refused (but a task's or an exam's).
+
 A node with no head or two heads, a key that does not go with its head and a missing `do` are each refused at the node's
-path (`workflow.do.seq[1]: `max` doesn't go with `seq` (it takes `id`, `name`, `before`, `after`, `meta`)`).
+path (`workflow.seq[1]: `lanes` doesn't go with `seq` (it takes `id`, `name`, `before`, `after`, `meta`, `reads`, `until`, `max`)`).
 
 **Atoms carry a contract** — keys of the atom's own body:
 
@@ -225,13 +229,13 @@ The interpreter is a lowering onto the machinery rlt already has:
 | shape | engine | lowers to |
 |---|---|---|
 | no `workflow:` | loop engine | a file of evaluators and atoms (`rlt evaluate`, `rlt plan`, `rlt check`) |
-| `until: C, do: <entries>` at the top | loop engine | `C` is the Definition of Done; each entry of `do` (a `seq`, or one term) is an atom's name or `{ until, max, do: <atom name> }` |
+| `seq: <entries>, until: C` at the top | loop engine | `C` is the Definition of Done; each entry of the `seq` is an atom's name or `{ seq: [<atom name>], until, max }` |
 | `seq: [phases]` at the top | runner | each phase a `seq` with an `id` (and a `name`); its items: atoms, a named atom, `when` around an atom, `each`, `par`, `choice` |
-| any other term | the Rust interpreter | itself: `Workflow::run`. Its run-level keys: `atoms`, `roles` (default: the agents installed), `vars`, `limits`, `memory`, `min_free_disk`, `user_settings`, `evaluator.timeout`, `invariant.no_regression`, `modules`; an atom's runner-only keys (`critic`, `review`, a gate's `owner`, …) are not interpretable yet |
+| any other term (an `until` on a task or a `choice` too) | the Rust interpreter | itself: `Workflow::run`. Its run-level keys: `atoms`, `roles` (default: the agents installed), `vars`, `limits`, `memory`, `min_free_disk`, `user_settings`, `evaluator.timeout`, `invariant.no_regression`, `modules`; an atom's runner-only keys (`critic`, `review`, a gate's `owner`, …) are not interpretable yet |
 
 What is **not interpretable yet** — each a `rlt check` error at its path: `attempt`, `otherwise`, `until` inside the process
-shape (an atom's `max` repeats it), a `seq` inside a phase, an inline atom or a combinator other than `{ until, max, do:
-<name> }` in the loop shape, a `max` on the loop's own `until`, an atom's own `invariant.no_regression` on the
+shape (an atom's `max` repeats it), a `seq` inside a phase, a `block` on the runner, an inline atom or a combinator other
+than `{ seq: [<name>], until, max }` in the loop shape, a `max` on the loop's own `until`, an atom's own `invariant.no_regression` on the
 runner (the run's is the rule there), a postcondition entry that is no condition and a `postcondition` or `writes` on a
 `stage_only` atom on the loop engine, the loop engine's agent keys (`role`, inline `prompt`, `isolation`, …) on the runner, the
 runner's keys (`review`, `critic`, `max`, …) on the loop engine, and a `choice` other than tries of one agent
@@ -269,7 +273,7 @@ into, so it takes no `postcondition` or `writes`.
   term (what is not interpretable yet), atom and evaluator resolution, the condition grammar, what the agents can do, the
   isolation tier's availability, each agent CLI on PATH, and for the process shape the rules this page names as refused
   by `rlt check`. It lists **all** problems at once instead of stopping at the first, and runs no evaluator and no agent.
-  Each problem carries a dotted path into the file (`atoms.worker.isolation`, `workflow.do.seq[1].until`; `""` = the
+  Each problem carries a dotted path into the file (`atoms.worker.isolation`, `workflow.seq[1].until`; `""` = the
   file as a whole) and the message startup would print. Exit **0** valid · **1** any problem. A file of the process shape
   prints its evaluation as one JSON line, `{"met", "rationale", "problems"}`, so an evaluator can run `rlt check` as is
   (`--json` changes nothing there). A file of the loop shape prints a readable list, and with `--json`:
@@ -469,7 +473,7 @@ evaluators:
   complexity: { observe: true }       # rlt/evaluators/complexity.sh; named in the `until` like any other
 workflow:
   until: "tests AND complexity"
-  do: worker
+  seq: [worker]
 ```
 
 An observed evaluator's evaluation reads **met** (and vacuous: it moves nothing at the attempt, no improvement and no regression), so
@@ -524,7 +528,7 @@ evaluators:
   docs: { inline: { max_blocks: 1 } }
 workflow:
   until: "tests AND docs"
-  do: worker
+  seq: [worker]
 ```
 
 - **An inline evaluator is not the contract.** An inline evaluator runs at the attempt too (name it in the top-level `until` or `invariants`); after
@@ -601,7 +605,7 @@ invariant:
     quality: {}
 workflow:
   until: "quality AND vulns"
-  do: worker
+  seq: [worker]
 ```
 
 A declared evaluator is referenced by its NAME like any other (the top-level `until`, `invariants`, `ratchet`,
@@ -868,10 +872,9 @@ notify:                            # how that ping is delivered (also fires once
 # THE TERM: lap over the entries until the Definition of Done holds.
 workflow:
   until: "correct_result AND all_tests_pass AND coverage >= 80"
-  do:
-    seq:
-      - { until: "all_tests_pass", max: 4, do: worker }   # up to 4 sessions until the tests pass
-      - reconsider
+  seq:
+    - { seq: [worker], until: "all_tests_pass", max: 4 }   # up to 4 sessions until the tests pass
+    - reconsider
 
 # ---- the rest of the top level (all optional) ----
 heartbeat_secs: 30
@@ -949,7 +952,7 @@ atoms:
 - The brief is **the same** as with the inline keys: the file's text is used exactly as an inline
   string would be.
 
-In Rust the same value: `agent("prompts/implement.md")` or `agent("Implement the spec.")`, and
+In Rust the same value: `task("prompts/implement.md")` or `task("Implement the spec.")`, and
 `.role_prompt("roles/tester.md")`.
 
 **`stage_only` atoms stage.** Nothing was verified, so nothing merges; the work stays on the session
@@ -1338,16 +1341,15 @@ A Rust program adds one with `Relentless::open(dir)?.context("~/kb/brain", "brai
 
 ### `workflow` — the term of the loop shape
 
-The top-level `until` is the **Definition of Done**: the run ends with exit **0** once it holds. Its `do` is a `seq` of
-entries (or one entry). Each entry is an **atom's name**, or `{ until, max, do: <atom name> }`:
+The top-level `until` is the **Definition of Done**: the run ends with exit **0** once it holds. It stands beside a `seq`
+of entries. Each entry is an **atom's name**, or `{ seq: [<atom name>], until, max }`:
 
 ```yaml
 workflow:
   until: "tests_pass AND lint_clean"
-  do:
-    seq:
-      - survey                                     # run `survey` once per lap
-      - { until: tests_pass, max: 8, do: build }   # repeat `build` until the condition holds, ≤ 8 times
+  seq:
+    - survey                                     # run `survey` once per lap
+    - { seq: [build], until: tests_pass, max: 8 }   # repeat `build` until the condition holds, ≤ 8 times
 ```
 
 | key | meaning |
@@ -1355,7 +1357,7 @@ workflow:
 | an atom's name | the atom to dispatch — a key in `atoms:`; once per lap. |
 | `until` | repeat until this condition holds — the [condition grammar](#the-condition-grammar) below, re-evaluated **after** each dispatch. Requires `max`. |
 | `max` | the ceiling on an `until` repetition (≥ 1). Spending it without the condition ever holding **aborts** the run. |
-| `do` | the atom an entry repeats, by its name. |
+| `seq: [<name>]` | the atom an entry repeats, by its name. |
 
 - A bound is mandatory: an unbounded repetition in a workflow file is a run you cannot reason about; `limits:` is a
   RUN-level ceiling, not a per-entry one. To run an atom n times, name it n times.
@@ -1520,7 +1522,7 @@ groups:
 abort_if: "any_regressed(security) OR over_budget"
 workflow:
   until: "tests_pass AND count_met(static_quality) >= 2 AND all_goals(security)"
-  do: worker
+  seq: [worker]
 ```
 
 - **Every aggregate takes a group**, the way it takes `(invariants)`: `count_met(g)`, `total(g)`,
@@ -1562,7 +1564,7 @@ merge_requires_improvement: true
 abort_if: "consecutive_no_improvements >= 4 OR consecutive_rollbacks >= 3"
 workflow:
   until: "tests_pass AND count_met(static_quality) >= 2"
-  do: worker
+  seq: [worker]
 ```
 
 - **Improved** means: a DoD-set evaluator was unmet at the last landed state and is met now; a the top-level `until`
@@ -1870,7 +1872,7 @@ notify:
   cmd: ["curl -s --max-time 10 -d {{reason}} ntfy.sh/my-topic"]
 workflow:
   until: all_goals
-  do: worker
+  seq: [worker]
 ```
 
 #### The three human policies — which clause the condition sits in
@@ -1916,7 +1918,7 @@ notify:
   cmd: ["curl -s --max-time 10 -d {{reason}} ntfy.sh/my-topic"]
 workflow:
   until: "all_tests_pass AND coverage >= 80"
-  do: { seq: [{ until: "NOT stalled", max: 3, do: worker }, reconsider] }
+  seq: [{ seq: [worker], until: "NOT stalled", max: 3 }, reconsider]
 ```
 
 > ⚠ **This example does not start until you author `stuck`.** `stuck` is a *user-authored* evaluator
@@ -2815,7 +2817,7 @@ decides); unmet: the atom is skipped, recorded with the reason. An atom before `
 | term | what runs | keys |
 |---|---|---|
 | `script` | a script: it does the work and gives the evaluation | `run` |
-| `agent` | an agent's task, its postcondition, its critic, through its tries | `prompt` (a file; default `<dirs.prompts>/<id>.md`), `postcondition`, `review` (`true` = `<dirs.reviews>/<id>-review.md`, or a path), `max` (rounds, default 2), `sections`, `quality`, `on_fail`, `worker`, `critic`, `tools`, `first`, `note`, `retry`, `timeout` |
+| `task` | an agent's work, its postcondition, its critic, through its tries | `prompt` (a file; default `<dirs.prompts>/<id>.md`), `postcondition`, `review` (`true` = `<dirs.reviews>/<id>-review.md`, or a path), `max` (rounds, default 2), `sections`, `quality`, `on_fail`, `worker`, `critic`, `tools`, `first`, `note`, `retry`, `timeout` |
 | `gate` | a human approves a document | `prepare`, `doc`, `question`, `owner`, `go_live` |
 | `each` | its `do` once per item of a file | `each: { file, list, items, key }`, `lanes`, `do` (an atom, or a `seq` of them) |
 | `par` | its items at once, as lanes | `par: [atoms]`, `lanes` (optional) |
@@ -2834,7 +2836,7 @@ after the atom and the command unless `name` is given; every script check goes t
 brief is built). An atom's own sections are appended to its task (the critic sees them); the run's `brief.sections`, the
 small input files and the project's note are the worker's only.
 
-**`agent`** — An agent atom in order: after a re-entry, the [refresh check](#re-entry-and-refresh); `first` does what it can; the worker's brief gets what is new first, then the task, the sections, the critic's
+**`task`** — An agent atom in order: after a re-entry, the [refresh check](#re-entry-and-refresh); `first` does what it can; the worker's brief gets what is new first, then the task, the sections, the critic's
 rubric and the postcondition; the postcondition, then the critic. A critic's point left after its round is kept for the next
 gate (`run.open_points`). `quality: true` adds rlt's score evaluator on the files changed since the atom's base. `on_fail`
 runs when the atom ends the run unmet, before the error goes on (a deployment it left up is taken down). One round of
@@ -2915,8 +2917,8 @@ the slides at the same time".
 
 ```yaml
 - par:
-  - { agent: { id: guide,  name: Write the guide } }
-  - { agent: { id: slides, name: Write the slides } }
+  - { task: { id: guide,  name: Write the guide } }
+  - { task: { id: slides, name: Write the slides } }
   id: docs
   name: The docs
   lanes: { max: 2 }                 # optional: without it every item runs at once

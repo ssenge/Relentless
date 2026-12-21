@@ -123,7 +123,7 @@ abort_if: "over_iterations OR work_time >= 3600"   # a ceiling, not part of the 
 
 workflow:                          # THE TERM: lap `worker` until the Definition of Done holds —
   until: "outputs_two AND tests_pass"   # a boolean over evaluator names
-  do: worker
+  seq: [worker]
 ```
 
 Each fresh session's entire `-p` is now a tiny fixed pointer — *"read `rlt/private/INSTRUCTIONS.md`
@@ -297,21 +297,23 @@ The high-level capabilities at a glance — deeper detail lives in the linked se
 
 ## Workflows in Rust
 
-Relentless is Rust. A workflow is a value of ONE type, `Workflow`: an atom (`agent(..)`, `script(..)`, `gate(..)`, …) or a
-combinator of workflows (`seq`, `choice`, `until`, `when`, `par`, `each`, `attempt`; `>>` and `|`), its contract and
-settings set by builder methods named as the workflow file's keys. `.run()` runs any of them on the project in the current
-directory; `#[relentless::main]` on `fn main() -> Outcome` ends the run with the right exit code. Direct style is the
-general case: Rust's own `;`, `if`, `for` and `loop` are the combinators.
+Relentless is Rust. A workflow is a value of ONE type, `Workflow`: an atom (`task(..)`, `script(..)`, `gate(..)`,
+`block(..)`, …) or a combinator of workflows (`seq`, `choice`, `when`, `par`, `each`, `attempt`; `>>` "then", `|` "or
+else", `&` "both at once"; `.until(c).max(n)` on any of them), its contract and settings set by builder methods named as
+the workflow file's keys. `.run()` runs any of them on the project in the current directory; `#[relentless::main]` on
+`fn main() -> Workflow` runs the workflow `main` returns and ends the run with the right exit code (`fn main() ->
+Outcome` for direct style). Direct style is the general case: Rust's own `;`, `if`, `for` and `loop` are the combinators.
 
 ```rust
 #[relentless::main]
-fn main() -> Outcome {
-    agent("prompts/fix.md").writes("add.py").until("tests AND readability >= 80").max(3).run()?;
-    gate("Approve the change to add.py?").run()
+fn main() -> Workflow {
+    let (tests, readability) = (evaluator("tests"), evaluator("readability"));
+    let fix = task("prompts/fix.md").until(tests & readability.at_least(80)).max(3);
+    (fix | block("the fix did not reach the bar in three rounds")) >> gate("Approve the change to add.py?")
 }
 ```
 
-A workflow file is the same term as data: the **loop shape** (a top-level `until` over agent atoms: one job, repeated in
+A workflow file is the same term as data: the **loop shape** (a top-level `until` on a `seq` of agent atoms: one job, repeated in
 fresh sessions until its condition holds; [below](#the-workflow-file-atoms-and-the-term)) is lowered onto the loop engine,
 the **process shape** (phases of atoms, gates, lists, choices; [WORKFLOW_FILES.md](WORKFLOW_FILES.md#the-process-shape))
 onto the runner, and every other term runs on the Rust interpreter. Four things the loop shape cannot do, each of which
@@ -337,7 +339,7 @@ let rlt = Relentless::open_with(".", Opts::default())?          // a run with se
     .limits(Limits { tokens: Some(40_000_000), cost: None, sessions: Some(300), wall_time: Some(36000.0), work_time: None })
     .on_regression(OnRegression::Rollback)
     .enter();
-let (implement, tests, load) = (agent("prompts/implement.md"), evaluator("tests"), evaluator("load"));
+let (implement, tests, load) = (task("prompts/implement.md"), evaluator("tests"), evaluator("load"));
 let cycle = rlt.pos("cycle", 20);              // the breadcrumb the TUI renders
 for c in 1..=20 {
     cycle.update(c);
@@ -387,10 +389,9 @@ atoms:
 
 workflow:
   until: all_goals
-  do:
-    seq:
-      - { until: "NOT stalled", max: 4, do: worker }
-      - reconsider
+  seq:
+    - { seq: [worker], until: "NOT stalled", max: 4 }
+    - reconsider
 ```
 
 A long prompt does not have to live in the workflow file: `prompt: "prompts/reconsider.md"` (and
@@ -398,7 +399,7 @@ A long prompt does not have to live in the workflow file: `prompt: "prompts/reco
 so an edit applies from the next session, with each version's hash recorded in `rlt/private/prompts.jsonl`
 ([details](WORKFLOW_FILES.md#prompts--a-file-or-the-text)).
 
-An entry is tiny: an atom's `NAME`, or `{ until: <condition>, max: N, do: NAME }` (the `<condition>` is the
+An entry is tiny: an atom's `NAME`, or `{ seq: [NAME], until: <condition>, max: N }` (the `<condition>` is the
 same grammar as the top-level `until`, checked after each dispatch; the bound is mandatory). The `seq`
 repeats from the top until the top-level `until` holds or `abort_if` fires.
 
@@ -509,7 +510,7 @@ notify:
   cmd: ["curl -s --max-time 10 -d {{reason}} ntfy.sh/my-topic"]     # bound it: delivery is FOREGROUND
 workflow:                                                # both must hold — exit 0
   until: "outputs_two AND tests_pass"
-  do: worker
+  seq: [worker]
 ```
 
 `{{reason}}` is the rationale of an evaluator named in the expression (`met` first, then highest `value`) —
@@ -533,7 +534,7 @@ invariant:
 abort_if: "consecutive_rollbacks >= 3 OR oscillating OR over_budget"
 workflow:
   until: "tests_pass"
-  do: worker
+  seq: [worker]
 ```
 
 `consecutive_rollbacks` (damage: the agent keeps making things worse) and `oscillating` (it fixes A,
@@ -556,7 +557,7 @@ invariant:
     cc_p95: { tolerance: 0.5 }     # `max:` already says lower is better
 workflow:
   until: "tests_pass AND quality AND vulns"
-  do: worker
+  seq: [worker]
 ```
 
 All such evaluators of a session share ONE `swe-metrics measure` (and its SARIF is kept as evidence). A
@@ -586,7 +587,7 @@ groups:
 merge_requires_improvement: true                           # optional: merge only sessions that improved something
 workflow:                                                    # two of three; all of them: all_goals(static_quality)
   until: "tests_pass AND count_met(static_quality) >= 2"
-  do: worker
+  seq: [worker]
 ```
 
 A group named in the top-level `until` is part of your DoD, and the attempt verifies it **net**: a session in which one

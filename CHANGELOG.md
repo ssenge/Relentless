@@ -4,6 +4,36 @@ Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; t
 
 ## Unreleased
 
+### Changed: `task`, `block`, typed conditions, `&`, `until` on any node (rework stage 3c)
+The demo (`examples/demo.rs`, `examples/demo.yaml`) as the human accepted it; the forms before are removed, not aliased.
+
+- **`task(prompt)` is the agent atom** (was `agent(..)`), YAML `task:` (was `agent:`); `Workflow::Task`, `TaskAtom`.
+  "Task" means only this atom: the runner's internal agent atom with its checks is `workflow::Assignment` (was `Task`),
+  run by `Flow::assign` (was `Flow::task`); `workflow::prompt_of` (was `workflow::task`) is an atom's own prompt text.
+- **`block(reason)`**, a new atom (YAML `block: "<reason>"`): the run ends there, blocked, with the reason
+  (`Fatal::Blocked`, exit 3, the report's `aborted` with the reason). A gate's "no" on the Rust interpreter ends the run
+  blocked too (was: not met). The old `block(reason) -> Outcome`, which waited for `rlt send resume`, is gone
+  (`Relentless::block` stays the engine's call).
+- **Typed conditions in Rust.** `evaluator(name_or_path)` (a value with `/` or an extension is a path in the workflow's
+  folder; a bare name is looked up by convention) returns an `Evaluator`; `&`, `|`, `!` and `.at_least(n)`/`.at_most(n)`
+  build a `Condition`, evaluated only when it runs; `.met()?`/`.value()?` ask one now. `.until`, `.keep_if`, `when` and
+  `.precondition` take a `Condition`, no string. A file's condition text reads into the same type; the condition
+  language takes a name with a `/` as one evaluator's path (`evaluators/readability.md >= 80`). `evaluator(..)` no longer
+  opens a run: it resolves from the files when none is current.
+- **Operators**: `>>` seq, `|` choice ("or else"), new `&` par; the named `seq`, `choice`, `par` take lists.
+- **`until`/`max` on any workflow.** Rust `.until(c).max(n)` on any `Workflow` (the free `until(c, w)` is gone); YAML
+  `until:`/`max:` on any node — inside an atom's mapping (`task: { prompt, until, max }`), beside a combinator's head
+  (`{ seq: [worker], until: tests, max: 4 }`). The `{ until, max, do }` node is gone, and so is a `choice`'s own `until`.
+  The loop shape is a top-level `until` on a `seq` (or a name): `workflow: { seq: [worker], until: "tests" }`.
+- **`#[relentless::main]`** takes `fn main() -> Workflow` (rlt runs the workflow) as well as `fn main() -> Outcome`. A
+  direct-style `fn() -> Outcome` (or a closure) joins a term as `f.into()`, an opaque Rust atom (`Workflow::Direct`).
+- **The folder of a workflow's name**: `x.rs` and `x.yaml` find their prompts and evaluators in `x/` beside them, then the
+  project's `rlt/evaluators/` (`paths::workflow_folder`; a file without one: its own folder). `examples/demo/workflow.yaml`
+  is `examples/demo.yaml`.
+- **The demo** is one workflow four ways in Rust (`as_term`, `as_term_v2`, `step_by_step`, `with_control_flow`) and once in
+  YAML: `(fix | give_up) >> approve`. `tests/demo.rs` plays all five three ways: approved, never reaching the bar
+  (blocked before the gate), a no at the gate (blocked).
+
 ### Changed: one `Workflow` type, one `.run()`, one word per concept (rework stage 3b)
 Rust and YAML say a workflow with the same words; the API before it is removed, not aliased.
 
@@ -47,7 +77,7 @@ Rust and YAML say a workflow with the same words; the API before it is removed, 
   missing file at `prompt`/`role_prompt`; `prompts.jsonl` names those keys.
 - **`before`/`after`** are the commands around an atom or a phase (were `pre`/`post`, too close to `precondition`/
   `postcondition`), in YAML and Rust (`.before(..)`, `.after(..)`).
-- **The demo**: `examples/demo.rs` and `examples/demo/workflow.yaml`, one agent atom `until "tests AND readability >= 80"`
+- **The demo**: `examples/demo.rs` and `examples/demo.yaml`, one agent atom `until "tests AND readability >= 80"`
   then a gate, with a scenario (`examples/demo/scenario.yaml`) and `tests/demo.rs`. The examples, `README.md`,
   `AGENTS.md`, `docs/RUST_API.md`, `docs/WORKFLOW_FILES.md`, `docs/GUIDE.md` and `docs/CONCEPTS.md` speak the new API; the
   names guard refuses the old one.

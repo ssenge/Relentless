@@ -47,25 +47,28 @@ workflow, so it can be named, imported, and combined again.
 
 | Atom | What it is |
 |---|---|
-| **agent** | an agent's work in a fresh session, held to its contract; its own fix **rounds** are bounded by `max` |
+| **task** | an agent's work in a fresh session, held to its contract; its own fix **rounds** are bounded by `max` |
 | **script** | a command run in the project; its last output line is its evaluation |
-| **gate** | a **human decision**: the run waits for an answer; a decision can send the work back to the atom that wrote the document |
+| **gate** | a **human decision**: the run waits for an answer; a no ends the run blocked (on the runner, a decision can send the work back to the atom that wrote the document) |
 | **condition** | a condition a human makes true outside the run (the run records it and goes on; its contract is still checked) |
 | **exam** | an examinee, a grader and a repairer, in rounds |
 | **skip** | a place kept in the order, not run (planned work) |
+| **block** | the run ends here, blocked, with a reason (what a workflow does when it can't go on) |
 
 ### Combinators
 
 | Combinator | Meaning |
 |---|---|
 | `seq` | the terms in order; with an `id` and a `name`, a phase; its `reads`, at the top, are what the workflow reads from outside |
-| `choice` | **ordered**: each term an attempt, tried first to last until one meets its condition (a cheap agent first, a stronger one when it fails) |
-| `until` | the term again and again until a condition holds, at most `max` times |
+| `choice` | "or else", **ordered**: each term an attempt, tried first to last until one is met (a cheap agent first, a stronger one when it fails) |
 | `when` | the term only when a condition holds (`otherwise`: another term) |
 | `par` | different terms at once, each as a lane in a worktree of its own |
 | `each` | the same term once per item of a list (at once with `lanes`) |
 | `attempt` | the term as one attempt: **kept** when `keep_if` holds, else **rolled back** |
 | `import` | an export of a module, with its variables (`with:`) and its slots filled |
+
+On any term, `until` (+ `max`): the term again and again until a condition holds, at most `max` times. In Rust, `>>` is
+`seq`, `|` is `choice` and `&` is `par`.
 
 Abort (`abort_if`) is the algebra's zero: a condition that ends the run, whatever else would have happened.
 
@@ -118,7 +121,7 @@ interpreters implement and the tests pin down.*
 ## 1. Loop Engineering: the loop is code, not a conversation
 
 A fresh session each cycle beats one long conversation, and the agent never decides it is done. The loop is plain code:
-it never hallucinates a decision. In the algebra it is `until(condition, agent)`.
+it never hallucinates a decision. In the algebra it is `task(prompt).until(condition)`.
 
 ## 2. Graph Engineering: a loop laps in a fixed order, a graph chooses
 

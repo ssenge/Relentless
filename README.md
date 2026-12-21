@@ -34,8 +34,8 @@ the special case; both are the same thing: a **term** of atoms and combinators.
 
 | | |
 |---|---|
-| **Atoms** | `agent` (an agent's work, with its own fix rounds) · `script` (a command) · `gate` (a human decision) · `condition` (made true by a human outside the run) · `exam` · `skip` |
-| **Combinators** | `seq` (in order) · `choice` (ordered tries until one holds) · `until` (again until a condition holds) · `when` (only if) · `par` (at once, in lanes) · `each` (once per item) · `attempt` (keep or roll back) · `import` (an export of a module) |
+| **Atoms** | `task` (an agent's work, with its own fix rounds) · `script` (a command) · `gate` (a human decision) · `condition` (made true by a human outside the run) · `exam` · `skip` · `block` (the run ends, with a reason) |
+| **Combinators** | `seq` (in order, Rust `>>`) · `choice` (or else: ordered tries until one holds, `\|`) · `par` (at once, in lanes, `&`) · `when` (only if) · `each` (once per item) · `attempt` (keep or roll back) · `import` (an export of a module); `until` + `max` on any of them (again until a condition holds) |
 | **Contract** | per atom: `precondition`, `postcondition`, `invariant`, and its frame: `reads`, `writes` |
 | **Conditions** | evaluator → evaluation (`met`, `value`, `rationale`) → condition: `"tests AND docs"`, `coverage >= 80` (its value), `over_budget` |
 
@@ -66,9 +66,9 @@ use relentless::prelude::*;
 
 #[relentless::main]
 fn main() -> Outcome {
-    let fix = agent("Fix add.py so that `python3 add.py` prints 3. Change only add.py.").id("fix");
-    match fix.until("tests").max(5).run() {
-        Err(Fatal::Unmet(_)) => block("add.py is still wrong after five rounds: a human is needed"),
+    let fix = task("Fix add.py so that `python3 add.py` prints 3. Change only add.py.").id("fix");
+    match fix.until(evaluator("tests")).max(5).run() {
+        Err(Fatal::Unmet(_)) => block("add.py is still wrong after five rounds: a human is needed").run(),
         done => done,
     }
 }
@@ -87,11 +87,11 @@ use relentless::prelude::*;
 #[relentless::main]
 fn main() -> Outcome {
     let try_fix = || {
-        agent("Fix add.py so that `python3 add.py` prints 3 by adding the numbers. Change only add.py.")
+        task("Fix add.py so that `python3 add.py` prints 3 by adding the numbers. Change only add.py.")
             .id("fix").postcondition("tests").postcondition("no_literal")
     };
     match (try_fix() | try_fix() | try_fix()).run() {
-        Err(Fatal::Unmet(_)) => block("none of three tries passed: a human is needed"),
+        Err(Fatal::Unmet(_)) => block("none of three tries passed: a human is needed").run(),
         done => done,
     }
 }
@@ -108,23 +108,32 @@ atoms: { worker: { prompt: "Fix add.py so that `python3 add.py` prints 3. Change
 abort_if: "over_iterations"
 workflow:
   until: "tests"
-  do: worker
+  seq: [worker]
 ```
 
 ```bash
 rlt run rlt/loop.yaml
 ```
 
-The demo, in both forms: an agent fixes `add.py` until the tests pass and it reads well, then a human approves
-(`examples/demo.rs`, `examples/demo/workflow.yaml`, no `roles`, no history, nothing but the workflow):
+The demo, in both forms: an agent fixes `add.py` until the tests pass and it reads well, at most three rounds, or else
+the run stops with a reason; then a human approves (`examples/demo.rs`, `examples/demo.yaml`; both find their prompt and
+evaluators in `examples/demo/`, the folder of their name). In Rust, a term: `>>` is "then", `|` is "or else", `&` is
+"both at once"; conditions are built from evaluators:
+
+```rust
+let (tests, readability) = (evaluator("tests"), evaluator("evaluators/readability.md"));
+let fix = task("prompts/fix.md").until(tests & readability.at_least(80)).max(3);
+let give_up = block("the fix did not reach the bar in three rounds");
+let approve = gate("Approve the change to add.py?");
+(fix | give_up) >> approve
+```
 
 ```yaml
 workflow:
   seq:
-  - until: "tests AND readability >= 80"
-    max: 3
-    do:
-      agent: { prompt: "prompts/fix.md", writes: ["add.py"] }
+  - choice:
+    - task: { prompt: prompts/fix.md, until: "tests AND readability >= 80", max: 3 }
+    - block: "the fix did not reach the bar in three rounds"
   - gate: { question: "Approve the change to add.py?" }
 ```
 
@@ -139,7 +148,7 @@ workflow:
   - id: build
     name: Build
     seq:
-    - agent:
+    - task:
         id: fix
         name: Fix add.py
         postcondition: [evaluators/tests.sh]
