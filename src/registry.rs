@@ -5,15 +5,11 @@ use anyhow::Result;
 use crate::core::config::RelentlessConfig;
 use crate::plugin::{Bootstrap, End, Flow, Handler, PreStart};
 use crate::context::LoopState;
-use crate::features::state::RLTScratch;
 
 /// Dispatch one hook point's handlers in order, honoring `Flow`. A handler's hard `Err` bubbles out
 /// (it is NOT a `RunOutcome` — e.g. `evaluations::append`, or the worker-broken guard). §3.1.
 pub fn run_hook(hooks: &[Box<dyn Handler>], st: &mut LoopState) -> Result<Option<End>> {
     for h in hooks {
-        if st.scratch.get::<RLTScratch>().stage_only && !h.runs_on_skip() {
-            continue;
-        }
         match h.run(st)? {
             Flow::Continue => {}
             Flow::SkipSession => return Ok(Some(End::NextSession)),
@@ -26,7 +22,7 @@ pub fn run_hook(hooks: &[Box<dyn Handler>], st: &mut LoopState) -> Result<Option
 /// A HIGH-LEVEL feature hook: one named registry entry composing several ordered sub-atoms (each its
 /// own small `Handler`). The registry reads as the loop's lifecycle (Inject / Run / Verify / Attempt /
 /// Finalize …) while each atom stays a focused unit. It dispatches its atoms with the SAME `run_hook`
-/// semantics (Flow, `runs_on_skip`), so grouping changes NOTHING about behavior — it is the flat
+/// semantics (Flow), so grouping changes NOTHING about behavior — it is the flat
 /// handler list, nested one level. This is what keeps the registry readable without micro-task soup.
 struct Feature {
     name: &'static str,
@@ -116,19 +112,15 @@ impl Lifecycle {
                 Box::new(crate::features::evaluate::FloorFold),
                 Box::new(crate::features::backoff::RateLimitBackoff),
                 Box::new(crate::features::evaluate::GitAutoCommit),
-                Box::new(crate::features::evaluate::SnapshotGoals),
                 Box::new(crate::features::evaluate::StageSpan),
-                Box::new(crate::features::evaluate::StageMerge),
-                Box::new(crate::features::evaluate::RunEvaluators),
             ],
         ));
         l.on_attempt.push(feature(
             "Attempt",
             vec![
                 Box::new(crate::features::attempt::CeilingPoisonGuard),
-                Box::new(crate::features::attempt::AttemptKeepRollback),
-                // LAST: a rollback rewrites `res` above, so notifying earlier would flag work the
-                // attempt just discarded. Non-terminal — it never changes the run's outcome.
+                Box::new(crate::features::attempt::AttemptPhase),
+                // non-terminal — it never changes the run's outcome
                 Box::new(crate::features::notify::NotifyOnStuck),
             ],
         ));

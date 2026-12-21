@@ -70,7 +70,10 @@ impl Exec {
             Workflow::Each { .. } => self.each(w, item),
             Workflow::Import(imp) => self.import(imp, item),
             Workflow::Block(reason) => Err(Fatal::Blocked(reason.clone())),
-            Workflow::Direct(f) => direct(f),
+            Workflow::Direct(f) => {
+                self.ran.set(self.ran.get() + 1);
+                direct(f)
+            }
             atom => self.atom(atom, item),
         }
     }
@@ -123,30 +126,41 @@ impl Exec {
         Ok(true)
     }
 
-    /// The body, then again while `c` does not hold after it, at most `max` times in all (none: until it holds or a
-    /// ceiling ends the run). A body that ends unmet goes round again; past its `max` it gives up: unmet
-    /// (`Fatal::Unmet`), which a `choice` or an `attempt` takes as a failed try and anything else passes on. (A run
-    /// whose goal holds already does not start: its first evaluation, before any session, ends it.)
+    /// `until(c, A) = (¬c·A)*·c`: `c` is asked first; while it does not hold, the body runs and `c` is asked again. `max`
+    /// bounds the body's runs: past `max` runs with `c` still not holding the `until` fails (`Fatal::Unmet`), which a
+    /// `choice` or an `attempt` takes as a failed try and anything else passes on. A body that ends unmet goes round
+    /// again. (The run's goal is asked at launch with the run's other evaluators: a run whose goal holds does not start.)
     fn until(&self, c: &Condition, body: &Workflow, max: Option<u32>, item: Option<&Item>) -> Result<bool, Fatal> {
         let mut done = 0;
         // the run's goal is asked after every session with the run's other evaluators: a pass that ran one reads that
         let goal = self.goal() == Some(c.as_str());
+        let mut sessions = None;
+        // the run's launch evaluation comes first: a goal that holds already ends the run before its body
+        self.relentless().start()?;
         loop {
+            // before the run's `--from` nothing is asked: the body runs (skipping) until the run comes to it
+            if self.began() {
+                let read = (goal && sessions.is_none_or(|n| self.sessions() > n)).then(|| self.goal_holds()).flatten();
+                if read.map_or_else(|| self.holds(c.as_str(), true), Ok)? {
+                    return Ok(true);
+                }
+                if let Some(m) = max.filter(|m| done >= *m) {
+                    return Err(Fatal::Unmet(format!("`until: {}` exhausted `max: {m}` without holding", c.as_str())));
+                }
+            }
             self.check_limits()?;
-            let sessions = self.sessions();
-            // a body that ends unmet goes round again; an inner `until` past its `max` gave up, and ends this one too
+            sessions = Some(self.sessions());
+            let ran = self.ran.get();
+            // an inner `until` past its `max` gave up, and ends this one too
             self.term(body, item)?;
             done += 1;
-            // before the run's `--from` nothing ran: the repetition is the earlier run's, which stands
+            // a body that ran no atom changed nothing: asking again would ask forever
+            if self.ran.get() == ran && self.began() && !self.holds(c.as_str(), true)? {
+                return Err(Fatal::Unmet(format!("`until: {}` cannot come to hold: its body ran nothing", c.as_str())));
+            }
+            // the repetition before the run's `--from` is the earlier run's, which stands
             if !self.began() {
                 return Ok(true);
-            }
-            let read = (goal && self.sessions() > sessions).then(|| self.goal_holds()).flatten();
-            if read.map_or_else(|| self.holds(c.as_str(), true), Ok)? {
-                return Ok(true);
-            }
-            if let Some(m) = max.filter(|m| done >= *m) {
-                return Err(Fatal::Unmet(format!("`until: {}` exhausted `max: {m}` without holding", c.as_str())));
             }
         }
     }
@@ -308,6 +322,7 @@ impl Exec {
     /// span decides it), else a failure.
     pub(super) fn run_node(&self, n: &Node, item: Option<&Item>) -> Result<bool, Fatal> {
         self.number_in(n);
+        self.ran.set(self.ran.get() + 1);
         // the run's ceilings (`limits:`, an operator's stop) before every atom
         self.check_limits()?;
         let (before, sessions) = (crate::workflow::uncommitted(&self.project), self.sessions());
@@ -335,7 +350,7 @@ impl Exec {
         self.shared.settings.learn(&n.id, n.settings.as_ref());
         let phase = super::format::Phase { id: listing::WORKFLOW.into(), name: listing::WORKFLOW.into(), before: vec![], after: vec![],
                                            meta: None, nodes: vec![n.clone()] };
-        let program = super::format::Program { phases: vec![phase], ..self.shared.spec.clone() };
+        let program = super::format::WorkflowSpec { phases: vec![phase], ..self.shared.spec.clone() };
         self.list.borrow_mut().extend(super::number::number(&program));
     }
 

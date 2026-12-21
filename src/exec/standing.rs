@@ -28,7 +28,7 @@ pub enum Text {
 }
 
 impl Text {
-    /// The file the text names (relative to the process's folder).
+    /// The file the text names (relative to the workflow's folder).
     pub fn file(&self) -> &str {
         match self {
             Text::File(f) | Text::Append { append: f } => f,

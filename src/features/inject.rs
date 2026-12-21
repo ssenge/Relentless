@@ -12,10 +12,6 @@ use crate::session::{keeps_memory, RLTScratch, RLTState, Flow, Handler, LoopStat
 pub struct BusDrain;
 impl Handler for BusDrain {
     fn run(&self, ctx: &mut LoopState) -> Result<Flow> {
-        // a fork of a driver's run: the commands the operator sent the run are sent on to every fork first
-        if let Some((lane, _)) = &ctx.lane {
-            lane.pump();
-        }
         let cmds = match &ctx.bus {
             Some(bus) => bus.drain(),
             None => Vec::new(),
@@ -49,9 +45,8 @@ impl Handler for BusDrain {
                 }
                 Command::Pause => {
                     eprintln!("  [bus] pause → waiting for resume/stop…");
-                    let lane = ctx.lane.as_ref().map(|(lane, _)| lane.clone());
                     let stopped = match &ctx.bus {
-                        Some(bus) => wait_for_resume(bus, &|| lane.iter().for_each(|l| l.pump())),
+                        Some(bus) => wait_for_resume(bus),
                         None => None,
                     };
                     if let Some(reason) = stopped {
@@ -128,8 +123,6 @@ fn announce(ctx: &mut LoopState, step: ResolvedAtom) {
         up / 3600,
         (up % 3600) / 60,
     );
-    // stage_only into the channel BEFORE cur_atom is moved (later hooks read the channel).
-    ctx.scratch.get::<RLTScratch>().stage_only = step.stage_only;
     ctx.cur_atom = Some(step);
 }
 

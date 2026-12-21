@@ -1,17 +1,17 @@
-//! Attempt feature: the on_attempt keep/rollback plugins (ceiling-poison guard + verified merge keep/rollback).
+//! Attempt feature: the on_attempt plugins (the ceiling-poison guard, the Attempt phase) and the keep/rollback body the
+//! run's attempt calls.
 
 use anyhow::Result;
 
 use crate::session::{RLTState, RLTScratch, Flow, Handler, LoopState, LifecycleEvent, RunOutcome, indent};
-use crate::core::engine::{CycleResult, GoalRuntime};
+use crate::core::engine::GoalRuntime;
 use crate::core::model::Evaluation;
 use crate::core::ratchet::{AttemptDecision, RatchetRegression};
 use crate::core::evaluations::Outcome;
 use crate::git::StagedSession;
 
-/// FIRST on on_attempt: a skip-atom ceiling halt (nothing staged, no evaluations) stops the run WITHOUT the
-/// session-end work — and crucially WITHOUT `emit(Attempt)`, so the poison path never publishes a Attempt
-/// phase (R10). Emits nothing; reads scratch by ref (leaves `res`/`staged` for AttemptKeepRollback).
+/// FIRST on on_attempt: a ceiling halt with nothing evaluated stops the run WITHOUT the session-end work — and
+/// WITHOUT `emit(Attempt)`, so the poison path never publishes an Attempt phase (R10).
 pub struct CeilingPoisonGuard;
 impl Handler for CeilingPoisonGuard {
     // ponytail: this `Flow::Stop` short-circuits the rest of on_attempt, so `NotifyOnStuck` never runs
@@ -20,14 +20,8 @@ impl Handler for CeilingPoisonGuard {
     // evaluators at all cannot express a notify condition worth delivering. Upgrade path if a real run
     // ever lands here: `notify::halt_ping(ctx, res.halt_reason.as_deref())` before the Stop.
     fn run(&self, ctx: &mut LoopState) -> Result<Flow> {
-        let sc = ctx.scratch.get::<RLTScratch>();
-        let res = sc.res.as_ref().expect("an on_evaluate handler set scratch.res");
-        if sc.stage_only
-            && res.halt
-            && sc.staged.is_none()
-            && res.fresh_evaluations.is_empty()
-            && res.deltas.is_empty()
-        {
+        let res = ctx.scratch.get::<RLTScratch>().res.as_ref().expect("an on_evaluate handler set scratch.res");
+        if res.halt && res.fresh_evaluations.is_empty() && res.deltas.is_empty() {
             return Ok(Flow::Stop(RunOutcome::Halt));
         }
         Ok(Flow::Continue)
@@ -37,105 +31,20 @@ impl Handler for CeilingPoisonGuard {
     }
 }
 
-/// Keep / roll back the verified merge. `emit(Attempt)` is its FIRST line (fires for skip + verified; the
-/// poison path never reaches here, so it stays Attempt-free — R10). Runs on skip atoms too (an internal
-/// `if stage_only` guard makes the keep/rollback a no-op there — a skip atom emits Attempt but merges
-/// nothing). On a rollback it REWRITES `scratch.res` and sets `scratch.rolled_back`. The
-/// `evaluations::append` `?` is a HARD disk Err that bubbles out of `run()` (R7) — NOT a clean Halt.
-///
-/// The decision itself lives in [`keep_or_rollback`], because the Rust driver's `attempt()` makes the
-/// same one and this handler is a NO-OP on that path (every driver atom is `stage_only`, so the
-/// guard above returns first).
-pub struct AttemptKeepRollback;
-impl Handler for AttemptKeepRollback {
+/// The session's Attempt phase, for the dashboard: the keep or roll-back itself is the run's ([`keep_or_rollback`],
+/// from `Relentless::attempt`), once the atom's own checks are done.
+pub struct AttemptPhase;
+impl Handler for AttemptPhase {
     fn run(&self, ctx: &mut LoopState) -> Result<Flow> {
         ctx.emit(LifecycleEvent::Attempt);
-        if ctx.scratch.get::<RLTScratch>().stage_only {
-            return Ok(Flow::Continue); // a skip step: the span was staged in EVALUATE; nothing to attempt.
-        }
-        let mut res = ctx.scratch.get::<RLTScratch>().res.take().expect("an on_evaluate handler set scratch.res");
-        let staged = ctx.scratch.get::<RLTScratch>().staged.take();
-        let pre_cycle_goals = std::mem::take(&mut ctx.scratch.get::<RLTScratch>().pre_cycle_goals);
-
-        // the regression attempt: a DoD-set evaluator MET before (durable, §5.7) that now fails. Scope to
-        // the DoD-set exactly as `any_regressed`/`count_regressed` do (stop.rs `scope` →
-        // `g.in_dod`). A run-set-only control evaluator like `stalled` is DESIGNED to flip met→unmet —
-        // that flip is the very signal that fired `reconsider` — so counting its flip as a
-        // regression would roll back the work that escaped the stall (and, because rolled-back rows
-        // never land, livelock the loop). §5.7 protects the DoD-set; an evaluator named only in an `if`
-        // condition is not in it. An evaluator in the DoD-set only through a `until` GROUP is verified
-        // with its group, net (`core::groups`): a swap inside a k-of-n group is not a regression.
-        //
-        // ⚠ This is exactly the half the DRIVER path spells differently (BUILD.md §3.5 item 5:
-        // every evaluator asked since the last attempt, no DoD scope), which is why it lives HERE and not
-        // in the shared body below.
-        let is_staged = matches!(staged, Some((_, StagedSession::Staged)));
-        let progress = if is_staged {
-            let landed = crate::core::evaluations::landed_met(&ctx.dir);
-            let eng = &ctx.eng;
-            crate::core::groups::assess(
-                &res.fresh_evaluations,
-                &landed,
-                |n| eng.evaluators.iter().any(|g| g.in_dod && g.name == n) && !eng.groups.group_only(n),
-                &eng.groups.attempted_members(),
-            )
-        } else {
-            crate::core::groups::Progress::default()
-        };
-        // the numeric half: a ratcheted value that moved the wrong way beyond its tolerance. Only a
-        // staged merge is held to it — a no-change session graded base itself.
-        let ratchet = if is_staged { ctx.eng.attempt.check(&res.fresh_evaluations) } else { Vec::new() };
-        let improved = progress.improved || !ctx.eng.attempt.improved(&res.fresh_evaluations).is_empty();
-        // the DoD-set, scoped exactly as the boolean rule above: a detector flipping is not a state.
-        let signature = crate::core::ratchet::signature(
-            &res.fresh_evaluations,
-            |n| ctx.eng.evaluators.iter().any(|g| g.in_dod && g.name == n),
-            &ratchet,
-        );
-        let rejected = None;
-        let verified = Verified {
-            fresh: &res.fresh_evaluations,
-            regressed: progress.regressed || !ratchet.is_empty(),
-            improved,
-            ratchet,
-            signature,
-            rejected,
-        };
-
-        let attempted = keep_or_rollback(ctx, staged.as_ref(), verified, &pre_cycle_goals)?;
-        let rs = ctx.run_state();
-        if attempted == Attempted::Merged {
-            // the evaluations stand, but the ATTEMPT just moved its own state (the rollback streak, the
-            // ratchet references, the oscillation history), so the terms that read it are re-read.
-            ctx.eng.reevaluate(&rs, &mut res);
-        } else {
-            // nothing landed: the verified evaluations describe base, not a merge, so re-derive the
-            // conditions against RESTORED base truth. `NotifyOnStuck` runs after this handler, so it
-            // flags what was kept, never what was rolled back.
-            let recomputed = ctx.eng.conditions_only(&rs);
-            res = CycleResult {
-                stop: recomputed.stop,
-                halt: recomputed.halt,
-                halt_reason: recomputed.halt_reason,
-                notify: recomputed.notify,
-                deltas: Vec::new(),
-                fresh_evaluations: Vec::new(),
-                evaluator_usage: Vec::new(),
-            };
-        }
-        ctx.scratch.get::<RLTScratch>().res = Some(res);
-        ctx.scratch.get::<RLTScratch>().rolled_back = matches!(attempted, Attempted::RolledBack | Attempted::NoImprovement);
-        ctx.scratch.get::<RLTScratch>().no_improvement = attempted == Attempted::NoImprovement;
         Ok(Flow::Continue)
     }
     fn name(&self) -> &'static str {
-        "AttemptKeepRollback"
+        "AttemptPhase"
     }
 }
 
-/// What the caller verified about the span, handed to [`keep_or_rollback`]. Each path computes it its
-/// own way (DoD-scoped on the YAML path, every evaluator asked on the driver path); the body that acts
-/// on it is shared.
+/// What the caller verified about the span, handed to [`keep_or_rollback`].
 pub(crate) struct Verified<'a> {
     /// the evaluations the attempt decides on (and appends to `evaluations.jsonl`).
     pub fresh: &'a [(String, Evaluation)],
@@ -171,18 +80,9 @@ pub(crate) enum Attempted {
 
 /// The keep / roll-back BODY: the git finalization, the `evaluations.jsonl` row and the span teardown.
 ///
-/// ⚠ **Two call sites, not one lifted out.** [`AttemptKeepRollback`] runs it on the YAML path; on the
-/// driver path every atom is `stage_only`, so that handler returns at its guard and never gets
-/// here, and [`crate::driver::Relentless::attempt`] calls this directly instead. Keeping the body inline in
-/// the handler would have left the driver free to grow a second, drifting copy of the one decision
-/// in the loop that can lose the worker's commits.
-///
-/// What the two callers do NOT share stays outside: what counts as a regression (DoD-scoped on the
-/// YAML path, every evaluator asked since the last attempt on the driver path) is computed by the caller
-/// and passed in as `regressed`, and the YAML path's `scratch.res` rewrite happens on the way out.
-/// The `keep` DECISION is shared, because `ctx.gate_regressions` carries both paths' policy —
-/// `sequence.gate_regressions` from YAML, `OnRegression::Rollback` from the builder — and
-/// `cfg.sequence.merge_requires_improvement` the improvement rule, set by either.
+/// Called by [`crate::driver::Relentless::attempt`], which computes what counts as a regression and passes it in as
+/// `regressed`. `ctx.gate_regressions` carries the policy (`sequence.gate_regressions` from a file,
+/// `OnRegression::Rollback` from the builder) and `cfg.sequence.merge_requires_improvement` the improvement rule.
 pub(crate) fn keep_or_rollback(
     ctx: &mut LoopState,
     staged: Option<&(String, StagedSession)>,

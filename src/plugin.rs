@@ -105,11 +105,6 @@ impl Extensions {
 
 pub trait Handler: Send + Sync {
     fn run(&self, ctx: &mut LoopState) -> Result<Flow>;
-    /// Whether this handler runs on a `stage_only` atom. Default yes; the verified-merge handlers
-    /// override to `false` so a skip atom bypasses them (mirrors the old `if !skip`).
-    fn runs_on_skip(&self) -> bool {
-        true
-    }
     /// Fire a CONTEXT-FREE (run-level) hook — `on_start` before the loop state exists, `on_stop` at
     /// teardown. Default no-op; `ShellHook` overrides. This is what lets `on_start`/`on_stop` live in
     /// the SAME registry as every other hook without needing `&mut LoopState`.
@@ -137,7 +132,7 @@ pub struct Bootstrap<'a> {
     /// precondition: a dirty tree is DISCARDED loudly instead of refusing to start (BUILD.md §3.9
     /// rule 2). A power cut mid-worker leaves uncommitted tracked changes by construction —
     /// `GitAutoCommit` only commits *after* a session — so refusing would make the flagship resume
-    /// scenario the one scenario that cannot start. Always `false` on the YAML path, which has no
+    /// scenario the one scenario that cannot start. Always `false` in a file's run, which has no
     /// resume.
     pub resume: bool,
     pub iso_base: Option<String>,

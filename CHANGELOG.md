@@ -31,9 +31,13 @@ lowering onto them (`term::to_loop`, `term::to_runner`, `term::loop_config`, `te
   `notify_if` and the run's invariant (the run-set, after the session, before its attempt); the run ends met (exit 0) when
   it holds after an atom (its work kept), and does not start when it holds at launch. The run's invariant is the run's
   (no longer merged into every atom); an atom's own `invariant` is checked after it.
-- **`until` runs its body first**, then the condition (was: the condition first on the interpreter); a body that ends
-  unmet goes round again; past its `max` it gives up (`Fatal::Unmet`, "`until: C` exhausted `max: N` without holding"),
-  which a `choice`/`attempt` takes as a failed try and anything else passes on (the run ends unmet, exit 3).
+- **`until` follows the algebra: `until(c, A) = (¬c·A)*·c`**, on every node, in Rust (`.until()`), in a file (`until:`)
+  and as the run's goal. The condition is asked first: when it holds, the body does not run; otherwise the body runs and
+  the condition is asked again (was: the body first on the loop engine and the runner). `max` bounds the body's runs;
+  after `max` runs with the condition still not holding the `until` fails (`Fatal::Unmet`, "`until: C` exhausted `max: N`
+  without holding"), which a `choice`/`attempt` takes as a failed try and anything else passes on (the run ends unmet,
+  exit 3). A body that ends unmet goes round again; an unbounded `until` whose body ran no atom while its condition does
+  not hold fails at once ("`until: C` cannot come to hold: its body ran nothing") instead of asking forever.
 - **Unmet atoms.** An atom unmet where a `choice`, `until` or `attempt` takes it is unmet (`Ok(false)`): its session's work
   rolled back, what it left uncommitted taken back; anywhere else a failure the repair takes, else the run halts. A
   `when` condition is an expression or a command (its first word a script); a `choice` of tasks sharing one `id` is one
@@ -60,6 +64,17 @@ lowering onto them (`term::to_loop`, `term::to_runner`, `term::loop_config`, `te
 - `rlt check` reports a file's run settings, its atoms and its term in one list (stderr) and one evaluation line
   (stdout); `--json` prints the report document. At `rlt run` the term's own check is printed as warnings.
   `tests/names.rs` holds the engines' words out of what ships.
+- **Removed with them:** the pipeline's verified-merge handlers (`StageMerge`, `RunEvaluators` as a handler,
+  `AttemptKeepRollback`, `SnapshotGoals`) and `Handler::runs_on_skip` (every session stages; the run-set's evaluation is
+  `features::evaluate::run_set`, the keep/rollback `Relentless::attempt`'s), `ResolvedAtom::stage_only`, the scratch's
+  `stage_only`/`staged`/`rolled_back`/`no_improvement`/`pre_cycle_goals`, `RunHandle::finish_error`. `exec::format::Program`
+  is `WorkflowSpec`. The banner reads `Relentless — project <name>` for every run; a run's `start` record says
+  `workflow commit <sha>` (or `workflow folder not in git`).
+- **Parallel work is lanes only.** The facade's forks are removed: `Relentless::fork`, `Relentless::merge`, `fork_seed`,
+  `Fatal::Conflict`, the `fork`/`merge`/`settled` call records, the forks' shared services (bus pump, root inbox, saved
+  spend under `rlt/private/forks/`), `LaneState::Discarded`, `examples/forks.rs`, `tests/forks.rs` and the `rayon`
+  dev-dependency. A Rust `par` (`a & b`) and an `each` with lanes run on the worktree lanes, as in a file; there is no
+  "keep one, discard the rest" ending.
 
 ### Changed: `task`, `block`, typed conditions, `&`, `until` on any node (rework stage 3c)
 The demo (`examples/demo.rs`, `examples/demo.yaml`) as the human accepted it; the forms before are removed, not aliased.

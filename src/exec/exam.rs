@@ -116,7 +116,7 @@ impl Exec {
     /// The grader: a rubric evaluator on the critic role, with the atom's critic settings.
     fn grader(&self, ctx: &Ctx) -> Result<Evaluator, Fatal> {
         let s = self.rendered(ctx, self.settings.for_atom(&ctx.key, ctx.id()))?;
-        let roles = self.roles.as_ref().ok_or_else(|| anyhow!("{}: an exam needs the process's `roles`", ctx.label))?;
+        let roles = self.roles.as_ref().ok_or_else(|| anyhow!("{}: an exam needs the workflow's `roles`", ctx.label))?;
         let rubric = self.home.join(ctx.step.grader.as_deref().unwrap_or_default());
         Ok(s.critic_of(roles.evaluator("critic", &format!("{}-grader", ctx.key), rubric))?)
     }
@@ -166,7 +166,7 @@ impl Exec {
     /// worker settings.
     fn worker_of(&self, ctx: &Ctx, role: &str, w: Option<&Worker>) -> Result<crate::driver::Atom, Fatal> {
         let w = w.ok_or_else(|| anyhow!("{}: an exam needs `{role}`", ctx.label))?;
-        let roles = self.roles.as_ref().ok_or_else(|| anyhow!("{}: an exam needs the process's `roles`", ctx.label))?;
+        let roles = self.roles.as_ref().ok_or_else(|| anyhow!("{}: an exam needs the workflow's `roles`", ctx.label))?;
         let s = self.rendered(ctx, self.settings.for_atom(&ctx.key, ctx.id()))?;
         let mut step = roles.atom("worker", &format!("{}-{role}", ctx.key), self.home.join(&w.prompt).display().to_string())
             .write_deny(self.deny_globs(ctx, &ctx.step.deny)?).write_deny(self.deny_globs(ctx, &w.deny)?);

@@ -306,10 +306,10 @@ fn an_observed_evaluation_reads_met_and_keeps_what_was_said() {
 
 /// The marks of a workflow file's check, in each of its shapes; a plain command has none.
 #[test]
-fn a_process_check_can_be_observed_or_inline() {
+fn a_workflow_check_can_be_observed_or_inline() {
     use relentless::core::model::Inline;
-    use relentless::exec::format::Program;
-    let p = Program::parse(
+    use relentless::exec::format::WorkflowSpec;
+    let p = WorkflowSpec::parse(
         "workflow: { seq: [{ id: p, seq: [{ task: { id: s, postcondition: [{ run: x.sh, observe: true }, \
          { evaluator: t, inline: { max_blocks: 2 } }, { evaluator: u, inline: true }, y.sh] } }] }] }\n",
     )
@@ -321,7 +321,7 @@ fn a_process_check_can_be_observed_or_inline() {
 
 /// `rlt check` refuses a check that is both, and an inline evaluator on a template evaluator (a closure of rlt's own process).
 #[test]
-fn rlt_process_check_refuses_what_a_check_cannot_be() {
+fn rlt_workflow_check_refuses_what_a_check_cannot_be() {
     let d = tempfile::tempdir().unwrap();
     let file = d.path().join("process.yaml");
     std::fs::write(

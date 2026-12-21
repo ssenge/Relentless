@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use crate::exec::gate::decisions_file;
 use crate::exec::commands::absolutize_in;
-use crate::exec::format::{Kind, Program, Node, UiSpec};
+use crate::exec::format::{Kind, WorkflowSpec, Node, UiSpec};
 use crate::exec::{number::number, template};
 
 /// A refusal: its HTTP status and why.
@@ -126,8 +126,8 @@ fn summary(project: &Path) -> Value {
 }
 
 /// The workflow file, parsed.
-fn spec(file: &Path) -> anyhow::Result<Program> {
-    Program::load(file).map_err(|e| anyhow::anyhow!("{}: {e}", file.display()))
+fn spec(file: &Path) -> anyhow::Result<WorkflowSpec> {
+    WorkflowSpec::load(file).map_err(|e| anyhow::anyhow!("{}: {e}", file.display()))
 }
 
 /// `start` (a fresh run), `resume` or `stop` the run of `project` under `process`.

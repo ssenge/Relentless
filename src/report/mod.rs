@@ -191,7 +191,7 @@ pub struct Time {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct EvaluatorEntry {
     pub last: Option<EvaluationView>,
-    /// `null` on the driver path, which has no baseline pass (its evaluators are lazy).
+    /// `null` in a program's run, which has no baseline pass (its evaluators are lazy).
     pub baseline: Option<EvaluationView>,
     /// `null` for an evaluator that is not ratcheted.
     pub ratchet: Option<RatchetView>,

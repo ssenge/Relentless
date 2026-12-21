@@ -4,7 +4,7 @@
 
 use serde_json::json;
 
-use super::format::{Kind, Program, Node};
+use super::format::{Kind, WorkflowSpec, Node};
 
 /// One numbered step of the program: an atom at its position.
 #[derive(Debug, Clone)]
@@ -59,10 +59,10 @@ impl Numbered {
 }
 
 /// Every atom in order: an `each` first, then its children.
-pub fn number(process: &Program) -> Vec<Numbered> {
+pub fn number(spec: &WorkflowSpec) -> Vec<Numbered> {
     let mut out = Vec::new();
     let mut cps = 0;
-    for (i, phase) in process.phases.iter().enumerate() {
+    for (i, phase) in spec.phases.iter().enumerate() {
         let mut k = 0;
         for step in &phase.nodes {
             add(&mut out, step, (i + 1, &phase.id, &phase.name), &mut k, &mut cps, None);
@@ -128,15 +128,15 @@ fn closest(list: &[Numbered], text: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn process() -> Program {
-        Program::parse("workflow: { seq: [{ id: one, name: One, seq: [{ condition: { id: a, name: Alpha } }, { script: { id: b, name: Beta, run: x } }, { gate: { id: cp-b, name: B approved, prepare: p, doc: d.md, question: q } }] }, { id: two, name: Two, seq: [{ each: { file: plan.yaml }, id: units, name: Units, do: { seq: [{ task: { id: build, name: Build } }, { script: { id: merge, name: Merge, run: m } }] } }, { skip: { id: later, name: Later } }, { gate: { id: cp-later, name: Later approved, prepare: p, doc: d2.md, question: q } }] }] }\n").unwrap()
+    fn spec() -> WorkflowSpec {
+        WorkflowSpec::parse("workflow: { seq: [{ id: one, name: One, seq: [{ condition: { id: a, name: Alpha } }, { script: { id: b, name: Beta, run: x } }, { gate: { id: cp-b, name: B approved, prepare: p, doc: d.md, question: q } }] }, { id: two, name: Two, seq: [{ each: { file: plan.yaml }, id: units, name: Units, do: { seq: [{ task: { id: build, name: Build } }, { script: { id: merge, name: Merge, run: m } }] } }, { skip: { id: later, name: Later } }, { gate: { id: cp-later, name: Later approved, prepare: p, doc: d2.md, question: q } }] }] }\n").unwrap()
     }
 
     /// Phases and atoms count from 1; an `each` takes no number and its children count in its place; gates
     /// are named by their place among the gates.
     #[test]
     fn numbers_and_gate_names_come_from_position() {
-        let list = number(&process());
+        let list = number(&spec());
         let labels: Vec<Option<String>> = list.iter().map(Numbered::label).collect();
         assert_eq!(labels, [Some("1.1 Alpha".into()), Some("1.2 Beta".into()), Some("1.3 G1 B approved".into()),
                             None, Some("2.1 Build".into()), Some("2.2 Merge".into()), Some("2.3 Later".into()),
@@ -149,7 +149,7 @@ mod tests {
     /// `--from` takes an id, a number, an instance key or an instance's number; anything else names the closest ids.
     #[test]
     fn an_atom_is_named_by_id_number_or_instance() {
-        let list = number(&process());
+        let list = number(&spec());
         let to = |t: &str| resolve(&list, t);
         assert_eq!((to("b").unwrap(), to("1.2").unwrap(), to("2.2").unwrap()), ("b".into(), "b".into(), "merge".into()));
         assert_eq!(to("build-U1").unwrap(), "build-U1");

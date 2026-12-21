@@ -1,5 +1,5 @@
 //! The interior mutability of a `Relentless`, with the interface of `RefCell`/`Cell` and the thread safety of a lock: an
-//! instance is `Send + Sync`, so a driver can hold forks of it in any Rust parallelism.
+//! instance is `Send + Sync`, so a lane's instance can be built on one thread and run on another.
 //!
 //! Only one thread works on an instance at a time (`Relentless::enter` panics for a second one), so a lock is never
 //! contended; it is there for the compiler's sake. As with `RefCell`, a `borrow_mut` that overlaps another borrow of the

@@ -1,5 +1,5 @@
-//! Hooks (A-37): lists of scripts that run before and after every atom and every phase, the process's
-//! (`run.hooks.process`, paths relative to the process home) and the project's (`run.hooks.project`, paths relative
+//! Hooks (A-37): lists of scripts that run before and after every atom and every phase, the workflow's
+//! (`run.hooks.process`, paths relative to the workflow's folder) and the project's (`run.hooks.project`, paths relative
 //! to the project, which an agent may add to). A hook reads files and prints an evaluation; its evaluation goes to the run
 //! record. Per atom by its id (an `each`'s child: for every instance), per phase by its id.
 
@@ -85,13 +85,13 @@ pub fn evaluator_names(path: &Path) -> Vec<String> {
 }
 
 /// A hooks file, or none when it doesn't exist or doesn't parse (a broken project file is reported by the
-/// parse hook, never a reason to skip the process's).
+/// parse hook, never a reason to skip the workflow's).
 pub fn read(path: &Path) -> File {
     std::fs::read_to_string(path).ok().and_then(|t| serde_yaml::from_str(&t).ok()).unwrap_or_default()
 }
 
-/// The hook commands of `scope` (`when`): the process's, then the project's, each with its script made absolute.
-pub fn commands(process: (&File, &Path), project: (&File, &Path), scope: &Scope, when: When) -> Vec<String> {
+/// The hook commands of `scope` (`when`): the workflow's, then the project's, each with its script made absolute.
+pub fn commands(workflow: (&File, &Path), project: (&File, &Path), scope: &Scope, when: When) -> Vec<String> {
     let pick = |l: &Lists| -> Vec<String> {
         let entries = if when == When::Before { &l.before } else { &l.after };
         entries.iter().map(Entry::text).collect()
@@ -109,7 +109,7 @@ pub fn commands(process: (&File, &Path), project: (&File, &Path), scope: &Scope,
         true => entry.to_string(),
         false => format!("{}/{}", base.display(), entry.trim()),
     };
-    of(process.0).iter().map(|e| absolute(process.1, e)).chain(of(project.0).iter().map(|e| absolute(project.1, e))).collect()
+    of(workflow.0).iter().map(|e| absolute(workflow.1, e)).chain(of(project.0).iter().map(|e| absolute(project.1, e))).collect()
 }
 
 /// A hook's short name: its script's file stem and arguments.
@@ -159,31 +159,31 @@ mod tests {
         serde_yaml::from_str(text).unwrap()
     }
 
-    /// The process's hooks come first, then the project's; an atom's own list adds to every atom's; an instance
+    /// The workflow's hooks come first, then the project's; an atom's own list adds to every atom's; an instance
     /// of an `each`'s child takes its child's.
     #[test]
-    fn an_atoms_hooks_are_the_processs_then_the_projects() {
-        let process = file("step: { after: [evaluators/parses.py] }\nsteps:\n  build: { after: [evaluators/own.py x] }\nphases:\n  verify: { before: [evaluators/secrets.py] }\n");
+    fn an_atoms_hooks_are_the_workflows_then_the_projects() {
+        let workflow = file("step: { after: [evaluators/parses.py] }\nsteps:\n  build: { after: [evaluators/own.py x] }\nphases:\n  verify: { before: [evaluators/secrets.py] }\n");
         let project = file("steps:\n  build: { after: [hooks/own.sh x] }\n");
         let (home, dir) = (Path::new("/home"), Path::new("/proj"));
-        let after = commands((&process, home), (&project, dir), &Scope::Node { key: "build-U1", id: "build" }, When::After);
+        let after = commands((&workflow, home), (&project, dir), &Scope::Node { key: "build-U1", id: "build" }, When::After);
         assert_eq!(after, ["/home/evaluators/parses.py", "/home/evaluators/own.py x", "/proj/hooks/own.sh x"]);
         assert_eq!(label(&after[2]), "own x");
-        let phase = commands((&process, home), (&project, dir), &Scope::Phase("verify"), When::Before);
+        let phase = commands((&workflow, home), (&project, dir), &Scope::Phase("verify"), When::Before);
         assert_eq!(phase, ["/home/evaluators/secrets.py"]);
-        assert!(commands((&process, home), (&project, dir), &Scope::Phase("other"), When::After).is_empty());
+        assert!(commands((&workflow, home), (&project, dir), &Scope::Phase("other"), When::After).is_empty());
     }
 
     /// A hooks entry `{ evaluator: <name> }` stays as it is (a marker and the name) next to the scripts, which get their
     /// paths; the names of the evaluators a file uses are listed for `--check`.
     #[test]
     fn an_entry_can_name_a_declared_evaluator() {
-        let process = file("step: { before: [evaluators/a.py], after: [{ evaluator: parse }, evaluators/b.py] }\nphases:\n  verify: { after: [{ evaluator: tests }] }\n");
+        let workflow = file("step: { before: [evaluators/a.py], after: [{ evaluator: parse }, evaluators/b.py] }\nphases:\n  verify: { after: [{ evaluator: tests }] }\n");
         let (home, dir) = (Path::new("/home"), Path::new("/proj"));
         let none = file("");
         let step = Scope::Node { key: "x", id: "x" };
-        assert_eq!(commands((&process, home), (&none, dir), &step, When::After), ["@evaluator:parse", "/home/evaluators/b.py"]);
-        assert_eq!(commands((&process, home), (&none, dir), &Scope::Phase("verify"), When::After), ["@evaluator:tests"]);
+        assert_eq!(commands((&workflow, home), (&none, dir), &step, When::After), ["@evaluator:parse", "/home/evaluators/b.py"]);
+        assert_eq!(commands((&workflow, home), (&none, dir), &Scope::Phase("verify"), When::After), ["@evaluator:tests"]);
         assert!(serde_yaml::from_str::<File>("step: { after: [{ evaluator: a, run: b }] }\n").is_err(), "an unknown key");
         let path = std::env::temp_dir().join(format!("rlt-hooks-{}.yaml", std::process::id()));
         std::fs::write(&path, "step: { after: [{ evaluator: parse }] }\nsteps:\n  build: { before: [{ evaluator: tests }, x.sh] }\n").unwrap();

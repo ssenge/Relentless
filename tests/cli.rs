@@ -853,10 +853,11 @@ exit 0
         "rlt/loop.yaml",
         "roles: { worker: { agent: claude, model: fake } }\n\
          atoms: { worker: {} }\n\
-         workflow: { seq: [{ seq: [worker], until: stalled, max: 4 }], until: feature }\n\
+         workflow: { seq: [{ seq: [worker], until: \"NOT stalled\", max: 4 }], until: feature }\n\
          summary: { enabled: false }\n\
          memory: { enabled: false }\n",
     );
+    // (`NOT stalled`: an `until` asks first, and `stalled` is met at launch; the worker runs until it has escaped)
     write_state_md(dir, "do work\n");
     g(&["add", "-A"]);
     g(&["commit", "-qm", "base"]);
@@ -1659,6 +1660,9 @@ exit 0
          memory: { enabled: false }\n",
     );
     write_state_md(dir, "do work\n");
+    // the worker's record of its briefs is ignored: a stage-only session's span is never attempted, and what it commits
+    // would stay on the span's branch
+    write(dir, ".gitignore", "prompts.txt\n");
     git_init(dir);
 
     let out = rlt(dir, &path).args(["run", "rlt/loop.yaml", "--max-sessions", "3"]).output_bounded().unwrap();
@@ -1736,6 +1740,8 @@ exit 0
          memory: { enabled: false }\n",
     );
     write_state_md(dir, "do work\n");
+    // the worker's record of its briefs is ignored, so no session commits it onto a branch
+    write(dir, ".gitignore", "prompts.txt\n");
     git_init(dir);
 
     // feature never met + no abort_if → the ONLY terminator is the session cap (exit 4). 8 is ample:

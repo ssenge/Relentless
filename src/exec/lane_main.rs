@@ -1,5 +1,5 @@
-//! `rlt lane --spec <file>`: one lane of a parallel `each`, run by a process of its own in the lane's clone, wherever a target
-//! started it. The spec says which workflow file (a copy of the process's home travels with the lane), which `each`, which item and
+//! `rlt lane --spec <file>`: one lane of a parallel `each`, run by a workflow of its own in the lane's clone, wherever a target
+//! started it. The spec says which workflow file (a copy of the workflow's home travels with the lane), which `each`, which item and
 //! how the run stood; the lane is what a thread of the run would have done, and its end is `rlt/private/lane-result.json`.
 
 use std::collections::BTreeMap;
@@ -54,8 +54,8 @@ impl RunFlags {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LaneSpec {
     /// the workflow file's name in `home`
-    pub process: String,
-    /// a copy of the process's home, relative to the lane's folder
+    pub file: String,
+    /// a copy of the workflow's home, relative to the lane's folder
     pub home: String,
     pub each: String,
     pub key: String,
@@ -127,16 +127,16 @@ fn lane(spec_file: &Path) -> anyhow::Result<LaneResult> {
     let spec: LaneSpec = serde_json::from_str(&std::fs::read_to_string(spec_file).map_err(|e| anyhow!("{}: {e}", spec_file.display()))?)?;
     let dir = std::env::current_dir()?.canonicalize()?;
     let home = dir.join(&spec.home);
-    let f = crate::workflow::term::load_in(&home.join(&spec.process), &home)
-        .map_err(|p| anyhow!("{}: {}", spec.process, crate::workflow::term::render(p)))?;
-    let process = super::listing::program(&f);
-    let list = number(&process);
-    for (name, command) in &process.agents {
+    let f = crate::workflow::term::load_in(&home.join(&spec.file), &home)
+        .map_err(|p| anyhow!("{}: {}", spec.file, crate::workflow::term::render(p)))?;
+    let workflow = super::listing::program(&f);
+    let list = number(&workflow);
+    for (name, command) in &workflow.agents {
         crate::backend::register_command(name, command.clone())?;
     }
-    let vars = template::variables(&process, &list, &home, &dir.display().to_string()).map_err(|e| anyhow!("{e}"))?;
-    let settings = run::settings_of(&process, &list, &home, &dir, &vars).map_err(|e| anyhow!("{e}"))?;
-    let roles = run::roles_of(&process, &dir).map_err(|e| anyhow!("{e}"))?;
+    let vars = template::variables(&workflow, &list, &home, &dir.display().to_string()).map_err(|e| anyhow!("{e}"))?;
+    let settings = run::settings_of(&workflow, &list, &home, &dir, &vars).map_err(|e| anyhow!("{e}"))?;
+    let roles = run::roles_of(&workflow, &dir).map_err(|e| anyhow!("{e}"))?;
     let term = f.workflow.as_ref().and_then(|w| find(w, &spec.each)).ok_or_else(|| anyhow!("no `each` or `par` `{}` in the workflow", spec.each))?;
     let only = match (term, &spec.only) {
         (Workflow::Par { items, .. }, Some(key)) => lanes::par_keys(items).iter().position(|k| k == key),
@@ -144,13 +144,13 @@ fn lane(spec_file: &Path) -> anyhow::Result<LaneResult> {
     };
     let run_flags = spec.run.run();
     let local = super::format::Target::default();
-    let env = Env { term, id: spec.each.clone(), spec: &process, list, home: &home, project: &dir, settings: &settings, vars, roles: roles.as_ref(),
+    let env = Env { term, id: spec.each.clone(), spec: &workflow, list, home: &home, project: &dir, settings: &settings, vars, roles: roles.as_ref(),
                     run: &run_flags, begun: spec.run.begun, handled: false, resume: spec.resume, phase: spec.phase.clone(), base: "", seed: &[], target: &local,
-                    cfg: crate::core::config::RelentlessConfig::load(&home.join(&spec.process), &dir).ok() };
+                    cfg: crate::core::config::RelentlessConfig::load(&home.join(&spec.file), &dir).ok() };
     let lane = Lane { key: spec.key.clone(), each: spec.each.clone(), worktree: dir.clone(), dir: dir.clone(), branch: String::new(), project: spec.project.clone() };
     let item = spec.has_item.then(|| Item { key: spec.key.clone(), vars: spec.vars.clone(), last: spec.last });
     let job = lanes::Job { key: spec.key.clone(), item, only };
-    let (lane_spec, _) = files::redirected(&process, &dir, &dir);
+    let (lane_spec, _) = files::redirected(&workflow, &dir, &dir);
     let services = Shared::new(Limits::default());
     let outcome = lanes::steps(&env, &lane, &job, &lane_spec, (&services, spec.resume));
     let (reentry, spent) = crate::workflow::repair::take_requests();

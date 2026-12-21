@@ -67,7 +67,8 @@ workflow, so it can be named, imported, and combined again.
 | `attempt` | the term as one attempt: **kept** when `keep_if` holds, else **rolled back** |
 | `import` | an export of a module, with its variables (`with:`) and its slots filled |
 
-On any term, `until` (+ `max`): the term again and again until a condition holds, at most `max` times. In Rust, `>>` is
+On any term, `until` (+ `max`): `until(c, A) = (¬c·A)*·c`, the condition asked first, then the term and the condition
+again while it does not hold, the term at most `max` times (then the `until` fails). In Rust, `>>` is
 `seq`, `|` is `choice` and `&` is `par`.
 
 Abort (`abort_if`) is the algebra's zero: a condition that ends the run, whatever else would have happened.

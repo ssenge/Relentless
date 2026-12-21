@@ -351,7 +351,7 @@ impl Attempt {
     /// A seed wins over the measurement; a gap between them beyond tolerance is reported as drift.
     /// Refused: a ratcheted evaluator that emits no number (no ratchet can hold it), and one that
     /// errors with no seed to fall back on (there would be nothing to compare session 1 against).
-    /// An evaluator missing from `baseline` is skipped — the driver path has no baseline pass.
+    /// An evaluator missing from `baseline` is skipped — a program's run has no baseline pass.
     pub fn seed(&mut self, baseline: &[(String, Evaluation)]) -> Result<Vec<String>> {
         let mut warnings = Vec::new();
         for (name, spec) in &self.specs {

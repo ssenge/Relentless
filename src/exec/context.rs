@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use super::format::Program;
+use super::format::WorkflowSpec;
 use super::hooks::{self, Scope, When};
 use super::number::Numbered;
 use super::settings::Settings;
@@ -20,7 +20,7 @@ use crate::workflow::{Flow, Roles, Run};
 
 /// What the flow's callbacks share with the run: they outlive the call that registered them, so they hold it by `Rc`.
 pub struct Shared {
-    pub spec: Program,
+    pub spec: WorkflowSpec,
     pub home: PathBuf,
     pub project: PathBuf,
     pub vars: BTreeMap<String, String>,
@@ -49,7 +49,7 @@ pub struct Shared {
 
 /// What a run needs besides rlt itself.
 pub struct Init {
-    pub spec: Program,
+    pub spec: WorkflowSpec,
     pub list: Vec<Numbered>,
     pub home: PathBuf,
     pub settings: Settings,
@@ -58,7 +58,7 @@ pub struct Init {
     pub force: Option<Atom>,
 }
 
-/// A run of a process: rlt's flow, the process's settings and the registries.
+/// A run of a workflow: rlt's flow, the workflow's settings and the registries.
 pub struct Exec {
     flow: Flow,
     pub shared: Rc<Shared>,
@@ -72,6 +72,8 @@ pub struct Exec {
     pub scoped: RefCell<BTreeMap<String, String>>,
     /// why the last part of the term that ended unmet did: what a run that ends unmet says
     pub unmet: RefCell<Option<String>>,
+    /// how many atoms have run: an `until` whose body ran none can never come to hold
+    pub ran: std::cell::Cell<u64>,
 }
 
 impl Deref for Exec {
@@ -82,7 +84,7 @@ impl Deref for Exec {
 }
 
 impl Exec {
-    /// The run on `rlt`, starting and ending as `run` says, with the process's callbacks and its repair.
+    /// The run on `rlt`, starting and ending as `run` says, with the workflow's callbacks and its repair.
     pub fn new(rlt: impl Into<Arc<Relentless>>, run: Run, init: Init) -> Exec {
         Exec::build(rlt, run, init, None)
     }
@@ -93,7 +95,7 @@ impl Exec {
     pub fn for_rust(rlt: Arc<Relentless>) -> Exec {
         let vars = rlt.vars_now();
         let (home, roles) = (rlt.base(), rlt.run_roles().ok());
-        let init = Init { spec: Program::of_rust(), list: vec![], home, settings: Settings::default(), vars, roles, force: None };
+        let init = Init { spec: WorkflowSpec::of_rust(), list: vec![], home, settings: Settings::default(), vars, roles, force: None };
         let p = Exec::build(rlt, Run::default(), init, None);
         p.handled.set(1);
         p
@@ -168,7 +170,7 @@ impl Exec {
             .hooks(move |f, name, when| atom_hooks(&s3, f, name, when))
             .on_start(move |f, name| starting(&s4, f, name));
         Exec { flow, shared, project, home: init.home, list: RefCell::new(init.list), settings: init.settings, roles: init.roles,
-               scoped: RefCell::default(), unmet: RefCell::default() }
+               scoped: RefCell::default(), unmet: RefCell::default(), ran: Default::default() }
     }
 
     /// The check run through the evaluation cache (`rlt cached`): the worker's self-check and the run's evaluator run it on
@@ -241,7 +243,7 @@ fn declared_evaluator(shared: &Shared, name: &str) -> Option<Evaluator> {
     super::declared::evaluator(shared, name).ok()
 }
 
-/// The hook commands of `scope`: the process's file's, then the project's.
+/// The hook commands of `scope`: the workflow's file's, then the project's.
 fn hook_commands(shared: &Shared, scope: &Scope, when: When) -> Vec<String> {
     let project = shared.spec.run.hooks.as_ref().and_then(|h| h.project.as_ref())
         .map(|p| hooks::read(&shared.project.join(p))).unwrap_or_default();

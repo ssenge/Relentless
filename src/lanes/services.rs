@@ -3,13 +3,10 @@
 //! what the views show of each lane.
 //!
 //! An engine instance holds an `Option<Arc<Shared>>`: `None` is an ordinary run, and every call site keeps its own code then.
-//! The forks of a driver and the lanes of a workflow file share one: the operator's commands reach them through it, their
-//! asks are the run's, and their views are published from it.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 /// Where a lane is.
@@ -23,8 +20,6 @@ pub enum LaneState {
     Failed,
     /// ended on a stop, resumable
     Stopped,
-    /// a fork the driver dropped without merging it: its work stays on its branch
-    Discarded,
 }
 
 /// What a view shows of one lane.
@@ -64,17 +59,7 @@ pub struct Shared {
     limits: Limits,
     views: Mutex<BTreeMap<String, LaneView>>,
     paused: std::sync::atomic::AtomicBool,
-    /// the run's project folder, when its views, asks and spend are published and kept there (a driver's forks)
-    root: OnceLock<PathBuf>,
-    /// the forks that are up: their folders, where the operator's commands are sent
-    live: Mutex<BTreeMap<String, PathBuf>>,
-    /// one fork drains the run's bus at a time
-    drain: Mutex<()>,
-    /// every call the forks made, summed by (role, agent, model): what the run's report adds to its own usage
-    calls: Mutex<Vec<(crate::usage::Role, String, crate::usage::Usage)>>,
-    /// commands the forks drained from the run's bus that the run itself has not seen yet
-    root_inbox: Mutex<Vec<crate::bus::Command>>,
-    /// the run's list of asks is written by one fork at a time (an id is minted from what it holds)
+    /// the run's list of asks is written by one lane at a time (an id is minted from what it holds)
     asks: Mutex<()>,
 }
 
@@ -89,29 +74,8 @@ impl Shared {
             limits,
             views: Mutex::new(BTreeMap::new()),
             paused: std::sync::atomic::AtomicBool::new(false),
-            root: OnceLock::new(),
-            live: Mutex::new(BTreeMap::new()),
-            drain: Mutex::new(()),
-            calls: Mutex::new(Vec::new()),
-            root_inbox: Mutex::new(Vec::new()),
             asks: Mutex::new(()),
         })
-    }
-
-    /// Services for the forks of the run in `root`: their views are published there, their spend is kept there (so that a
-    /// resumed run's ceilings count what the forks spent before it stopped), and the operator's commands are drained from
-    /// its bus.
-    pub fn for_run(root: &Path, limits: Limits, resume: bool) -> Arc<Shared> {
-        let shared = Shared::new(limits);
-        let _ = shared.root.set(root.to_path_buf());
-        let file = spend_file(root);
-        if resume {
-            let held = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str::<(u64, u64)>(&t).ok());
-            *shared.spent.lock().unwrap_or_else(|e| e.into_inner()) = held.unwrap_or((0, 0));
-        } else {
-            let _ = std::fs::remove_file(&file);
-        }
-        shared
     }
 
     /// The operator paused the run: no lane starts until it resumes (running lanes get the command on their own bus).
@@ -181,23 +145,6 @@ impl Shared {
         self.opened.notify_all();
     }
 
-    /// A call lane `key` made: what it reported, for the run's totals and its report, and its spend as [`Shared::spend`].
-    pub fn charge(&self, key: &str, role: crate::usage::Role, agent: &str, usage: &crate::usage::Usage) {
-        {
-            let mut calls = self.calls.lock().unwrap_or_else(|e| e.into_inner());
-            match calls.iter_mut().find(|(r, a, u)| *r == role && a == agent && u.model == usage.model) {
-                Some((_, _, sum)) => sum.absorb(usage),
-                None => calls.push((role, agent.to_string(), usage.clone())),
-            }
-        }
-        self.spend(key, usage.tokens.output_or_zero(), (usage.cost_usd.unwrap_or(0.0).max(0.0) * 1_000_000.0).round() as u64);
-    }
-
-    /// Every call the forks made, summed by role, agent and model.
-    pub fn calls(&self) -> Vec<(crate::usage::Role, String, crate::usage::Usage)> {
-        self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-
     /// A session of lane `key` spent this much (output tokens, millionths of a dollar): the run's total, the lane's view, and
     /// the stop when a ceiling is broken.
     pub fn spend(&self, key: &str, tokens: u64, cost_micros: u64) {
@@ -205,7 +152,6 @@ impl Shared {
             let mut s = self.spent.lock().unwrap_or_else(|e| e.into_inner());
             s.0 += tokens;
             s.1 += cost_micros;
-            self.keep_spend(*s);
             (s.0, s.1)
         };
         self.update_view(key, |v| {
@@ -225,18 +171,14 @@ impl Shared {
         self.stop_reason().filter(|r| r.starts_with("limits."))
     }
 
-    /// A lane's view, as it is now; published with the others when the run keeps them.
+    /// A lane's view, as it is now.
     pub fn view(&self, view: LaneView) {
         self.views.lock().unwrap_or_else(|e| e.into_inner()).insert(view.key.clone(), view);
-        self.publish();
     }
 
     /// Changes lane `key`'s view where it is, when it has one.
     fn update_view(&self, key: &str, change: impl FnOnce(&mut LaneView)) {
-        let changed = self.views.lock().unwrap_or_else(|e| e.into_inner()).get_mut(key).map(change).is_some();
-        if changed {
-            self.publish();
-        }
+        let _ = self.views.lock().unwrap_or_else(|e| e.into_inner()).get_mut(key).map(change);
     }
 
     /// Lane `key` is at step `step`.
@@ -249,84 +191,10 @@ impl Shared {
         self.update_view(key, |v| v.waiting = waiting);
     }
 
-    fn publish(&self) {
-        if let Some(root) = self.root.get() {
-            crate::lanes::publish(root, &self.views());
-        }
-    }
-
-    fn keep_spend(&self, spent: (u64, u64)) {
-        let Some(root) = self.root.get() else { return };
-        let file = spend_file(root);
-        let temp = file.with_extension("json.tmp");
-        if let Some(dir) = file.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if serde_json::to_string(&spent).ok().is_some_and(|t| std::fs::write(&temp, t).is_ok()) {
-            let _ = std::fs::rename(&temp, &file);
-        }
-    }
-
-    /// A fork is up: the operator's commands are sent to its folder from now on.
-    pub fn register(&self, key: &str, dir: &Path) {
-        self.live.lock().unwrap_or_else(|e| e.into_inner()).insert(key.to_string(), dir.to_path_buf());
-    }
-
-    /// A fork ended: nothing is sent to it.
-    pub fn forget(&self, key: &str) {
-        self.live.lock().unwrap_or_else(|e| e.into_inner()).remove(key);
-    }
-
-    /// Drains the run's bus and sends every command to every fork that is up (and keeps it for the run itself): the
-    /// operator's `rlt send` reaches all of them, and each applies it at its next boundary as a run does. A stop is also
-    /// the run's, for the forks and for what starts later.
-    pub fn pump(&self) {
-        let Some(root) = self.root.get() else { return };
-        let _one = self.drain.lock().unwrap_or_else(|e| e.into_inner());
-        let Ok(bus) = crate::bus::Bus::open(root) else { return };
-        for cmd in bus.drain() {
-            match &cmd {
-                crate::bus::Command::Stop { reason } => self.request_stop(reason),
-                crate::bus::Command::Pause => self.set_paused(true),
-                crate::bus::Command::Resume => self.set_paused(false),
-                _ => {}
-            }
-            let stamp = format!("{:013}", crate::util::now_epoch() * 1000);
-            for dir in self.live.lock().unwrap_or_else(|e| e.into_inner()).values() {
-                let _ = crate::bus::Bus::open(dir).and_then(|b| b.send(&cmd, &stamp));
-            }
-            self.root_inbox.lock().unwrap_or_else(|e| e.into_inner()).push(cmd);
-        }
-    }
-
-    /// The commands the forks drained that the run has yet to see. A `pause` that a later `resume` ended is not handed on, nor
-    /// is that `resume`: the forks have lived through the pause, and the run has nothing left to wait for.
-    pub fn take_root_inbox(&self) -> Vec<crate::bus::Command> {
-        let all = std::mem::take(&mut *self.root_inbox.lock().unwrap_or_else(|e| e.into_inner()));
-        let mut out: Vec<crate::bus::Command> = Vec::new();
-        for cmd in all {
-            match cmd {
-                crate::bus::Command::Resume => match out.iter().rposition(|c| matches!(c, crate::bus::Command::Pause)) {
-                    Some(i) => {
-                        out.remove(i);
-                    }
-                    None => out.push(crate::bus::Command::Resume),
-                },
-                other => out.push(other),
-            }
-        }
-        out
-    }
-
-    /// Held while an ask is minted and written into the run's list: two forks asking at once get two ids.
+    /// Held while an ask is minted and written into the run's list: two lanes asking at once get two ids.
     pub fn asks_lock(&self) -> MutexGuard<'_, ()> {
         self.asks.lock().unwrap_or_else(|e| e.into_inner())
     }
-}
-
-/// Where a run keeps what its forks spent.
-fn spend_file(root: &Path) -> PathBuf {
-    crate::paths::private_dir(root).join("forks").join("spend.json")
 }
 
 #[cfg(test)]
@@ -396,22 +264,6 @@ mod tests {
             s.wait_rate("claude");
         });
         assert!(t.elapsed() < Duration::from_secs(5), "a stop ends the wait at a closed barrier");
-    }
-
-    /// What the forks drained reaches the run without a pause that a resume ended; a pause still in force is handed on.
-    #[test]
-    fn a_pause_the_forks_lived_through_is_not_handed_to_the_run() {
-        use crate::bus::Command::{InjectInstruction, Pause, Resume};
-        let s = Shared::new(Limits::default());
-        let put = |cmds: Vec<crate::bus::Command>| *s.root_inbox.lock().unwrap() = cmds;
-        put(vec![Pause, InjectInstruction { text: "x".into() }, Resume]);
-        assert!(matches!(s.take_root_inbox().as_slice(), [InjectInstruction { .. }]), "the inject stays, the pause and its resume go");
-        put(vec![Pause, Resume]);
-        assert!(s.take_root_inbox().is_empty());
-        put(vec![Pause]);
-        assert!(matches!(s.take_root_inbox().as_slice(), [Pause]), "a pause still in force is the run's too");
-        put(vec![Resume]);
-        assert!(matches!(s.take_root_inbox().as_slice(), [Resume]));
     }
 
     /// Views are kept by lane key, newest wins.

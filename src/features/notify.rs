@@ -54,8 +54,7 @@ fn template(cmd: &str, vars: &[(&str, String)]) -> String {
 /// Fire `notify.cmd` when `notify_if` is true (cooldown-debounced) or when `abort_if` is stopping the
 /// run (§8.5 — once, cooldown ignored, `{{reason}}` = the halt expression).
 ///
-/// Registered LAST on `on_attempt`, after `AttemptKeepRollback`: a rolled-back session's verifying is undone
-/// there, so running earlier would notify about work that no longer exists.
+/// Registered LAST on `on_attempt`.
 pub struct NotifyOnStuck;
 
 impl Handler for NotifyOnStuck {
@@ -257,7 +256,6 @@ mod tests {
 
     use crate::core::config::RelentlessConfig;
     use crate::core::engine::{CycleResult, Engine};
-    use crate::core::model::{Evaluator, EvaluatorKind, Lifecycle, Evaluation};
     use crate::isolation::Isolation;
     use std::path::Path;
 
@@ -326,7 +324,6 @@ mod tests {
                 role_prompt_file: None,
                 prompt_file: None,
                 prompt_source: None,
-                stage_only: false,
                 inline: vec![],
                 isolation: tier,
                 image: crate::isolation::DEFAULT_IMAGE.into(),
@@ -481,60 +478,5 @@ mod tests {
         };
         assert!(escapes(Isolation::None), "control: an unconfined delivery really does reach outside the project");
         assert!(!escapes(Isolation::Sandbox), "a `sandbox` step's notify.cmd must not reach outside the jail");
-    }
-
-    /// KILLS moving `NotifyOnStuck` ahead of `AttemptKeepRollback` in the on_attempt registration. That
-    /// order is the entire justification for the placement (§12.6) and nothing observed it: swapping
-    /// the two entries compiles and passes the whole suite. Dispatched through the REAL registry
-    /// entry, so what is under test is the shipped order, not a hand-assembled list.
-    ///
-    /// The scenario is an attempt that discards the session (nothing staged ⇒ the `_` arm restores base
-    /// truth and rebuilds `res`). Notifying before that pages a human about work rlt is about to throw
-    /// away AND consumes the debounce, so the genuine signal N sessions later is silenced too.
-    #[test]
-    fn the_attempt_pings_about_kept_truth_never_about_work_it_just_discarded() {
-        let (tmp, cfg) = project(0, r#"printf "%s\n" {{reason}} >> pings.txt"#);
-        // an engine whose `notify_if` is true against RESTORED base truth …
-        let mut stuck = Evaluator {
-            name: "stuck".into(),
-            kind: EvaluatorKind::Script { path: "true".into() },
-            invariant: false,
-            in_dod: false,
-            timeout: None,
-            ruler: None,
-            state: Lifecycle::Pending,
-            last_evaluation: None,
-            ever_met: false,
-            observe: false,
-            yield_after: None,
-            inline: None,
-        };
-        stuck.apply(Evaluation {
-            met: true,
-            value: Some(90.0),
-            max: Some(100.0),
-            target: 85.0,
-            rationale: "KEPT — base truth is flat".into(),
-            evidence: vec![],
-            error: None,
-            mixed: false, vacuous: false, blocked_by: None, observed: None,
-        });
-        let eng = Engine::new(vec![stuck], Some("iterations > 999999".into()), None, Some("stuck >= 85".into())).unwrap();
-        let mut st = state(&cfg, tmp.path(), eng, Isolation::None);
-        // … while the pre-attempt cycle carries a reason derived from the session about to be discarded.
-        st.session = 1;
-        st.scratch.get::<RLTScratch>().res = Some(CycleResult {
-            notify: Some("DISCARDED — from the rolled-back session".into()),
-            ..CycleResult::default()
-        });
-
-        let l = crate::registry::Lifecycle::with_hooks(&crate::core::config::Hooks::default(), tmp.path(), Isolation::None);
-        for h in &l.on_attempt {
-            h.run(&mut st).expect("the attempt ran");
-        }
-
-        // ONE equality pins three things: the discarded reason never left the process (the ordering),
-        // a ping DID fire (so this is not vacuously green), and it carries the recomputed truth.
-        assert_eq!(pings(tmp.path()), ["KEPT — base truth is flat"]);
     }
 }

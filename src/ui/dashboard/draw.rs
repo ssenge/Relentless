@@ -137,7 +137,7 @@ pub(super) fn draw_info(f: &mut Frame, area: Rect, s: &DashboardState) {
         Span::styled(format!(" [{step_agent} · {step_model}]"), Style::default().fg(Color::Blue)),
     ];
     // A Rust driver's own position — `cycle 3/20 › attempt 2/3`. Appended rather than given a slot:
-    // it is empty on the YAML path and for any driver that declares no `pos()`, and an always-present
+    // it is empty in a file's run and for any driver that declares no `pos()`, and an always-present
     // "pos —" would be noise on every run that has no such thing. `session #N` counts SESSIONS, so
     // without this a driver's cycle bound reaches no reader at all.
     if !s.pos.is_empty() {

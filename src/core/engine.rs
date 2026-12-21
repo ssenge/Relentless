@@ -132,7 +132,7 @@ pub struct Engine {
     pub evaluators: Vec<Evaluator>,
     /// the Definition of Done (success stop).
     ///
-    /// `None` = **there is no DoD** — the Rust driver path, where flow lives in the driver's own
+    /// `None` = **there is no DoD** — the Rust program's run, where flow lives in the driver's own
     /// `if`/`break` and nothing is declared to rlt (BUILD.md §3.6). An empty string cannot express
     /// that: it fails the expression parser. A `None` short-circuits the DoD read (`stop` is always
     /// false) and prints nothing in the scoreboard header.
@@ -153,7 +153,7 @@ pub struct Engine {
     pub base: Option<String>,
 }
 
-/// The YAML path's evaluation store for a native evaluator's [`crate::core::model::EvaluatorCtx`]: this atom's
+/// A file's run's evaluation store for a native evaluator's [`crate::core::model::EvaluatorCtx`]: this atom's
 /// run-set state, read by name.
 ///
 /// ponytail: it does NOT run an unconsulted evaluator on demand the way the facade's cache does. It
@@ -405,7 +405,7 @@ impl Engine {
             attempt: Some(&self.attempt),
             groups: &self.groups,
         };
-        // No `until` ⇒ never a DoD stop. That is the driver path: rlt is not told what "done"
+        // No `until` ⇒ never a DoD stop. That is a program's run: rlt is not told what "done"
         // means there, so it must never claim the run succeeded.
         let stop = self.until.as_deref().is_some_and(|d| eval_or_log(d, &ctx, "until"));
         let (halt, halt_reason) = match &self.abort_if {

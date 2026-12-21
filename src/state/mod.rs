@@ -148,7 +148,7 @@ pub struct DashboardState {
     pub step_agent: String,
     pub step_model: String,
     /// A Rust DRIVER's position in its own control flow — `cycle 3/20 › attempt 2/3` — assembled from
-    /// the live [`crate::driver::PosFrame`] stack (`Relentless::label_path`). Empty on the YAML path and for
+    /// the live [`crate::driver::PosFrame`] stack (`Relentless::label_path`). Empty in a file's run and for
     /// any driver that declares no `pos()`: rlt CANNOT see a hand-written `for`, so a loop with no
     /// breadcrumb shows no counter rather than a fabricated one.
     ///

@@ -1,7 +1,7 @@
 //! The evidence feature: after verifying, keep the files each evaluation cites, and hand what was kept to
 //! the evaluation ledger and the run report (`core::evidence` does the copying).
 //!
-//! Called where an evaluation is PRODUCED — the baseline pass, `RunEvaluators`, the driver's `run_evaluator` —
+//! Called where an evaluation is PRODUCED — the baseline pass, the run-set after a session (`evaluate::run_set`), the driver's `run_evaluator` —
 //! because that is the one moment the evaluator's scratch is known to be the right one: a driver may
 //! attempt an evaluation sessions after it was verified, and by then the session's scratch is another one.
 

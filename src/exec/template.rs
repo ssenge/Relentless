@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use super::format::Program;
+use super::format::WorkflowSpec;
 use super::number::Numbered;
 
 /// `text` with every `{{ name }}` filled in from `vars`; a name that isn't there is an error naming it.
@@ -38,15 +38,15 @@ fn is_name(s: &str) -> bool {
 /// The variables of the workflow file: `vars_file` then `vars` (values may name `{{ home }}` and `{{ env.NAME }}`),
 /// then `home`, `project`, one `step.<id>`, `step.<id>.number`, `step.<id>.name` per step, `gate.<id>` per gate and
 /// `phase.<id>`, `phase.<id>.number`, `phase.<id>.name` per phase.
-pub fn variables(process: &Program, list: &[Numbered], home: &std::path::Path, project: &str) -> Result<BTreeMap<String, String>, String> {
+pub fn variables(spec: &WorkflowSpec, list: &[Numbered], home: &std::path::Path, project: &str) -> Result<BTreeMap<String, String>, String> {
     let mut vars = BTreeMap::new();
-    if let Some(file) = &process.vars_file {
+    if let Some(file) = &spec.vars_file {
         let path = home.join(file);
         let text = std::fs::read_to_string(&path).map_err(|e| format!("vars_file {}: {e}", path.display()))?;
         let map: BTreeMap<String, String> = serde_yaml::from_str(&text).map_err(|e| format!("vars_file {}: {e}", path.display()))?;
         vars.extend(map);
     }
-    vars.extend(process.vars.clone());
+    vars.extend(spec.vars.clone());
     // absolute, so a path built on it (`{{ home }}/../templates`) means the same wherever it is joined or used from
     let home = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
     let mut base: BTreeMap<String, String> = BTreeMap::from([("home".into(), home.display().to_string()),
@@ -61,7 +61,7 @@ pub fn variables(process: &Program, list: &[Numbered], home: &std::path::Path, p
         out.insert(name, value);
     }
     out.extend(base.into_iter().filter(|(n, _)| !n.starts_with("env.")));
-    for (i, phase) in process.phases.iter().enumerate() {
+    for (i, phase) in spec.phases.iter().enumerate() {
         out.insert(format!("phase.{}", phase.id), format!("{} {}", i + 1, phase.name));
         out.insert(format!("phase.{}.number", phase.id), (i + 1).to_string());
         out.insert(format!("phase.{}.name", phase.id), phase.name.clone());
@@ -98,8 +98,8 @@ fn render_env(text: &str, base: &BTreeMap<String, String>) -> Result<String, Str
     render(text, &with_env)
 }
 
-/// The names a prompt or rubric file uses that the process can't fill in: its plain names and its `step.` and
-/// `gate.` names that aren't in `vars` (a project's own `{{ a.b }}` is none of the process's business).
+/// The names a prompt or rubric file uses that the workflow can't fill in: its plain names and its `step.` and
+/// `gate.` names that aren't in `vars` (a project's own `{{ a.b }}` is none of the workflow's business).
 pub fn unknown_in_file(text: &str, vars: &BTreeMap<String, String>) -> Vec<String> {
     let mut found = vec![];
     let mut rest = text;
@@ -136,9 +136,9 @@ mod tests {
         assert_eq!(render("{{ 1x }} {{ a b }} {{ unclosed", &vars()).unwrap(), "{{ 1x }} {{ a b }} {{ unclosed");
     }
 
-    /// A prompt's own template language isn't ours; its plain names and the process's `step.` and `gate.` names are.
+    /// A prompt's own template language isn't ours; its plain names and the workflow's `step.` and `gate.` names are.
     #[test]
-    fn a_file_is_checked_for_the_names_the_process_owns() {
+    fn a_file_is_checked_for_the_names_the_workflow_owns() {
         let text = "{{ legacy }} {{ other }} {{ step.build }} {{ step.nope }} {{ gate.x }} ${{ github.sha }} {{ item.name }}";
         assert_eq!(unknown_in_file(text, &vars()), ["gate.x", "other", "step.nope"]);
     }
@@ -148,7 +148,7 @@ mod tests {
     fn the_variables_hold_the_builtins_and_the_numbered_atoms() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("layout.yaml"), "legacy: legacy\n").unwrap();
-        let p = Program::parse("vars_file: layout.yaml\n\
+        let p = WorkflowSpec::parse("vars_file: layout.yaml\n\
                                 vars: { tools: \"{{ home }}/tools\", mine: \"{{ env.RLT_NO_SUCH_VAR }}x\" }\n\
                                 workflow: { seq: [{ id: p, name: P, seq: [{ script: { id: s, name: S, run: x } }, { gate: { id: c, name: C, prepare: p, doc: d, question: q } }] }] }\n").unwrap();
         let list = super::super::number::number(&p);

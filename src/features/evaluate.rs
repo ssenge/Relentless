@@ -20,13 +20,10 @@ impl Handler for FloorFold {
 
 // The rate-limit exit (`RateLimitBackoff`) lives in `features::backoff` (A-18).
 
-/// Snapshot the pre-atom (base) evaluator truth so a ATTEMPT rollback can restore it (W5). Runs only past
-/// the rate-limit exit — exactly like the old `pre_cycle_goals` snapshot after the rate-limit return.
 /// Auto-commit the worker's tracked edits on the session branch (GIT_REDESIGN: rlt owns git, the
 /// worker never runs git). Runs after the worker (on_run) and the rate-limit check, BEFORE staging
-/// (StageSpan/StageMerge) — the session branch is still checked out here, so the commit lands on it
-/// and the subsequent merge picks it up. Best-effort → Continue; skipped cleanly when isolation
-/// produced no session branch. Runs on skip AND verified atoms (both stage the branch's work).
+/// (StageSpan) — the session branch is still checked out here, so the commit lands on it. Best-effort → Continue;
+/// skipped cleanly when isolation produced no session branch.
 pub struct GitAutoCommit;
 impl Handler for GitAutoCommit {
     fn run(&self, ctx: &mut LoopState) -> Result<Flow> {
@@ -44,26 +41,11 @@ impl Handler for GitAutoCommit {
     }
 }
 
-pub struct SnapshotGoals;
-impl Handler for SnapshotGoals {
-    fn run(&self, ctx: &mut LoopState) -> Result<Flow> {
-        ctx.scratch.get::<RLTScratch>().pre_cycle_goals = ctx.eng.snapshot_goal_state();
-        Ok(Flow::Continue)
-    }
-    fn name(&self) -> &'static str {
-        "SnapshotGoals"
-    }
-}
-
-/// The `stage_only` path (§5.7): no evaluators — keep the branch, extend the span tip, run ceilings only.
-/// Runs on a skip atom (an internal guard makes it a no-op on a verified atom, where StageMerge/RunEvaluators
-/// take over). Sets `scratch.res` (ceilings-only) and leaves `scratch.staged = None`.
+/// Every session's work is staged (§5.7): keep the branch, extend the span tip, run ceilings only; the attempt decides
+/// (`Relentless::attempt`). Sets `scratch.res` (ceilings-only), which [`run_set`] replaces when the run has a run-set.
 pub struct StageSpan;
 impl Handler for StageSpan {
     fn run(&self, ctx: &mut LoopState) -> Result<Flow> {
-        if !ctx.scratch.get::<RLTScratch>().stage_only {
-            return Ok(Flow::Continue);
-        }
         ctx.emit(LifecycleEvent::Staging);
         let iso = &ctx.cfg.session_isolation;
         let vetoed = ctx.dir.join(&iso.red_file).exists();
@@ -78,7 +60,7 @@ impl Handler for StageSpan {
             let empty = crate::git::branch_has_no_new_commits(&ctx.dir, &base, &br);
             ctx.scratch.get::<RLTScratch>().span_empty = empty;
             let what = if empty { "changed nothing; " } else { "" };
-            eprintln!("  [span] session #{} {what}staged on {br} (stage_only) — nothing merged yet", ctx.session);
+            eprintln!("  [span] session #{} {what}staged on {br} — nothing merged yet", ctx.session);
             let git = &mut ctx.ext.get::<RLTState>().git;
             git.span_tip = Some(br.clone());
             git.span_branches.push(br);
@@ -88,7 +70,6 @@ impl Handler for StageSpan {
         let rs = ctx.run_state();
         let res = ctx.eng.run_atom(&ctx.dir, &rs, ctx.ruler, &ctx.evaluator_model, ctx.evaluator_timeout, &step.name, Some(ctx.session), true, ctx.cfg.run_isolation());
         ctx.scratch.get::<RLTScratch>().res = Some(res);
-        ctx.scratch.get::<RLTScratch>().staged = None;
         ctx.publish();
         Ok(Flow::Continue)
     }
@@ -97,33 +78,9 @@ impl Handler for StageSpan {
     }
 }
 
-/// A VERIFIED atom only (bypassed on a skip atom): stage the merge so the evaluators test the MERGED tree.
-/// Sets `scratch.staged`.
-pub struct StageMerge;
-impl Handler for StageMerge {
-    fn run(&self, ctx: &mut LoopState) -> Result<Flow> {
-        let red_file = ctx.cfg.session_isolation.red_file.clone();
-        let iso_base = ctx.ext.get::<RLTState>().git.iso_base.clone();
-        let staged = ctx.ext.get::<RLTState>().git.session_branch.clone().map(|br| {
-            let s = crate::git::stage_session(&ctx.dir, &iso_base, &br, &red_file);
-            (br, s)
-        });
-        ctx.scratch.get::<RLTScratch>().staged = staged;
-        Ok(Flow::Continue)
-    }
-    fn runs_on_skip(&self) -> bool {
-        false
-    }
-    fn name(&self) -> &'static str {
-        "StageMerge"
-    }
-}
-
-/// A VERIFIED atom only (bypassed on a skip atom): run the run-set evaluators against the staged tree, count
-/// their spend against the ceilings + the ruler's per-agent tally. Sets `scratch.res`.
-pub struct RunEvaluators;
-impl Handler for RunEvaluators {
-    fn run(&self, ctx: &mut LoopState) -> Result<Flow> {
+/// Run the run-set evaluators against the session's staged work, count their spend against the ceilings and the ruler's
+/// per-agent tally. Sets `scratch.res`.
+pub fn run_set(ctx: &mut LoopState) -> Result<Flow> {
         let step = ctx.cur_atom.clone().expect("PickAtom set cur_atom");
         if let Some(why) = crate::os::disk::run_shortfall(ctx.cfg.min_free_disk, &ctx.dir) {
             return Ok(Flow::Stop(ctx.disk_halt(&why)));
@@ -146,13 +103,6 @@ impl Handler for RunEvaluators {
         ctx.scratch.get::<RLTScratch>().res = Some(res);
         ctx.publish();
         Ok(Flow::Continue)
-    }
-    fn runs_on_skip(&self) -> bool {
-        false
-    }
-    fn name(&self) -> &'static str {
-        "RunEvaluators"
-    }
 }
 
 /// The early ENFORCED memory floor (so the session's facts survive a later panic). Writes a

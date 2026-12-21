@@ -3,7 +3,7 @@
 //! memory under `rlt/state/`. A lane works on copies, and the run takes back what it added, in item order, when it joins
 //! the lane.
 
-use super::format::Program;
+use super::format::WorkflowSpec;
 use crate::lanes::worktree::copy_dir;
 use std::path::{Path, PathBuf};
 
@@ -16,9 +16,9 @@ pub struct Redirect {
     pub seed_len: u64,
 }
 
-/// The lane's copy of the process: the history, the notes and the open points go to files under `rlt/private/lane/`,
+/// The lane's copy of the workflow: the history, the notes and the open points go to files under `rlt/private/lane/`,
 /// seeded with the run's content. The redirects to take back when the lane is joined.
-pub fn redirected(spec: &Program, project: &Path, lane_dir: &Path) -> (Program, Vec<Redirect>) {
+pub fn redirected(spec: &WorkflowSpec, project: &Path, lane_dir: &Path) -> (WorkflowSpec, Vec<Redirect>) {
     let mut spec = spec.clone();
     let mut redirects = vec![];
     let mut take = |slot: &mut Option<String>, name: &str| {
@@ -162,8 +162,8 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 mod tests {
     use super::*;
 
-    fn spec(extra: &str) -> Program {
-        Program::parse(&format!("run:\n{extra}\nworkflow: {{ seq: [] }}\n")).unwrap()
+    fn spec(extra: &str) -> WorkflowSpec {
+        WorkflowSpec::parse(&format!("run:\n{extra}\nworkflow: {{ seq: [] }}\n")).unwrap()
     }
 
     /// The tracked append-only files are copied into the lane's private folder and what the lane adds comes back after

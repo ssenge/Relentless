@@ -1,4 +1,4 @@
-//! `rlt show <file> --overview [--columns <key>,…] [--only-with <key>]`: the process as one Markdown table per
+//! `rlt show <file> --overview [--columns <key>,…] [--only-with <key>]`: the workflow as one Markdown table per
 //! phase, written from its atoms' `meta` fields: a row per numbered atom, its label first, then a cell per column.
 //! The columns are meta keys (default: every key that occurs, in order of first appearance); `--only-with` keeps
 //! the atoms that have that key. A phase without a row is left out.
@@ -6,7 +6,7 @@
 use anyhow::{anyhow, bail, Result};
 use serde_yaml::Value;
 
-use super::format::Program;
+use super::format::WorkflowSpec;
 use super::number::{self, Numbered};
 
 /// The text of a meta value as a table cell: a scalar as written, a list joined by commas; `|` and line breaks
@@ -75,12 +75,12 @@ fn list_after(args: &[String], name: &str) -> Result<Vec<String>> {
 
 /// `rlt show <file> --overview …`: prints the tables.
 pub fn command(file: &std::path::Path, args: &[String]) -> Result<()> {
-    let process = Program::load(file).map_err(|e| anyhow!("{}: {e}", file.display()))?;
+    let spec = WorkflowSpec::load(file).map_err(|e| anyhow!("{}: {e}", file.display()))?;
     let only = list_after(args, "--only-with")?;
     if only.len() > 1 {
         bail!("--only-with takes one key");
     }
-    print!("{}", render(&number::number(&process), &list_after(args, "--columns")?, only.first().map(String::as_str)));
+    print!("{}", render(&number::number(&spec), &list_after(args, "--columns")?, only.first().map(String::as_str)));
     Ok(())
 }
 
@@ -89,11 +89,11 @@ mod tests {
     use super::*;
 
     fn steps() -> Vec<Numbered> {
-        let process = Program::parse(
+        let spec = WorkflowSpec::parse(
             "workflow: { seq: [{ id: a, name: Alpha, seq: [{ condition: { id: s1, name: One, meta: { desc: \"x | y\", done: ok, extra: [1, 2] } } }, { condition: { id: s2, name: Two } }, { condition: { id: s3, name: Three, meta: { done: later } } }] }, { id: b, name: Beta, seq: [{ condition: { id: s4, name: Four } }] }] }\n",
         )
         .expect("parses");
-        number::number(&process)
+        number::number(&spec)
     }
 
     #[test]

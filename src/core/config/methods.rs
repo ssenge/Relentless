@@ -62,7 +62,6 @@ impl RelentlessConfig {
             prompt: body.prompt.clone(),
             prompt_file: body.prompt_file.clone(),
             prompt_source: None,
-            stage_only: body.stage_only,
             inline: vec![],
             // Copy type → no clone. atom overrides defaults; both absent ⇒ Isolation::None.
             isolation: body.isolation.or(self.defaults.isolation).unwrap_or_default(),
@@ -74,7 +73,7 @@ impl RelentlessConfig {
             // Normalised HERE, on the way in, exactly as the driver's builder does it — `writable`
             // subtracts by string, so `writable: [rlt/evaluators]` against `readonly: [rlt/evaluators/]`
             // would otherwise subtract nothing while reading like it worked. There is no
-            // `defaults.readonly`: the YAML path has one defaults block and repeating the list per
+            // `defaults.readonly`: a workflow file has one defaults block and repeating the list per
             // atom is the shape `sample_workflow.yaml` documents (the Rust path's templates are the
             // answer to that repetition).
             readonly: crate::isolation::normalize_paths(&body.readonly),

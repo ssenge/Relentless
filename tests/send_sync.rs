@@ -1,5 +1,5 @@
-//! The engine instance moves between threads and is shared by reference: any Rust parallelism (std threads, rayon,
-//! tokio's blocking pool) can hold forks of it.
+//! The engine instance moves between threads and is shared by reference: a lane's instance is built on one thread and
+//! runs on another, and the executor shares the run as an `Arc`.
 
 use relentless::prelude::*;
 

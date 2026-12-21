@@ -1,4 +1,4 @@
-//! The run report (A-38 3.7): where a process run is (`map`), when each atom ended (`timeline`) and where the time
+//! The run report (A-38 3.7): where a workflow run is (`map`), when each atom ended (`timeline`) and where the time
 //! went (`profile`, in [`super::profile`]), computed from the numbering, the run record, the call log and the asks.
 //! `atoms[].extra` is left empty for a caller's own facts.
 
@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 
-use super::format::{Kind, Program};
+use super::format::{Kind, WorkflowSpec};
 use super::number::{number, Numbered};
 use super::{run, template};
 
@@ -21,13 +21,13 @@ const RESULTS: [&str; 11] = ["done", "tool", "unchanged", "refreshed", "approval
 /// Lines about an atom, not the end of one.
 pub const NOT_RESULTS: [&str; 2] = ["hook", "round"];
 
-/// A process run on a project: everything a report reads.
+/// A workflow run on a project: everything a report reads.
 pub struct Run {
     pub project: PathBuf,
     /// the workflow file's folder: where its prompts and rubrics are
     pub home: PathBuf,
     pub list: Vec<Numbered>,
-    pub spec: Program,
+    pub spec: WorkflowSpec,
     pub record: Vec<Value>,
     off: Vec<String>,
     units: BTreeMap<String, Vec<String>>,
@@ -48,9 +48,9 @@ struct Place {
 }
 
 impl Run {
-    /// The run of `project` under the process in `file`: its record, state and settings.
+    /// The run of `project` under the workflow in `file`: its record, state and settings.
     pub fn open(file: &Path, project: &Path) -> Result<Run> {
-        let spec = Program::load(file).map_err(|e| anyhow!("{}: {e}", file.display()))?;
+        let spec = WorkflowSpec::load(file).map_err(|e| anyhow!("{}: {e}", file.display()))?;
         let list = number(&spec);
         let project = std::fs::canonicalize(project).map_err(|e| anyhow!("{}: {e}", project.display()))?;
         let home = crate::paths::inputs_base(file);
@@ -85,9 +85,9 @@ impl Run {
     }
 
     /// The ids of the phases and atoms switched off: the effective `skip` (the project's settings, else the
-    /// process's) and the run's configuration file's `switched_off`.
+    /// workflow's) and the run's configuration file's `switched_off`.
     fn switched_off(&self, home: &Path, vars: &BTreeMap<String, String>) -> Result<Vec<String>> {
-        // a project's settings the process no longer fits (an old project) must not hide the report: the process's own skip then
+        // a project's settings the workflow no longer fits (an old project) must not hide the report: the workflow's own skip then
         let settings = run::settings_of(&self.spec, &self.list, home, &self.project, vars).ok();
         let skipped = |id: &String| match &settings {
             Some(s) => s.skipped(id),
@@ -105,8 +105,8 @@ impl Run {
         Ok(off)
     }
 
-    /// Every atom in the process's order, an `each`'s children once per item; and any atom the record has that the
-    /// process lacks isn't added (the record's ids are the process's).
+    /// Every atom in the workflow's order, an `each`'s children once per item; and any atom the record has that the
+    /// process lacks isn't added (the record's ids are the workflow's).
     fn places(&self) -> Vec<Place> {
         let mut out = vec![];
         for n in self.list.iter().filter(|n| !n.kind.is_container()) {
@@ -192,18 +192,18 @@ impl Run {
     }
 }
 
-/// The run of the process a project last ran (`rlt/private/process.json`); none when it never ran one.
+/// The run of the workflow a project last ran (`rlt/private/process.json`); none when it never ran one.
 pub fn of_project(project: &Path) -> Option<Run> {
     let note: Value = serde_json::from_str(&std::fs::read_to_string(crate::paths::private_dir(project).join("process.json")).ok()?).ok()?;
     Run::open(Path::new(note["file"].as_str()?), project).ok()
 }
 
-/// What `kind` (`map`, `timeline` or `profile`) says of the project's process run; none for another kind or no run.
+/// What `kind` (`map`, `timeline` or `profile`) says of the project's run of a workflow file; none for another kind or no run.
 pub fn of(project: &Path, kind: &str) -> Option<Value> {
     kind_of(&of_project(project)?, kind)
 }
 
-/// What `kind` says of the run of `project` under the process in `file` (a project that noted no workflow file of its
+/// What `kind` says of the run of `project` under the workflow in `file` (a project that noted no workflow file of its
 /// own: `rlt serve --process`); none for another kind or a file that doesn't open.
 pub fn of_file(file: &Path, project: &Path, kind: &str) -> Option<Value> {
     kind_of(&Run::open(file, project).ok()?, kind)

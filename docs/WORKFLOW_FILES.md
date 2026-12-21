@@ -1,7 +1,7 @@
 # Workflow files
 
 Relentless is Rust: a workflow is a value of one type, `Workflow`, run with `.run()`, with any control flow around it:
-`if`, the best of several tries, cycles, forks ([RUST_API.md](RUST_API.md)). A **workflow file** is the same thing as data: ONE
+`if`, the best of several tries, cycles ([RUST_API.md](RUST_API.md)). A **workflow file** is the same thing as data: ONE
 form, whose `workflow:` key is a **term** of the algebra — atoms (a task: an agent's work, a script, a human's gate, a
 block, …) combined by `seq`, `when`, `choice`, `par`, `each` and `attempt`, `until` on any of them ([The term](#the-term)). The rest of the file is the
 run-level settings ([The file](#the-file)).
@@ -124,8 +124,10 @@ go with it.
 | `attempt: <term>` | `keep_if` | one attempt of the term: kept when `keep_if` holds, else rolled back |
 | `import: <module>.<export>` | `with`, `slots` | an export of a module the file declares, where the node stands; `with:` binds its variables while it runs ([Modules](#modules)) |
 
-**`until` (+ `max`) goes on any node**: the node runs first, then the condition is asked, and again until it holds, at
-most `max` times; a body that ends unmet goes round again. Past its `max` it **gives up**: unmet, which a `choice` or an
+**`until` (+ `max`) goes on any node**: `until(c, A) = (¬c·A)*·c`. The condition is asked first: when it holds, the node
+does not run; otherwise the node runs and the condition is asked again, until it holds. `max` bounds the node's runs; a
+body that ends unmet goes round again, and one that ran no atom while the condition does not hold ends the `until` unmet
+(nothing could change). After `max` runs with the condition still not holding it **gives up**: unmet, which a `choice` or an
 `attempt` takes as a failed try, and which elsewhere ends the run unmet (exit 3, "the workflow was not met: `until: X`
 exhausted `max: N` without holding"). On an
 atom it is a key of the atom's own mapping (`task: { prompt: prompts/fix.md, until: tests, max: 3 }`; a task's `max`
@@ -2934,9 +2936,8 @@ an `each`'s (`1.1`, `1.2`), and `--from` naming a child runs that child (its sib
 `each` (which runs sequentially) a `par` runs once per item, and each of its lanes has the item.
 
 `rlt check` refuses what a lane can't do: a gate, `lanes.max: 0`, and anything parallel inside it (a `par` or an `each`
-with `lanes`). **Nesting, the best of several tries and merges that depend on a result are for a Rust driver**
-([forks](RUST_API.md#forks-parallel-work)), which is the same machinery with the control flow in Rust. `examples/parallel-steps.yaml`
-runs it without tokens.
+with `lanes`). A Rust term's `par` (`a & b`) runs on the same lanes ([RUST_API.md](RUST_API.md#parallel-work-lanes)).
+`examples/parallel-steps.yaml` runs it without tokens.
 
 #### Where lanes run
 
@@ -2984,8 +2985,7 @@ provider's CLI are in [recipes/](recipes/).
 A remote `DOCKER_HOST` is not supported for the per-session container tier (`isolation: container`): the engine must see the project's
 path. Lane targets are the supported way to run elsewhere. `rlt doctor --containers` says which engine and images there are.
 
-`examples/parallel.yaml` runs eight units at four lanes without tokens. For parallel work a workflow file can't express, a Rust
-program forks its run ([RUST_API.md](RUST_API.md#forks-parallel-work)).
+`examples/parallel.yaml` runs eight units at four lanes without tokens.
 
 **`exam`** — its `postcondition` runs first each round; `examinee` (`prompt`, `sections`, `deny`) answers on a fresh copy of what it
 may read; `answers` is a check of its result; `grader` is a rubric; `repairer` fixes what the round found (and gets the
@@ -3065,9 +3065,9 @@ ref made before rlt noted the atom is not found.
 - **Inputs committed** (`run.commit_inputs`): before rlt opens the project, the project is switched to `branch` (a failure
   stops the run, exit 1, with the reason, as a failing `run.start` command does) and everything its folder holds is
   committed with `message`, unless nothing changed; once more after the `run.start` commands. The run's first record entry
-  (kind `start`) says which process ran: `process commit <HEAD of the process home>` with ` with uncommitted changes` where
-  its checkout has some, or `process home not in git`; the line is printed too.
-- **History**: `rlt history` lists process runs with their usage like any other.
+  (kind `start`) says which workflow ran: `workflow commit <HEAD of the workflow's folder>` with ` with uncommitted changes`
+  where its checkout has some, or `workflow folder not in git`; the line is printed too.
+- **History**: `rlt history` lists the runs with their usage like any other.
 
 #### Templates
 

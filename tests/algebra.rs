@@ -1,5 +1,5 @@
 //! `Workflow::run`, the executor of a term, against a real project (a git repository) and a fake agent: the order
-//! of a `seq`, a guarded choice (`when`/`otherwise`), `until` (stops when met, keeps to its `max`), `choice` (the first try
+//! of a `seq`, a guarded choice (`when`/`otherwise`), `until` (asked first, stops when met, keeps to its `max`), `choice` (the first try
 //! that is met is kept, the others rolled back), `attempt` (rolled back when its `keep_if` does not hold), `par` (lanes
 //! joined), every atom an attempt of its own, and an abort that ends the whole term as an `Err`.
 
@@ -130,6 +130,26 @@ fn until_stops_when_its_condition_holds_and_keeps_to_its_max() {
     assert_eq!(log(d.path()).len(), 2);
     assert!(met(&mark("count", true).until(evaluator("done")).max(5)));
     assert_eq!(log(d.path()).len(), 3, "it stops as soon as the condition holds");
+}
+
+/// `until(c, A) = (¬c·A)*·c`: a condition that holds already runs `A` never; one that holds after k runs runs it k times;
+/// one that never holds runs it exactly `max` times, and the `until` is unmet.
+#[test]
+fn until_asks_its_condition_first_and_runs_its_body_at_most_max_times() {
+    let d = project();
+    let dir = d.path().to_path_buf();
+    let two = Evaluator::native("two", move |_| Evaluation::binary(log(&dir).len() >= 2));
+    let _rlt = Relentless::open(d.path()).unwrap().evaluators([
+        Evaluator::native("yes", |_| Evaluation::binary(true)),
+        Evaluator::native("no", |_| Evaluation::binary(false)),
+        two,
+    ]).enter();
+    assert!(met(&mark("never", true).until(evaluator("yes")).max(3)));
+    assert!(log(d.path()).is_empty(), "a condition that holds first: the body does not run");
+    assert!(met(&mark("k", true).until(evaluator("two")).max(5)));
+    assert_eq!(log(d.path()), ["k", "k"], "met after two runs: two runs");
+    assert!(!met(&mark("max", true).until(evaluator("no")).max(3)));
+    assert_eq!(log(d.path()), ["k", "k", "max", "max", "max"], "never met: exactly `max` runs, then unmet");
 }
 
 /// A choice keeps its first try that is met: the try before it (its postcondition unmet) is rolled back.

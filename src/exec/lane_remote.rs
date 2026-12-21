@@ -1,5 +1,5 @@
 //! A lane that runs elsewhere than a thread of this process (`parallel.target`): the run prepares the lane's clone (the project
-//! at the base commit, the seed, the workers' memory, a copy of the process's home, the lane's spec, the variables it passes),
+//! at the base commit, the seed, the workers' memory, a copy of the workflow's home, the lane's spec, the variables it passes),
 //! the target's commands start it (`rlt lane --spec`), poll it and bring the clone back, and its commits are fetched into the
 //! run's repository for the join.
 
@@ -26,11 +26,11 @@ fn prepare(env: &Env, lane: &Lane, job: &Job, target: &Target) -> Result<Prepare
         files::seed_state(env.project, &lane.dir);
         worktree::copy_dir(env.home, &private.join("lane-home"));
     }
-    let file = process_file(env.project).ok_or("the project noted no workflow file (rlt/private/process.json)")?;
-    let process = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let file = workflow_file(env.project).ok_or("the project noted no workflow file (rlt/private/process.json)")?;
+    let file_name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     // the workflow file sits beside its folder: it travels inside the copy, which is then its folder
-    std::fs::copy(&file, private.join("lane-home").join(&process)).map_err(|e| format!("{}: {e}", file.display()))?;
-    let spec = LaneSpec { process, home: "rlt/private/lane-home".into(), each: env.id.clone(), key: job.key.clone(),
+    std::fs::copy(&file, private.join("lane-home").join(&file_name)).map_err(|e| format!("{}: {e}", file.display()))?;
+    let spec = LaneSpec { file: file_name, home: "rlt/private/lane-home".into(), each: env.id.clone(), key: job.key.clone(),
                           vars: job.item.as_ref().map(|i| i.vars.clone()).unwrap_or_default(), last: job.item.as_ref().is_some_and(|i| i.last),
                           has_item: job.item.is_some(), only: job.only.map(|_| job.key.clone()), resume: env.resume && existed, run: RunFlags { begun: env.begun, ..RunFlags::of(env.run) }, phase: env.phase.clone(),
                           project: lane.project.clone() };
@@ -48,7 +48,7 @@ struct Prepared {
 }
 
 /// The workflow file the project's run noted (`rlt/private/process.json`).
-fn process_file(project: &Path) -> Option<std::path::PathBuf> {
+fn workflow_file(project: &Path) -> Option<std::path::PathBuf> {
     let note: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::paths::private_dir(project).join("process.json")).ok()?).ok()?;
     Some(std::path::PathBuf::from(note["file"].as_str()?))
 }

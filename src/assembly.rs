@@ -172,7 +172,7 @@ struct Named {
 /// DoD-set = until ∪ invariants; run-set = DoD ∪ abort_if ∪ notify_if ∪ every `until:` ∪ every
 /// ratchet key ∪ every group member (§5.3). A group an expression uses as a subset contributes its
 /// members on that expression's terms — so a group in `until` is in the DoD-set.
-/// On the driver path there is no DoD at all — rlt is never told what "done" means, so it must
+/// In a program's run there is no DoD at all — rlt is never told what "done" means, so it must
 /// not claim success. `Sequence::until` still carries its YAML default; it is simply not read.
 ///
 /// `notify_if` joins the RUN-SET on exactly the same terms as `abort_if` (STUCK_NOTIFY §12.1): its
@@ -197,7 +197,7 @@ fn run_set(cfg: &RelentlessConfig, driver: bool, problems: &mut Vec<Problem>) ->
     }
     // A RATCHETED evaluator joins the run-set on the same terms as an `until:` evaluator: it must EXECUTE
     // every verified atom or there is no value to hold to its reference — and it stays OUT of the
-    // DoD-set, because the ratchet is an attempt rule, not a goal. On the driver path evaluators are lazy
+    // DoD-set, because the ratchet is an attempt rule, not a goal. In a program's run evaluators are lazy
     // and named by the driver, so the ratchet is kept but nothing joins a run-set.
     for (name, spec) in &seq.ratchet {
         if let Err(e) = spec.validate(name) {
@@ -321,7 +321,7 @@ mod tests {
     ///   in `Engine::new` rejects the expression as an unknown identifier and every `rlt
     ///   run`/`plan`/`doctor` dies at startup — you could never USE `notify_if` at all;
     /// * present but `in_dod` ⇒ a detector silently becomes a GOAL: it would hold `all_goals` down,
-    ///   inflate the N/M scoreboard, and hand `AttemptKeepRollback`'s regression check (scoped to
+    ///   inflate the N/M scoreboard, and hand the attempt's regression check (scoped to
     ///   `in_dod`) a reason to roll a good session back the moment the detector flipped.
     #[test]
     fn a_notify_if_only_evaluator_joins_the_run_set_but_never_the_dod() {

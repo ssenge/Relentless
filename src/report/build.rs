@@ -30,8 +30,8 @@ pub struct Tally {
 /// on it, and they all share its fate.
 pub fn record_attempt(ctx: &mut LoopState, fate: Attempted, branch: Option<&str>) {
     let git = &ctx.ext.get::<RLTState>().git;
-    // the span's other branches, plus the one attempted — which IS in the list on the driver path (the
-    // tip) and is not on the YAML path (a verified session cut off the tip).
+    // the span's other branches, plus the one attempted — which IS in the list in a program's run (the
+    // tip) and is not in a file's run (a verified session cut off the tip).
     let n = git.span_branches.iter().filter(|b| Some(b.as_str()) != branch).count() as u32 + 1;
     let t = ctx.ext.get::<Tally>();
     match fate {
@@ -79,7 +79,7 @@ fn abs(p: std::path::PathBuf) -> String {
 
 /// Build the report for a run that ended with `res`, from the live loop state.
 pub fn from_state(st: &mut LoopState, run: &RunHandle, res: &anyhow::Result<RunOutcome>) -> Report {
-    // refreshes `dash.evaluators` from the engine on the YAML path; the driver path's are already there.
+    // refreshes `dash.evaluators` from the engine in a file's run; a program run's are already there.
     st.publish();
     let now = crate::util::now_epoch();
     let (iso_base, span_tip, staged) = {

@@ -1,4 +1,4 @@
-//! `rlt show <file> --brief <step> <project>` (A-38 3.8): the process's parts of what a step's worker and critic
+//! `rlt show <file> --brief <step> <project>` (A-38 3.8): the workflow's parts of what a step's worker and critic
 //! get, without running anything: the system prompt, the worker's prompt, the standing sections, the atom's own
 //! sections, the quality guide and the critic's scope and rubric; `--brief repair` is the repair's prompt. A
 //! name the atom only knows at run time (`{{ item }}`) and a section's command stay as written.
@@ -9,7 +9,7 @@ use std::process::ExitCode;
 
 use anyhow::{anyhow, bail, Result};
 
-use super::format::{Kind, Program, Review, Node};
+use super::format::{Kind, WorkflowSpec, Review, Node};
 use super::number::{number, resolve, Numbered};
 use super::{standing, template};
 
@@ -35,13 +35,13 @@ pub(super) fn find<'a>(steps: &'a [Node], id: &str) -> Option<&'a Node> {
     steps.iter().find_map(|s| if s.id == id { Some(s) } else { find(&s.nodes, id) })
 }
 
-/// A file of the process's folder, filled in.
+/// A file of the workflow's folder, filled in.
 fn file(home: &Path, name: &str, vars: &BTreeMap<String, String>) -> Result<String> {
     Ok(fill(&std::fs::read_to_string(home.join(name)).map_err(|e| anyhow!("{name}: {e}"))?, vars))
 }
 
 /// The brief of the agent step `step` as headed parts.
-fn parts(spec: &Program, home: &Path, project: &Path, step: &Node, num: &Numbered, vars: &BTreeMap<String, String>) -> Result<Vec<(String, String)>> {
+fn parts(spec: &WorkflowSpec, home: &Path, project: &Path, step: &Node, num: &Numbered, vars: &BTreeMap<String, String>) -> Result<Vec<(String, String)>> {
     let mut vars = vars.clone();
     vars.extend([("this.id".to_string(), step.id.clone()), ("this.key".into(), step.id.clone()), ("this.name".into(), step.name.clone()),
                  ("this.number".into(), num.number.clone().unwrap_or_default())]);
@@ -96,12 +96,12 @@ fn section(home: &Path, s: &super::format::Section, vars: &BTreeMap<String, Stri
 
 /// The headed parts of the brief of `target` (an atom's id, number or instance key, or `repair`).
 pub fn shown(file: &Path, project: &Path, target: &str) -> Result<Vec<(String, String)>> {
-    let spec = Program::load(file).map_err(|e| anyhow!("{}: {e}", file.display()))?;
+    let spec = WorkflowSpec::load(file).map_err(|e| anyhow!("{}: {e}", file.display()))?;
     let list = number(&spec);
     let home = crate::paths::inputs_base(file);
     let vars = template::variables(&spec, &list, &home, &project.display().to_string()).map_err(|e| anyhow!("{e}"))?;
     if target == "repair" {
-        let Some(tf) = &spec.repair else { bail!("the process has no repair") };
+        let Some(tf) = &spec.repair else { bail!("the workflow has no repair") };
         return Ok(vec![("the repair's prompt".into(), fill(&standing::text(tf.prompt.as_ref(), standing::REPAIR, &home)?, &vars))]);
     }
     let key = resolve(&list, target).map_err(|e| anyhow!("--brief {e}"))?;

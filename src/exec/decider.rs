@@ -30,7 +30,7 @@ struct Answer {
 }
 
 /// What the atom may pick: every mode its evaluators support, the project's sizes, and on an item of an `each` the
-/// process's tools plus the ones the project enabled.
+/// workflow's tools plus the ones the project enabled.
 pub fn allowed(p: &Exec, l: &Tries) -> Allowed {
     let modes = if l.critic.is_some() { vec![Mode::Once, Mode::Dccr, Mode::Converge] } else { vec![Mode::Once, Mode::Converge] };
     let tools = if l.ctx.item.is_some() {

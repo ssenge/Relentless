@@ -45,9 +45,6 @@ pub enum Fatal {
     Io(std::io::Error),
     /// Everything the pipeline raises — `step_once` and friends return `anyhow::Result`.
     Other(anyhow::Error),
-    /// [`Relentless::merge`](crate::driver::Relentless::merge) met a conflict: the merge was aborted, the merging instance
-    /// is as it was, and the fork's `branch` is kept for the operator to merge by hand. `files` are the conflicted paths.
-    Conflict { branch: String, files: Vec<String> },
 }
 
 impl Fatal {
@@ -66,7 +63,7 @@ impl Fatal {
             Fatal::Ended(o) => o.exit_code(),
             Fatal::Unmet(_) | Fatal::Blocked(_) => RunOutcome::Halt.exit_code(),
             // A real fault, not a run outcome: 1 is correct here and only here.
-            Fatal::Io(_) | Fatal::Other(_) | Fatal::Conflict { .. } => 1,
+            Fatal::Io(_) | Fatal::Other(_) => 1,
         }
     }
 }
@@ -92,7 +89,6 @@ impl std::fmt::Display for Fatal {
             Fatal::Io(e) => write!(f, "{e}"),
             // `{:#}` is anyhow's single-line context chain — the whole "why", not just the tip.
             Fatal::Other(e) => write!(f, "{e:#}"),
-            Fatal::Conflict { branch, files } => write!(f, "merging `{branch}` conflicts in {}: merge it by hand (`git merge {branch}`)", files.join(", ")),
         }
     }
 }
@@ -103,7 +99,6 @@ impl std::error::Error for Fatal {
             Fatal::Ended(_) | Fatal::Unmet(_) | Fatal::Blocked(_) => None,
             Fatal::Io(e) => Some(e),
             Fatal::Other(e) => Some(&**e),
-            Fatal::Conflict { .. } => None,
         }
     }
 }
@@ -119,7 +114,7 @@ pub enum Landing {
     /// merged into the base branch.
     Base,
     /// committed on the session branch and STAGED on the open span — it lands when `attempt()` says so.
-    /// On the driver path this is the normal case: `run()` always stages.
+    /// In a program's run this is the normal case: `run()` always stages.
     Span,
     /// the work was produced and then discarded by policy.
     RolledBack,
@@ -145,7 +140,7 @@ pub struct AtomOutcome {
     pub landed: Landing,
     /// the RUN-SET evaluations (the ceiling detectors), in order.
     ///
-    /// ⚠ **Empty on the driver path**, and that is correct rather than a gap: nothing is declared to
+    /// ⚠ **Empty in a program's run**, and that is correct rather than a gap: nothing is declared to
     /// rlt here (no `abort_if`/`notify_if`/`invariants`), so there is no run-set to run. The evaluators
     /// a driver asks for are LAZY — they live in `rlt.evaluate(..)`'s per-atom cache, not here.
     pub evaluations: Vec<(String, Evaluation)>,

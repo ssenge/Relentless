@@ -466,9 +466,9 @@ impl Default for Sequence {
 /// nothing would deserialize to, with an EMPTY `sequence.atoms` (which is what marks a project as
 /// driver-driven, BUILD.md §3.6) and an empty `project` for the caller to name.
 ///
-/// The YAML path never reaches this: it always deserializes a real file. It exists because
+/// A file's run never reaches this: it always deserializes a real file. It exists because
 /// `Relentless::open` must produce a config the builder chain can fill, and `RelentlessConfig::load` is the one
-/// thing the driver path must NOT do — a stray workflow file in a driver project is IGNORED.
+/// thing a program's run must NOT do — a stray workflow file in a driver project is IGNORED.
 impl Default for RelentlessConfig {
     fn default() -> Self {
         RelentlessConfig {
@@ -586,9 +586,9 @@ impl Default for Watchdog {
 /// fields, which back the stable `over_budget`/`over_cost`/`over_iterations` grammar — the SOURCE of
 /// those values moved here; the grammar terms and state.json field names did NOT change.
 ///
-/// ONE struct, shared by both entry points: the YAML path reads it out of `sequence.limits:`, and a
+/// ONE struct, shared by both entry points: a file's run reads it out of `sequence.limits:`, and a
 /// Rust driver hands the same value to `Relentless::limits(..)`. That is why [`Limits::wall_hours`] is a
-/// valid loop-file key even though only the driver path enforces it — a second, driver-only limits
+/// valid loop-file key even though only a program's run enforces it — a second, driver-only limits
 /// struct would have to be kept in sync with this one forever, for no gain.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -717,9 +717,9 @@ impl std::fmt::Debug for CustomBackend {
     }
 }
 
-/// An atom body merged over [`Defaults`] — everything one worker session needs, resolved. The loop
-/// builds one per atom at session-build time (§5.5). Agent/model/effort resolve against the STEP's
-/// backend, not a process-wide one.
+/// An atom merged over [`Defaults`] — everything one worker session needs, resolved: `Relentless::run` makes one from
+/// its `Atom` per session; [`RelentlessConfig::resolve_atom`] one from a workflow file's `atoms:` for `rlt check` and
+/// `rlt plan`. Agent/model/effort resolve against the atom's backend, not a run-wide one.
 #[derive(Debug, Clone)]
 pub struct ResolvedAtom {
     pub name: String,
@@ -732,21 +732,18 @@ pub struct ResolvedAtom {
     pub retry: Option<crate::retry::Retry>,
     /// the longest one try may run, seconds; `None` = no limit
     pub timeout_secs: Option<u64>,
-    /// this atom's sessions keep the working memory (forward state, wiki, memory log, summary).
-    /// Always `true` on the YAML path, where `memory.enabled` governs the log run-wide; a driver
-    /// atom sets it with `Atom::memory`.
+    /// this atom's sessions keep the working memory (forward state, wiki, memory log, summary): `Atom::memory`, else the
+    /// run's.
     pub memory: bool,
     /// the agent session id this atom's sessions start from, and whether they fork it — already
-    /// checked against the atom's agent (A-33). Always `None` on the YAML path.
+    /// checked against the atom's agent (A-33).
     pub resume: Option<(String, bool)>,
     /// what is new for this attempt, for the opening message of a session that continues the atom's own
-    /// (`Atom::news`). Always `None` on the YAML path, and for a fresh or forked session.
+    /// (`Atom::news`). `None` for a fresh or forked session.
     pub news: Option<String>,
-    /// whether the worker loads the operator's own agent settings (`Relentless::user_settings`). Always
-    /// `true` on the YAML path.
+    /// whether the worker loads the operator's own agent settings (`Relentless::user_settings`, a file's `user_settings`).
     pub user_settings: bool,
     /// text the worker's agent adds to its system prompt (`Relentless::system_prompt`), only where it can.
-    /// Always `None` on the YAML path.
     pub system_prompt: Option<String>,
     pub role_prompt: Option<String>,
     pub prompt: Option<String>,
@@ -756,9 +753,7 @@ pub struct ResolvedAtom {
     pub prompt_file: Option<String>,
     /// the file `prompt` was read from before the brief's sections joined it (`Atom::prompt_source`).
     pub prompt_source: Option<String>,
-    pub stage_only: bool,
-    /// the inline evaluators of this atom beside the run-set's own (a driver atom's [`Atom::inline`](crate::driver::Atom::inline)).
-    /// Always empty on the YAML path, where the run-set's inline evaluators apply.
+    /// the inline evaluators of this atom beside the run-set's own ([`Atom::inline`](crate::driver::Atom::inline)).
     pub inline: Vec<crate::core::model::Evaluator>,
     /// resolved blast-radius isolation (atom over defaults, default none) — [`crate::isolation`].
     pub isolation: crate::isolation::Isolation,
@@ -766,7 +761,7 @@ pub struct ResolvedAtom {
     /// [`crate::isolation::DEFAULT_IMAGE`]). Inert on every other tier.
     pub image: String,
     /// paths this atom may read but not write — normalised, and already accumulated down its
-    /// template chain on the driver path. See [`AtomBody::readonly`].
+    /// template chain. See [`AtomBody::readonly`].
     pub readonly: Vec<String>,
     /// paths subtracted from [`Self::readonly`]. See [`AtomBody::writable`]; [`Self::denied`] is the
     /// resulting deny set.
@@ -775,9 +770,8 @@ pub struct ResolvedAtom {
     /// ([`crate::protect::union`]). Read by the kernel layer AND by the attempt check.
     pub write_deny: Vec<String>,
     /// a backend the DRIVER implements itself (`Agent::Custom`), consulted by [`Self::backend`]
-    /// BEFORE `backend::for_name`. Always `None` on the YAML path — `agent:` is a string there and
-    /// an `Arc<dyn AgentBackend>` cannot be `Deserialize`, which is the documented break in the
-    /// "one struct, two constructors" claim (BUILD.md §3.8).
+    /// BEFORE `backend::for_name`. A workflow file names agents by string: an `Arc<dyn AgentBackend>` cannot be
+    /// `Deserialize`.
     pub custom: Option<CustomBackend>,
 }
 

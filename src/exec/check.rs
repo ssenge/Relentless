@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use super::format::{Check, Kind, Phase, Program, Review, Section, Node};
+use super::format::{Check, Kind, Phase, WorkflowSpec, Review, Section, Node};
 use super::number::{number, Numbered};
 use super::template;
 
@@ -32,21 +32,21 @@ pub fn check(file: &Path) -> Vec<String> {
     if let Err(e) = std::fs::read_to_string(file) {
         return vec![format!("{}: {e}", file.display())];
     }
-    let process = match Program::load(file) {
+    let spec = match WorkflowSpec::load(file) {
         Ok(p) => p,
         Err(e) => return vec![format!("{}: {e}", file.display())],
     };
-    let list = number(&process);
-    for (name, spec) in &process.agents {
-        if let Err(e) = crate::backend::register_command(name, spec.clone()) {
+    let list = number(&spec);
+    for (name, command) in &spec.agents {
+        if let Err(e) = crate::backend::register_command(name, command.clone()) {
             return vec![format!("{}: {e}", file.display())];
         }
     }
-    let vars = match template::variables(&process, &list, &home, "<project>") {
+    let vars = match template::variables(&spec, &list, &home, "<project>") {
         Ok(v) => v,
         Err(e) => return vec![e],
     };
-    let mut ctx = Ctx { process: &process, home, vars, ids: BTreeSet::new(), steps: BTreeSet::new(), out: vec![] };
+    let mut ctx = Ctx { spec: &spec, home, vars, ids: BTreeSet::new(), steps: BTreeSet::new(), out: vec![] };
     ctx.run(&list);
     if let Ok(f) = crate::workflow::term::load(file) {
         ctx.out.extend(unknown_atoms(&f));
@@ -77,7 +77,7 @@ fn unknown_atoms(f: &crate::workflow::term::WorkflowFile) -> Vec<String> {
 }
 
 struct Ctx<'a> {
-    process: &'a Program,
+    spec: &'a WorkflowSpec,
     home: PathBuf,
     vars: BTreeMap<String, String>,
     /// every phase and atom id
@@ -89,10 +89,10 @@ struct Ctx<'a> {
 
 impl Ctx<'_> {
     fn run(&mut self, list: &[Numbered]) {
-        if self.process.phases.is_empty() {
+        if self.spec.phases.is_empty() {
             self.out.push("workflow: no phases".into());
         }
-        for phase in &self.process.phases {
+        for phase in &self.spec.phases {
             self.id(&phase.id, "phase");
             collect(&phase.nodes, &mut |s| {
                 if !s.kind.is_container() {
@@ -100,12 +100,12 @@ impl Ctx<'_> {
                 }
             });
         }
-        let phases: Vec<&Phase> = self.process.phases.iter().collect();
+        let phases: Vec<&Phase> = self.spec.phases.iter().collect();
         for phase in phases {
             self.phase(phase);
         }
         self.top_level(list);
-        if let Some(ui) = &self.process.ui {
+        if let Some(ui) = &self.spec.ui {
             self.out.extend(ui_problems(ui, &self.home));
         }
     }
@@ -211,7 +211,7 @@ impl Ctx<'_> {
         match crate::core::prompts::split(&s.prompt) {
             (None, Some(file)) => self.file(at, "prompt", &file, &[]),
             (None, None) => {
-                let conventional = format!("{}/{}.md", self.process.dirs.prompts, s.id);
+                let conventional = format!("{}/{}.md", self.spec.dirs.prompts, s.id);
                 if self.home.join(&conventional).is_file() {
                     self.file(at, "prompt", &conventional, &[]);
                 }
@@ -220,7 +220,7 @@ impl Ctx<'_> {
         }
         match &s.review {
             Some(Review::File(f)) => self.file(at, "review", f, &[]),
-            Some(Review::On(true)) => self.file(at, "review", &format!("{}/{}-review.md", self.process.dirs.reviews, s.id), &[]),
+            Some(Review::On(true)) => self.file(at, "review", &format!("{}/{}-review.md", self.spec.dirs.reviews, s.id), &[]),
             _ => {}
         }
         self.checks(at, &s.checks, in_each);
@@ -265,7 +265,7 @@ impl Ctx<'_> {
 
     /// What a parallel `each` or `parallel` atom can't do: no lane without room, no human's yes inside a lane (a gate
     /// ends the run until answered, and a lane has nobody to answer it), and nothing parallel inside a lane, which runs its
-    /// atoms in sequence (nesting is for a Rust driver's forks).
+    /// atoms in sequence.
     fn parallel(&mut self, par: Option<&super::format::Parallel>, s: &Node, at: &str) {
         if let Some(par) = par {
             if par.max == 0 {
@@ -343,7 +343,7 @@ impl Ctx<'_> {
         let mut names = BTreeSet::new();
         for c in checks {
             match (c.evaluator(), c.command()) {
-                (Some(j), _) if !self.process.evaluators.contains_key(j) => {
+                (Some(j), _) if !self.spec.evaluators.contains_key(j) => {
                     self.out.push(format!("{at}: a check names the evaluator `{j}`, which `evaluators:` doesn't declare"))
                 }
                 (_, Some(command)) => self.command(at, command, in_each),
@@ -358,7 +358,7 @@ impl Ctx<'_> {
                 Some(_) if observe => self.out.push(format!("{at}: a check is observe-only or yields, not both: an observe-only check never decides")),
                 _ => {}
             }
-            let declared = c.evaluator().and_then(|j| self.process.evaluators.get(j));
+            let declared = c.evaluator().and_then(|j| self.spec.evaluators.get(j));
             if inline.is_some() && declared.is_some_and(|o| o.template.is_some()) {
                 self.out.push(format!("{at}: a `template:` evaluator cannot be an inline evaluator: it is a closure of rlt's own process"));
             }
@@ -393,13 +393,13 @@ impl Ctx<'_> {
             self.command(at, f, false);
         }
         let tool_try = s.choice.iter().flatten().any(|t| matches!(t, super::choice::TrySpec::Tool { .. }));
-        if tool_try && self.process.choice.is_none() {
+        if tool_try && self.spec.choice.is_none() {
             self.out.push(format!("{at}: a tool try needs the workflow's `tools`"));
         }
     }
 
     fn top_level(&mut self, _list: &[Numbered]) {
-        let p = self.process;
+        let p = self.spec;
         for id in p.settings.skip.iter().flatten() {
             if !self.ids.contains(id) {
                 self.out.push(format!("settings.skip: `{id}` names no phase or step"));
@@ -445,7 +445,7 @@ impl Ctx<'_> {
     }
 
     fn repair(&mut self) {
-        let Some(tf) = &self.process.repair else { return };
+        let Some(tf) = &self.spec.repair else { return };
         if let Some(prompt) = &tf.prompt {
             self.file("repair", "prompt", prompt.file(), &[]);
         }
@@ -477,7 +477,7 @@ impl Ctx<'_> {
 
     fn deny(&mut self, at: &str, entry: &str) {
         let glob = entry.contains(['/', '*', '.', '?']);
-        if !glob && !self.process.deny.contains_key(entry) {
+        if !glob && !self.spec.deny.contains_key(entry) {
             self.out.push(format!("{at}: deny `{entry}` is no list of `deny:` and no path"));
         } else if glob {
             self.text(at, entry, false);
@@ -520,7 +520,7 @@ impl Ctx<'_> {
         }
     }
 
-    /// A file of the process home (or absolute): it exists, and its own `{{ names }}` are known.
+    /// A file of the workflow's folder (or absolute): it exists, and its own `{{ names }}` are known.
     fn file(&mut self, at: &str, what: &str, path: &str, extra: &[&str]) {
         let Ok(rendered) = template::render(path, &self.vars) else {
             self.text(at, path, false);
@@ -531,7 +531,7 @@ impl Ctx<'_> {
         vars.extend(extra.iter().map(|n| (n.to_string(), String::new())));
         if let Some(text) = full.and_then(|f| std::fs::read_to_string(f).ok()) {
             for name in template::unknown_in_file(&text, &vars) {
-                self.out.push(format!("{at}: {what} `{rendered}` uses `{{{{ {name} }}}}`, which the process doesn't know"));
+                self.out.push(format!("{at}: {what} `{rendered}` uses `{{{{ {name} }}}}`, which the workflow doesn't know"));
             }
         }
     }
@@ -605,7 +605,7 @@ fn ui_problems(ui: &super::format::UiSpec, home: &Path) -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn home(files: &[(&str, &str)], process: &str) -> tempfile::TempDir {
+    fn home(files: &[(&str, &str)], workflow: &str) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         // the files in `process/`, the folder of the workflow file's name
         for (name, text) in files {
@@ -613,7 +613,7 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         }
-        std::fs::write(dir.path().join("process.yaml"), process).unwrap();
+        std::fs::write(dir.path().join("process.yaml"), workflow).unwrap();
         dir
     }
 
@@ -628,9 +628,9 @@ mod tests {
              ("prompts/tf.md", "tf"), ("scripts/check.sh", "x"), ("scripts/merge.sh", "x"), ("scripts/doc.sh", "x"), ("scripts/fix.sh", "x")]
     }
 
-    /// A sound process has no problem.
+    /// A sound workflow has no problem.
     #[test]
-    fn a_sound_process_has_no_problem() {
+    fn a_sound_workflow_has_no_problem() {
         let dir = home(&files(), GOOD);
         assert_eq!(check(&dir.path().join("process.yaml")), Vec::<String>::new());
     }

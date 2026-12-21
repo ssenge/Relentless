@@ -129,7 +129,7 @@ fn a_goals_atom_holds_an_atoms_invariant_beside_the_runs() {
 }
 
 /// A process of script atoms in a git project: `steps` are the phase's items; `step.sh <files>` writes the files.
-fn process_project(steps: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+fn workflow_project(steps: &str) -> (tempfile::TempDir, std::path::PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path().join("project");
     fs::create_dir_all(&d).unwrap();
@@ -150,7 +150,7 @@ fn process_project(steps: &str) -> (tempfile::TempDir, std::path::PathBuf) {
     (tmp, file)
 }
 
-fn run_process(file: &Path, d: &Path) -> (Option<i32>, String) {
+fn run_file(file: &Path, d: &Path) -> (Option<i32>, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_rlt")).arg("run").arg(file).arg(d).current_dir(d)
         .env("HOME", d.parent().unwrap()).output_bounded().unwrap();
     (out.status.code(), said(&out))
@@ -158,9 +158,9 @@ fn run_process(file: &Path, d: &Path) -> (Option<i32>, String) {
 
 #[test]
 fn the_runner_halts_before_an_atom_whose_precondition_does_not_hold() {
-    let (tmp, file) = process_project("    - script: { id: first, run: \"./step.sh a.txt\" }\n    - script: { id: second, run: \"./step.sh b.txt\", precondition: [no] }\n");
+    let (tmp, file) = workflow_project("    - script: { id: first, run: \"./step.sh a.txt\" }\n    - script: { id: second, run: \"./step.sh b.txt\", precondition: [no] }\n");
     let d = tmp.path().join("project");
-    let (code, text) = run_process(&file, &d);
+    let (code, text) = run_file(&file, &d);
     assert_eq!(code, Some(3), "{text}");
     assert!(text.contains("does not run: its precondition `no` does not hold"), "{text}");
     assert!(d.join("a.txt").exists() && !d.join("b.txt").exists(), "{text}");
@@ -169,10 +169,10 @@ fn the_runner_halts_before_an_atom_whose_precondition_does_not_hold() {
 /// A script that writes inside its `writes` (and an ignored log) is done; one that writes outside fails, naming the path.
 #[test]
 fn the_runner_fails_an_atom_that_writes_outside_writes() {
-    let (tmp, file) = process_project("    - script: { id: inside, run: \"./step.sh out/a.txt x.log\", writes: [out/] }\n    \
+    let (tmp, file) = workflow_project("    - script: { id: inside, run: \"./step.sh out/a.txt x.log\", writes: [out/] }\n    \
                                        - script: { id: outside, run: \"./step.sh stray.txt\", writes: [out/], precondition: [yes] }\n");
     let d = tmp.path().join("project");
-    let (code, text) = run_process(&file, &d);
+    let (code, text) = run_file(&file, &d);
     assert_ne!(code, Some(0), "{text}");
     assert!(text.contains("outside its `writes`") && text.contains("stray.txt"), "{text}");
     assert!(!text.contains("x.log") && !text.contains("out/a.txt"), "the first step's files are no violation: {text}");
@@ -180,19 +180,19 @@ fn the_runner_fails_an_atom_that_writes_outside_writes() {
 
 #[test]
 fn the_runner_checks_no_writes_where_none_are_declared() {
-    let (tmp, file) = process_project("    - script: { id: any, run: \"./step.sh stray.txt\" }\n");
+    let (tmp, file) = workflow_project("    - script: { id: any, run: \"./step.sh stray.txt\" }\n");
     let d = tmp.path().join("project");
-    let (code, text) = run_process(&file, &d);
+    let (code, text) = run_file(&file, &d);
     assert_eq!(code, Some(0), "{text}");
 }
 
 /// An atom's invariant `clean` holds over an atom that keeps it met and fails the one whose work breaks it.
 #[test]
 fn the_runner_holds_a_steps_invariant() {
-    let (tmp, file) = process_project("    - script: { id: tidy, run: \"./step.sh a.txt\", invariant: { conditions: [clean] } }\n    \
+    let (tmp, file) = workflow_project("    - script: { id: tidy, run: \"./step.sh a.txt\", invariant: { conditions: [clean] } }\n    \
                                        - script: { id: messy, run: \"./step.sh dirt\", invariant: { conditions: [clean] } }\n");
     let d = tmp.path().join("project");
-    let (code, text) = run_process(&file, &d);
+    let (code, text) = run_file(&file, &d);
     assert_ne!(code, Some(0), "{text}");
     assert!(text.contains("invariant `clean` was met before the atom") && text.contains("messy"), "{text}");
 }

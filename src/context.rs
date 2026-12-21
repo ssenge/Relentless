@@ -97,7 +97,7 @@ impl LoopState {
     /// met / total for every scoreboard — the snapshot AND the run ledger, which must never disagree
     /// about the same run (they did: `state.json` said `2/2` while `rlt history` said `0/0`).
     ///
-    /// [`Engine::tally`] counts the DoD-set, which only the YAML path has; a driver decides it is done
+    /// [`Engine::tally`] counts the DoD-set, which only a file's run has; a driver decides it is done
     /// by RETURNING and leaves `eng.evaluators` empty by construction. Falling back to the evaluators it
     /// actually ASKED keeps the number honest — a vacuous `0/0` reads as "achieved nothing", not as
     /// "declared no DoD".
@@ -131,7 +131,7 @@ impl LoopState {
             self.cost_spent += c;
         }
         if let Some((lane, key)) = &self.lane {
-            lane.charge(key, role, agent, u);
+            lane.spend(key, output, (u.cost_usd.unwrap_or(0.0).max(0.0) * 1_000_000.0).round() as u64);
         }
         self.charge(agent, output, u.cost_usd);
         let step = self.cur_atom.as_ref().map(|s| s.name.clone()).unwrap_or_default();

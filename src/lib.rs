@@ -79,7 +79,7 @@ pub mod workflow_file;
 /// ⚠ It re-exports the SHIPPED types rather than driver-local twins. There is exactly one
 /// [`Limits`](crate::core::config::Limits), one [`Isolation`](crate::isolation::Isolation), one
 /// [`Evaluator`](crate::core::model::Evaluator) and one [`Evaluation`](crate::core::model::Evaluation) in rlt; a
-/// second definition on the driver path would be a split-brain waiting to drift.
+/// second definition in a program's run would be a split-brain waiting to drift.
 pub mod prelude {
     pub use crate::core::config::Limits;
     pub use crate::core::model::{Evaluator, EvaluatorCtx, Evaluation};

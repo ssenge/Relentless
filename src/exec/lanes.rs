@@ -13,7 +13,7 @@ use std::sync::Arc;
 use anyhow::anyhow;
 
 use super::commands::Item;
-use super::format::{Parallel, Program};
+use super::format::{Parallel, WorkflowSpec};
 use super::lane_files as files;
 use super::number::Numbered;
 use super::context::{Init, Exec};
@@ -59,7 +59,7 @@ pub(super) struct Env<'a> {
     pub(super) term: &'a Workflow,
     /// its id: what its lanes and their records are named after
     pub(super) id: String,
-    pub(super) spec: &'a Program,
+    pub(super) spec: &'a WorkflowSpec,
     pub(super) list: Vec<Numbered>,
     pub(super) home: &'a Path,
     pub(super) project: &'a Path,
@@ -254,7 +254,7 @@ fn finish(p: &Exec, id: &str, (lanes, todo): (&[Lane], &[usize]), results: Vec<O
     }
 }
 
-/// Of two re-entry requests, the one whose atom comes first in the process.
+/// Of two re-entry requests, the one whose atom comes first in the workflow.
 fn earlier(p: &Exec, a: crate::workflow::repair::Reentry, b: crate::workflow::repair::Reentry) -> crate::workflow::repair::Reentry {
     let list = p.list.borrow();
     let at = |step: &str| list.iter().position(|s| s.id == step || s.number.as_deref() == Some(step)).unwrap_or(usize::MAX);
@@ -331,7 +331,7 @@ fn lane_body(env: &Env, lane: &Lane, job: &Job, services: &Arc<Shared>) -> Ended
 
 /// The lane's engine instance, built here on the lane's thread and made current there (a Rust function in the lane's term
 /// runs in the lane's worktree), and the term the job names.
-pub(super) fn steps(env: &Env, lane: &Lane, job: &Job, spec: &Program, (services, existed): (&Arc<Shared>, bool)) -> Result<(), Fatal> {
+pub(super) fn steps(env: &Env, lane: &Lane, job: &Job, spec: &WorkflowSpec, (services, existed): (&Arc<Shared>, bool)) -> Result<(), Fatal> {
     let svc: Arc<Shared> = services.clone();
     let opts = Opts { resume: env.resume && existed };
     let opened = match &env.cfg {

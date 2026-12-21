@@ -1,4 +1,4 @@
-//! The listing of a workflow: its run-level settings ([`Program`]) and its atoms in order, grouped in phases (a `seq` with
+//! The listing of a workflow: its run-level settings ([`WorkflowSpec`]) and its atoms in order, grouped in phases (a `seq` with
 //! an `id`; the atoms outside one are in the phase `workflow`), each atom as the [`Node`] the executor runs it with. Every
 //! term has one, whatever its shape: it is what the numbers (`1.2`, `G1`), `rlt show`, `rlt check` and the reports read.
 //! The executor walks the term itself ([`super::term`]) and takes an atom's node from [`node`], the same function.
@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use crate::exec::choice::{AgentTry, TrySpec};
-use crate::exec::format::{Check, ChoiceSpec, DeclaredCheck, Kind, Node, OneOrMany, Phase, ProcessEvaluator, ProcessMemory, ProcessSettings, Program};
+use crate::exec::format::{Check, ChoiceSpec, DeclaredCheck, Kind, Node, OneOrMany, Phase, ProcessEvaluator, ProcessMemory, ProcessSettings, WorkflowSpec};
 use crate::exec::settings::AtomSettings;
 use crate::workflow::term::atoms::{ConditionAtom, Contract, ExamAtom, GateAtom, Invariant, ScriptAtom, SkipAtom, TaskAtom};
 use crate::workflow::term::file::{AtomDefaults, WorkflowFile};
@@ -16,9 +16,9 @@ use crate::workflow::term::node::{SeqHead, Workflow};
 pub const WORKFLOW: &str = "workflow";
 
 /// The run-level settings of `f` and the listing of its term.
-pub fn program(f: &WorkflowFile) -> Program {
+pub fn program(f: &WorkflowFile) -> WorkflowSpec {
     let s = f.settings.clone().unwrap_or_default();
-    let mut process = Program {
+    let mut spec = WorkflowSpec {
         vars: f.vars.clone(),
         vars_file: f.vars_file.clone(),
         roles: f.roles.clone(),
@@ -45,15 +45,15 @@ pub fn program(f: &WorkflowFile) -> Program {
         phases: vec![],
     };
     if let Some(w) = &f.workflow {
-        let mut l = List { spec: &process, phases: vec![], open: vec![], vars: BTreeMap::new() };
+        let mut l = List { spec: &spec, phases: vec![], open: vec![], vars: BTreeMap::new() };
         l.term(w);
         let (phases, vars) = (l.phases, l.vars);
-        process.phases = phases;
+        spec.phases = phases;
         for (k, v) in vars {
-            process.vars.entry(k).or_insert(v);
+            spec.vars.entry(k).or_insert(v);
         }
     }
-    process
+    spec
 }
 
 /// Every atom's settings unless its own say otherwise.
@@ -65,7 +65,7 @@ fn defaults(d: &AtomDefaults) -> AtomSettings {
 
 /// The walk that lists a term: the phases so far, the phases open (innermost last) and the variables imports bind.
 struct List<'a> {
-    spec: &'a Program,
+    spec: &'a WorkflowSpec,
     phases: Vec<Phase>,
     /// indexes into `phases`, innermost last
     open: Vec<usize>,
@@ -243,7 +243,7 @@ fn name_of(w: &Workflow) -> Option<String> {
 
 /// The node the executor runs atom `w` with (a task, a script, a gate, a condition, an exam, a skip, an atom's name, or
 /// a `choice` of one task's tries); none for anything else.
-pub fn node(spec: &Program, w: &Workflow) -> Option<Node> {
+pub fn node(spec: &WorkflowSpec, w: &Workflow) -> Option<Node> {
     let id = id_of(w);
     let mut n = match w {
         Workflow::Ref(name) => {
@@ -266,7 +266,7 @@ pub fn node(spec: &Program, w: &Workflow) -> Option<Node> {
 }
 
 /// The node of an atom: its id and name, kind, contract and the keys every kind shares.
-fn base(spec: &Program, id: &str, name: &Option<String>, kind: Kind, c: Contract) -> Node {
+fn base(spec: &WorkflowSpec, id: &str, name: &Option<String>, kind: Kind, c: Contract) -> Node {
     let invariant = invariant(spec, c.invariant);
     let settings = AtomSettings { inputs: c.reads, outputs: c.writes, ..AtomSettings::default() };
     Node { name: name.clone().unwrap_or_else(|| id.to_string()), id: id.to_string(), kind, checks: checks(spec, c.postcondition),
@@ -276,14 +276,14 @@ fn base(spec: &Program, id: &str, name: &Option<String>, kind: Kind, c: Contract
 
 /// The atom's own invariant (the run's is the run's: its engine holds every session to it); its regression rule is the
 /// run's.
-fn invariant(_spec: &Program, own: Option<Invariant>) -> Invariant {
+fn invariant(_spec: &WorkflowSpec, own: Option<Invariant>) -> Invariant {
     let mut inv = own.unwrap_or_default();
     inv.no_regression = None;
     inv
 }
 
 /// A postcondition as checks: a string naming a declared evaluator is that evaluator.
-fn checks(spec: &Program, post: Vec<Check>) -> Vec<Check> {
+fn checks(spec: &WorkflowSpec, post: Vec<Check>) -> Vec<Check> {
     post.into_iter()
         .map(|c| match c {
             Check::Command(n) if spec.evaluators.contains_key(&n) => {
@@ -294,7 +294,7 @@ fn checks(spec: &Program, post: Vec<Check>) -> Vec<Check> {
         .collect()
 }
 
-fn agent(spec: &Program, id: &str, a: &TaskAtom) -> Node {
+fn agent(spec: &WorkflowSpec, id: &str, a: &TaskAtom) -> Node {
     let mut s = base(spec, id, &a.name, Kind::Agent, a.contract());
     let mut set = s.settings.take().unwrap_or_default();
     (set.worker, set.critic, set.tools, set.first, set.note, set.retry, set.timeout) =
@@ -307,27 +307,27 @@ fn agent(spec: &Program, id: &str, a: &TaskAtom) -> Node {
     s
 }
 
-fn script(spec: &Program, id: &str, a: &ScriptAtom) -> Node {
+fn script(spec: &WorkflowSpec, id: &str, a: &ScriptAtom) -> Node {
     let mut s = base(spec, id, &a.name, Kind::Script, a.contract());
     (s.run, s.constraints, s.deny, s.before, s.after, s.meta) =
         (a.run.clone(), a.constraints.clone(), a.deny.clone(), a.before.clone(), a.after.clone(), a.meta.clone());
     s
 }
 
-fn gate(spec: &Program, id: &str, a: &GateAtom) -> Node {
+fn gate(spec: &WorkflowSpec, id: &str, a: &GateAtom) -> Node {
     let mut s = base(spec, id, &a.name, Kind::Gate, a.contract());
     (s.question, s.doc, s.prepare, s.owner, s.go_live) = (a.question.clone(), a.doc.clone(), a.prepare.clone(), a.owner.clone(), a.go_live);
     (s.deny, s.before, s.after, s.meta) = (a.deny.clone(), a.before.clone(), a.after.clone(), a.meta.clone());
     s
 }
 
-fn condition(spec: &Program, id: &str, a: &ConditionAtom) -> Node {
+fn condition(spec: &WorkflowSpec, id: &str, a: &ConditionAtom) -> Node {
     let mut s = base(spec, id, &a.name, Kind::Condition, a.contract());
     (s.before, s.after, s.meta) = (a.before.clone(), a.after.clone(), a.meta.clone());
     s
 }
 
-fn exam(spec: &Program, id: &str, a: &ExamAtom) -> Node {
+fn exam(spec: &WorkflowSpec, id: &str, a: &ExamAtom) -> Node {
     let mut s = base(spec, id, &a.name, Kind::Exam, a.contract());
     let mut set = s.settings.take().unwrap_or_default();
     (set.worker, set.critic, set.retry, set.timeout) = (a.worker.clone(), a.critic.clone(), a.retry.clone(), a.timeout);
@@ -339,14 +339,14 @@ fn exam(spec: &Program, id: &str, a: &ExamAtom) -> Node {
     s
 }
 
-fn skip(spec: &Program, id: &str, a: &SkipAtom) -> Node {
+fn skip(spec: &WorkflowSpec, id: &str, a: &SkipAtom) -> Node {
     let mut s = base(spec, id, &a.name, Kind::Skip, Contract::default());
     s.meta = a.meta.clone();
     s
 }
 
 /// The tries of one task ([`is_tries`]): the first try is the atom; each later one sets its `worker` and `max`.
-fn one_tasks_tries(spec: &Program, id: &str, items: &[Workflow]) -> Node {
+fn one_tasks_tries(spec: &WorkflowSpec, id: &str, items: &[Workflow]) -> Node {
     let tries: Vec<&TaskAtom> = items.iter().filter_map(|t| if let Workflow::Task(a) = t { Some(a.as_ref()) } else { None }).collect();
     let mut s = agent(spec, id, tries[0]);
     let mut specs = vec![TrySpec::Agent(AgentTry::default())];

@@ -120,7 +120,7 @@ impl Exec {
     fn tool_try(&self, l: &Tries, tool: &str) -> Result<Outcome, Fatal> {
         let (ctx, label) = (l.ctx, l.ctx.label.as_str());
         let (Some(item), Some(spec)) = (&ctx.item, &self.shared.spec.choice) else {
-            return Err(anyhow!("{label}: a tool try runs on an item of an `each`, with the process's `choice`").into());
+            return Err(anyhow!("{label}: a tool try runs on an item of an `each`, with the workflow's `choice`").into());
         };
         if !self.runs(label)? {
             return Ok(Outcome::NotReached);

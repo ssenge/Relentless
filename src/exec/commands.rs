@@ -60,7 +60,7 @@ impl Exec {
         self.shared.phases.borrow_mut().insert(key.to_string(), phase.to_string());
     }
 
-    /// The variables of an atom's strings: the process's, `this.*`, and an item's with `before` and `base`.
+    /// The variables of an atom's strings: the workflow's, `this.*`, and an item's with `before` and `base`.
     pub fn scope(&self, ctx: &Ctx) -> BTreeMap<String, String> {
         let mut vars = self.shared.vars.clone();
         vars.extend(self.scoped.borrow().clone());
@@ -88,7 +88,7 @@ impl Exec {
         template::render(text, &self.scope(ctx)).map_err(|e| anyhow::anyhow!("atom `{}`: {e}", ctx.key).into())
     }
 
-    /// A command rendered, its first word made absolute when it is a path relative to the process home.
+    /// A command rendered, its first word made absolute when it is a path relative to the workflow's folder.
     pub fn command(&self, ctx: &Ctx, text: &str) -> Result<String, Fatal> {
         Ok(absolutize(&self.shared, &self.render(ctx, text)?))
     }
@@ -196,7 +196,7 @@ fn absolutize(shared: &Shared, command: &str) -> String {
     absolutize_in(&shared.home, command)
 }
 
-/// A command of the workflow file with its script made absolute: a relative path is the process home's.
+/// A command of the workflow file with its script made absolute: a relative path is the workflow's folder's.
 pub fn absolutize_in(home: &std::path::Path, command: &str) -> String {
     let first = command.split_whitespace().next().unwrap_or_default();
     if first.contains('/') && !std::path::Path::new(first).is_absolute() {
@@ -222,13 +222,13 @@ mod tests {
     use super::*;
 
     fn shared() -> Shared {
-        let spec = super::super::format::Program::parse("workflow: { seq: [{ id: p, name: P, seq: [{ condition: { id: s, name: S } }] }] }\n").unwrap();
+        let spec = super::super::format::WorkflowSpec::parse("workflow: { seq: [{ id: p, name: P, seq: [{ condition: { id: s, name: S } }] }] }\n").unwrap();
         Shared { spec, home: "/home".into(), project: "/proj".into(), vars: BTreeMap::new(), settings: Default::default(), hooks: Default::default(),
                  keys: Default::default(), ids: Default::default(), phases: Default::default(), constraints: Default::default(), contracts: Default::default(), started: Default::default(),
                  phase: Default::default(), watch: None, named: Default::default() }
     }
 
-    /// A relative script path is made absolute against the process home, with its arguments kept; others stay.
+    /// A relative script path is made absolute against the workflow's folder, with its arguments kept; others stay.
     #[test]
     fn a_relative_script_is_made_absolute_and_a_plain_command_stays() {
         let s = shared();

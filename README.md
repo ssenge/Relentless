@@ -76,7 +76,7 @@ fn main() -> Outcome {
 
 The agent runs again until `tests` is met, at most five rounds, each round an attempt of its own: kept when nothing
 regressed, else rolled back. Any Rust control flow works: `if`, best of N, cycles, `evaluator("tests").met()?`
-([`examples/graph.rs`](examples/graph.rs)), forks ([`examples/forks.rs`](examples/forks.rs)). The same workflows are terms
+([`examples/graph.rs`](examples/graph.rs)), lanes (`a & b`). The same workflows are terms
 too (`>>` is `seq`, `|` is `choice`): three tries, each an attempt, the first that meets both evaluators kept, then a
 human (`examples/algebra.rs`):
 
@@ -227,7 +227,7 @@ You need `git` and one coding agent CLI that can run headless: [Claude Code](htt
 |---|---|
 | [docs/CONCEPTS.md](docs/CONCEPTS.md) | the algebra and the ideas behind it |
 | [docs/GUIDE.md](docs/GUIDE.md) | the full walkthrough |
-| [docs/RUST_API.md](docs/RUST_API.md) | the Rust API: `Workflow`, evaluators, gates, run settings, forks, modules, resume |
+| [docs/RUST_API.md](docs/RUST_API.md) | the Rust API: `Workflow`, evaluators, gates, run settings, lanes, modules, resume |
 | [docs/WORKFLOW_FILES.md](docs/WORKFLOW_FILES.md) | workflow files: every key, atoms, combinators, contracts, the repair, scenarios |
 | [docs/BACKENDS.md](docs/BACKENDS.md) | adding an agent backend |
 | [AGENTS.md](AGENTS.md) | the reference for an agent working on this repository |

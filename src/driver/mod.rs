@@ -1,5 +1,5 @@
 //! The run a [`Workflow`](crate::algebra::Workflow) runs on: [`Relentless`], the engine's calls on one project (a session,
-//! an attempt, an evaluation, a fork, a merge, a human's answer), which the executor of a term ([`crate::exec`]) runs its atoms on.
+//! an attempt, an evaluation, a human's answer), which the executor of a term ([`crate::exec`]) runs its atoms on.
 //! A program does not hold one: [`current`] opens the project for it and `#[relentless::main]` ends the run. A program
 //! with run settings of its own (limits, isolation, a ruler) builds one and makes it current ([`Relentless::enter`]); the
 //! tests of the engine drive its calls directly.

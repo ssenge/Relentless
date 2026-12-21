@@ -1,5 +1,5 @@
-//! How each atom of a process runs (A-37): its worker's agent, model and effort, its critic
-//! (or none), its repair rounds, what it reads and writes, its tools, its choice and its note. The process
+//! How each atom of a workflow runs (A-37): its worker's agent, model and effort, its critic
+//! (or none), its repair rounds, what it reads and writes, its tools, its choice and its note. The workflow
 //! file gives the defaults, a project's file overrides them: per atom by its id (also for every instance of an
 //! `each`'s child), or for every atom under `defaults`. Execution settings only, never policy.
 
@@ -44,7 +44,7 @@ pub struct AtomSettings {
     pub outputs: Option<Vec<String>>,
     /// The worker's tools, by its agent's names: a session starts with only their descriptions. None: every tool.
     pub tools: Option<Vec<String>>,
-    /// A command in the process home that does the atom by the factory's libraries before its agent, which
+    /// A command in the workflow's folder that does the atom by the factory's libraries before its agent, which
     /// gets only what is left.
     pub first: Option<String>,
     /// How the atom runs and escalates: its tries, first to last; none: one agent try from the settings above.
@@ -68,7 +68,7 @@ pub struct Quality {
     pub min: Option<f64>,
 }
 
-/// One layer of settings: the project's file (the process's own are built from its parts).
+/// One layer of settings: the project's file (the workflow's own are built from its parts).
 #[derive(Deserialize, Default, Clone, Debug, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct File {
@@ -76,19 +76,19 @@ struct File {
     defaults: AtomSettings,
     #[serde(default)]
     steps: HashMap<String, AtomSettings>,
-    /// the phases and atoms switched off, by id; the project's list replaces the process's
+    /// the phases and atoms switched off, by id; the project's list replaces the workflow's
     skip: Option<Vec<String>>,
     #[serde(default)]
     quality: Quality,
     #[serde(default)]
     models: HashMap<String, String>,
-    /// tools a choice's decider may pick besides the process's own (a vendor's service the client agreed to)
+    /// tools a choice's decider may pick besides the workflow's own (a vendor's service the client agreed to)
     managed: Option<Vec<String>>,
     /// the asks the run answers yes itself (a test run): gates by id or name, `repair`, or `all`
     auto_approve: Option<Vec<String>>,
 }
 
-/// The process's settings and the project's overrides.
+/// The workflow's settings and the project's overrides.
 #[derive(Default, Clone)]
 pub struct Settings {
     defaults: AtomSettings,
@@ -101,7 +101,7 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// The process's defaults (`defaults`, `skip`, `quality`, `models` of its `settings`, each atom's own settings
+    /// The workflow's defaults (`defaults`, `skip`, `quality`, `models` of its `settings`, each atom's own settings
     /// by id) under the project's file `file` (absent: no overrides), whose keys but `extra` must be known; the
     /// file's text is rendered with `vars`.
     pub fn new(base: Base, file: Option<&Path>, extra: &[String], vars: &BTreeMap<String, String>) -> Result<Settings> {
@@ -118,12 +118,12 @@ impl Settings {
         self.project.skip.as_ref().unwrap_or(&self.skip).iter().any(|p| p == id)
     }
 
-    /// The model a try names: a size the project (else the process) maps to a model, or the model itself.
+    /// The model a try names: a size the project (else the workflow) maps to a model, or the model itself.
     pub fn model(&self, name: &str) -> String {
         self.project.models.get(name).or_else(|| self.models.get(name)).cloned().unwrap_or_else(|| name.to_string())
     }
 
-    /// The model sizes the project (else the process) maps, sorted: what a decider may pick.
+    /// The model sizes the project (else the workflow) maps, sorted: what a decider may pick.
     pub fn sizes(&self) -> Vec<String> {
         let map = if self.project.models.is_empty() { &self.models } else { &self.project.models };
         let mut sizes: Vec<String> = map.keys().cloned().collect();
@@ -143,7 +143,7 @@ impl Settings {
         self.project.managed.clone().unwrap_or_default()
     }
 
-    /// The code-quality floor: the project's fields over the process's.
+    /// The code-quality floor: the project's fields over the workflow's.
     pub fn quality(&self) -> Quality {
         let (p, f) = (&self.project.quality, &self.quality);
         Quality { definition: p.definition.clone().or_else(|| f.definition.clone()),
@@ -151,7 +151,7 @@ impl Settings {
     }
 
     /// The settings of an instance `key` of the atom `id` (the same for an atom that isn't an instance): the
-    /// project's for the key or the id, the project's defaults, the process's for the atom, the process's
+    /// project's for the key or the id, the project's defaults, the workflow's for the atom, the workflow's
     /// defaults; the first set one per setting.
     pub fn for_atom(&self, key: &str, id: &str) -> AtomSettings {
         let layer = |m: &HashMap<String, AtomSettings>| m.get(key).or_else(|| m.get(id)).cloned().unwrap_or_default();
@@ -183,7 +183,7 @@ impl Settings {
         }
     }
 
-    /// The ids the project's file names under `steps` (to check them against the process).
+    /// The ids the project's file names under `steps` (to check them against the workflow).
     pub fn project_atom_ids(&self) -> Vec<String> {
         let mut ids: Vec<String> = self.project.steps.keys().cloned().collect();
         ids.sort();
@@ -313,7 +313,7 @@ mod tests {
         b
     }
 
-    /// The project's atom setting wins over its defaults, those over the process's atom, then the process's.
+    /// The project's atom setting wins over its defaults, those over the workflow's atom, then the workflow's.
     #[test]
     fn a_setting_comes_from_the_first_layer_that_sets_it() {
         let dir = tempfile::tempdir().unwrap();
@@ -337,9 +337,9 @@ mod tests {
             .for_atom("a", "a").critic.is_none());
     }
 
-    /// Skips, quality, models and auto-approval layer the project over the process.
+    /// Skips, quality, models and auto-approval layer the project over the workflow.
     #[test]
-    fn skip_quality_models_and_auto_approval_layer_over_the_process() {
+    fn skip_quality_models_and_auto_approval_layer_over_the_workflow() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("project.yaml");
         let mut b = base();

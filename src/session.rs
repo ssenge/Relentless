@@ -95,11 +95,9 @@ pub use crate::assembly::{assemble, Assembly};
 // The LLM summarizer moved to `crate::features::summary::Summarize` — rlt's first feature relocated
 // out of the core as a plugin, reaching the core only through the public API.
 
-pub fn wait_for_resume(bus: &Bus, pump: &dyn Fn()) -> Option<String> {
+pub fn wait_for_resume(bus: &Bus) -> Option<String> {
     loop {
         std::thread::sleep(Duration::from_secs(2));
-        // a fork of a driver's run: the `resume` or `stop` is on the run's bus, which no one else may be reading
-        pump();
         // a paused run is still a running one: SIGTERM ends it like a `stop`, not after a `resume`.
         if crate::os::signals::interrupted() {
             return Some("interrupted (SIGINT/SIGTERM) while paused".into());
@@ -181,10 +179,10 @@ pub(crate) fn step_once(st: &mut LoopState, lc: &Lifecycle) -> Result<AtomEnd> {
     if let Some(end) = run_hook(&lc.on_evaluate, st)? {
         return Ok(AtomEnd::ended(end));
     }
-    // a staged session of a run that declares a run-set (its goal, `abort_if`, `notify_if`, its invariant) is held to
-    // it before the attempt, as every session is
-    if st.scratch.get::<RLTScratch>().stage_only && !st.eng.evaluators.is_empty() {
-        if let Flow::Stop(outcome) = crate::features::evaluate::RunEvaluators.run(st)? {
+    // a run that declares a run-set (its goal, `abort_if`, `notify_if`, its invariant) holds every session to it before
+    // the attempt
+    if !st.eng.evaluators.is_empty() {
+        if let Flow::Stop(outcome) = crate::features::evaluate::run_set(st)? {
             return Ok(AtomEnd::ended(End::Stop(outcome)));
         }
         // whether the goal holds and whether `abort_if` does are decided once the atom's own checks and its attempt are
@@ -193,9 +191,7 @@ pub(crate) fn step_once(st: &mut LoopState, lc: &Lifecycle) -> Result<AtomEnd> {
             (res.stop, res.halt) = (false, false);
         }
     }
-    // ⚠ The outcome is snapshotted HERE, while the values still exist: `AttemptKeepRollback`
-    // `take()`s `scratch.staged` and `CheckRunStop` `take()`s `scratch.res`, and `landed` cannot be
-    // reconstructed from what is left (BUILD.md §3.4 item 6).
+    // ⚠ The outcome is snapshotted HERE, while the values still exist: `CheckRunStop` `take()`s `scratch.res`.
     let staged = AtomStaging::capture(st);
     // ATTEMPT keep/rollback → poison-pill Halt short-circuits here (CeilingPoisonGuard).
     if let Some(End::Stop(outcome)) = run_hook(&lc.on_attempt, st)? {
@@ -203,9 +199,9 @@ pub(crate) fn step_once(st: &mut LoopState, lc: &Lifecycle) -> Result<AtomEnd> {
     }
     // session-end work (shell hook, summary, memory fold) then the run-stop check (CheckRunStop).
     if let Some(End::Stop(outcome)) = run_hook(&lc.on_session_end, st)? {
-        return Ok(AtomEnd { end: Some(End::Stop(outcome)), outcome: Some(staged.finish(st)) });
+        return Ok(AtomEnd { end: Some(End::Stop(outcome)), outcome: Some(staged.finish()) });
     }
-    Ok(AtomEnd { end: None, outcome: Some(staged.finish(st)) })
+    Ok(AtomEnd { end: None, outcome: Some(staged.finish()) })
 }
 
 /// What one [`step_once`] produced: the loop-control answer, and — when the step got far enough to
@@ -236,7 +232,6 @@ struct AtomStaging {
     exit: i32,
     attempts: u32,
     agent_session: Option<crate::driver::AgentSession>,
-    staged: Option<(String, crate::git::StagedSession)>,
     on_span: bool,
     span_empty: bool,
 }
@@ -244,7 +239,7 @@ struct AtomStaging {
 impl AtomStaging {
     fn capture(st: &mut LoopState) -> AtomStaging {
         let agent = st.cur_atom.as_ref().map(|s| s.agent.clone()).unwrap_or_default();
-        let (evaluations, staged, secs, exit, agent_session, attempts) = {
+        let (evaluations, secs, exit, agent_session, attempts) = {
             let sc = st.scratch.get::<RLTScratch>();
             let (secs, exit) = sc
                 .outcome
@@ -254,7 +249,7 @@ impl AtomStaging {
             let session = sc.outcome.as_ref().and_then(|o| o.session_id.clone());
             let agent_session = session.map(|id| crate::driver::AgentSession { agent, id });
             let evaluations = sc.res.as_ref().map(|r| r.fresh_evaluations.clone()).unwrap_or_default();
-            (evaluations, sc.staged.clone(), secs, exit, agent_session, sc.outcome.as_ref().map_or(1, |o| o.attempts.max(1)))
+            (evaluations, secs, exit, agent_session, sc.outcome.as_ref().map_or(1, |o| o.attempts.max(1)))
         };
         AtomStaging {
             step: st.cur_atom.as_ref().map(|s| s.name.clone()).unwrap_or_default(),
@@ -266,30 +261,16 @@ impl AtomStaging {
             exit,
             attempts,
             agent_session,
-            staged,
             on_span: st.ext.get::<RLTState>().git.span_tip.is_some(),
             span_empty: st.scratch.get::<RLTScratch>().span_empty,
         }
     }
 
-    fn finish(self, st: &mut LoopState) -> crate::driver::AtomOutcome {
+    fn finish(self) -> crate::driver::AtomOutcome {
         use crate::driver::Landing;
-        let rolled_back = st.scratch.get::<RLTScratch>().rolled_back;
-        let landed = match &self.staged {
-            // a verified atom whose merge was staged: the attempt either kept it (it is on base now) or
-            // discarded it.
-            Some((_, crate::git::StagedSession::Staged)) if !rolled_back => Landing::Base,
-            Some((_, crate::git::StagedSession::Staged)) => Landing::RolledBack,
-            // Vetoed / NoChanges / Conflict / CheckoutFailed — nothing merged (and, but for
-            // NoChanges, whose evaluations already describe base, `AttemptKeepRollback` restored base
-            // truth). No work landed anywhere.
-            Some(_) => Landing::Nothing,
-            // no merge was staged: the driver/`stage_only` path. The span tip says whether this
-            // session's branch joined the open span or was discarded (a red_file veto); a session
-            // that committed nothing joined it but brought nothing.
-            None if self.on_span && !self.span_empty => Landing::Span,
-            None => Landing::Nothing,
-        };
+        // the session's branch joined the open span or was discarded (a red_file veto); a session that committed nothing
+        // joined it but brought nothing. The attempt, later, keeps or discards the span.
+        let landed = if self.on_span && !self.span_empty { Landing::Span } else { Landing::Nothing };
         crate::driver::AtomOutcome {
             atom: self.step,
             session: self.session,

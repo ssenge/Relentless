@@ -47,7 +47,7 @@ plain Rust `for`/`if`), `examples/demo.yaml` the same workflow as a file.
 | `seq([a, b])`, `a >> b` | in order; the first item that is not met ends it |
 | `choice([a, b])`, `a \| b` | "or else": each item an attempt of its own, in order: an unmet try is rolled back, the first met one kept |
 | `par([a, b])`, `a & b` | at once, each a lane in a git worktree of its own, joined in order; `.lanes(..)` bounds how many at once |
-| `w.until(c)` | any workflow again while the condition `c` does not hold; `.max(n)` bounds it |
+| `w.until(c)` | `(¬c·w)*·c`: `c` asked first, then `w` and `c` again while `c` does not hold; `.max(n)` bounds `w`'s runs (then unmet) |
 | `when(c, w)` | `w` when `c` holds; `.otherwise(v)`, else nothing (met) |
 | `each(file, w)` | `w` once per item of the list in `file`, with `{{ item }}` and `{{ item.<field> }}` set |
 | `attempt(w)` | `w` as ONE attempt: kept when it is met (or its `.keep_if(c)` holds), else rolled back |
@@ -106,7 +106,7 @@ done? }`. The run writes the same `rlt/private/report.json` as `rlt run` (`outco
 
 A program with **run settings** of its own (ceilings, the regression rule, a ruler, isolation, ratchets, modules)
 builds its run and makes it current; the workflows then run on it, and its own calls (`info`, `ask`, `log`, `pos`,
-`check_limits`, `attempt_state`, `fork`) are at hand:
+`check_limits`, `attempt_state`) are at hand:
 
 ```rust
 #[relentless::main]
@@ -153,7 +153,6 @@ fn main() -> Outcome {
 | `rlt.ask()` `rlt.info()` `rlt.log()` | the three notification levels — non-blocking, and still the default |
 | `rlt.open_asks()` | the asks a human still owes an answer to — including ones the WORKER opened |
 | `rlt.finish(outcome)` `rlt.finish_with(outcome, reason)` | end the run explicitly (else it ends `done` when the last `Current` of it drops) |
-| `rlt.fork()` `rlt.merge(fork)` | [forks](#forks-parallel-work) |
 
 An agent's prompt file is read at every session start and hashed into `rlt/private/prompts.jsonl`, like a loop's
 `prompt:`. `.retry(RetrySetting::…)` and `.timeout(Duration::from_secs(2700))` set how a session that failed for no
@@ -458,55 +457,24 @@ Three consequences worth designing around:
   and rlt will refuse rather than guess — a call that does not match the record aborts the resume
   naming both sides.
 
-## Forks: parallel work
+## Parallel work: lanes
 
-Work that doesn't depend on each other can run at once: `par([a, b])` runs workflows as lanes, each in a worktree of its
-own, and joins them all. For more (the best of several tries, a pool), a program forks its run (`Relentless::fork`/`merge`,
-a direct-Rust API). The parallelism is plain Rust (`rayon`, `std::thread::scope`, a thread
-pool, tokio's blocking pool: `Relentless` is `Send + Sync`); what the engine adds is the one thing Rust can't know: two agents in
-one folder overwrite each other's files and git branch. So each parallel piece of work gets **a copy of the project of its own**,
-and its result comes back through git:
-
-- `rlt.fork()?` is a new `Relentless` in a worktree of its own, on a branch of its own cut from what `rlt` has kept. It has `rlt`'s
-  settings and is a full run: it works in its worktree, attempts, verifies, and forks again.
-- `rlt.merge(fork)?` merges the fork's branch into `rlt`'s (`git merge --no-ff`, subject `rlt: merge fork <name>`) and returns the
-  merge commit. A conflict is aborted and comes back as `Fatal::Conflict { branch, files }`; `rlt` is as it was and the branch is kept.
-- A fork that is **dropped** instead of merged is **discarded**: its worktree goes, its branch stays.
+Work that doesn't depend on each other runs at once in **lanes**: `par([a, b])` (or `a & b`, and an `each` with `.lanes(n)`)
+runs each item in a git worktree of its own, on a branch of its own cut from what the run has kept, and joins them in the
+listed order (one merge commit each, `rlt: join <id> <key>`). Two agents in one folder would overwrite each other's files and
+git branch, which is why each gets **a copy of the project of its own** and its result comes back through git. A direct-style
+function joined into a `par` with `.into()` runs inside its lane's worktree. The lanes share the run's ceilings, its rate-limit
+barrier, its stop and its list of asks; `rlt/private/lanes.json` (shown by `rlt status`) lists them. The rules of lanes
+(`lanes.max`, `fail_fast`, `lanes.target`, what a lane may not do) are a workflow file's
+([WORKFLOW_FILES.md](WORKFLOW_FILES.md#parallel-lanes)).
 
 ```rust
-let rlt = Relentless::open_with(".", Opts::default())?.enter();
-// different work at once, each in a fork of its own (a fork's `dir()` is its worktree), merged in the order you choose
-let (guide, slides) = (rlt.fork()?, rlt.fork()?);
-let (a, b) = rayon::join(|| write_guide(guide.dir()), || write_slides(slides.dir()));
-a?; b?;
-rlt.merge(guide)?;
-rlt.merge(slides)?;
+// the guide and the slides at once, each in a lane, joined in this order
+(task("Write the guide").id("guide") & task("Write the slides").id("slides")).run()?;
 ```
 
-A term's `par([a, b])` (and an `each` with `lanes`) uses lanes instead: each item runs in a git worktree of its own and is
-joined in the listed order (one merge commit each, `rlt: join <id> <key>`). `examples/forks.rs` runs these with plain functions (`rayon::join`, `std::thread::scope`, the best of three, a pool). The rules:
-
-1. **A program forks and merges on the thread that owns the run**, in the order its code has. A fork is named by the number its call has in the run's ledger (`4`; a fork of the fork `4` is `4-2`), which is how a
-   resumed run finds it again. The worktree is `rlt/private/lanes/fork-<name>/`, the branch `rlt/<project>/lane-fork-<name>`, its
-   sessions `rlt/<project>-fork-<name>/session-N`.
-2. **Attempt first.** `fork` refuses while the instance has unattempted work (a fork starts from what the run has *kept*), and `merge` refuses
-   while either side has some. The project must be a git repository, and the tree must be clean when the first fork starts.
-3. **The worktree is made at the fork's first call**, not at `fork()`: forking fifty items and running four at a time makes four at a
-   time. `Relentless::fork_seed(["node_modules/"])` names ignored or untracked paths (dependencies, build caches) that every fork's
-   worktree is given, as it starts from what git holds.
-4. **One thread at a time per instance.** The same thread may nest calls; a call from a second thread while it is busy panics
-   ("give each thread its own fork"), as two sessions in one worktree would corrupt each other. A fork carries its parent's settings
-   and variables to whichever thread runs it.
-5. **One run, seen from outside.** `rlt stop`, `pause`, `resume`, `wake` and `inject` sent to the run reach every fork (each applies
-   them at its next boundary, as a run does); a fork's `gate` and `block` questions are in the run's list of asks, marked
-   `[fork <name>]`, so `rlt answer` and `rlt status` see them; `rlt/private/lanes.json` (shown by `rlt status`) lists the forks. What
-   the forks spend counts toward the run's `limits`, a rate limit one meets holds back the others, and the run's report adds up what
-   the forks reported (one line, atom `forks`, in its `session_log`).
-6. **Resume.** A fork that was merged or dropped replays from its saved ledger (`rlt/private/forks/<name>/`) with no agent call; one
-   that was still running continues after its last kept attempt. The forks' spend is kept in `rlt/private/forks/spend.json`, so a
-   resumed run's ceilings count what they spent before; work run again after a resume counts twice, which errs on the safe side.
-
-Not there yet: forks on another machine from Rust (use a lane's `lanes.target`), and ending one fork from code.
+One thread works on an instance at a time: a call from a second thread while it is busy panics, as two sessions in one
+worktree would corrupt each other. Parallel work is lanes.
 
 ## Modules
 

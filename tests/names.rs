@@ -5,7 +5,8 @@
 //!   decision was a checkpoint (`CP<k>`), an agent's escalation was a ladder of tiers, and the inline evaluators were a
 //!   stop guard. The interpreters' modules were `loop_` and `workflow::process`, and the lowered types carried "step";
 //! - before one executor (rework stage 11), a term was lowered onto the loop engine or the runner, or ran on the Rust
-//!   interpreter, and a shape none of them ran was refused as not yet interpretable.
+//!   interpreter, and a shape none of them ran was refused as not yet interpretable; a Rust program forked its run for
+//!   parallel work (now lanes only).
 //!
 //! This scans what ships: sources (the web UI's included), tests, plugin, examples, scripts, the docs and the top-level
 //! texts. The CHANGELOG is history and says what was said; the recorded streams under `tests/fixtures/` likewise.
@@ -170,4 +171,14 @@ fn the_engines_before_one_executor_are_gone_from_what_ships() {
         if lock || foreign.iter().any(|w| line.contains(w)) { String::new() } else { line.to_string() }
     });
     assert!(found.is_empty(), "an engine before the one executor is back:\n{}", found.join("\n"));
+}
+
+/// Parallel work is lanes only: the facade's forks (`Relentless::fork`/`merge`, `fork_seed`, their ledger records and the
+/// conflict they ended in) do not come back. An agent session's fork (`Atom::fork`, `--fork-session`) is another thing.
+#[test]
+fn the_facade_forks_are_gone_from_what_ships() {
+    let old = Regex::new(r"Relentless::[f]ork\b|Relentless::[m]erge\b|\brlt\.[f]ork\(\)|\brlt\.[m]erge\(|\.[f]ork\(\)\?|\b[f]ork_seed\b|\b[m]erge fork\b|CallRecord::([F]ork|[M]erge|[S]ettled)\b|Fatal::[C]onflict\b|examples/[f]orks\.rs|\b[F]orkOf\b").unwrap();
+    let files = shipped(&["src", "tests", "plugin", "examples", "scripts", ".github", "docker", "docs"]);
+    let found = hits(&files, &old, |f, line| if f.ends_with("package-lock.json") { String::new() } else { line.to_string() });
+    assert!(found.is_empty(), "the facade's forks are back:\n{}", found.join("\n"));
 }

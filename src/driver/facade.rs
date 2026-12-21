@@ -14,7 +14,6 @@
 //! the borrow checker into the driver's control flow for no gain: one thread works on an instance at a time, so
 //! the interior mutability below (`Slot`/`Locked`/`OnceLock`, locks that are never contended) is free and invisible.
 
-mod fork;
 mod named;
 
 pub(crate) use named::file_evaluator;
@@ -83,7 +82,7 @@ pub struct Relentless {
     /// goals), and it is carried anyway so the shared keep/rollback body gets the same argument from
     /// both callers rather than a hard-coded `&[]` that would quietly rot if a driver ever grew one.
     span_goals: Locked<Vec<GoalRuntime>>,
-    /// the strongest isolation tier any atom of this run has declared — the driver path's answer to
+    /// the strongest isolation tier any atom of this run has declared — a program run's answer to
     /// `cfg.run_isolation()`.
     ///
     /// ⚠ It exists because `cfg.run_isolation()` reads `cfg.atoms`, which a DRIVER NEVER POPULATES:
@@ -108,22 +107,14 @@ pub struct Relentless {
     /// text every worker's agent adds to its system prompt — see [`Relentless::system_prompt`].
     system_prompt: Option<String>,
     /// the workflow's variables — see [`Relentless::vars`]. The instance carries them, and every call installs them on
-    /// the thread it runs on: a fork is built on one thread and may run on another.
+    /// the thread it runs on: a lane's instance is built on one thread and runs on another.
     vars: Locked<BTreeMap<String, String>>,
     /// the thread working on this instance, and how deep its calls are nested — see [`Relentless::call`].
     busy: std::sync::Mutex<Option<(std::thread::ThreadId, u32)>>,
-    /// where this instance came from when it is a fork — see [`Relentless::fork`]
-    fork_of: Option<fork::ForkOf>,
-    /// the services every fork of this run shares, made at the first fork — see [`Relentless::fork`]
-    forks: OnceLock<std::sync::Arc<crate::lanes::Shared>>,
-    /// paths the worktrees of this instance's forks are given — see [`Relentless::fork_seed`]
-    fork_seed: Locked<Vec<String>>,
     /// the atoms and evaluators a term names, beside the project's files — see [`Relentless::holds`]
     named: named::Named,
     /// the workflow's folder: its prompt files and evaluators by name are looked up here (none: `<project>/rlt/`)
     folder: Option<PathBuf>,
-    /// the end of the run was written (a merge writes a fork's before its work is merged; the drop writes the rest once)
-    wound: std::sync::atomic::AtomicBool,
     /// a workflow file's run ([`Relentless::open_configured`]): its ceilings hold before every session, not only where
     /// `check_limits` is called, and a `--resume` continues the previous run's counters
     file_run: bool,
@@ -257,12 +248,8 @@ impl Relentless {
             system_prompt: None,
             vars: Locked::new(BTreeMap::new()),
             busy: std::sync::Mutex::new(None),
-            fork_of: None,
-            forks: OnceLock::new(),
-            fork_seed: Locked::new(Vec::new()),
             named: named::Named::default(),
             folder: None,
-            wound: std::sync::atomic::AtomicBool::new(false),
             file_run: false,
         }
     }
@@ -423,8 +410,7 @@ impl Relentless {
     }
 
     /// Makes this instance one lane of a run: its spend counts toward the run's ceilings, its sessions wait at the attempt
-    /// a rate limit closes, and a ceiling the run broke ends it. `key` names the lane. The scheduler of a parallel `each`
-    /// sets it; a fork has it from [`Relentless::fork`].
+    /// a rate limit closes, and a ceiling the run broke ends it. `key` names the lane. The scheduler of the lanes sets it.
     pub(crate) fn lanes(mut self, services: std::sync::Arc<crate::lanes::Shared>, key: &str) -> Relentless {
         self.lane = Some((services, key.to_string()));
         self
@@ -441,17 +427,6 @@ impl Relentless {
     /// The workflow's folder ([`Self::folder`]), else the project's `rlt/`.
     pub(crate) fn base(&self) -> PathBuf {
         self.folder.clone().unwrap_or_else(|| crate::paths::config_base(&self.dir))
-    }
-
-    /// Ignored or untracked paths of the project (dependencies, build caches) copied into the worktree of every fork this
-    /// instance makes, as a fork starts from what git holds and nothing else.
-    pub fn fork_seed<I, S>(mut self, paths: I) -> Relentless
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
-        self.fork_seed = Locked::new(paths.into_iter().map(Into::into).collect());
-        self
     }
 
     /// The workflow's variables: `{{ name }}` in every atom's prompt file (the role prompt's too) and every
@@ -571,7 +546,7 @@ impl Relentless {
             Some((owner, depth)) if owner == me => depth + 1,
             Some(_) => {
                 drop(held);
-                panic!("Relentless: this instance is busy on another thread; give each thread its own fork (Relentless::fork)");
+                panic!("Relentless: this instance is busy on another thread; parallel work runs in lanes (`par`)");
             }
         };
         *held = Some((me, depth));
@@ -590,26 +565,14 @@ impl Relentless {
     /// The started run, performing the run-level setup on first use.
     ///
     /// Both latch checks are needed: one for a run already ended, one for a setup that ended it —
-    /// the `Baseline` pass can stop the run at launch, exactly as it does on the YAML path.
+    /// the `Baseline` pass can stop the run at launch, exactly as it does in a file's run.
     fn ready(&self) -> Result<&Started, Fatal> {
         if let Some(o) = self.ended.get() {
             return Err(Fatal::Ended(o));
         }
         if self.started.get().is_none() {
-            if let Some(fork) = &self.fork_of {
-                // a fork's worktree is made at its first call, not at `fork()`: forking fifty items runs four at a time
-                fork.begin(self.lane.as_ref().map(|(svc, _)| svc)).map_err(Fatal::from_message)?;
-            }
             let started = self.boot()?;
             let _ = self.started.set(started);
-            if let (Some(fork), Some((services, _))) = (&self.fork_of, &self.lane) {
-                // from now on the operator's commands are sent to this fork's folder
-                services.register(&fork.name, &self.dir);
-                if services.stop_requested() {
-                    self.ended.set(Some(RunOutcome::Stopped));
-                    return Err(Fatal::Ended(RunOutcome::Stopped));
-                }
-            }
         }
         if let Some(o) = self.ended.get() {
             return Err(Fatal::Ended(o));
@@ -658,7 +621,7 @@ impl Relentless {
         let pid_guard = RunPidGuard { dir: dir.clone() };
         let policy_guard = crate::isolation::run::register(&cfg, &dir)?;
         crate::os::signals::install();
-        // behind the guard, like the YAML path: it deletes the previous run's report.
+        // behind the guard, like a file's run: it deletes the previous run's report.
         // a resume reports under the id the run started with (A-18.3).
         let prior = if self.resume { crate::core::clock::Clock::recorded_run_id(&dir) } else { None };
         // …and continues its counters: work after the last kept attempt re-executes, but its spend stays spent and its
@@ -699,7 +662,7 @@ impl Relentless {
         }
         let stop_hooks = StopHooks { handlers: std::mem::take(&mut lifecycle.on_stop) };
 
-        // Same rule as the YAML path: a queue only exists while a workflow runs (see `bus::purge`).
+        // Same rule as a file's run: a queue only exists while a workflow runs (see `bus::purge`).
         match crate::bus::purge(&dir) {
             0 => {}
             n => eprintln!("  [bus] purged {n} stale command(s) queued to a previous run"),
@@ -715,7 +678,7 @@ impl Relentless {
         clock.save(&dir);
         eprintln!(
             "════════════════════════════════════════════════════════════\n\
-             Relentless — project {} (rust driver)\n\
+             Relentless — project {}\n\
              ════════════════════════════════════════════════════════════\n\
              ▶ watch live:  run `rlt dashboard` in another terminal\n\
              ⏹ stop anytime: `rlt stop`",
@@ -1038,11 +1001,6 @@ impl Relentless {
             role_prompt_file: role.1.clone(),
             prompt_file: step.prompt_file.clone(),
             prompt_source: step.prompt_source.clone(),
-            // ⛔ ALWAYS. `run()` STAGES and `attempt()` decides, so the driver path takes today's
-            // `stage_only` route unconditionally: `StageSpan` keeps the branch and extends the
-            // span, while `StageMerge`/`RunEvaluators`/`AttemptKeepRollback` become no-ops. There is no
-            // run-set to run here — evaluators are lazy and the driver asks.
-            stage_only: true,
             inline: step.inline.clone(),
             isolation: step.isolation,
             image: step
@@ -1201,8 +1159,7 @@ impl Relentless {
             if matches!(staged, StagedSession::Staged) { st.eng.attempt.check(&fresh) } else { Vec::new() };
         let signature = crate::core::ratchet::signature(&fresh, |n| !run_set || st.eng.evaluators.iter().any(|g| g.in_dod && g.name == n), &ratchet);
 
-        // 6/7/8 — the policy, the merge, the `evaluations.jsonl` row and the span teardown, all in the
-        // body the YAML path's `AttemptKeepRollback` runs. One decision, two call sites.
+        // 6/7/8 — the policy, the merge, the `evaluations.jsonl` row and the span teardown (`keep_or_rollback`).
         let pre_goals = std::mem::take(&mut *self.span_goals.borrow_mut());
         let improved = progress.improved || !st.eng.attempt.improved(&fresh).is_empty();
         let verified = crate::features::attempt::Verified {
@@ -1254,7 +1211,7 @@ impl Relentless {
 
     /// The attempt's own state: the ratchet references, the rollback counts and the oscillation
     /// history — the driver's reading of what `ratchet_regressed`, `<evaluator>.ref`, `rollbacks`,
-    /// `consecutive_rollbacks` and `oscillating` mean on the YAML path. Branch on it in Rust:
+    /// `consecutive_rollbacks` and `oscillating` mean in a file's run. Branch on it in Rust:
     /// `if rlt.attempt_state().consecutive_rollbacks >= 2 { … }`, `rlt.attempt_state().oscillating(4)`.
     ///
     /// Before the run has started it is the configured seeds and nothing else.
@@ -1365,7 +1322,7 @@ impl Relentless {
     }
 
     /// Run one evaluator for real: resolve its paths against the project, dispatch it, and charge its
-    /// ruler spend to the run exactly as `RunEvaluators` does on the YAML path.
+    /// ruler spend to the run exactly as the run-set's evaluation after a session does (`evaluate::run_set`).
     ///
     /// `src` is threaded through so a NATIVE evaluator's `EvaluatorCtx` consults the same lazy cache — the
     /// `LoopState` borrow is deliberately DROPPED before the evaluator runs, so a nested ask cannot
@@ -1477,7 +1434,7 @@ impl Relentless {
     }
 
     /// Upsert one driver evaluation into the published evaluator scoreboard, keeping the run-lifetime LATEST
-    /// per evaluator — the same shape `evaluators_from_engine` produces for the YAML path, so every reader
+    /// per evaluator — the same shape `evaluators_from_engine` produces for a file's run, so every reader
     /// (TUI, web BFF, `rlt status`) renders both paths through one code path and one wire format.
     ///
     /// `delta` is computed against the value this evaluator published last, which is why the row is
@@ -1631,6 +1588,12 @@ impl Relentless {
         self.cfg.sequence.until.as_deref()
     }
 
+    /// Starts the run if it has not started: its launch evaluation may end it (a goal that holds already), which comes back
+    /// as [`Fatal::Ended`].
+    pub(crate) fn start(&self) -> Result<(), Fatal> {
+        self.ready().map(|_| ())
+    }
+
     /// Whether the run's goal (its workflow's outermost `until`) holds as its evaluators read after its last session;
     /// none when it has no goal or has not started.
     pub(crate) fn goal_holds(&self) -> Option<bool> {
@@ -1652,12 +1615,8 @@ impl Relentless {
             let st = started.st.borrow();
             (st.session, st.tokens_spent, st.cost_spent, st.clock.wall_secs(now), st.clock.work_secs(now))
         };
-        // what this run's forks spent counts toward its ceilings
-        let (fork_tokens, fork_cost) = self.forks.get().map_or((0, 0.0), |f| f.spent());
-        let (tokens, cost) = (tokens + fork_tokens, cost + fork_cost);
         // the whole run's spend, when this is one of its lanes: a ceiling any lane's spend broke ends every lane
-        let forks = self.forks.get().and_then(|f| f.ceiling_hit());
-        if let Some(why) = self.lane.as_ref().and_then(|(l, _)| l.ceiling_hit()).or(forks) {
+        if let Some(why) = self.lane.as_ref().and_then(|(l, _)| l.ceiling_hit()) {
             return Err(self.end_now(started, RunOutcome::Halt, why, "abort:over_budget"));
         }
         // The order is the table's. A `None` limit is not checked.
@@ -1718,19 +1677,12 @@ impl Relentless {
     /// Ctrl-C and the operator bus, on every ceiling check and every notification call.
     ///
     /// The bus is drained through the SHIPPED `BusDrain` handler, so `rlt send inject|budget|pause|
-    /// stop|resume` cannot come to mean one thing on the YAML path and another here.
+    /// stop|resume` cannot come to mean one thing in a file's run and another here.
     fn operator_check(&self, started: &Started) -> Result<(), Fatal> {
         if crate::os::signals::interrupted() {
             let outcome = started.st.borrow_mut().finish_interrupted();
             self.ended.set(Some(outcome));
             return Err(Fatal::Ended(outcome));
-        }
-        // a run with forks: its bus is drained for them too, and what they drained is put back for the run itself
-        if let Some(forks) = self.forks.get() {
-            forks.pump();
-            for cmd in forks.take_root_inbox() {
-                let _ = crate::bus::Bus::open(&self.dir).and_then(|b| b.send(&cmd, &format!("{:013}", crate::util::now_epoch() * 1000)));
-            }
         }
         let flow = {
             let mut st = started.st.borrow_mut();
@@ -1888,7 +1840,7 @@ impl Relentless {
     /// what keeps the asymmetry above honest: the worker asked, the AUTHOR decided to wait.
     pub fn open_asks(&self) -> Vec<crate::core::asks::Ask> {
         let _call = self.call();
-        crate::core::asks::open(self.asks_dir())
+        crate::core::asks::open(&self.dir)
     }
 
     /// The shared body: record the ask, page the human, wait for the ledger to carry an answer.
@@ -1906,19 +1858,16 @@ impl Relentless {
         }
         self.operator_check(started)?;
 
-        // two forks asking at once get two ids: the list is the run's, and an id is minted from what it holds
+        // two lanes asking at once get two ids: the list is the run's, and an id is minted from what it holds
         let asking = self.lane.as_ref().map(|(lane, _)| lane.asks_lock());
         let id = self.mint_ask_id();
         let (session, step) = {
             let st = started.st.borrow();
             (st.session, st.cur_atom.as_ref().map(|s| s.name.clone()))
         };
-        let shown = match &self.fork_of {
-            Some(fork) => format!("[fork {}] {question}", fork.name),
-            None => question.to_string(),
-        };
+        let shown = question.to_string();
         crate::core::asks::append(
-            self.asks_dir(),
+            &self.dir,
             &crate::core::asks::Row::Open {
                 id: id.clone(),
                 case,
@@ -1935,8 +1884,8 @@ impl Relentless {
 
         // The question goes on the OPERATOR'S QUEUE. This is the primary channel — `notify.cmd`
         // below is an optional push adapter on top of it, not the mechanism.
-        if let Some(a) = crate::core::asks::get(self.asks_dir(), &id) {
-            crate::core::asks::emit_to_operator(self.asks_dir(), &a);
+        if let Some(a) = crate::core::asks::get(&self.dir, &id) {
+            crate::core::asks::emit_to_operator(&self.dir, &a);
         }
 
         // ⚠ THE ONE PLACEMENT RULE. `run()` only STAGES — work sits on a session branch until a
@@ -1973,7 +1922,7 @@ impl Relentless {
         let answer = loop {
             // Ceilings + Ctrl-C + the bus drain that records the answer, every `BLOCK_CHUNK_SECS`.
             self.check_limits()?;
-            if let Some(a) = crate::core::asks::get(self.asks_dir(), &id).and_then(|a| a.answer) {
+            if let Some(a) = crate::core::asks::get(&self.dir, &id).and_then(|a| a.answer) {
                 break a;
             }
             std::thread::sleep(Duration::from_secs(BLOCK_CHUNK_SECS));
@@ -1997,15 +1946,10 @@ impl Relentless {
         Ok(answer)
     }
 
-    /// Where this run's asks are: its own folder, or the folder of the run it is a fork of (one list for the operator).
-    fn asks_dir(&self) -> &Path {
-        self.fork_of.as_ref().map_or(&self.dir, |f| &f.root)
-    }
-
     /// A short id an operator can retype off a phone, unique against what the ledger already holds.
     fn mint_ask_id(&self) -> String {
         let now = crate::util::now_epoch();
-        let taken = crate::core::asks::all(self.asks_dir());
+        let taken = crate::core::asks::all(&self.dir);
         (0..u64::MAX)
             .map(|seq| crate::core::asks::mint_id(seq, now))
             .find(|id| !taken.iter().any(|a| &a.id == id))
@@ -2193,11 +2137,6 @@ impl Relentless {
         self.ended.get()
     }
 
-    /// The ceilings set on this run.
-    pub(crate) fn cfg_limits(&self) -> Limits {
-        self.cfg.sequence.limits.clone()
-    }
-
     /// Whether this run continues an earlier one (`--resume`): its ledger replays what already ran.
     pub fn resumes(&self) -> bool {
         self.resume
@@ -2205,10 +2144,6 @@ impl Relentless {
 
     /// The project root, canonicalized.
     pub fn dir(&self) -> &Path {
-        if let Some(fork) = &self.fork_of {
-            // the folder of a fork is its worktree: it exists from the first look at it (an error is told by the first call)
-            let _ = fork.make();
-        }
         &self.dir
     }
 
@@ -2245,7 +2180,7 @@ impl Relentless {
     /// (`"rollbacks >= 2"`, `"stalled"`). It lands where `rlt run` puts the `abort_if` term that
     /// fired: for [`RunOutcome::Halt`], `ABORT: <reason>` in the report's `stop_reason` (and
     /// `state.json`'s `finish_reason`) and `abort:<reason>` as the run ledger's end reason, word for
-    /// word the YAML path's. Any other outcome records the reason as given under its usual ledger
+    /// word a file run's. Any other outcome records the reason as given under its usual ledger
     /// tag. A blank reason records `finish`'s wording.
     pub fn finish_with(&self, outcome: RunOutcome, reason: impl Into<String>) {
         let _call = self.call();
@@ -2282,7 +2217,7 @@ impl Relentless {
 // ---------------------------------------------------------------------------------------------
 
 /// Stamp the run's end into `state.json` (`dash.finished` + the reason) and the run ledger
-/// (`ledger.finish`), through the SAME `emit(Finished)` every `Flow::Stop` on the YAML path uses —
+/// (`ledger.finish`), through the SAME `emit(Finished)` every `Flow::Stop` in a file's run uses —
 /// so `rlt status`, the dashboard and `rlt history` cannot come to mean one thing per entry point.
 fn record_end(st: &mut LoopState, outcome: RunOutcome, why: Option<&str>) {
     let (reason, ledger_tag) = end_wording(outcome, st.session, why);
@@ -2290,7 +2225,7 @@ fn record_end(st: &mut LoopState, outcome: RunOutcome, why: Option<&str>) {
 }
 
 /// The run end's `(reason, ledger tag)`. A driver's own reason for a [`RunOutcome::Halt`] is worded
-/// exactly as the YAML path words the `abort_if` term that fired (`features::finalize`), so a
+/// exactly as a file's run words the `abort_if` term that fired (`features::finalize`), so a
 /// report reader cannot tell which entry point stopped the run; a blank one is no reason.
 fn end_wording(outcome: RunOutcome, n: u32, why: Option<&str>) -> (String, String) {
     match (outcome, why.map(str::trim).filter(|w| !w.is_empty())) {
@@ -2321,7 +2256,7 @@ fn default_wording(outcome: RunOutcome, n: u32) -> (String, &'static str) {
 }
 
 /// RUN END. For a driver, "run end" is `main` returning or panicking — there is no post-loop
-/// finalize to inherit, because on the YAML path all of it happens inside `CheckRunStop`.
+/// finalize to inherit, because in a file's run all of it happens inside `CheckRunStop`.
 ///
 /// Order is load-bearing: this body runs FIRST, then `Relentless`'s fields drop, which fires `StopHooks`
 /// (the `on_stop` shell hook) and `RunPidGuard` (releases the double-run guard). So the run is
@@ -2346,22 +2281,13 @@ impl Drop for Relentless {
             eprintln!("  ⚠ rlt: the driver PANICKED — any staged span is left on its branch, un-merged.");
             return;
         }
-        self.wind_down("discarded");
-        // the run's guards and ledger write their last lines as they drop: before a fork's worktree goes, not after
-        drop(self.started.take());
-        if let Some(fork) = &self.fork_of {
-            fork.settle(self);
-        }
+        self.wind_down();
     }
 }
 
 impl Relentless {
-    /// Writes the end of the run: the stranded span named, the ledger's end, the report. Once: a merge writes a fork's before
-    /// it merges its work, and the fork's drop then has nothing left to write. `how` is what a fork's last ledger record says.
-    pub(super) fn wind_down(&self, how: &str) {
-        if self.wound.swap(true, std::sync::atomic::Ordering::SeqCst) {
-            return;
-        }
+    /// Writes the end of the run: the stranded span named, the ledger's end, the report.
+    fn wind_down(&self) {
         let Some(started) = self.started.get() else {
             return; // nothing ever spent: there is no run to finalize.
         };
@@ -2384,29 +2310,13 @@ impl Relentless {
         if !st.dash.finished {
             record_end(&mut st, outcome, None);
         }
-        if let Some(forks) = self.forks.get() {
-            let (tokens, cost) = forks.spent();
-            st.tokens_spent += tokens;
-            st.cost_spent += cost;
-            // what the forks reported joins the run's usage, as a session of its own
-            let session = st.session + 1;
-            for (role, agent, usage) in forks.calls() {
-                st.ext.get::<crate::usage::Ledger>().record(session, "forks", role, &agent, &usage);
-            }
-        }
-        // the report, from the state the run ended in — before `on_stop` fires, as on the YAML path.
+        // the report, from the state the run ended in — before `on_stop` fires, as in a file's run.
         // A driver that returns `Err` reads as `done` here; the exit of `#[relentless::main]` amends it to `error`.
         let report = crate::report::from_state(&mut st, &started.report, &Ok(outcome));
         if let Err(e) = started.report.finish(&report) {
             eprintln!("  ⚠ rlt: cannot write {}: {e}", crate::paths::report_json(&st.dir).display());
         }
         crate::core::evaluator::sweep_scratch(&st.dir);
-        if self.fork_of.is_some() {
-            // the last record of a fork's own ledger: a settled fork replays whole on a resume (see `CallRecord::Settled`)
-            let _ = crate::core::calls::append(&self.dir, &CallRecord::Settled {
-                ord: self.ord.get(), label: self.label_path(), how: how.to_string(), ts: crate::util::now_epoch(),
-            });
-        }
     }
 }
 
@@ -2628,7 +2538,7 @@ mod tests {
         assert!(err.contains("cannot read"), "{err}");
     }
 
-    /// `finish_with`'s wording: a halt reads as the YAML path's `abort_if` stop, any other outcome
+    /// `finish_with`'s wording: a halt reads as a file run's `abort_if` stop, any other outcome
     /// keeps its tag, and no reason (or a blank one) is `finish`'s fixed wording.
     #[test]
     fn the_end_wording_names_the_drivers_reason() {

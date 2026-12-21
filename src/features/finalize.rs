@@ -4,8 +4,7 @@ use anyhow::Result;
 
 use crate::session::{RLTScratch, RLTState, Flow, Handler, LifecycleEvent, LoopState, RunOutcome};
 
-/// Institutional memory: the post-evaluator refinement fold. Attempted on the floor fold (`scratch.mem_folded`)
-/// and reads `scratch.rolled_back` + the summary — exactly the old post-evaluator fold.
+/// Institutional memory: the post-evaluator refinement fold, on the floor fold (`scratch.mem_folded`), with the summary.
 pub struct RefineFold;
 impl Handler for RefineFold {
     fn run(&self, ctx: &mut LoopState) -> Result<Flow> {
@@ -14,26 +13,14 @@ impl Handler for RefineFold {
         }
         let outcome = ctx.scratch.get::<RLTScratch>().outcome.clone().expect("LaunchWorker set scratch.outcome");
         let deltas = ctx.scratch.get::<RLTScratch>().res.as_ref().map(|r| r.deltas.clone()).unwrap_or_default();
-        let rolled_back = ctx.scratch.get::<RLTScratch>().rolled_back;
         let summarized_this_cycle = ctx.scratch.get::<RLTScratch>().summarized_this_cycle;
         let scoreboard = ctx.eng.scoreboard();
         let ended = crate::util::now_epoch();
-        let mut mech = crate::core::memory::mechanical_note(
+        let mech = crate::core::memory::mechanical_note(
             outcome.exit_code, outcome.killed_by_watchdog, outcome.rate_limited,
             outcome.duration_secs, ended.saturating_sub(outcome.duration_secs), ended,
             &scoreboard, &deltas,
         );
-        if ctx.scratch.get::<RLTScratch>().no_improvement {
-            mech = format!(
-                "session NOT MERGED — no_improvement: nothing regressed, but no goal and no ratchet \
-                 improved either; the work below is NOT on the base branch.\n{mech}"
-            );
-        } else if rolled_back {
-            mech = format!(
-                "session ROLLED BACK — a goal regressed on the staged merge; the work below is \
-                 NOT on the base branch (kept on the session branch for inspection).\n{mech}"
-            );
-        }
         let worker_note = crate::core::memory::read_worker_note(&ctx.dir, ctx.session);
         let (source, body) = match worker_note {
             Some(note) => (
@@ -114,7 +101,7 @@ impl Handler for CheckRunStop {
 /// attempted, so the base branch does not have it.
 ///
 /// Pure, and separate from [`report_stranded_span`], for two reasons: the driver's `Drop for Relentless`
-/// needs the same sentence the YAML path's abort prints, and a test must be able to assert the exact
+/// needs the same sentence a file run's abort prints, and a test must be able to assert the exact
 /// text against the state a real run ended in rather than one it reconstructed.
 ///
 /// ⛔ **rlt never auto-merges** — landing work the operator never attempted is a call rlt was not given
@@ -135,7 +122,7 @@ pub fn stranded_span_message(span_branches: &[String], span_tip: Option<&str>, b
 }
 
 /// Print [`stranded_span_message`] if there is one. Called at run end on both paths — from
-/// `CheckRunStop`'s abort on the YAML path, and from `Drop for Relentless` on the driver path.
+/// `CheckRunStop`'s abort in a file's run, and from `Drop for Relentless` in a program's run.
 pub fn report_stranded_span(ctx: &mut LoopState) {
     let git = &ctx.ext.get::<RLTState>().git;
     let msg = stranded_span_message(&git.span_branches, git.span_tip.as_deref(), &git.iso_base);

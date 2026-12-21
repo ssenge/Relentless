@@ -2,7 +2,7 @@
 //! any shape.
 
 use super::*;
-use crate::exec::format::{Kind, Program};
+use crate::exec::format::{Kind, WorkflowSpec};
 
 /// The file's problems as `(path, message)`.
 fn problems(text: &str) -> Vec<(String, String)> {
@@ -136,7 +136,7 @@ fn a_workflow_is_listed_in_phases_of_atoms() {
 #[test]
 fn a_choice_of_tries_lowers_onto_the_atoms_tries() {
     use crate::exec::choice::TrySpec;
-    let p = Program::parse("workflow: { seq: [{ id: p, seq: [{ choice: [{ task: { id: a } }, \
+    let p = WorkflowSpec::parse("workflow: { seq: [{ id: p, seq: [{ choice: [{ task: { id: a } }, \
                             { task: { id: a, worker: { model: large }, max: 4 } }] }] }] }\n").unwrap();
     let tries = p.phases[0].nodes[0].settings.as_ref().unwrap().choice.clone().unwrap();
     assert_eq!(tries.len(), 2);
@@ -163,7 +163,7 @@ fn every_shape_has_a_listing() {
 /// An atom carries its precondition and its own invariant; the run's is the run's (its engine holds every session to it).
 #[test]
 fn an_atoms_invariant_is_its_own() {
-    let p = Program::parse("invariant: { conditions: [lint], protected: [o/**] }\n\
+    let p = WorkflowSpec::parse("invariant: { conditions: [lint], protected: [o/**] }\n\
                             workflow: { seq: [{ id: p, seq: [{ script: { id: s, run: r, precondition: [ready], \
                             invariant: { conditions: [types], ratchet: { cc: { direction: down } }, protected: [x] } } }, \
                             { script: { id: t, run: r } }] }] }\n").unwrap();

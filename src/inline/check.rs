@@ -35,9 +35,9 @@ pub fn findings(cfg: &RelentlessConfig, run_set: &[Evaluator]) -> (Vec<Problem>,
 /// The atoms whose agent cannot run an inline evaluator, or that run in a container whose image may have no `rlt`.
 fn atoms_without_a_hook(cfg: &RelentlessConfig) -> Vec<Problem> {
     let mut out = vec![];
-    for name in cfg.atoms.keys() {
+    for (name, body) in &cfg.atoms {
         let Ok(step) = cfg.resolve_atom(name) else { continue };
-        if step.stage_only {
+        if body.stage_only {
             continue;
         }
         let hook = crate::backend::for_name(&step.agent).map(|b| b.capabilities().supports_inline).unwrap_or(true);

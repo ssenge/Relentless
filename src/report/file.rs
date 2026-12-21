@@ -83,11 +83,6 @@ impl RunHandle {
         Ok(())
     }
 
-    /// Write a bare `error` report under THIS run's id — for a fault before the loop state existed,
-    /// or a panic the rich report could not be built through.
-    pub fn finish_error(&self, project: &str, error: &str) -> std::io::Result<()> {
-        self.finish(&super::build::fallback(&self.dir, project, &self.run_id, self.started_at, error))
-    }
 }
 
 /// `run-<epoch>-<pid>-<n>`: unique on a host without a UUID dependency — the pid separates two runs

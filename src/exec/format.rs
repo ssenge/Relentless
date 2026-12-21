@@ -10,17 +10,17 @@ use super::settings::{Role, AtomSettings};
 
 /// The whole file.
 #[derive(Debug, Clone)]
-pub struct Program {
+pub struct WorkflowSpec {
     /// `{{ name }}` values for prompts, rubrics and every string of the file
     pub vars: BTreeMap<String, String>,
-    /// a YAML map of more variables, in the process home; `vars` wins on a name both have
+    /// a YAML map of more variables, in the workflow's folder; `vars` wins on a name both have
     pub vars_file: Option<String>,
     /// the roles: the worker's and the critic's agent, model and effort, inline or from a file in the project
     pub roles: Option<crate::workflow::RolesSpec>,
     /// where prompts and rubrics are by convention
     pub dirs: Dirs,
     pub settings: ProcessSettings,
-    /// working memory between sessions (rlt's STATE.md, wiki, summary): off by default for a process
+    /// working memory between sessions (rlt's STATE.md, wiki, summary): off by default for a workflow
     pub memory: ProcessMemory,
     /// the operator's own plugins, hooks and connectors in the workers' sessions: off by default
     pub user_settings: bool,
@@ -59,7 +59,7 @@ pub struct Program {
     pub phases: Vec<Phase>,
 }
 
-/// The web UI's parts of the process: the form that makes a new project, and the command that adds the process's own
+/// The web UI's parts of the workflow: the form that makes a new project, and the command that adds the workflow's own
 /// facts to the run report.
 #[derive(Debug, Clone, Default, Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -74,12 +74,12 @@ pub struct UiSpec {
     /// the live map: the code the run reads and the code it writes, as two graphs lit by what the agents touch
     #[serde(default)]
     pub map: Option<MapSpec>,
-    /// the process's own look, kept in a file of its own: the name, accent colour and logo the pages wear
+    /// the workflow's own look, kept in a file of its own: the name, accent colour and logo the pages wear
     #[serde(default)]
     pub brand: Option<BrandRef>,
 }
 
-/// Where the process's look is: a file beside the workflow file (`brand.yaml`, a [`BrandSpec`]).
+/// Where the workflow's look is: a file beside the workflow file (`brand.yaml`, a [`BrandSpec`]).
 #[derive(Debug, Clone, Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BrandRef {
@@ -87,7 +87,7 @@ pub struct BrandRef {
     pub file: String,
 }
 
-/// The content of a brand file: how the pages of a process look. rlt's own look is the default; a process that belongs
+/// The content of a brand file: how the pages of a workflow look. rlt's own look is the default; a workflow that belongs
 /// to someone wears theirs.
 #[derive(Debug, Clone, Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -164,7 +164,7 @@ pub struct Field {
     pub options: Vec<String>,
 }
 
-/// Where an atom's prompt and its rubric are unless it names them (relative to the process home).
+/// Where an atom's prompt and its rubric are unless it names them (relative to the workflow's folder).
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Dirs {
@@ -189,7 +189,7 @@ impl Default for Dirs {
     }
 }
 
-/// The process's own settings: defaults under the project's file.
+/// The workflow's own settings: defaults under the project's file.
 #[derive(Debug, Clone, Default)]
 pub struct ProcessSettings {
     /// the project's overlay file (in the project); absent: none
@@ -219,13 +219,13 @@ pub struct QualitySpec {
     pub scope: Option<String>,
 }
 
-/// A process's `memory:` (the loop's spelling; a process takes only `enabled`).
+/// A workflow's `memory:` (the loop's spelling; a workflow takes only `enabled`).
 #[derive(Debug, Clone, Default)]
 pub struct ProcessMemory {
     pub enabled: bool,
 }
 
-/// A process's `evaluator:` (the loop's spelling; a process takes only `timeout`).
+/// A workflow's `evaluator:` (the loop's spelling; a workflow takes only `timeout`).
 #[derive(Debug, Clone)]
 pub struct ProcessEvaluator {
     /// an evaluator's time limit, seconds
@@ -354,7 +354,7 @@ pub struct EvaluatorCache {
     pub ignore: Vec<String>,
 }
 
-/// Hook files: the process's and the project's.
+/// Hook files: the workflow's and the project's.
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HooksSpec {
@@ -762,21 +762,21 @@ pub struct Dispute {
 /// The roles an atom may set, for a convenience of other modules.
 pub type Roles = BTreeMap<String, Role>;
 
-impl Program {
+impl WorkflowSpec {
     /// The settings and the listing of a workflow file's text ([`super::listing`]).
-    pub fn parse(text: &str) -> anyhow::Result<Program> {
+    pub fn parse(text: &str) -> anyhow::Result<WorkflowSpec> {
         let f = crate::workflow::term::parse(text).map_err(crate::workflow::term::render)?;
         Ok(super::listing::program(&f))
     }
 
     /// The settings and the listing of the workflow file at `path`, its imports resolved from the modules it names.
-    pub fn load(path: &std::path::Path) -> anyhow::Result<Program> {
+    pub fn load(path: &std::path::Path) -> anyhow::Result<WorkflowSpec> {
         let f = crate::workflow::term::load(path).map_err(crate::workflow::term::render)?;
         Ok(super::listing::program(&f))
     }
 
     /// The settings of a term built in Rust: every default, no listing yet.
-    pub fn of_rust() -> Program {
+    pub fn of_rust() -> WorkflowSpec {
         super::listing::program(&crate::workflow::term::WorkflowFile::default())
     }
 }
@@ -787,26 +787,26 @@ mod tests {
 
     /// A small file parses with its defaults; a typo is refused by name, and so are the removed `version:` and `rlt:`.
     #[test]
-    fn a_process_parses_and_a_typo_is_refused() {
+    fn a_workflow_parses_and_a_typo_is_refused() {
         let text = "workflow:\n  seq:\n  - { id: a, name: A, seq: [{ script: { id: s, name: S, run: x.sh } }] }\n";
-        let p = Program::parse(text).unwrap();
+        let p = WorkflowSpec::parse(text).unwrap();
         assert_eq!((p.phases[0].nodes[0].kind, p.dirs.prompts.as_str(), p.evaluator.timeout), (Kind::Script, "prompts", 300));
         assert!(p.memory.enabled && !p.preflight && p.on_regression == "rollback");
-        let err = Program::parse(&text.replace("run:", "runn:")).unwrap_err().to_string();
+        let err = WorkflowSpec::parse(&text.replace("run:", "runn:")).unwrap_err().to_string();
         assert!(err.contains("runn"), "{err}");
         for gone in ["version: 1\n", "rlt: { memory: true }\n"] {
-            assert!(Program::parse(&format!("{gone}{text}")).is_err(), "{gone}");
+            assert!(WorkflowSpec::parse(&format!("{gone}{text}")).is_err(), "{gone}");
         }
     }
 
-    /// The run settings sit at the top level; a process takes `memory.enabled` and `evaluator.timeout`, and
+    /// The run settings sit at the top level; a workflow takes `memory.enabled` and `evaluator.timeout`, and
     /// `invariant.no_regression` is its rollback; `roles:` takes the inline form too.
     #[test]
     fn the_run_settings_are_top_level_keys() {
         let text = "memory: { enabled: true }\nevaluator: { timeout: 60 }\nmin_free_disk: false\nuser_settings: true\n\
                     preflight: false\ninvariant: { no_regression: true }\nagents: {}\n\
                     roles: { worker: { agent: claude }, critic: { agent: codex } }\nworkflow: { seq: [] }\n";
-        let p = Program::parse(text).unwrap();
+        let p = WorkflowSpec::parse(text).unwrap();
         assert!(p.memory.enabled && p.user_settings && !p.preflight && p.on_regression == "rollback");
         assert_eq!(p.evaluator.timeout, 60);
         assert_eq!(p.roles.unwrap().names(), ["critic", "worker"]);
@@ -815,7 +815,7 @@ mod tests {
     /// The forms of `when`, `postcondition` and `review`; a postcondition naming a declared evaluator is that evaluator.
     #[test]
     fn the_short_forms_parse() {
-        let p = Program::parse("evaluators: { tests: { command: \"true\" } }\nworkflow:\n  seq:\n  - id: p\n    seq:\n    \
+        let p = WorkflowSpec::parse("evaluators: { tests: { command: \"true\" } }\nworkflow:\n  seq:\n  - id: p\n    seq:\n    \
             - { when: [a, b], do: { task: { id: s, review: true, postcondition: [x.sh, tests, { run: y.sh, when: last }] } } }\n    \
             - { when: x, do: { script: { id: t, run: r.sh } } }\n").unwrap();
         let (s, t) = (&p.phases[0].nodes[0], &p.phases[0].nodes[1]);
@@ -830,7 +830,7 @@ mod tests {
     /// A check names a declared evaluator with its marks; an unknown key of it is refused.
     #[test]
     fn a_check_can_name_a_declared_evaluator() {
-        let step = |post: &str| Program::parse(&format!("workflow: {{ seq: [{{ id: p, seq: [{{ task: {{ id: s, postcondition: {post} }} }}] }}] }}\n"));
+        let step = |post: &str| WorkflowSpec::parse(&format!("workflow: {{ seq: [{{ id: p, seq: [{{ task: {{ id: s, postcondition: {post} }} }}] }}] }}\n"));
         let p = step("[{ evaluator: tests }, { evaluator: p, when: last }]").unwrap();
         let checks = &p.phases[0].nodes[0].checks;
         assert_eq!((checks[0].evaluator(), checks[0].command()), (Some("tests"), None));

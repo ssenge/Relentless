@@ -74,9 +74,9 @@ fn an_evaluator_that_does_not_yield_counts_as_it_did() {
 
 /// A workflow file's check carries `yield_after` in each of its shapes, and the evaluator it makes yields.
 #[test]
-fn a_process_check_can_yield() {
-    use relentless::exec::format::Program;
-    let p = Program::parse(
+fn a_workflow_check_can_yield() {
+    use relentless::exec::format::WorkflowSpec;
+    let p = WorkflowSpec::parse(
         "workflow: { seq: [{ id: p, seq: [{ task: { id: s, postcondition: [{ run: x.sh, yield_after: 3 }, { evaluator: t, yield_after: 1 }, y.sh] } }] }] }\n",
     )
     .unwrap();
@@ -89,7 +89,7 @@ fn a_process_check_can_yield() {
 
 /// `rlt check` refuses a yield that would never decide, and one that is also observe-only.
 #[test]
-fn rlt_process_check_refuses_what_a_yield_cannot_be() {
+fn rlt_workflow_check_refuses_what_a_yield_cannot_be() {
     let d = tempfile::tempdir().unwrap();
     let file = d.path().join("process.yaml");
     std::fs::write(
@@ -105,7 +105,7 @@ fn rlt_process_check_refuses_what_a_yield_cannot_be() {
 
 /// An exam atom has no open points of its own: `rlt check` refuses a yield among its checks.
 #[test]
-fn rlt_process_check_refuses_a_yield_on_an_exam_atom() {
+fn rlt_workflow_check_refuses_a_yield_on_an_exam_atom() {
     let d = tempfile::tempdir().unwrap();
     let file = d.path().join("process.yaml");
     std::fs::write(

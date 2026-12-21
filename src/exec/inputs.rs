@@ -1,5 +1,5 @@
 //! An atom's small input files, put into its brief (A-37): the worker starts on its task instead of
-//! spending its first turns reading files the process already knows it needs.
+//! spending its first turns reading files the workflow already knows it needs.
 
 use std::path::Path;
 

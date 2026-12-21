@@ -83,7 +83,7 @@ impl Exec {
         self.flush()
     }
 
-    /// The file the reviewers' open points are kept in until the next gate, if the process has one.
+    /// The file the reviewers' open points are kept in until the next gate, if the workflow has one.
     fn open_points_file(&self) -> Option<String> {
         self.shared.spec.run.open_points.clone()
     }

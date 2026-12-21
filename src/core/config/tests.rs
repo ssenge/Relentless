@@ -79,7 +79,7 @@ fn the_retired_ceiling_keys_are_a_hard_error_not_silently_ignored() {
 
 /// BUILD.md §2.2: `wall_hours` is ADDITIVE to the one shared `Limits` struct. Two things must hold
 /// at once — a config written before the key existed still parses (no YAML behaviour change), and a
-/// config that DOES set it round-trips, so the driver path and the workflow file cannot disagree about the
+/// config that DOES set it round-trips, so a program's run and the workflow file cannot disagree about the
 /// value. Serde round-trip rather than a bare parse: `deny_unknown_fields` makes a serializer/
 /// deserializer mismatch a hard error, which is exactly the regression worth catching.
 #[test]
@@ -283,15 +283,13 @@ fn an_atom_overrides_what_it_names_and_inherits_the_rest() {
     assert_eq!(plan.effort.as_deref(), Some("high"));
     assert_eq!(plan.worker_args, vec!["--sandbox".to_string()]);
     assert_eq!(plan.state, "S.md");
-    assert!(!plan.stage_only);
 
-    // `build`'s role sets agent + model, and it overrides stage_only; worker_args/state inherit.
+    // `build`'s role sets agent + model; worker_args/state inherit.
     let build = cfg.resolve_atom("build").unwrap();
     assert_eq!(build.agent, "codex", "the per-step role resolves");
     assert_eq!(build.model.as_deref(), Some("gpt"));
     assert_eq!(build.effort, None, "a role's effort is its own: none named is the agent's own, not the worker's");
     assert_eq!(build.worker_args, vec!["--sandbox".to_string()], "worker_args inherits");
-    assert!(build.stage_only);
 
     // an unknown atom name is a hard error that lists the palette (never a runtime surprise).
     let err = cfg.resolve_atom("nope").unwrap_err().to_string();

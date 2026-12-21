@@ -71,8 +71,8 @@ pub fn show(args: &[String]) -> Result<ExitCode> {
     let Some(file) = positional.first().map(PathBuf::from) else { bail!("{SHOW_USAGE}") };
     let has = |flag: &str| args.iter().any(|a| a == flag);
     if has("--list") {
-        let process = format::Program::load(&file).map_err(|e| anyhow!("{}: {e}", file.display()))?;
-        let list: Vec<serde_json::Value> = number::number(&process).iter().map(number::Numbered::json).collect();
+        let spec = format::WorkflowSpec::load(&file).map_err(|e| anyhow!("{}: {e}", file.display()))?;
+        let list: Vec<serde_json::Value> = number::number(&spec).iter().map(number::Numbered::json).collect();
         println!("{}", serde_json::to_string_pretty(&list)?);
         return Ok(ExitCode::SUCCESS);
     }

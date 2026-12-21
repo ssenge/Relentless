@@ -1,4 +1,4 @@
-//! The profile of a process run (A-38 3.7): per atom where the time went, split into the worker's session, repair
+//! The profile of a workflow run (A-38 3.7): per atom where the time went, split into the worker's session, repair
 //! sessions, the critic, checks, hooks, the repair and waits for a human; the models and tools an atom's sessions
 //! used and the files it changed.
 
@@ -291,7 +291,7 @@ fn models(project: &Path, result: &mut [Value]) {
 }
 
 /// Gives each atom the files its commit changed since the result before it (the first since its own before-ref). The
-/// `git diff` calls are independent and each takes a process start, so they run side by side.
+/// `git diff` calls are independent and each takes a workflow start, so they run side by side.
 fn add_files(project: &Path, result: &mut [Value]) {
     let mut before: Option<String> = None;
     let mut jobs: Vec<(String, String)> = vec![];

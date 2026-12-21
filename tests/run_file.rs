@@ -129,7 +129,7 @@ const AUTO: &str = "auto_approve: [cp-survey, cp-build]\n";
 /// gates approved by the project's setting, an `each` over the plan's units with its last-item check, an atom whose
 /// condition is unmet and one the settings skip; the phase hooks run around the phase.
 #[test]
-fn a_process_runs_in_file_order_with_numbers_from_position() {
+fn a_workflow_runs_in_file_order_with_numbers_from_position() {
     let tmp = project(AUTO);
     let d = tmp.path();
     let out = run(d, &[]);
@@ -446,7 +446,7 @@ fn on_fail_runs_when_the_atom_ends_the_run_unmet() {
 /// `rlt check` prints an evaluation JSON and exits 1 on a problem; a process with a problem isn't run; `rlt show --list` prints
 /// the numbered atoms.
 #[test]
-fn check_and_list_read_only_the_file_and_a_bad_process_is_not_run() {
+fn check_and_list_read_only_the_file_and_a_bad_workflow_is_not_run() {
     let tmp = project(AUTO);
     let d = tmp.path();
     let bad = tempfile::tempdir().unwrap();
@@ -473,7 +473,7 @@ fn check_and_list_read_only_the_file_and_a_bad_process_is_not_run() {
 
 // ---- A-38: what every process run needs -----------------------------------------------------------------------
 
-/// A process home with a script-only process and its scripts (a script atom prints an evaluation JSON, as an evaluator does): `write` makes `out/result.txt` (and a script under
+/// A workflow folder with a script-only workflow and its scripts (a script atom prints an evaluation JSON, as an evaluator does): `write` makes `out/result.txt` (and a script under
 /// `scripts-out/` when the project has `.bad-script`, or no output when it has `.no-output`), `drop` removes the
 /// result when the project has `.drop`, `read` reads it.
 fn mini_home() -> tempfile::TempDir {
@@ -518,9 +518,9 @@ fn the_inputs_are_committed_and_declared_files_are_checked() {
     assert_eq!(git(d, &["log", "--format=%s", "--", "filled-in.md"]), "Inputs at run start",
                "the file a human filled in came in with the inputs commit: {}", git(d, &["log", "--oneline"]));
     assert_eq!(git(d, &["rev-parse", "--abbrev-ref", "HEAD"]), "main", "the left-over session branch was left");
-    assert!(said(&out).contains("process home not in git"), "{}", said(&out));
+    assert!(said(&out).contains("workflow folder not in git"), "{}", said(&out));
     let first = &history(d)[0];
-    assert_eq!((first["kind"].as_str(), first["rationale"].as_str()), (Some("start"), Some("process home not in git")));
+    assert_eq!((first["kind"].as_str(), first["rationale"].as_str()), (Some("start"), Some("workflow folder not in git")));
     assert_eq!(rationales(d, "hook", "1.1 Write").iter().filter(|r| r.contains("every declared output exists")).count(), 1);
     assert_eq!(rationales(d, "hook", "1.3 Read").iter().filter(|r| r.contains("every input an earlier atom wrote exists")).count(), 1);
     assert!(std::fs::read_to_string(d.join("read.log")).unwrap().contains("result"));
@@ -593,7 +593,7 @@ const FAILS: &str = "project: app\nargs: [--until, cp-survey]\nagents:\n  - { wh
     expect:\n  record: ['^survey done met', '^never-happens']\n  exit: 0\n";
 
 #[test]
-fn a_scenario_plays_a_process_with_scripted_agents_and_checks_what_it_shows() {
+fn a_scenario_plays_a_workflow_with_scripted_agents_and_checks_what_it_shows() {
     let tmp = scenario_folder(&[("passes.yaml", PASSES), ("fails.yaml", FAILS)]);
     let ok = play(tmp.path(), &["passes.yaml"]);
     assert!(ok.status.success(), "{}", said(&ok));

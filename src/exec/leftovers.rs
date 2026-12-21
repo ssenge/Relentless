@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
-/// A process by its pid and start time (a pid alone may be reused).
+/// A workflow by its pid and start time (a pid alone may be reused).
 type Process = (u32, String);
 
 const FILE: &str = "rlt-processes";
@@ -21,7 +21,7 @@ const EVERY: Duration = Duration::from_secs(2);
 /// Whose descendants a watch notes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Roots {
-    /// everything below this process: the run that owns the process
+    /// everything below this process: the run that owns the workflow
     Process,
     /// what the run's own thread spawned (`own`): a lane's
     Spawned,
@@ -95,7 +95,7 @@ impl Drop for Watch {
     }
 }
 
-/// One pass of the sampler: the process table once, and what every live watch has below its roots.
+/// One pass of the sampler: the workflow table once, and what every live watch has below its roots.
 fn sample() {
     let live: Vec<Arc<State>> = {
         let mut all = ALL.lock().unwrap_or_else(|e| e.into_inner());
@@ -188,7 +188,7 @@ mod tests {
     }
 
     /// A background process a child started is a descendant while its parent runs and an orphan after; then
-    /// it is ended, and a process that still has its parent is not.
+    /// it is ended, and a workflow that still has its parent is not.
     #[test]
     fn an_orphaned_descendant_is_ended_and_a_parented_one_kept() {
         let me = std::process::id();
@@ -196,7 +196,7 @@ mod tests {
             .spawn().unwrap();
         std::thread::sleep(Duration::from_millis(400));
         assert!(descendants(me, &table()).iter().any(|(p, _)| *p == parent.id()));
-        // only what this test's own child started: other tests of the process start children too
+        // only what this test's own child started: other tests of the workflow start children too
         let seen = descendants(parent.id(), &table());
         assert_eq!(end_orphans(&seen), 0);   // its parent still runs
         parent.wait().unwrap();

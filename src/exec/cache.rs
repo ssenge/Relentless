@@ -1,7 +1,7 @@
 //! The evaluator cache (A-37): a check's met evaluation from an earlier run of it on exactly the same project
 //! content. The worker's self-check and the run's evaluator run the same check on the same state, and a long check (the
 //! attempts, a rerun of every measure) needn't run twice. `rlt cached [--ignore <path>]… -- <command>…` runs the check,
-//! or answers with the cached evaluation; the process wraps its script checks in it.
+//! or answers with the cached evaluation; the workflow wraps its script checks in it.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};

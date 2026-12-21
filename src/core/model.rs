@@ -181,7 +181,7 @@ impl Evaluation {
     // reads an evaluation inline — `if rlt.evaluate(&x).met()` — where a field access on a temporary reads
     // worse, and because `value_or` has no field twin.
 
-    /// Did the evaluator say GOOD? On the driver path `met` ALWAYS means good — `attempt()`'s regression
+    /// Did the evaluator say GOOD? In a program's run `met` ALWAYS means good — `attempt()`'s regression
     /// rule is "was met, now unmet", which only means "worse" under that convention. An inverted
     /// detector (the shipped `stalled`, met-when-bad) must be inverted before it is used here.
     pub fn met(&self) -> bool {
@@ -251,7 +251,7 @@ pub struct EvaluatorCtx<'a> {
 ///
 /// The ONE seam both [`EvaluatorCtx`] construction sites go through, so they build the ctx identically
 /// while seeing different evaluation stores: the facade's per-atom `RefCell` cache on the Rust path,
-/// and `Engine` state on the YAML path.
+/// and `Engine` state in a file's run.
 pub trait EvaluatorSource {
     fn evaluation_for(&self, j: &Evaluator) -> Evaluation;
 }
@@ -354,7 +354,7 @@ impl<'a> EvaluatorCtx<'a> {
 /// pre-pays parallel evaluator evaluation; it costs a closure author nothing today.
 pub type NativeFn = Arc<dyn Fn(&EvaluatorCtx<'_>) -> Evaluation + Send + Sync>;
 
-/// How a resolved evaluator runs. On the YAML path the kind is decided by the FILE EXTENSION at
+/// How a resolved evaluator runs. In a file's run the kind is decided by the FILE EXTENSION at
 /// resolution time (§5.1): `.sh` ⇒ Script, `.md` ⇒ Llm. There is no `kind:` key and no registry —
 /// the old serde-tagged `EvaluatorSpec` enum is gone. A Rust driver names the kind directly with
 /// [`Evaluator::script`] / [`Evaluator::rubric`] / [`Evaluator::native`].
@@ -542,7 +542,7 @@ pub struct Evaluator {
     pub in_dod: bool,
     /// PER-EVALUATOR timeout override, in seconds. `None` = the run-level `evaluator.timeout` (300s), which
     /// is what every YAML-resolved evaluator uses — there is no per-evaluator `timeout:` key. It exists for
-    /// the driver path, where a 40-minute load test and a 2-second build check are both ordinary and
+    /// a program's run, where a 40-minute load test and a 2-second build check are both ordinary and
     /// one run-level number cannot serve both. Meaningless for [`EvaluatorKind::Native`] (no subprocess
     /// to kill).
     pub timeout: Option<u64>,

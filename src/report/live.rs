@@ -33,7 +33,7 @@ pub struct Detectors {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RatchetView {
     /// the value at the last KEPT attempt (or the seed / baseline before the first keep). `null` until
-    /// one exists — on the driver path, before the evaluator's first pre-atom evaluation.
+    /// one exists — in a program's run, before the evaluator's first pre-atom evaluation.
     pub reference: Option<f64>,
     pub direction: Direction,
     pub tolerance: f64,

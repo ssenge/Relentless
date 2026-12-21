@@ -57,7 +57,7 @@ pub fn evaluators(shared: &Shared, key: &str, id: &str, when: When) -> Vec<Evalu
     out
 }
 
-/// A path or folder of the workflow file with the process's names filled in; none for one that names what only a
+/// A path or folder of the workflow file with the workflow's names filled in; none for one that names what only a
 /// atom knows (`{{ item }}`).
 fn render(shared: &Shared, text: &str) -> Option<String> {
     template::render(text, &shared.vars).ok().filter(|t| !t.contains("{{"))
@@ -75,7 +75,7 @@ fn declared(shared: &Shared, key: &str, id: &str, outputs: bool) -> Vec<String> 
         .collect()
 }
 
-/// Every atom id of the process, an `each`'s children included.
+/// Every atom id of the workflow, an `each`'s children included.
 fn ids(phases: &[Phase]) -> BTreeSet<String> {
     fn walk(steps: &[Node], out: &mut BTreeSet<String>) {
         for s in steps {

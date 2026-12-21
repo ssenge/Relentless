@@ -6,7 +6,7 @@
 use std::time::Instant;
 
 use crate::backend::worker::SessionOutcome;
-use crate::core::engine::{CycleResult, GoalRuntime};
+use crate::core::engine::CycleResult;
 
 /// ALL of rlt's own per-run feature state, organised by feature. Persists across sessions (git span,
 /// summarizer window, memory tail, worker health); NEVER cleared mid-run.
@@ -70,7 +70,7 @@ pub struct Operator {
     pub pending_instruction: Option<String>,
     /// the operator answered `rlt send resume`. Recorded by `BusDrain` rather than swallowed,
     /// because `Relentless::block` waits for exactly this — and it drains the bus through `BusDrain` so
-    /// that the driver path and the loop cannot disagree about what a command means. The YAML path
+    /// that a program's run and the loop cannot disagree about what a command means. A file's run
     /// ignores it (a `Resume` outside a `Pause` was always a no-op there).
     pub resumed: bool,
 }
@@ -90,27 +90,15 @@ pub struct Inject {
 pub struct RLTScratch {
     /// `WriteInstructions` (on_session_start) → the RUN launch.
     pub prompt: Option<String>,
-    /// `PickAtom` sets it from `cur_atom.stage_only`; `run_hook`'s predicate bypasses a handler that
-    /// opts out of skip atoms (`runs_on_skip()==false`).
-    pub stage_only: bool,
     /// `LaunchWorker` (on_run) → EVALUATE/ATTEMPT.
     pub outcome: Option<SessionOutcome>,
     /// `FloorFold` (on_evaluate) → the post-evaluator refine fold in ATTEMPT.
     pub mem_folded: bool,
-    /// `SnapshotGoals` (on_evaluate) → a rollback in ATTEMPT restores it.
-    pub pre_cycle_goals: Vec<GoalRuntime>,
-    /// `StageSpan` (skip) XOR `RunEvaluators` (verified) → ATTEMPT; REWRITTEN by ATTEMPT on a rollback.
+    /// `StageSpan`, then `evaluate::run_set` when the run has a run-set → ATTEMPT and the session end.
     pub res: Option<CycleResult>,
-    /// `StageSpan` (skip) → the atom's `Landing`: this session committed nothing. It is still staged,
+    /// `StageSpan` → the atom's `Landing`: this session committed nothing. It is still staged,
     /// so the attempt counts the span as a no-change one; the atom reports `Landing::Nothing`.
     pub span_empty: bool,
-    /// `StageMerge` (verified) → ATTEMPT's keep/rollback. `None` on a skip atom.
-    pub staged: Option<(String, crate::git::StagedSession)>,
-    /// `AttemptKeepRollback` (on_attempt) → `RefineFold`'s "session ROLLED BACK" prefix. Staged-!keep only.
-    pub rolled_back: bool,
-    /// `AttemptKeepRollback` → `RefineFold`: the discard was `merge_requires_improvement`, not a
-    /// regression (`rolled_back` is set too — the work is not on base either way).
-    pub no_improvement: bool,
     /// `Summarize` (on_session_end) → `RefineFold`'s mechanical+summary source choice.
     pub summarized_this_cycle: bool,
     /// `protect::before_worker` → `protect::after_worker`: the protected entries as they were the

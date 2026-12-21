@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use super::*;
-use crate::exec::format::{Check, Kind, Program};
+use crate::exec::format::{Check, Kind, WorkflowSpec};
 use crate::workflow::term::{self, Workflow};
 
 /// The files `(path, text)` written under `root`.
@@ -35,8 +35,8 @@ fn tree(body: &str) -> tempfile::TempDir {
 }
 
 /// The process of `top.yaml` in `d`, or its problems as one text.
-fn process(d: &Path) -> Result<Program, String> {
-    Program::load(&d.join("top.yaml")).map_err(|e| e.to_string())
+fn spec_of(d: &Path) -> Result<WorkflowSpec, String> {
+    WorkflowSpec::load(&d.join("top.yaml")).map_err(|e| e.to_string())
 }
 
 /// A module loads from its folder: name, version, dependencies relative to it, and exports (a file or a file's atom).
@@ -58,7 +58,7 @@ fn a_module_loads_from_its_folder() {
 #[test]
 fn an_import_is_resolved_and_rebased() {
     let d = tree("[{ import: greet.hello }, { import: app.sign }]");
-    let p = process(d.path()).unwrap();
+    let p = spec_of(d.path()).unwrap();
     let steps = &p.phases[0].nodes;
     let ids: Vec<&str> = steps.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(ids, ["hello", "stamp", "sign"]);
@@ -76,11 +76,11 @@ fn an_import_is_resolved_and_rebased() {
 #[test]
 fn a_slot_adds_to_the_postcondition() {
     let d = tree("[{ import: greet.hello, slots: { postcondition: [evaluators/polite.sh] } }]");
-    let checks = process(d.path()).unwrap().phases[0].nodes[0].checks.clone();
+    let checks = spec_of(d.path()).unwrap().phases[0].nodes[0].checks.clone();
     assert_eq!(checks.len(), 2);
     assert!(matches!(&checks[1], Check::Command(c) if c == "evaluators/polite.sh"), "the caller's, as written");
     let d = tree("[{ import: app.sign, slots: { postcondition: [x.sh] } }]");
-    assert!(process(d.path()).is_ok(), "on an export that is no atom, the slot is checked after it");
+    assert!(spec_of(d.path()).is_ok(), "on an export that is no atom, the slot is checked after it");
 }
 
 /// `with:` binds the import's variables: each import its own while it runs; the same name bound to
@@ -88,9 +88,9 @@ fn a_slot_adds_to_the_postcondition() {
 #[test]
 fn with_binds_variables() {
     let d = tree("[{ import: greet.hello, with: { who: team } }]");
-    assert_eq!(process(d.path()).unwrap().vars["who"], "team");
+    assert_eq!(spec_of(d.path()).unwrap().vars["who"], "team");
     let d = tree("[{ import: greet.hello, with: { who: team } }, { import: greet.stamp, with: { who: all } }]");
-    assert!(process(d.path()).is_ok(), "each import binds its own while it runs");
+    assert!(spec_of(d.path()).is_ok(), "each import binds its own while it runs");
 }
 
 /// Rule 1: the top-level workflow imports only from its `modules:`, a module only from its dependencies.
@@ -98,11 +98,11 @@ fn with_binds_variables() {
 fn rule_1_only_declared_modules() {
     let d = tree("[{ import: greet.stamp }]");
     write(d.path(), &[("top.yaml", "modules: [app]\nworkflow: { seq: [{ id: p, seq: [{ import: greet.stamp }] }] }\n")]);
-    let err = process(d.path()).unwrap_err();
+    let err = spec_of(d.path()).unwrap_err();
     assert!(err.contains("workflow.seq[0].seq[0].import") && err.contains("rule 1"), "{err}");
     write(d.path(), &[("greet/stamp.yaml", "workflow: { import: app.sign }\n"),
                       ("top.yaml", "modules: [greet]\nworkflow: { seq: [{ id: p, seq: [{ import: greet.stamp }] }] }\n")]);
-    let err = process(d.path()).unwrap_err();
+    let err = spec_of(d.path()).unwrap_err();
     assert!(err.contains("greet.stamp.import") && err.contains("no module named `app`"), "{err}");
 }
 
@@ -111,7 +111,7 @@ fn rule_1_only_declared_modules() {
 fn rule_2_no_cycles() {
     let d = tree("[{ import: greet.stamp }]");
     write(d.path(), &[("greet/module.yaml", "name: greet\nversion: 1\ndependencies: [{ name: app, path: ../app }]\nexports: { stamp: stamp.yaml }\n")]);
-    let err = process(d.path()).unwrap_err();
+    let err = spec_of(d.path()).unwrap_err();
     assert!(err.contains("rule 2") && (err.contains("app → greet → app") || err.contains("greet → app → greet")), "{err}");
 }
 
@@ -122,12 +122,12 @@ fn unknown_names_are_errors() {
                  ("[{ import: greet }]", "an import is `<module>.<export>`"),
                  ("[{ import: greet.hello, slots: { invariant: [x] } }]", "invariant")];
     for (body, said) in cases {
-        let err = process(tree(body).path()).unwrap_err();
+        let err = spec_of(tree(body).path()).unwrap_err();
         assert!(err.contains(said), "{body}: {err}");
     }
     let d = tree("[]");
     write(d.path(), &[("app/module.yaml", "name: app\nversion: 1\ndependencies: [{ name: other, path: ../greet }]\n")]);
-    assert!(process(d.path()).unwrap_err().contains("names `other`, but the module in ../greet is `greet`"));
+    assert!(spec_of(d.path()).unwrap_err().contains("names `other`, but the module in ../greet is `greet`"));
 }
 
 /// `rlt check` sees through an import: what an imported atom writes covers a later read, what it reads must be there.

@@ -93,7 +93,7 @@ pub fn choice(items: impl IntoIterator<Item = Workflow>) -> Workflow {
     Workflow::Choice { items: items.into_iter().collect() }
 }
 
-/// The items at once, each in a fork of its own, merged in their order.
+/// The items at once, each in a lane (a worktree) of its own, joined in their order.
 pub fn par(items: impl IntoIterator<Item = Workflow>) -> Workflow {
     Workflow::Par { id: None, name: None, lanes: None, items: items.into_iter().collect() }
 }

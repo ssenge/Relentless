@@ -150,7 +150,7 @@ impl Exec {
         }
     }
 
-    /// The globs a `deny` list stands for: a name of the process's `deny:` lists is its entries, anything else a glob.
+    /// The globs a `deny` list stands for: a name of the workflow's `deny:` lists is its entries, anything else a glob.
     pub fn deny_globs(&self, ctx: &Ctx, entries: &[String]) -> Result<Vec<String>, Fatal> {
         let mut out = vec![];
         for e in entries {

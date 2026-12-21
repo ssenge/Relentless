@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::format::Program;
+use super::format::WorkflowSpec;
 use super::context::Shared;
 use super::{form, template};
 use crate::core::config::TemplateSel;
@@ -14,15 +14,15 @@ use crate::metrics::spec::{self, Declared};
 /// The marker a hooks entry `{ evaluator: <name> }` becomes in the command lists the hooks pass around.
 pub const HOOK: &str = "@evaluator:";
 
-/// The declared evaluator `name` of the process, or why there is none. The project is where a score evaluator's definition file
-/// is looked for and a template evaluator's document; the process's folder and names fill in a template evaluator's paths.
+/// The declared evaluator `name` of the workflow, or why there is none. The project is where a score evaluator's definition file
+/// is looked for and a template evaluator's document; the workflow's folder and names fill in a template evaluator's paths.
 pub fn evaluator(shared: &Shared, name: &str) -> Result<Evaluator, String> {
     evaluator_of(&shared.spec, (&shared.project, &shared.home), &shared.vars, name)
 }
 
-/// [`evaluator`] from its parts: the process, the project and the process's folder, and the names for a template's paths.
-pub fn evaluator_of(process: &Program, (project, home): (&Path, &Path), vars: &BTreeMap<String, String>, name: &str) -> Result<Evaluator, String> {
-    let o = process.evaluators.get(name).ok_or_else(|| format!("no evaluator `{name}` is declared under `evaluators:`"))?;
+/// [`evaluator`] from its parts: the workflow, the project and the workflow's folder, and the names for a template's paths.
+pub fn evaluator_of(workflow: &WorkflowSpec, (project, home): (&Path, &Path), vars: &BTreeMap<String, String>, name: &str) -> Result<Evaluator, String> {
+    let o = workflow.evaluators.get(name).ok_or_else(|| format!("no evaluator `{name}` is declared under `evaluators:`"))?;
     let evaluator = match (&o.metric, &o.score, &o.command, &o.template) {
         (_, _, Some(c), _) => Evaluator::command(name, CommandEvaluator::new(c.as_str()).path(o.path.iter().cloned())),
         (Some(m), _, _, _) => Evaluator::metric(name, spec::metric_evaluator(m, o.max, o.min)),
@@ -47,9 +47,9 @@ fn template(home: &Path, vars: &BTreeMap<String, String>, name: &str, t: &Templa
 }
 
 /// Every problem with the shape of the workflow file's `evaluators:`, each at its own key.
-pub fn problems(process: &Program, home: &Path) -> Vec<String> {
+pub fn problems(workflow: &WorkflowSpec, home: &Path) -> Vec<String> {
     let mut out = vec![];
-    for (name, o) in &process.evaluators {
+    for (name, o) in &workflow.evaluators {
         let shape = Declared {
             name,
             metric: o.metric.as_ref(),
@@ -83,14 +83,14 @@ mod tests {
     use super::*;
     use crate::core::model::EvaluatorKind;
 
-    fn process(evaluators: &str) -> Program {
-        Program::parse(&format!("evaluators:\n{evaluators}workflow: {{ seq: [] }}\n")).unwrap()
+    fn workflow(evaluators: &str) -> WorkflowSpec {
+        WorkflowSpec::parse(&format!("evaluators:\n{evaluators}workflow: {{ seq: [] }}\n")).unwrap()
     }
 
     /// Each kind of declaration becomes its evaluator, with its timeout.
     #[test]
     fn a_declared_evaluator_is_made_of_its_declaration() {
-        let p = process(
+        let p = workflow(
             "  tests: { command: pytest -q, path: [.venv/bin], timeout: 90 }\n  parse: { metric: { id: syntax.parse_errors }, max: 0 }\n  q: { score: { definition: swe-default, version: \"0.4\" }, min: 90 }\n",
         );
         let tests = evaluator_of(&p, (Path::new("/p"), Path::new("/h")), &BTreeMap::new(), "tests").unwrap();
@@ -101,26 +101,26 @@ mod tests {
         assert!(evaluator_of(&p, (Path::new("/p"), Path::new("/h")), &BTreeMap::new(), "nope").unwrap_err().contains("no evaluator `nope`"));
     }
 
-    /// A template evaluator is a native evaluator over its paths with the process's names filled in (what it says is tested in
+    /// A template evaluator is a native evaluator over its paths with the workflow's names filled in (what it says is tested in
     /// `form`); it is that and nothing else.
     #[test]
     fn a_template_evaluator_is_declared_with_its_paths() {
-        let p = process("  form: { template: { doc: \"{{ out }}.md\", from: form.md } }\n");
+        let p = workflow("  form: { template: { doc: \"{{ out }}.md\", from: form.md } }\n");
         let vars = BTreeMap::from([("out".to_string(), "report".to_string())]);
         let j = evaluator_of(&p, (Path::new("/p"), Path::new("/h")), &vars, "form").unwrap();
         assert!(matches!(j.kind, EvaluatorKind::Native { .. }));
         assert!(evaluator_of(&p, (Path::new("/p"), Path::new("/h")), &BTreeMap::new(), "form").unwrap_err().contains("evaluators.form.doc"));
-        let both = process("  x: { template: { doc: a, from: b }, command: true }\n");
+        let both = workflow("  x: { template: { doc: a, from: b }, command: true }\n");
         assert!(problems(&both, Path::new("/p"))[0].contains("is that and nothing else"));
     }
 
     /// The shape problems of a workflow file's declarations hold here too, and an empty declaration is one.
     #[test]
     fn a_declarations_shape_problems_are_listed_at_their_keys() {
-        let p = process("  a: { command: x, max: 1 }\n  b: {}\n  c: { metric: { id: a.b } }\n");
+        let p = workflow("  a: { command: x, max: 1 }\n  b: {}\n  c: { metric: { id: a.b } }\n");
         let found = problems(&p, Path::new("/p"));
         assert_eq!(found.len(), 3, "{found:?}");
         assert!(found[0].starts_with("evaluators.a: ") && found[1].starts_with("evaluators.b: ") && found[2].starts_with("evaluators.c: "));
-        assert!(problems(&process("  ok: { command: true }\n"), Path::new("/p")).is_empty());
+        assert!(problems(&workflow("  ok: { command: true }\n"), Path::new("/p")).is_empty());
     }
 }

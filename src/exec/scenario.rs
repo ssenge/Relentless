@@ -1,4 +1,4 @@
-//! Scenario mode (A-38): `rlt run <file> --scenario <scenario.yaml>…` plays a process on a copy
+//! Scenario mode (A-38): `rlt run <file> --scenario <scenario.yaml>…` plays a workflow on a copy
 //! of an archived project with scripted agents (`rlt scripted-agent`, installed as `claude` and `codex`) and scripted
 //! answers to its asks, then checks what the run record and the agents' calls show. No tokens, seconds to minutes.
 
@@ -14,7 +14,7 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::format::Program;
+use super::format::WorkflowSpec;
 use super::number::{number, Numbered};
 
 /// One rule of a scripted agent: what it does when a call matches.
@@ -104,9 +104,9 @@ impl Scenario {
 /// `rlt run <file> --scenario <scenario>… [--projects <dir>] [--keep]`: plays each scenario; exit 0 only when all are
 /// as expected.
 pub fn play(file: &Path, scenarios: &[PathBuf], projects: Option<&Path>, keep: bool) -> Result<ExitCode> {
-    // the runs start elsewhere than the caller's folder, and a process's scripts are found from its file's own path
+    // the runs start elsewhere than the caller's folder, and a workflow's scripts are found from its file's own path
     let file = &std::fs::canonicalize(file).map_err(|e| anyhow!("{}: {e}", file.display()))?;
-    let spec = Some(Program::load(file).map_err(|e| anyhow!("{}: {e}", file.display()))?);
+    let spec = Some(WorkflowSpec::load(file).map_err(|e| anyhow!("{}: {e}", file.display()))?);
     let list = spec.as_ref().map(number).unwrap_or_default();
     let projects = projects.map(Path::to_path_buf).unwrap_or_else(|| scenarios.first().and_then(|s| s.parent()).unwrap_or(Path::new(".")).to_path_buf());
     let mut wrong = vec![];
@@ -127,7 +127,7 @@ pub fn play(file: &Path, scenarios: &[PathBuf], projects: Option<&Path>, keep: b
 
 /// Plays one scenario in a temporary folder, which stays for a look when the scenario shows what it didn't expect (or
 /// with `keep`); what it didn't expect, if anything.
-fn played(file: &Path, spec: Option<&Program>, list: &[Numbered], path: &Path, projects: &Path, keep: bool) -> Result<Vec<String>> {
+fn played(file: &Path, spec: Option<&WorkflowSpec>, list: &[Numbered], path: &Path, projects: &Path, keep: bool) -> Result<Vec<String>> {
     let scenario = Scenario::read(path).map_err(|e| anyhow!(e))?;
     let work = std::env::temp_dir().join(format!("rlt-scenario-{}-{}", std::process::id(), path.file_stem().and_then(|s| s.to_str()).unwrap_or("x")));
     let _ = removed(&work);
@@ -248,7 +248,7 @@ fn answered(project: &Path, answers: &[Answer], used: &mut Vec<usize>, seen: &mu
     Ok(unforeseen)
 }
 
-/// Runs the process once per run (`runs`: a list of argument lists, or `args`: one), each to its end, answering its asks;
+/// Runs the workflow once per run (`runs`: a list of argument lists, or `args`: one), each to its end, answering its asks;
 /// the last run's exit code and what went wrong around them.
 fn ran(file: &Path, project: &Path, scenario: &Scenario, env: &[(&str, String)], log: &Path) -> Result<(i32, Vec<String>)> {
     let minutes = scenario.minutes.unwrap_or(20);

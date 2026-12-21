@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::exec::format::Program;
+use crate::exec::format::WorkflowSpec;
 use crate::exec::{number::number, template};
 
 /// The most events one `/api/activity` answer carries.
@@ -43,7 +43,7 @@ pub struct Resolved {
 
 /// The workflow file's `ui.map`, or `None` where it declares none.
 pub fn resolve(file: &Path, project: &Path) -> Result<Option<Resolved>, String> {
-    let process = Program::load(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let process = WorkflowSpec::load(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let Some(map) = process.ui.as_ref().and_then(|u| u.map.clone()) else { return Ok(None) };
     let home = crate::paths::inputs_base(file);
     let vars = template::variables(&process, &number(&process), &home, &project.display().to_string())?;

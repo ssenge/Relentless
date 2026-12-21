@@ -35,7 +35,7 @@ pub fn table(doc: &Value, version: &str) -> String {
     let mut out = String::new();
     let got = doc["version"].as_str().unwrap_or_default();
     if got != version {
-        out.push_str(&format!("(the installed swe-metrics describes version {got}, the process asks for {version})\n\n"));
+        out.push_str(&format!("(the installed swe-metrics describes version {got}, the workflow asks for {version})\n\n"));
     }
     out.push_str("**Hard limits.** While one is broken, the score is capped, whatever else is good:\n\n");
     for g in doc["gates"].as_array().into_iter().flatten() {
@@ -74,7 +74,7 @@ mod tests {
         assert!(t.contains("- `secrets.findings`: at most 0 (score at most 40)") && t.contains("`coverage.line_percent`: at least 10"), "{t}");
         assert!(t.contains("| `complexity.cyclomatic p95` | lizard | 5 | 10 | 3 |") && t.contains("| `doc.coverage` | any | 80 | 30 | 0.5 |"), "{t}");
         assert!(!t.contains("installed swe-metrics describes"));
-        assert!(table(&doc(), "0.3").starts_with("(the installed swe-metrics describes version 0.4, the process asks for 0.3)"));
+        assert!(table(&doc(), "0.3").starts_with("(the installed swe-metrics describes version 0.4, the workflow asks for 0.3)"));
     }
 
     /// Only a guide that asks for `{table}` runs swe-metrics.

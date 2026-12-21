@@ -66,7 +66,7 @@ fn render_state(s: &DashboardState) -> String {
         let model = if s.step_model.is_empty() { "agent default" } else { s.step_model.as_str() };
         out.push_str(&format!("atom   {}  ·  {agent} / {model}\n", s.step));
     }
-    // a driver's own loop position; empty on the YAML path and for a driver with no `pos()`.
+    // a driver's own loop position; empty in a file's run and for a driver with no `pos()`.
     if !s.pos.is_empty() {
         out.push_str(&format!("pos    {}\n", s.pos));
     }

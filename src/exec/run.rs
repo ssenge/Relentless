@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use anyhow::anyhow;
 
 use super::commands::{Ctx, Item};
-use super::format::{Program, Section, Node};
+use super::format::{WorkflowSpec, Section, Node};
 use super::number::{number, resolve, Numbered};
 use super::context::{Init, Exec};
 use super::settings::{Base, Settings};
@@ -18,7 +18,7 @@ use crate::driver::{Relentless, Fatal, OnRegression, Opts};
 use crate::plugin::RunOutcome;
 use crate::workflow::{Roles, Run};
 
-/// Runs the process in `file` on `project` as `args` say (`--from`, `--note`, …); starts again where the repair
+/// Runs the workflow in `file` on `project` as `args` say (`--from`, `--note`, …); starts again where the repair
 /// sent it.
 pub fn start(file: PathBuf, project: PathBuf, args: Vec<String>) -> ExitCode {
     ExitCode::from(start_code(file, project, args))
@@ -116,7 +116,7 @@ fn drive(file: &Path, project: &Path, args: &[String]) -> Result<(), Fatal> {
 
 /// The run of the workflow file `file` on `project`: its run settings ([`super::config`], with `--max-sessions` and
 /// `--base-branch` over them), its variables, its declared evaluators, its workflow's folder (`home`).
-fn opened(file: &Path, spec: &Program, (home, project): (&Path, &Path), vars: &BTreeMap<String, String>, (args, resume): (&[String], bool))
+fn opened(file: &Path, spec: &WorkflowSpec, (home, project): (&Path, &Path), vars: &BTreeMap<String, String>, (args, resume): (&[String], bool))
           -> Result<Relentless, Fatal> {
     let mut cfg = crate::core::config::RelentlessConfig::load(file, project)?;
     let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
@@ -167,7 +167,7 @@ fn continued(project: &Path, args: &[String]) -> (Vec<String>, bool) {
 }
 
 /// The commands `run.start` names, before rlt opens the project; the last line each prints is logged.
-fn starting_commands(spec: &Program, home: &Path, project: &Path) -> Result<(), Fatal> {
+fn starting_commands(spec: &WorkflowSpec, home: &Path, project: &Path) -> Result<(), Fatal> {
     for c in &spec.run.start {
         let first = c.split_whitespace().next().unwrap_or_default();
         let command = if first.contains('/') && !Path::new(first).is_absolute() { format!("{}/{c}", home.display()) } else { c.clone() };
@@ -186,14 +186,14 @@ fn starting_commands(spec: &Program, home: &Path, project: &Path) -> Result<(), 
 
 /// Switches the project to the branch `run.commit_inputs` names and commits everything its folder holds, unless nothing
 /// changed: the inputs a human filled in become part of the history, and a halted run's session branch is left.
-fn commit_inputs(spec: &Program, project: &Path) -> Result<(), Fatal> {
+fn commit_inputs(spec: &WorkflowSpec, project: &Path) -> Result<(), Fatal> {
     let Some(c) = &spec.run.commit_inputs else { return Ok(()) };
     let git = |args: &[&str]| std::process::Command::new("git").args(["-C", &project.display().to_string()]).args(args).output();
     let ok = |args: &[&str]| git(args).map(|o| o.status.success()).unwrap_or(false);
     if !ok(&["checkout", "-q", &c.branch]) {
         return Err(anyhow!("switching {} to {} failed", project.display(), c.branch).into());
     }
-    // rlt's own runtime (the process note, a log started before the run) is never an input
+    // rlt's own runtime (the workflow note, a log started before the run) is never an input
     crate::git::ensure_rlt_gitignored(project);
     ok(&["add", "-A"]);
     if !ok(&["diff", "--cached", "--quiet"]) && !ok(&["commit", "-q", "-m", &c.message]) {
@@ -202,17 +202,17 @@ fn commit_inputs(spec: &Program, project: &Path) -> Result<(), Fatal> {
     Ok(())
 }
 
-/// Which process this run uses: the commit of its home, and whether the checkout has uncommitted changes.
+/// Which workflow this run uses: the commit of its folder, and whether the checkout has uncommitted changes.
 fn pinned(home: &Path) -> String {
     let git = |args: &[&str]| std::process::Command::new("git").args(["-C", &home.display().to_string()]).args(args).output();
-    let Some(head) = git(&["rev-parse", "HEAD"]).ok().filter(|o| o.status.success()) else { return "process home not in git".into() };
+    let Some(head) = git(&["rev-parse", "HEAD"]).ok().filter(|o| o.status.success()) else { return "workflow folder not in git".into() };
     let dirty = git(&["status", "--porcelain"]).map(|o| !o.stdout.is_empty()).unwrap_or(false);
-    format!("process commit {}{}", String::from_utf8_lossy(&head.stdout).trim(), if dirty { " with uncommitted changes" } else { "" })
+    format!("workflow commit {}{}", String::from_utf8_lossy(&head.stdout).trim(), if dirty { " with uncommitted changes" } else { "" })
 }
 
 /// Drops every atom's base when the file `run.bases_reset_when_changed` differs from what the last run saw: the bases
 /// describe the work of the content before it (a new increment).
-fn forget_stale_bases(spec: &Program, project: &Path) {
+fn forget_stale_bases(spec: &WorkflowSpec, project: &Path) {
     let Some(file) = &spec.run.bases_reset_when_changed else { return };
     let now = crate::protect::sha256::hex(&std::fs::read(project.join(file)).unwrap_or_default());
     let marker = crate::git::git_dir(project).join("rlt-bases-marker");
@@ -222,8 +222,8 @@ fn forget_stale_bases(spec: &Program, project: &Path) {
     }
 }
 
-/// The settings: the process's own over the project's file, its names held to the process's atoms.
-pub(super) fn settings_of(spec: &Program, list: &[Numbered], home: &Path, project: &Path, vars: &BTreeMap<String, String>)
+/// The settings: the workflow's own over the project's file, its names held to the workflow's atoms.
+pub(super) fn settings_of(spec: &WorkflowSpec, list: &[Numbered], home: &Path, project: &Path, vars: &BTreeMap<String, String>)
                -> Result<Settings, Fatal> {
     let mut steps = HashMap::new();
     fn walk(steps: &[Node], out: &mut HashMap<String, super::settings::AtomSettings>) {
@@ -260,9 +260,9 @@ pub(super) fn settings_of(spec: &Program, list: &[Numbered], home: &Path, projec
     Ok(settings)
 }
 
-/// The process's roles (inline, or from a file in the project): the worker's and the critic's agent, model and effort;
+/// The workflow's roles (inline, or from a file in the project): the worker's and the critic's agent, model and effort;
 /// a critic on the worker's agent is refused (a review must be a second opinion).
-pub(super) fn roles_of(spec: &Program, project: &Path) -> Result<Option<Roles>, Fatal> {
+pub(super) fn roles_of(spec: &WorkflowSpec, project: &Path) -> Result<Option<Roles>, Fatal> {
     let roles = match &spec.roles {
         Some(r) => Roles::of(r, project)?,
         None => return Ok(Roles::defaults().ok()),
@@ -277,8 +277,8 @@ pub(super) fn roles_of(spec: &Program, project: &Path) -> Result<Option<Roles>, 
 
 /// The reachability preflight (`preflight: true`, off by default): one tiny call with the worker's agent and model before
 /// any atom, so a worker that can't be reached stops the run with its cause. What answered; none when it is off, in
-/// scenario mode (scripted agents), or the process has no worker.
-fn reachable(rlt: &Relentless, spec: &Program, roles: Option<&Roles>) -> Result<Option<String>, Fatal> {
+/// scenario mode (scripted agents), or the workflow has no worker.
+fn reachable(rlt: &Relentless, spec: &WorkflowSpec, roles: Option<&Roles>) -> Result<Option<String>, Fatal> {
     let (true, Some(roles)) = (spec.preflight && std::env::var_os("RLT_SCENARIO").is_none(), roles) else { return Ok(None) };
     if roles.find("worker").is_none() {
         return Ok(None);
@@ -287,7 +287,7 @@ fn reachable(rlt: &Relentless, spec: &Program, roles: Option<&Roles>) -> Result<
 }
 
 /// The repair's atom: its prompt, what it may never change, the sections of its brief.
-pub(super) fn repair(spec: &Program, home: &Path, project: &Path, vars: &BTreeMap<String, String>, roles: Option<&Roles>) -> Result<Option<crate::driver::Atom>, Fatal> {
+pub(super) fn repair(spec: &WorkflowSpec, home: &Path, project: &Path, vars: &BTreeMap<String, String>, roles: Option<&Roles>) -> Result<Option<crate::driver::Atom>, Fatal> {
     let (Some(tf), Some(roles)) = (&spec.repair, roles) else { return Ok(None) };
     let mut deny = vec![];
     for e in &tf.deny {
@@ -313,7 +313,7 @@ fn repair_prompt(project: &Path, prompt: &str) -> Result<String, Fatal> {
     Ok(file.display().to_string())
 }
 
-/// A section outside any atom: its text or file rendered with the process's variables.
+/// A section outside any atom: its text or file rendered with the workflow's variables.
 fn plain_section(s: &Section, home: &Path, vars: &BTreeMap<String, String>) -> Result<String, Fatal> {
     let text = match (&s.text, &s.file) {
         (Some(t), _) => t.clone(),
@@ -424,8 +424,8 @@ mod tests {
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
 
-    fn spec(extra: &str) -> Program {
-        Program::parse(&format!("run: {{ commit_inputs: {extra} }}\nworkflow: {{ seq: [] }}\n")).unwrap()
+    fn spec(extra: &str) -> WorkflowSpec {
+        WorkflowSpec::parse(&format!("run: {{ commit_inputs: {extra} }}\nworkflow: {{ seq: [] }}\n")).unwrap()
     }
 
     /// The inputs a human filled in are committed on the branch the file names, rlt's runtime ignored; a second call with nothing new
@@ -453,20 +453,20 @@ mod tests {
         assert_eq!(git(d, &["log", "-1", "--format=%s"]), "Inputs at run start", "the defaults: main and this message");
         let err = commit_inputs(&spec("{ branch: nowhere }"), d).unwrap_err();
         assert!(format!("{err:?}").contains("to nowhere failed"), "{err:?}");
-        assert!(commit_inputs(&Program::parse("workflow: { seq: [] }\n").unwrap(), d).is_ok(), "without the key: nothing");
+        assert!(commit_inputs(&WorkflowSpec::parse("workflow: { seq: [] }\n").unwrap(), d).is_ok(), "without the key: nothing");
     }
 
-    /// The process commit a run uses, with a note when its checkout has uncommitted changes; none in git says so.
+    /// The workflow commit a run uses, with a note when its checkout has uncommitted changes; none in git says so.
     #[test]
-    fn the_process_a_run_uses_is_pinned_by_its_commit() {
+    fn the_workflow_a_run_uses_is_pinned_by_its_commit() {
         let tmp = tempfile::tempdir().unwrap();
         let d = tmp.path();
-        assert_eq!(pinned(d), "process home not in git");
+        assert_eq!(pinned(d), "workflow folder not in git");
         git(d, &["init", "-q", "-b", "main"]);
         git(d, &["commit", "-q", "--allow-empty", "-m", "base"]);
         let head = git(d, &["rev-parse", "HEAD"]);
-        assert_eq!(pinned(d), format!("process commit {head}"));
+        assert_eq!(pinned(d), format!("workflow commit {head}"));
         std::fs::write(d.join("x"), "y").unwrap();
-        assert_eq!(pinned(d), format!("process commit {head} with uncommitted changes"));
+        assert_eq!(pinned(d), format!("workflow commit {head} with uncommitted changes"));
     }
 }

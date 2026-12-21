@@ -17,8 +17,8 @@ part. Each agent atom runs in a **fresh session** on its own git branch, and the
   blocked, with a reason). "task" means only this atom.
 - **combinators**: `seq` (with `id` + `name`: a phase), `choice` ("or else": ORDERED tries, each an attempt, until one
   holds), `when` (+ `otherwise`), `par` (lanes), `each` (once per item), `attempt` (+ `keep_if`), `import`
-  (`<module>.<export>`, dot separator, one word in Rust and YAML). `until` (+ `max`) goes on ANY node: again until the
-  condition holds (inside an atom's mapping, `task: { prompt, until, max }`; beside a combinator's head).
+  (`<module>.<export>`, dot separator, one word in Rust and YAML). `until` (+ `max`) goes on ANY node: `(¬c·A)*·c`, the
+  condition asked first, the node at most `max` times (inside an atom's mapping, `task: { prompt, until, max }`; beside a combinator's head).
 - **contract** of an atom: `precondition`, `postcondition`, `invariant` (`conditions`, `ratchet`, `no_regression`,
   `protected`), and its **frame**: `reads`, `writes`.
 - **evaluator → evaluation → condition**: an evaluator, run, gives an evaluation (`met`, `value`, `rationale`,
@@ -374,7 +374,7 @@ keys); contracts at run time: `src/core/contract.rs`, `exec::contract`; refresh:
   is `Ok(false)`, elsewhere a failure the repair takes; an `until` past its `max` gives up, `Fatal::Unmet`),
   `exec::format::Node` (an atom's node: `Kind::{Script, Agent, Gate, Each, Par, Exam, Condition, Skip}`; `each`/`par`
   hold others in the listing), `AtomSettings` (an agent atom's run settings), `exec::choice` (a `choice` of one task's
-  tries), `exec::tries` (runs them), `exec::format::Program` (a file's run-level settings + its listing).
+  tries), `exec::tries` (runs them), `exec::format::WorkflowSpec` (a file's run-level settings + its listing).
 - `crate::session` — one agent atom's session (`step_once`), the lifecycle registry it dispatches.
 - `core::contract::AtomContract` — an atom's contract as the session reads it.
 - Atom-meaning API names: `Roles::atom(role, name, prompt_file)`, `Flow::log()` (the run's history), `Flow::script_atom`,
@@ -408,10 +408,10 @@ src/usage.rs          what every agent call REPORTED (model, 4 token kinds, cost
                       Charge through `LoopState::charge_usage`/`charge_ruler` ONLY — they feed the ceilings,
                       the per-agent tally and the report's `session_log` together. A kind an agent does not
                       report stays `None`; never fold one kind into another (cache writes are NOT output).
-src/driver/facade/fork.rs  parallel work for a driver: `fork(&mut self)` (an instance in a worktree of its own),
-                      `merge(&mut self, fork)`, drop = discard. `Relentless` is `Send + Sync`; parallelism is plain
-                      Rust (rayon, `std::thread`). A fork shares the run's bus, asks, views and spend through
-                      `lanes::Shared`. A term's `par` and parallel `each` run on `exec/lanes.rs`.
+src/lanes/            what the lanes of one run share (`lanes::Shared`: stop, rate barrier, spend, views, asks) and
+                      their worktrees; a term's `par` and parallel `each` run on `exec/lanes.rs`, in Rust as in a
+                      file. Parallel work is lanes only. `Relentless` is `Send + Sync`: a lane's instance runs on
+                      its own thread.
 src/core/calls.rs     `rlt/private/calls.jsonl` — the CALL ledger that makes `--resume` work: one `run` row per
                       session + one `attempt` row per attempt, each under the label of where the run stood.
                       Fast-forward is sound only back to the last KEPT attempt (OD-12): everything after
