@@ -85,7 +85,7 @@ fn project(tier: &str, top_extra: &str) -> (tempfile::TempDir, String) {
             "\
              roles: {{ worker: {{ agent: claude, model: \"fake\" }} }}\ndefaults: {{ isolation: \"{tier}\" }}\ninvariant: {{ protected: [\"tests/oracles/**\"] }}\n\
              atoms:\n  worker: {{}}\n\
-             workflow: {{ until: worked, do: worker }}\n\
+             workflow: {{ seq: [worker], until: worked }}\n\
              summary: {{ enabled: false }}\n{top_extra}"
         ),
     );

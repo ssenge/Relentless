@@ -109,7 +109,7 @@ pub fn resume_check(project: &Path, file: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
-    const LOOP: &str = "workflow: { until: done, do: w }\n";
+    const LOOP: &str = "workflow: { seq: [w], until: done }\n";
     const PROCESS: &str = "workflow: { seq: [] }\n";
 
     /// A top-level `until` (or no term) runs on the loop engine, a `seq` of phases on the runner, any other term on the

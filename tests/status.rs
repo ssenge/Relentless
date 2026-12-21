@@ -85,7 +85,7 @@ fn live_project() -> (tempfile::TempDir, PathBuf, PathBuf, String) {
         &dir.join("rlt/loop.yaml"),
         "roles: { worker: { agent: claude, model: configured-model } }\n\
          atoms: { worker: {} }\n\
-         workflow: { until: worked, do: { seq: [worker] } }\n\
+         workflow: { seq: [worker], until: worked }\n\
          summary: { enabled: false }\n",
     );
     write(&relentless::paths::rlt_dir(&dir).join("STATE.md"), "work\n");

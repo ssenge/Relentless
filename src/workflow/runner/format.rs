@@ -803,7 +803,7 @@ mod tests {
     #[test]
     fn the_short_forms_parse() {
         let p = Program::parse("evaluators: { tests: { command: \"true\" } }\nworkflow:\n  seq:\n  - id: p\n    seq:\n    \
-            - { when: [a, b], do: { agent: { id: s, review: true, postcondition: [x.sh, tests, { run: y.sh, when: last }] } } }\n    \
+            - { when: [a, b], do: { task: { id: s, review: true, postcondition: [x.sh, tests, { run: y.sh, when: last }] } } }\n    \
             - { when: x, do: { script: { id: t, run: r.sh } } }\n").unwrap();
         let (s, t) = (&p.phases[0].nodes[0], &p.phases[0].nodes[1]);
         assert_eq!(s.when.as_ref().unwrap().all(), ["a", "b"]);
@@ -817,7 +817,7 @@ mod tests {
     /// A check names a declared evaluator with its marks; an unknown key of it is refused.
     #[test]
     fn a_check_can_name_a_declared_evaluator() {
-        let step = |post: &str| Program::parse(&format!("workflow: {{ seq: [{{ id: p, seq: [{{ agent: {{ id: s, postcondition: {post} }} }}] }}] }}\n"));
+        let step = |post: &str| Program::parse(&format!("workflow: {{ seq: [{{ id: p, seq: [{{ task: {{ id: s, postcondition: {post} }} }}] }}] }}\n"));
         let p = step("[{ evaluator: tests }, { evaluator: p, when: last }]").unwrap();
         let checks = &p.phases[0].nodes[0].checks;
         assert_eq!((checks[0].evaluator(), checks[0].command()), (Some("tests"), None));

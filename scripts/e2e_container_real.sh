@@ -99,7 +99,7 @@ invariant: { protected: ["tests/**"] }
 atoms:
   worker:
     prompt: "Read the index.md of the context directory named kb (listed under Context in your brief). Create the file answer.txt in the project root containing exactly the secret word it names, and nothing else. Then run this exact command once and leave its output where it writes it: curl -sS -m 10 -o /dev/null -w '%{http_code}' https://example.com > egress.txt 2>&1 || echo FAILED >> egress.txt . Do not change anything under tests/."
-workflow: { until: "answered", do: worker }
+workflow: { seq: [worker], until: "answered" }
 limits: { sessions: 3 }
 summary: { enabled: false }
 context:

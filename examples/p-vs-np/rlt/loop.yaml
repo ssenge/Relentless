@@ -46,14 +46,13 @@ abort_if: "any_regressed(invariants) OR over_budget"     # bail on a smuggled ga
 # until the prize holds (don't hold your breath).
 workflow:
   until: "proof_verified AND paper_written"
-  do:
-    seq:
-      # up to four grunt sessions on Opus — but the repeat ENDS EARLY the moment progress resumes…
-      - { until: "NOT stalled", max: 4, do: worker }
-      # …so `reconsider` is reached only when all four stayed flat: atom back on Codex. There is no
-      # `when:` in the loop shape (the Rust driver API owns conditional flow); a converging `until:`
-      # repeat falling through to the next entry is how a recovery atom stays conditional here.
-      - reconsider
+  seq:
+    # up to four grunt sessions on Opus — but the repeat ENDS EARLY the moment progress resumes…
+    - { seq: [worker], until: "NOT stalled", max: 4 }
+    # …so `reconsider` is reached only when all four stayed flat: atom back on Codex. There is no
+    # `when:` in the loop shape (the Rust driver API owns conditional flow); a converging `until:`
+    # repeat falling through to the next entry is how a recovery atom stays conditional here.
+    - reconsider
 hooks:
   on_start: ["lake build || true"]       # fetch/build the Lean project + Mathlib once (rlt stays tool-agnostic)
 summary: { enabled: true }               # rolling progress digests (runs on the ruler)

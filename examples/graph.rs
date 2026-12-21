@@ -9,7 +9,7 @@ use relentless::prelude::*;
 
 #[relentless::main]
 fn main() -> Outcome {
-    let fix = agent("Fix add.py so that `python3 add.py` prints 3 by adding the numbers. Change only add.py.").id("fix");
+    let fix = task("Fix add.py so that `python3 add.py` prints 3 by adding the numbers. Change only add.py.").id("fix");
     let (quick, slow) = (evaluator("tests"), evaluator("no_literal"));   // in a real project: the full suite
     for _ in 0..3 {
         fix.run()?;
@@ -17,5 +17,5 @@ fn main() -> Outcome {
             return Ok(());
         }
     }
-    block("none of three tries passed: a human is needed")
+    block("none of three tries passed: a human is needed").run()
 }

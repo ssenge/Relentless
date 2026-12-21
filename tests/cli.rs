@@ -50,7 +50,7 @@ fn write_evaluator(dir: &Path, name: &str, body: &str) {
 fn cfg(until: &str, seq_extra: &str, top_extra: &str) -> String {
     format!(
         "roles: {{ worker: {{ agent: claude, model: fake }} }}\natoms: {{ worker: {{}} }}\n\
-         workflow: {{ until: \"{until}\", do: worker }}\n\
+         workflow: {{ seq: [worker], until: \"{until}\" }}\n\
          {seq_extra}summary: {{ enabled: false }}\n{top_extra}"
     )
 }
@@ -428,7 +428,7 @@ fn evaluator_runs_one_name_and_prints_raw_evaluation() {
     let path = std::env::var("PATH").unwrap_or_default(); // no worker → real PATH is fine
     // an evaluator is a FILE resolved by NAME now (§5.1) — no goals.yaml, no inline cmd.
     write_evaluator(dir, "ok", "#!/bin/sh\necho '{\"met\":true,\"rationale\":\"fine\"}'\n");
-    write(dir, "rlt/loop.yaml", "atoms: { worker: {} }\nworkflow: { until: ok, do: { seq: [worker] } }\n");
+    write(dir, "rlt/loop.yaml", "atoms: { worker: {} }\nworkflow: { seq: [worker], until: ok }\n");
     write_state_md(dir, "noop\n");
 
     // a known evaluator: raw evaluation JSON on stdout
@@ -853,7 +853,7 @@ exit 0
         "rlt/loop.yaml",
         "roles: { worker: { agent: claude, model: fake } }\n\
          atoms: { worker: {} }\n\
-         workflow: { until: feature, do: { seq: [{ until: stalled, max: 4, do: worker }] } }\n\
+         workflow: { seq: [{ seq: [worker], until: stalled, max: 4 }], until: feature }\n\
          summary: { enabled: false }\n\
          memory: { enabled: false }\n",
     );
@@ -1167,7 +1167,7 @@ fn an_unknown_atom_in_the_sequence_is_a_startup_error() {
         "rlt/loop.yaml",
         "roles: { worker: { agent: claude, model: fake } }\n\
          atoms: { worker: {} }\n\
-         workflow: { until: worked, do: { seq: [worker, ghost] } }\n\
+         workflow: { seq: [worker, ghost], until: worked }\n\
          summary: { enabled: false }\n",
     );
     write_state_md(dir, "do work\n");
@@ -1193,7 +1193,7 @@ fn a_sequence_of_only_stage_only_is_refused_at_startup() {
         "rlt/loop.yaml",
         "roles: { worker: { agent: claude, model: fake } }\n\
          atoms: { stage: { stage_only: true } }\n\
-         workflow: { until: worked, do: { seq: [stage] } }\n\
+         workflow: { seq: [stage], until: worked }\n\
          summary: { enabled: false }\n",
     );
     write_state_md(dir, "do work\n");
@@ -1252,7 +1252,7 @@ exit 0
         "rlt/loop.yaml",
         "roles: { worker: { agent: claude, model: fake } }\n\
          atoms: { stage: { stage_only: true }, worker: {} }\n\
-         workflow: { until: feature, do: { seq: [stage, worker] } }\n\
+         workflow: { seq: [stage, worker], until: feature }\n\
          summary: { enabled: false }\n\
          memory: { enabled: false }\n",
     );
@@ -1294,7 +1294,7 @@ fn until_all_goals_ignores_an_until_condition_evaluator() {
         "roles: { worker: { agent: claude, model: fake } }\n\
          atoms: { worker: {} }\n\
          invariant: { conditions: [feature] }\n\
-         workflow: { until: all_goals, do: { seq: [{ until: stalled, max: 3, do: worker }] } }\n\
+         workflow: { seq: [{ seq: [worker], until: stalled, max: 3 }], until: all_goals }\n\
          summary: { enabled: false }\n\
          memory: { enabled: false }\n",
     );
@@ -1356,7 +1356,7 @@ exit 0
          atoms: { worker: {} }\n\
          limits: { tokens: 1000 }\n\
          abort_if: over_budget\n\
-         workflow: { until: reviewed, do: { seq: [worker] } }\n\
+         workflow: { seq: [worker], until: reviewed }\n\
          summary: { enabled: false }\n\
          memory: { enabled: false }\n",
     );
@@ -1396,7 +1396,7 @@ fn ceilings_are_checked_after_a_stage_only_atom_too() {
          atoms: { worker: {}, stage: { stage_only: true } }\n\
          limits: { sessions: 2 }\n\
          abort_if: over_iterations\n\
-         workflow: { until: feature, do: { seq: [worker, stage] } }\n\
+         workflow: { seq: [worker, stage], until: feature }\n\
          summary: { enabled: false }\n\
          memory: { enabled: false }\n",
     );
@@ -1509,7 +1509,7 @@ exit 0
         &format!(
             "{head}\n\
              atoms:\n  plan: {{}}\n  build: {build_body}\n\
-             workflow: {{ until: nope, do: {{ seq: [plan, build] }} }}\n\
+             workflow: {{ seq: [plan, build], until: nope }}\n\
              summary: {{ enabled: false }}\nmemory: {{ enabled: false }}\n"
         ),
     );
@@ -1625,7 +1625,7 @@ exit 0
         "rlt/loop.yaml",
         "roles: { worker: { agent: claude, model: fake }, ruler: { agent: claude, model: fake } }\n\
          atoms: { worker: {} }\n\
-         workflow: { until: reviewed, do: { seq: [worker] } }\n\
+         workflow: { seq: [worker], until: reviewed }\n\
          summary: { enabled: false }\n\
          memory: { enabled: false }\n",
     );
@@ -1679,7 +1679,7 @@ exit 0
         "rlt/loop.yaml",
         "roles: { worker: { agent: claude, model: fake } }\n\
          atoms: { worker: {}, reconsider: { stage_only: true, prompt: RECONSIDER_MARKER_888 } }\n\
-         workflow: { until: feature, do: { seq: [{ until: stalled, max: 3, do: worker }, reconsider] } }\n\
+         workflow: { seq: [{ seq: [worker], until: stalled, max: 3 }, reconsider], until: feature }\n\
          summary: { enabled: false }\n\
          memory: { enabled: false }\n",
     );
@@ -1756,7 +1756,7 @@ exit 0
         "rlt/loop.yaml",
         "roles: { worker: { agent: claude, model: fake } }\n\
          atoms: { worker: {}, reconsider: { stage_only: true, prompt: RECONSIDER_FIRED_MARKER } }\n\
-         workflow: { until: feature, do: { seq: [{ until: stalled, max: 8, do: worker }, reconsider] } }\n\
+         workflow: { seq: [{ seq: [worker], until: stalled, max: 8 }, reconsider], until: feature }\n\
          summary: { enabled: false }\n\
          memory: { enabled: false }\n",
     );
@@ -1987,7 +1987,7 @@ fn a_sequence_entry_that_exhausts_max_without_converging_aborts_the_run() {
         "rlt/loop.yaml",
         "roles: { worker: { agent: claude, model: fake } }\n\
          atoms: { worker: {} }\n\
-         workflow: { until: worked, do: { seq: [{ until: worked, max: 2, do: worker }] } }\n\
+         workflow: { seq: [{ seq: [worker], until: worked, max: 2 }], until: worked }\n\
          summary: { enabled: false }\n",
     );
     write_state_md(dir, "do work\n");
@@ -2055,7 +2055,7 @@ fn an_atom_that_commits_nothing_can_still_satisfy_its_until() {
         "rlt/loop.yaml",
         "roles: { worker: { agent: claude, model: fake } }\n\
          atoms: { worker: {}, second: {} }\n\
-         workflow: { until: never, do: { seq: [{ until: spec_ok, max: 3, do: worker }, second] } }\n\
+         workflow: { seq: [{ seq: [worker], until: spec_ok, max: 3 }, second], until: never }\n\
          summary: { enabled: false }\n",
     );
     write_state_md(dir, "write the spec\n");
@@ -2184,7 +2184,7 @@ fn flaky_project(fail: u32, error: &str, defaults: &str) -> (tempfile::TempDir, 
     let dir = tmp.path();
     flaky_claude(dir, fail, error);
     write_evaluator(dir, "worked", "#!/bin/sh\nif [ -f did_work ]; then m=true; else m=false; fi\nprintf '{\"met\":%s,\"rationale\":\"w\"}\\n' $m\n");
-    write(dir, "rlt/loop.yaml", &format!("roles: {{ worker: {{ agent: claude, model: fake }} }}\ndefaults: {{ {defaults} }}\natoms:\n  worker: {{}}\nworkflow: {{ until: worked, do: worker }}\nsummary: {{ enabled: false }}\n"));
+    write(dir, "rlt/loop.yaml", &format!("roles: {{ worker: {{ agent: claude, model: fake }} }}\ndefaults: {{ {defaults} }}\natoms:\n  worker: {{}}\nworkflow: {{ seq: [worker], until: worked }}\nsummary: {{ enabled: false }}\n"));
     write_state_md(dir, "do work\n");
     (tmp, path)
 }

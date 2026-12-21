@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 use relentless::prelude::*;
 use relentless::driver::Atom;
 use relentless::plugin::RunOutcome;
-use relentless::workflow::{Flow, Outcome, ReadSet, Role, Run, Task};
+use relentless::workflow::{Flow, Outcome, ReadSet, Role, Run, Assignment};
 
 /// The one environment mutation in this binary: the fake agents' `bin/` on PATH and a throwaway HOME.
 static ENV: LazyLock<PathBuf> = LazyLock::new(|| {
@@ -101,8 +101,8 @@ fn flow(dir: &Path, run: Run) -> Flow {
 }
 
 /// An agent atom named in the flow `name`, its worker atom named after its role, as a driver names them.
-fn task(name: &str) -> Task {
-    Task::new(Atom::new("builder").model("fake").prompt("Do the work.")).named(name)
+fn assignment(name: &str) -> Assignment {
+    Assignment::new(Atom::new("builder").model("fake").prompt("Do the work.")).named(name)
         .check(Evaluator::script("check", "rlt/evaluators/check.sh"))
 }
 
@@ -128,7 +128,7 @@ fn a_failed_check_is_repaired_and_the_critic_runs_only_after_it() {
     let tmp = project(2);
     std::fs::write(tmp.path().join("critic.ok"), "").unwrap();
     let f = flow(tmp.path(), Run::default());
-    let outcome = f.task(&task("1 Build").critic(critic()).repairs(2)).unwrap();
+    let outcome = f.assign(&assignment("1 Build").critic(critic()).repairs(2)).unwrap();
     f.flush().unwrap();
     assert_eq!(outcome, Outcome::Done);
     assert_eq!(kinds(&f, "1 Build"), ["round", "done"]);
@@ -145,7 +145,7 @@ fn a_failed_check_is_repaired_and_the_critic_runs_only_after_it() {
 fn a_critic_point_left_after_its_round_is_accepted_and_returned() {
     let tmp = project(1);
     let f = flow(tmp.path(), Run::default());
-    let outcome = f.task(&task("1 Build").critic(critic()).repairs(2)).unwrap();
+    let outcome = f.assign(&assignment("1 Build").critic(critic()).repairs(2)).unwrap();
     f.flush().unwrap();
     assert!(matches!(outcome, Outcome::Accepted(ref p) if p.contains("fix A")), "{outcome:?}");
     assert_eq!(kinds(&f, "1 Build"), ["round", "accepted", "done"]);
@@ -164,10 +164,10 @@ fn a_critic_point_left_after_its_round_is_accepted_and_returned() {
 fn a_climbing_task_that_ends_unmet_returns_why_with_its_work_kept() {
     let tmp = project(3);
     let f = flow(tmp.path(), Run::default());
-    let outcome = f.task(&task("1 Build").repairs(0).climbs()).unwrap();
+    let outcome = f.assign(&assignment("1 Build").repairs(0).climbs()).unwrap();
     assert!(matches!(outcome, Outcome::Unmet(ref why) if why.contains("1 sessions")), "{outcome:?}");
     assert_eq!(git(tmp.path(), &["show", "main:work.log"]).lines().count(), 1, "the unmet attempt's work landed");
-    let next = f.task(&task("1 Build").repairs(1).climbs()).unwrap();
+    let next = f.assign(&assignment("1 Build").repairs(1).climbs()).unwrap();
     f.flush().unwrap();
     assert_eq!(next, Outcome::Done, "the next attempt continued from it: 3 sessions in all");
     assert_eq!(kinds(&f, "1 Build"), ["unmet", "round", "done"]);
@@ -180,8 +180,8 @@ fn the_next_attempt_after_an_unmet_one_keeps_the_note() {
     let tmp = project(3);
     let d = tmp.path();
     let f = flow(d, Run { from: Some("1".into()), note: Some("the port is wrong".into()), ..Run::default() });
-    assert!(matches!(f.task(&task("1 Build").repairs(0).climbs()).unwrap(), Outcome::Unmet(_)));
-    assert_eq!(f.task(&task("1 Build").repairs(1).climbs()).unwrap(), Outcome::Done);
+    assert!(matches!(f.assign(&assignment("1 Build").repairs(0).climbs()).unwrap(), Outcome::Unmet(_)));
+    assert_eq!(f.assign(&assignment("1 Build").repairs(1).climbs()).unwrap(), Outcome::Done);
     let briefs = std::fs::read_to_string(d.join(".git/rlt-worker.args")).unwrap();
     let last = briefs.rsplit("# Session ").next().unwrap();
     assert!(last.contains("## Note from a later atom") && last.contains("the port is wrong"), "{last}");
@@ -246,16 +246,16 @@ fn an_unchanged_approval_stands_and_a_reentered_atom_gets_its_note() {
     assert_eq!(git(d, &["show", "main:decisions.md"]), "keep the port", "the decisions are committed");
     drop(f);
     let f = flow(d, Run { from: Some("1".into()), ..Run::default() });
-    assert_eq!(f.task(&task("1 Build")).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&assignment("1 Build")).unwrap(), Outcome::Done);
     f.approval("2 CP", "plan.md", "Approve the plan?", "decisions.md", &[]).unwrap();
     f.flush().unwrap();
     assert_eq!(kinds(&f, "2 CP"), ["approval", "refreshed"], "asked once, then refreshed");
     drop(f);
     let sessions = std::fs::read_to_string(d.join("work.log")).unwrap().lines().count();
     let f = flow(d, Run { from: Some("3".into()), note: Some("use port 8080".into()), ..Run::default() });
-    assert_eq!(f.task(&task("1 Build")).unwrap(), Outcome::NotReached, "the step before `from` doesn't run");
+    assert_eq!(f.assign(&assignment("1 Build")).unwrap(), Outcome::NotReached, "the step before `from` doesn't run");
     assert_eq!(std::fs::read_to_string(d.join("work.log")).unwrap().lines().count(), sessions);
-    assert_eq!(f.task(&task("3 Docs")).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&assignment("3 Docs")).unwrap(), Outcome::Done);
     assert!(std::fs::read_to_string(d.join(".git/rlt-worker.args")).unwrap().contains("use port 8080"));
 }
 
@@ -265,14 +265,14 @@ fn a_later_atom_with_unchanged_inputs_refreshes_without_a_session() {
     let tmp = project(1);
     let d = tmp.path();
     let f = flow(d, Run::default());
-    assert_eq!(f.task(&task("1 Build")).unwrap(), Outcome::Done);
-    assert_eq!(f.task(&task("2 Docs").inputs(["docs/"])).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&assignment("1 Build")).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&assignment("2 Docs").inputs(["docs/"])).unwrap(), Outcome::Done);
     f.flush().unwrap();
     drop(f);
     let sessions = std::fs::read_to_string(d.join("work.log")).unwrap().lines().count();
     let f = flow(d, Run { from: Some("1".into()), note: Some("again".into()), ..Run::default() });
-    assert_eq!(f.task(&task("1 Build")).unwrap(), Outcome::Done);
-    assert_eq!(f.task(&task("2 Docs").inputs(["docs/"])).unwrap(), Outcome::Refreshed);
+    assert_eq!(f.assign(&assignment("1 Build")).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&assignment("2 Docs").inputs(["docs/"])).unwrap(), Outcome::Refreshed);
     assert_eq!(std::fs::read_to_string(d.join("work.log")).unwrap().lines().count(), sessions + 1);
     f.flush().unwrap();
     assert_eq!(kinds(&f, "2 Docs"), ["done", "refreshed"]);
@@ -284,17 +284,17 @@ fn a_later_atom_with_unchanged_inputs_refreshes_without_a_session() {
 fn an_atom_whose_instructions_changed_is_told_how() {
     let tmp = project(1);
     let d = tmp.path();
-    let docs = |prompt: &str| Task::new(Atom::new("writer").model("fake").prompt(prompt)).named("2 Docs")
+    let docs = |prompt: &str| Assignment::new(Atom::new("writer").model("fake").prompt(prompt)).named("2 Docs")
         .check(Evaluator::script("check", "rlt/evaluators/check.sh")).inputs(["docs/"]);
     let f = flow(d, Run::default());
-    assert_eq!(f.task(&task("1 Build")).unwrap(), Outcome::Done);
-    assert_eq!(f.task(&docs("Write the docs.")).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&assignment("1 Build")).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&docs("Write the docs.")).unwrap(), Outcome::Done);
     f.flush().unwrap();
     drop(f);
     let sessions = std::fs::read_to_string(d.join("work.log")).unwrap().lines().count();
     let f = flow(d, Run { from: Some("1".into()), note: Some("again".into()), ..Run::default() });
-    assert_eq!(f.task(&task("1 Build")).unwrap(), Outcome::Done);
-    assert_eq!(f.task(&docs("Write the docs.\nName every setting.")).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&assignment("1 Build")).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&docs("Write the docs.\nName every setting.")).unwrap(), Outcome::Done);
     assert_eq!(std::fs::read_to_string(d.join("work.log")).unwrap().lines().count(), sessions + 2);
     let brief = std::fs::read_to_string(d.join(".git/rlt-worker.args")).unwrap();
     assert!(brief.contains("## Your instructions changed since your result"), "{brief}");
@@ -303,8 +303,8 @@ fn an_atom_whose_instructions_changed_is_told_how() {
     drop(f);
     // told once: the result now stands on the new instructions, and the same call refreshes without a session
     let f = flow(d, Run { from: Some("1".into()), note: Some("again".into()), ..Run::default() });
-    assert_eq!(f.task(&task("1 Build")).unwrap(), Outcome::Done);
-    assert_eq!(f.task(&docs("Write the docs.\nName every setting.")).unwrap(), Outcome::Refreshed);
+    assert_eq!(f.assign(&assignment("1 Build")).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&docs("Write the docs.\nName every setting.")).unwrap(), Outcome::Refreshed);
 }
 
 /// A later atom that names no inputs can't tell a refresh from a new task: after a re-entry it runs its task
@@ -314,13 +314,13 @@ fn a_later_atom_without_inputs_runs_its_task_whole() {
     let tmp = project(1);
     let d = tmp.path();
     let f = flow(d, Run::default());
-    assert_eq!(f.task(&task("1 Build")).unwrap(), Outcome::Done);
-    assert_eq!(f.task(&task("2 Docs")).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&assignment("1 Build")).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&assignment("2 Docs")).unwrap(), Outcome::Done);
     f.flush().unwrap();
     drop(f);
     let f = flow(d, Run { from: Some("1".into()), note: Some("again".into()), ..Run::default() });
-    assert_eq!(f.task(&task("1 Build")).unwrap(), Outcome::Done);
-    let _ = f.task(&task("2 Docs"));
+    assert_eq!(f.assign(&assignment("1 Build")).unwrap(), Outcome::Done);
+    let _ = f.assign(&assignment("2 Docs"));
     let brief = std::fs::read_to_string(d.join(".git/rlt-worker.args")).unwrap();
     assert!(!brief.contains("Since your last result"), "{brief}");
 }
@@ -331,12 +331,12 @@ fn every_session_starts_fresh() {
     let tmp = project(2);
     let d = tmp.path();
     let f = flow(d, Run::default());
-    assert_eq!(f.task(&task("1 Build").repairs(1)).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&assignment("1 Build").repairs(1)).unwrap(), Outcome::Done);
     drop(f);
     std::fs::write(d.join("work.log"), "").unwrap();
     git(d, &["commit", "-qam", "start over"]);
     let f = flow(d, Run { from: Some("1".into()), note: Some("fix x".into()), ..Run::default() });
-    assert_eq!(f.task(&task("1 Build").repairs(1)).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&assignment("1 Build").repairs(1)).unwrap(), Outcome::Done);
     let argv = std::fs::read_to_string(d.join(".git/rlt-worker.argv")).unwrap();
     assert_eq!(argv.lines().count(), 4, "first run: work, repair; re-entry: work, repair\n{argv}");
     assert!(!argv.contains("--resume"), "{argv}");
@@ -368,8 +368,8 @@ fn the_repair_proposes_an_earlier_atom_and_a_yes_ends_the_run_for_the_reentry() 
     let answered = answer_yes(d);
     let force = Atom::new("repair").model("fake").prompt("Find the cause.");
     let f = flow(d, Run::default()).on_failure(force, 3);
-    f.task(&Task::new(Atom::new("1 Build").model("fake").prompt("Build."))).unwrap();
-    let err = f.task(&task("2 Test")).unwrap_err();
+    f.assign(&Assignment::new(Atom::new("1 Build").model("fake").prompt("Build."))).unwrap();
+    let err = f.assign(&assignment("2 Test")).unwrap_err();
     answered.join().unwrap();
     assert!(matches!(err, Fatal::Ended(RunOutcome::Halt)), "{err:?}");
     let last = f.log().entries().last().cloned().unwrap();
@@ -385,8 +385,8 @@ fn a_trusted_repair_proposal_goes_ahead_without_asking() {
     std::fs::write(d.join("repair.answer"), "reenter: '1'\ncause: step 1's script hid a failure\nnote: fix it\n").unwrap();
     let force = Atom::new("repair").model("fake").prompt("Find the cause.");
     let f = flow(d, Run::default()).on_failure(force, 3).trust(|failed, at| failed == "2 Test" && at == "1");
-    f.task(&Task::new(Atom::new("1 Build").model("fake").prompt("Build."))).unwrap();
-    let err = f.task(&task("2 Test")).unwrap_err();
+    f.assign(&Assignment::new(Atom::new("1 Build").model("fake").prompt("Build."))).unwrap();
+    let err = f.assign(&assignment("2 Test")).unwrap_err();
     assert!(matches!(err, Fatal::Ended(RunOutcome::Halt)), "{err:?}");
     assert!(relentless::core::asks::open(d).is_empty(), "no ask for a trusted proposal");
     let last = f.log().entries().last().cloned().unwrap();
@@ -400,7 +400,7 @@ fn a_trusted_repair_proposal_goes_ahead_without_asking() {
 fn a_driver_reenters_at_an_atom_it_ran_and_not_at_one_it_didnt() {
     let tmp = project(1);
     let f = flow(tmp.path(), Run::default());
-    f.task(&Task::new(Atom::new("1 Design").model("fake").prompt("Design."))).unwrap();
+    f.assign(&Assignment::new(Atom::new("1 Design").model("fake").prompt("Design."))).unwrap();
     assert!(matches!(f.reenter("9", "x").unwrap_err(), Fatal::Other(_)), "no step 9 in this run");
     assert!(matches!(f.reenter("1", "carry G3's decision").unwrap_err(), Fatal::Ended(RunOutcome::Halt)));
     let last = f.log().entries().last().cloned().unwrap();
@@ -430,10 +430,10 @@ fn a_condition_that_flips_between_atoms_is_no_regression() {
     let cond = Evaluator::script("cond", "rlt/evaluators/cond.sh");
     let f = flow(d, Run::default());
     assert!(f.applies("1 Prepare", &cond).unwrap());
-    assert_eq!(f.task(&task("2 Build")).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&assignment("2 Build")).unwrap(), Outcome::Done);
     std::fs::remove_file(d.join("cond.on")).unwrap();
     assert!(!f.applies("3 Optional", &cond).unwrap(), "the condition no longer holds");
-    assert_eq!(f.task(&task("4 Build more")).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&assignment("4 Build more")).unwrap(), Outcome::Done);
     f.flush().unwrap();
     assert_eq!(git(d, &["show", "main:work.log"]).lines().count(), 2, "both steps' work landed");
 }
@@ -449,7 +449,7 @@ fn a_decision_an_atom_doesnt_need_leaves_it_unchanged() {
     git(d, &["add", "-A"]);
     git(d, &["commit", "-qm", "decisions"]);
     let f = flow(d, Run::default());
-    assert_eq!(f.task(&task("1 Design").inputs(["decisions.md"])).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&assignment("1 Design").inputs(["decisions.md"])).unwrap(), Outcome::Done);
     f.flush().unwrap();
     drop(f);
     std::fs::write(d.join("decisions.md"), "- keep the port\n- test as the clerk\n").unwrap();
@@ -458,7 +458,7 @@ fn a_decision_an_atom_doesnt_need_leaves_it_unchanged() {
     let run = Run { from: Some("1".into()), note: Some("gate decided: test as the clerk".into()), decided: true,
                     ..Run::default() };
     let f = flow(d, run);
-    assert_eq!(f.task(&task("1 Design").inputs(["decisions.md"])).unwrap(), Outcome::Unchanged);
+    assert_eq!(f.assign(&assignment("1 Design").inputs(["decisions.md"])).unwrap(), Outcome::Unchanged);
     let brief = std::fs::read_to_string(d.join(".git/rlt-worker.args")).unwrap();
     assert!(brief.contains("## Decided since your result") && brief.contains("test as the clerk"), "{brief}");
 }
@@ -473,18 +473,18 @@ fn an_atom_called_again_in_a_reentered_run_is_a_new_task() {
     git(d, &["add", "-A"]);
     git(d, &["commit", "-qm", "decisions"]);
     let f = flow(d, Run::default());
-    assert_eq!(f.task(&task("1 Fix").inputs(["decisions.md"])).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&assignment("1 Fix").inputs(["decisions.md"])).unwrap(), Outcome::Done);
     f.flush().unwrap();
     drop(f);
     std::fs::write(d.join("decisions.md"), "- keep the port\n- the run failed\n").unwrap();
     git(d, &["commit", "-qam", "failed"]);
     std::fs::write(d.join(".git/rlt-idle"), "").unwrap();
     let f = flow(d, Run { from: Some("1".into()), note: Some("failed".into()), decided: true, ..Run::default() });
-    assert_eq!(f.task(&task("1 Fix").inputs(["decisions.md"])).unwrap(), Outcome::Unchanged);
+    assert_eq!(f.assign(&assignment("1 Fix").inputs(["decisions.md"])).unwrap(), Outcome::Unchanged);
     let brief = std::fs::read_to_string(d.join(".git/rlt-worker.args")).unwrap();
     assert!(brief.contains("## Decided since your result"), "the first call adjusts to the decision: {brief}");
     std::fs::remove_file(d.join(".git/rlt-idle")).unwrap();
-    assert_eq!(f.task(&task("1 Fix").inputs(["decisions.md"])).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&assignment("1 Fix").inputs(["decisions.md"])).unwrap(), Outcome::Done);
     let briefs = std::fs::read_to_string(d.join(".git/rlt-worker.args")).unwrap();
     let brief = briefs.rsplit("# Session ").next().unwrap();
     assert!(!brief.contains("since your") && !brief.contains("Since your"), "the second call is a new task: {brief}");
@@ -497,14 +497,14 @@ fn the_reentry_atom_runs_even_with_its_reads_unchanged() {
     let tmp = project(1);
     let d = tmp.path();
     let f = flow(d, Run::default());
-    assert_eq!(f.task(&task("1 Design").inputs(["design.md"])).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&assignment("1 Design").inputs(["design.md"])).unwrap(), Outcome::Done);
     f.flush().unwrap();
     drop(f);
     std::fs::write(d.join(".git/rlt-idle"), "").unwrap();
     let briefs = || std::fs::read_to_string(d.join(".git/rlt-worker.args")).unwrap_or_default().matches("# Session ").count();
     let before = briefs();
     let f = flow(d, Run { from: Some("1".into()), note: Some("decided".into()), decided: true, ..Run::default() });
-    assert_eq!(f.task(&task("1 Design").inputs(["design.md"])).unwrap(), Outcome::Unchanged);
+    assert_eq!(f.assign(&assignment("1 Design").inputs(["design.md"])).unwrap(), Outcome::Unchanged);
     assert_eq!(briefs(), before + 1, "a session ran");
 }
 
@@ -515,13 +515,13 @@ fn a_later_atom_whose_postcondition_no_longer_holds_runs_again() {
     let tmp = project(1);
     let d = tmp.path();
     let f = flow(d, Run::default());
-    assert_eq!(f.task(&task("1 Build")).unwrap(), Outcome::Done);
-    assert_eq!(f.task(&task("2 Docs").inputs(["docs/"])).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&assignment("1 Build")).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&assignment("2 Docs").inputs(["docs/"])).unwrap(), Outcome::Done);
     f.flush().unwrap();
     drop(f);
     // the check now wants more sessions than ran: the docs' postcondition no longer holds
     let sessions = std::fs::read_to_string(d.join("work.log")).unwrap().lines().count();
-    let more = |n: usize| Task::new(Atom::new("builder").model("fake").prompt("Do the work.")).named("2 Docs").inputs(["docs/"])
+    let more = |n: usize| Assignment::new(Atom::new("builder").model("fake").prompt("Do the work.")).named("2 Docs").inputs(["docs/"])
         .check(Evaluator::script(format!("check-{n}"), format!("rlt/evaluators/check-{n}.sh")));
     write_exe(&d.join(format!("rlt/evaluators/check-{}.sh", sessions + 2)), &format!(
         "#!/bin/sh\nn=$(wc -l < work.log | tr -d ' ')\n[ \"$n\" -ge {} ] && echo '{{\"met\": true}}' || echo '{{\"met\": false, \"rationale\": \"too few\"}}'\n",
@@ -529,8 +529,8 @@ fn a_later_atom_whose_postcondition_no_longer_holds_runs_again() {
     git(d, &["add", "-A"]);
     git(d, &["commit", "-qm", "a stricter check"]);
     let f = flow(d, Run { from: Some("1".into()), ..Run::default() });
-    assert_eq!(f.task(&task("1 Build")).unwrap(), Outcome::Done);
-    assert_eq!(f.task(&more(sessions + 2)).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&assignment("1 Build")).unwrap(), Outcome::Done);
+    assert_eq!(f.assign(&more(sessions + 2)).unwrap(), Outcome::Done);
     f.flush().unwrap();
     assert_eq!(kinds(&f, "2 Docs"), ["done", "stale", "done"]);
     let stale = f.log().entries().into_iter().find(|e| e["kind"] == "stale").unwrap();
@@ -548,8 +548,8 @@ fn a_repair_in_place_whose_atom_is_met_again_goes_on() {
     std::fs::write(d.join("repair.answer"), "outcome: fixed\ncause: a tool was missing\nnote: installed it\n").unwrap();
     let force = Atom::new("repair").model("fake").prompt("Find the cause.");
     let f = flow(d, Run::default()).on_failure(force, 3);
-    assert_eq!(f.task(&task("1 Build")).unwrap(), Outcome::Done, "its check met after the repair's session");
-    assert_eq!(f.task(&task("2 Test")).unwrap(), Outcome::Done, "the run went on");
+    assert_eq!(f.assign(&assignment("1 Build")).unwrap(), Outcome::Done, "its check met after the repair's session");
+    assert_eq!(f.assign(&assignment("2 Test")).unwrap(), Outcome::Done, "the run went on");
     f.flush().unwrap();
     let fixed = f.log().entries().into_iter().find(|e| e["kind"] == "repair").unwrap();
     assert_eq!(fixed["met"].as_bool(), Some(true));
@@ -568,7 +568,7 @@ fn a_repair_in_place_still_unmet_goes_to_the_repair_again() {
     std::fs::write(d.join("repair.answer"), "outcome: fixed\ncause: guessed\nnote: changed x\n").unwrap();
     let force = Atom::new("repair").model("fake").prompt("Find the cause.");
     let f = flow(d, Run::default()).on_failure(force, 3);
-    assert!(matches!(f.task(&task("1 Build")).unwrap_err(), Fatal::Ended(RunOutcome::Halt)));
+    assert!(matches!(f.assign(&assignment("1 Build")).unwrap_err(), Fatal::Ended(RunOutcome::Halt)));
     let force: Vec<String> = f.log().entries().iter().filter(|e| e["kind"] == "repair")
         .map(|e| e["rationale"].as_str().unwrap_or_default().to_string()).collect();
     assert_eq!(force.len(), 2, "{force:?}");
@@ -585,7 +585,7 @@ fn the_history_written_between_two_repair_rounds_is_kept() {
     std::fs::write(d.join("repair.answer"), "outcome: fixed\ncause: guessed\nnote: changed x\n").unwrap();
     let force = Atom::new("repair").model("fake").prompt("Find the cause.").write_deny(["reports/**"]);
     let f = flow(d, Run::default()).history("reports/record.jsonl").on_failure(force, 3);
-    assert!(matches!(f.task(&task("1 Build")).unwrap_err(), Fatal::Ended(RunOutcome::Halt)));
+    assert!(matches!(f.assign(&assignment("1 Build")).unwrap_err(), Fatal::Ended(RunOutcome::Halt)));
     let force: Vec<String> = f.log().entries().iter().filter(|e| e["kind"] == "repair")
         .map(|e| e["rationale"].as_str().unwrap_or_default().to_string()).collect();
     assert!(force.iter().any(|r| r.contains("verified again")), "the first round's entry survives: {force:?}");
@@ -600,7 +600,7 @@ fn a_repair_in_place_still_unmet_past_the_limit_ends_the_run() {
     std::fs::write(d.join("repair.answer"), "outcome: fixed\ncause: guessed\nnote: changed x\n").unwrap();
     let force = Atom::new("repair").model("fake").prompt("Find the cause.");
     let f = flow(d, Run::default()).on_failure(force, 1);
-    assert!(matches!(f.task(&task("1 Build")).unwrap_err(), Fatal::Ended(RunOutcome::Halt)));
+    assert!(matches!(f.assign(&assignment("1 Build")).unwrap_err(), Fatal::Ended(RunOutcome::Halt)));
     let force: Vec<String> = f.log().entries().iter().filter(|e| e["kind"] == "repair")
         .map(|e| e["rationale"].as_str().unwrap_or_default().to_string()).collect();
     assert_eq!(force.len(), 2, "one round, then the record that the limit is spent: {force:?}");
@@ -615,9 +615,9 @@ fn an_atom_whose_evaluator_fails_to_run_is_not_graded() {
     let tmp = project(1);
     let d = tmp.path();
     let f = flow(d, Run::default());
-    let t = Task::new(Atom::new("builder").model("fake").prompt("Do the work.")).named("1 Rules")
+    let t = Assignment::new(Atom::new("builder").model("fake").prompt("Do the work.")).named("1 Rules")
         .check(Evaluator::script("broken", "rlt/evaluators/missing.sh")).repairs(2);
-    assert!(matches!(f.task(&t).unwrap_err(), Fatal::Ended(RunOutcome::Halt)));
+    assert!(matches!(f.assign(&t).unwrap_err(), Fatal::Ended(RunOutcome::Halt)));
     assert_eq!(std::fs::read_to_string(d.join("work.log")).unwrap().lines().count(), 1, "no repair session");
     assert!(!kinds(&f, "1 Rules").contains(&"done".to_string()));
 }
@@ -630,7 +630,7 @@ fn the_repair_brief_names_what_the_failed_atom_must_keep_to() {
     let force = Atom::new("repair").model("fake").prompt("Find the cause.");
     let f = flow(d, Run::default()).on_failure(force, 3)
         .constraints(|_, name| (name == "1 Build").then(|| "Only `src/**` is this unit's scope.".to_string()));
-    assert!(f.task(&task("1 Build")).is_err());
+    assert!(f.assign(&assignment("1 Build")).is_err());
     let briefs = std::fs::read_to_string(d.join(".git/rlt-worker.args")).unwrap_or_default();
     assert!(briefs.contains("## What step 1 Build must keep to") && briefs.contains("Only `src/**`"), "{briefs}");
 }
@@ -658,9 +658,9 @@ fn a_blocked_check_fails_without_a_repair_round() {
     git(d, &["add", "-A"]);
     git(d, &["commit", "-qm", "a blocked check"]);
     let f = flow(d, Run::default());
-    let t = Task::new(Atom::new("builder").model("fake").prompt("Do the work.")).named("1 Rules")
+    let t = Assignment::new(Atom::new("builder").model("fake").prompt("Do the work.")).named("1 Rules")
         .check(Evaluator::script("blocked", "rlt/evaluators/blocked.sh")).repairs(2);
-    assert!(matches!(f.task(&t).unwrap_err(), Fatal::Ended(RunOutcome::Halt)));
+    assert!(matches!(f.assign(&t).unwrap_err(), Fatal::Ended(RunOutcome::Halt)));
     assert_eq!(std::fs::read_to_string(d.join("work.log")).unwrap().lines().count(), 1, "no repair session");
 }
 
@@ -681,8 +681,8 @@ fn voices_discuss_the_task_until_they_agree() {
     let tmp = project(1);
     let d = tmp.path();
     let f = flow(d, Run::default());
-    let t = task("1 Build").section("## Inputs\n\nthe plan").voices([voice("fake-a"), voice("fake-b")]);
-    assert_eq!(f.task(&t).unwrap(), Outcome::Done);
+    let t = assignment("1 Build").section("## Inputs\n\nthe plan").voices([voice("fake-a"), voice("fake-b")]);
+    assert_eq!(f.assign(&t).unwrap(), Outcome::Done);
     f.flush().unwrap();
     assert_eq!(voices(d), ["--model fake-a", "--model fake-b", "--model fake-a", "--model fake-b"]);
     let heard = std::fs::read_to_string(d.join(".git/rlt-voices.brief")).unwrap();
@@ -704,7 +704,7 @@ fn a_discussion_that_doesnt_settle_ends_after_its_rounds() {
     let d = tmp.path();
     std::fs::write(d.join(".git/rlt-disagreeing"), "").unwrap();
     let f = flow(d, Run::default());
-    f.task(&task("1 Build").voices([voice("fake-a"), voice("fake-b")])).unwrap();
+    f.assign(&assignment("1 Build").voices([voice("fake-a"), voice("fake-b")])).unwrap();
     f.flush().unwrap();
     assert_eq!(voices(d).len(), 8, "the positions on their own and three rounds, for each voice");
     let brief = std::fs::read_to_string(d.join(".git/rlt-worker.args")).unwrap();
@@ -720,6 +720,6 @@ fn a_voice_without_a_position_fails_the_atom() {
     let d = tmp.path();
     std::fs::write(d.join(".git/rlt-silent"), "").unwrap();
     let f = flow(d, Run::default());
-    assert!(matches!(f.task(&task("1 Build").voices([voice("fake-a")])).unwrap_err(), Fatal::Ended(_)));
+    assert!(matches!(f.assign(&assignment("1 Build").voices([voice("fake-a")])).unwrap_err(), Fatal::Ended(_)));
     assert!(!d.join("work.log").exists(), "no worker session");
 }

@@ -650,3 +650,17 @@ fn the_no_changes_terms_read_the_attempt_state() {
     assert!(err.contains("`consecutive_no_changes >= 2`"), "{err}");
     assert!(evaluator_names("no_changes >= 1 OR consecutive_no_changes >= 1").unwrap().is_empty());
 }
+
+/// A name with a `/` is a path to an evaluator's file: one name, its `.` the extension, compared by its value like any.
+#[test]
+fn a_path_is_one_evaluator_name() {
+    let tests = g("tests", true, false);
+    let mut readability = g("evaluators/readability.md", true, false);
+    readability.apply(Evaluation { value: Some(90.0), ..Evaluation::binary(true) });
+    let goals = [tests, readability, g("./x.md", false, false), g("guide-made", true, false)];
+    assert!(ev("tests AND evaluators/readability.md >= 80", &goals));
+    assert!(!ev("evaluators/readability.md >= 95", &goals));
+    assert!(!ev("./x.md", &goals) && ev("guide-made", &goals));
+    assert_eq!(evaluator_names("tests AND evaluators/readability.md >= 80 AND ./x.md").unwrap(),
+               ["tests", "evaluators/readability.md", "./x.md"]);
+}

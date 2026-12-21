@@ -197,7 +197,7 @@ pub fn evaluator_names(expr: &str) -> Result<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     for (i, t) in tokens.iter().enumerate() {
         if let Tok::Ident(name) = t {
-            let base = name.split('.').next().unwrap_or(name);
+            let base = lex::accessor(name).map_or(name.as_str(), |(b, _)| b);
             if RESERVED.contains(&base) || is_subset_arg(&tokens, i) {
                 continue;
             }

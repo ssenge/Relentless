@@ -15,7 +15,7 @@ workflow:
   - id: build
     name: Build
     seq:
-    - agent:
+    - task:
         id: fix
         name: Fix add
         review: true                   # a second agent grades the result against evaluators/fix-review.md

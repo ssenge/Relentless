@@ -59,7 +59,7 @@ fn loop_project(atom: &str, top: &str) -> tempfile::TempDir {
     write(d, ".gitignore", "rlt/state/\nrlt/private/\nbin/\n.home/\n*.log\n");
     write(d, "rlt/loop.yaml", &format!(
         "roles: {{ worker: {{ agent: claude, model: \"fake\" }} }}\natoms:\n  worker: {atom}\n\
-         workflow: {{ until: worked, do: worker }}\nsummary: {{ enabled: false }}\n{top}"));
+         workflow: {{ seq: [worker], until: worked }}\nsummary: {{ enabled: false }}\n{top}"));
     for (name, test) in [("worked", "grep -q work src/lib.txt"), ("clean", "! grep -q work src/lib.txt"), ("yes", "true"), ("no", "false")] {
         write(d, &format!("rlt/evaluators/{name}.sh"), &evaluator(test));
         chmod_x(&d.join(format!("rlt/evaluators/{name}.sh")));

@@ -56,7 +56,7 @@ fn project(steps_yaml: &str, files: &[(&str, &str)]) -> (tempfile::TempDir, temp
         &dir.join("rlt/loop.yaml"),
         &format!(
             "roles: {{ worker: {{ agent: claude, model: \"fake\" }} }}\natoms:\n{steps_yaml}\n\
-             workflow: {{ until: never, do: w }}\nlimits: {{ sessions: 2 }}\nsummary: {{ enabled: false }}\nmemory: {{ enabled: false }}\n"
+             workflow: {{ seq: [w], until: never }}\nlimits: {{ sessions: 2 }}\nsummary: {{ enabled: false }}\nmemory: {{ enabled: false }}\n"
         ),
     );
     write(&dir.join(".gitignore"), "bin/\n");

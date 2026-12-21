@@ -1,5 +1,5 @@
-# Plays examples/demo/workflow.yaml with scripted agents, no tokens:
-#   rlt run examples/demo/workflow.yaml --scenario examples/demo/scenario.yaml --projects examples/demo/projects
+# Plays examples/demo.yaml (and the Rust demo, tests/demo.rs) with scripted agents, no tokens:
+#   rlt run examples/demo.yaml --scenario examples/demo/scenario.yaml --projects examples/demo/projects
 project: demo
 setup:   # the scratch copy becomes a git repo: a run needs one
   - git init -q -b main && git add -A && git -c user.name=demo -c user.email=demo@example.com commit -qm start

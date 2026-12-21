@@ -17,7 +17,7 @@ workflow:
         max: 1
         target: { kind: ssh, host: build-box, user: deploy, dir: /srv/rlt, rlt: ~/.local/bin/rlt, pass_env: [ANTHROPIC_API_KEY] }
       do:
-        agent:
+        task:
           id: make
           name: Make the unit
           sections: [{ text: "ITEM={{ item }}" }]

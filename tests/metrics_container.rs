@@ -115,7 +115,7 @@ impl Ctr {
                  evaluator: {{ image: \"{evaluators}\" }}\n\
                  evaluators: {{ sessions: {{ metric: {{ id: work.sessions }}, min: 2 }}, quality: {{ score: {{ definition: swe-default, version: \"2\" }}, min: 60 }} }}\n\
                  atoms: {{ worker: {{}} }}\n\
-                 workflow: {{ until: sessions AND quality, do: {{ seq: [worker] }} }}\n\
+                 workflow: {{ seq: [worker], until: sessions AND quality }}\n\
                  summary: {{ enabled: false }}\n"
             ),
         );

@@ -116,7 +116,7 @@ fn scope_of(f: &WorkflowFile, project: &Path) -> Scope {
         Type::Runner => Engine::Program,
         Type::Rust => Engine::Interpreter,
     };
-    let atoms = f.atoms.iter().map(|(n, a)| (n.clone(), Workflow::Agent(Box::new(a.clone())))).collect();
+    let atoms = f.atoms.iter().map(|(n, a)| (n.clone(), Workflow::named_atom(a))).collect();
     let inputs = f.workflow.as_ref().map(inputs_of).unwrap_or_default();
     Scope { inputs, atoms, evaluators: f.evaluators.keys().cloned().collect(), project: project.to_path_buf(),
             engine, default_reads: f.defaults.reads.clone(), default_writes: f.defaults.writes.clone(), ..Scope::default() }

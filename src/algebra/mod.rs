@@ -1,24 +1,28 @@
-//! The algebra in Rust: ONE type, [`Workflow`], for an atom and for a term of atoms. Constructors make the atoms (`agent`,
-//! `script`, `gate`, `condition`, `exam`, `skip`, `import`) and the combinators (`seq`, `choice`, `until`, `when`, `par`,
+//! The algebra in Rust: ONE type, [`Workflow`], for an atom and for a term of atoms. Constructors make the atoms (`task`,
+//! `script`, `gate`, `condition`, `exam`, `skip`, `block`, `import`) and the combinators (`seq`, `choice`, `par`, `when`,
 //! `each`, `attempt`); builder methods named as the workflow file's keys set the rest (`.writes("add.py")`,
-//! `.until("tests")`, `.max(3)`, [`keys`]); `>>` is `seq` and `|` is `choice`. [`Workflow::run`] runs any of them.
+//! `.until(tests)`, `.max(3)`, [`keys`]); `>>` is `seq`, `|` is `choice` ("or else") and `&` is `par`. [`Workflow::run`]
+//! runs any of them; a direct-style function joins a term as `my_check.into()`.
 //!
 //! ```ignore
 //! use relentless::prelude::*;
 //!
 //! #[relentless::main]
-//! fn main() -> Outcome {
-//!     agent("prompts/fix.md").writes("add.py").until("tests AND readability >= 80").max(3).run()?;
-//!     gate("Approve the change to add.py?").run()
+//! fn main() -> Workflow {
+//!     let (tests, readability) = (evaluator("tests"), evaluator("readability"));
+//!     (task("prompts/fix.md").until(tests & readability.at_least(80)).max(3) | block("not fixed")) >> gate("Approve?")
 //! }
 //! ```
 //!
-//! Conditions are the condition language over evaluator names (`tests AND lint`, `coverage >= 80`): a name is its
-//! evaluator's file in the workflow's folder (`evaluators/<name>.sh` or `.md`), else in the project's `rlt/evaluators/`.
+//! A condition ([`Condition`]) is built from evaluators (`&`, `|`, `!`, [`Evaluator::at_least`]) and evaluated only when
+//! the workflow runs; [`Evaluator::met`] and [`Evaluator::value`] ask one now. An evaluator's name is its file in the
+//! workflow's folder (`evaluators/<name>.sh` or `.md`), else in the project's `rlt/evaluators/`; a name with a `/` or an
+//! extension is a path in the workflow's folder.
 
+mod conditions;
 mod keys;
 
-use std::ops::{BitOr, Shr};
+use std::ops::{BitAnd, BitOr, Shr};
 
 pub use keys::{Strings, ARGS, HEADS, KEYS, RUST_ONLY};
 pub(crate) use keys::head;
@@ -26,8 +30,8 @@ pub(crate) use keys::head;
 use crate::core::model::{Evaluation, Evaluator};
 use crate::driver::{current, Fatal};
 use crate::workflow::runner::format::{Check, Items, Worker};
-use crate::workflow::term::atoms::{AgentAtom, ConditionAtom, ExamAtom, GateAtom, ScriptAtom, SkipAtom};
-use crate::workflow::term::node::SeqHead;
+use crate::workflow::term::atoms::{ConditionAtom, ExamAtom, GateAtom, ScriptAtom, SkipAtom, TaskAtom};
+use crate::workflow::term::node::{Direct, SeqHead};
 pub use crate::workflow::modules::Module;
 pub use crate::workflow::runner::settings::Role;
 pub use crate::workflow::term::{Condition, Import, Invariant, Slots, Workflow};
@@ -36,11 +40,11 @@ pub use crate::workflow::term::{Condition, Import, Invariant, Slots, Workflow};
 /// error). `?` passes the ending on; [`crate::main`] turns it into the run's exit code.
 pub type Outcome<T = ()> = Result<T, Fatal>;
 
-/// An agent's work: a fresh session of the default agent on `prompt`, the workflow file's `prompt`: one word ending in
-/// `.md` is a FILE in the workflow's folder, anything else the prompt's text. Named after the file's stem unless `.id(..)`
-/// says otherwise.
-pub fn agent(prompt: &str) -> Workflow {
-    Workflow::Agent(Box::new(AgentAtom { prompt: Some(prompt.into()), ..AgentAtom::default() }))
+/// An agent's work, the task: a fresh session of the default agent on `prompt`, the workflow file's `prompt`: one word
+/// ending in `.md` is a FILE in the workflow's folder, anything else the prompt's text. Named after the file's stem unless
+/// `.id(..)` says otherwise.
+pub fn task(prompt: &str) -> Workflow {
+    Workflow::Task(Box::new(TaskAtom { prompt: Some(prompt.into()), ..TaskAtom::default() }))
 }
 
 /// A command run in the project (`run`): met when it exits 0, what it wrote committed. Named after its first word's stem.
@@ -64,6 +68,11 @@ pub fn exam(examinee: &str, grader: &str) -> Workflow {
     Workflow::Exam(Box::new(ExamAtom { examinee: Some(examinee), grader: Some(grader.into()), ..ExamAtom::default() }))
 }
 
+/// The run ends here, blocked, with `reason` (exit 3): what a workflow does when it can't go on (`fix | block("..")`).
+pub fn block(reason: &str) -> Workflow {
+    Workflow::Block(reason.into())
+}
+
 /// A place kept in the order and not run (met).
 pub fn skip(id: &str) -> Workflow {
     Workflow::Skip(Box::new(SkipAtom { id: Some(id.into()), ..SkipAtom::default() }))
@@ -81,7 +90,7 @@ pub fn seq(items: impl IntoIterator<Item = Workflow>) -> Workflow {
 
 /// The items tried in order, each an attempt: the first that is met is kept, every try before it rolled back.
 pub fn choice(items: impl IntoIterator<Item = Workflow>) -> Workflow {
-    Workflow::Choice { items: items.into_iter().collect(), until: None }
+    Workflow::Choice { items: items.into_iter().collect() }
 }
 
 /// The items at once, each in a fork of its own, merged in their order.
@@ -89,14 +98,9 @@ pub fn par(items: impl IntoIterator<Item = Workflow>) -> Workflow {
     Workflow::Par { id: None, name: None, lanes: None, items: items.into_iter().collect() }
 }
 
-/// `body` again while `condition` does not hold (bounded with `.max(n)`).
-pub fn until(condition: &str, body: Workflow) -> Workflow {
-    Workflow::Until { condition: Condition(condition.into()), body: Box::new(body), max: None }
-}
-
 /// `body` when `condition` holds; otherwise `.otherwise(..)`, or nothing (which is met).
-pub fn when(condition: &str, body: Workflow) -> Workflow {
-    Workflow::When { condition: crate::workflow::term::Conditions::One(Condition(condition.into())), body: Box::new(body), otherwise: None }
+pub fn when(condition: impl Into<Condition>, body: Workflow) -> Workflow {
+    Workflow::When { condition: crate::workflow::term::Conditions::One(condition.into()), body: Box::new(body), otherwise: None }
 }
 
 /// `body` once per item of the list in `file` (its `units`, each keyed by `id`), with `{{ item }}` and `{{ item.<field> }}` set.
@@ -111,22 +115,18 @@ pub fn attempt(body: Workflow) -> Workflow {
     Workflow::Attempt { body: Box::new(body), keep_if: None }
 }
 
-/// The evaluator `name`: its file in the workflow's folder (`evaluators/<name>.sh` or `.md`), else in the project's
-/// `rlt/evaluators/`, else one the run declares. Ask it with [`Evaluator::met`] or [`Evaluator::value`].
+/// The evaluator `name`: one the run declares, else its file in the workflow's folder (`evaluators/<name>.sh` or `.md`),
+/// else in the project's `rlt/evaluators/`; a name with a `/` or an extension is a path in the workflow's folder
+/// (`evaluators/readability.md`). Resolved now without starting a run; asked only by [`Evaluator::met`],
+/// [`Evaluator::value`] or a condition it is in, when that runs.
 pub fn evaluator(name: &str) -> Evaluator {
-    match current::with(|rlt| rlt.named_evaluator(name)) {
-        Ok(Ok(e)) => e,
-        // asked, it can't tell why: the name resolves to nothing, or there is no run
-        Ok(Err(e)) | Err(e) => {
-            let why = e.to_string();
-            Evaluator::native(name, move |_| Evaluation::failed(why.clone()))
-        }
-    }
-}
-
-/// Stop for a human: say `reason` and wait until the operator answers `rlt send resume` (`Ok`) or ends the run.
-pub fn block(reason: &str) -> Outcome {
-    current::with(|rlt| rlt.block(reason))?
+    let name = crate::core::evaluators::condition_name(name);
+    let found = current::existing(|rlt| rlt.named_evaluator(&name)).unwrap_or_else(|| current::unopened_evaluator(&name));
+    found.unwrap_or_else(|e| {
+        // asked, it can't tell why: the name resolves to nothing
+        let why = e.to_string();
+        Evaluator::native(&name, move |_| Evaluation::failed(why.clone()))
+    })
 }
 
 impl Workflow {
@@ -204,17 +204,39 @@ impl Shr for Workflow {
     }
 }
 
-/// `a | b` is `choice([a, b])`; a chain stays one `choice`.
+/// `a | b` is `choice([a, b])`, "or else"; a chain stays one `choice`.
 impl BitOr for Workflow {
     type Output = Workflow;
     fn bitor(self, rhs: Workflow) -> Workflow {
         match self {
-            Workflow::Choice { mut items, until: None } => {
+            Workflow::Choice { mut items } => {
                 items.push(rhs);
-                Workflow::Choice { items, until: None }
+                Workflow::Choice { items }
             }
             lhs => choice([lhs, rhs]),
         }
+    }
+}
+
+/// `a & b` is `par([a, b])`, both at once; a chain stays one `par`.
+impl BitAnd for Workflow {
+    type Output = Workflow;
+    fn bitand(self, rhs: Workflow) -> Workflow {
+        match self {
+            Workflow::Par { id: None, name: None, lanes: None, mut items } => {
+                items.push(rhs);
+                Workflow::Par { id: None, name: None, lanes: None, items }
+            }
+            lhs => par([lhs, rhs]),
+        }
+    }
+}
+
+/// A direct-style function (`fn() -> Outcome`, or a closure) in a term's place: `fix() >> my_check.into()`. It runs as
+/// it is, met when it returns `Ok`.
+impl<F: Fn() -> Outcome + Send + Sync + 'static> From<F> for Workflow {
+    fn from(f: F) -> Workflow {
+        Workflow::Direct(Direct(std::sync::Arc::new(f)))
     }
 }
 
@@ -227,13 +249,25 @@ fn is_plain(h: &SeqHead) -> bool {
 mod tests {
     use super::*;
 
-    /// `>>` and `|` chain into one `seq` and one `choice`, in order.
+    /// `>>`, `|` and `&` chain into one `seq`, one `choice` and one `par`, in order.
     #[test]
     fn the_operators_chain_flat() {
-        let w = skip("a") >> skip("b") >> (skip("c") | skip("d") | skip("e"));
+        let w = skip("a") >> skip("b") >> (skip("c") | skip("d") | skip("e")) >> (skip("f") & skip("g") & skip("h"));
         let Workflow::Seq { items, .. } = w else { panic!("a seq") };
-        assert_eq!(items.len(), 3);
-        assert!(matches!(&items[2], Workflow::Choice { items, until: None } if items.len() == 3));
+        assert_eq!(items.len(), 4);
+        assert!(matches!(&items[2], Workflow::Choice { items } if items.len() == 3));
+        assert!(matches!(&items[3], Workflow::Par { items, .. } if items.len() == 3));
+    }
+
+    /// A direct-style function joins a term as an opaque atom.
+    #[test]
+    fn a_function_joins_a_term() {
+        fn check() -> Outcome {
+            Ok(())
+        }
+        let w = skip("a") >> check.into();
+        let Workflow::Seq { items, .. } = w else { panic!("a seq") };
+        assert!(matches!(&items[1], Workflow::Direct(_)));
     }
 
     /// A prompt is a file when it is one word ending in `.md`, else its text.
@@ -243,7 +277,7 @@ mod tests {
         assert_eq!(split("prompts/fix.md"), (None, Some("prompts/fix.md".into())));
         assert_eq!(split("Fix it."), (Some("Fix it.".into()), None));
         assert_eq!(split("Update README.md"), (Some("Update README.md".into()), None), "text that ends in .md stays text");
-        let Workflow::Agent(a) = agent("prompts/fix.md") else { panic!("an agent") };
+        let Workflow::Task(a) = task("prompts/fix.md") else { panic!("a task") };
         assert_eq!(a.prompt.as_deref(), Some("prompts/fix.md"));
     }
 }

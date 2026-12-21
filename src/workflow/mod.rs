@@ -21,17 +21,17 @@ pub mod term;
 mod review;
 mod roles;
 pub(crate) mod scratch;
-mod task;
+mod assignment;
 mod refresh;
 mod repair;
 
-pub use brief::{task, with_lead, with_section};
+pub use brief::{prompt_of, with_lead, with_section};
 pub use flow::{Flow, Run, When};
 pub use git::{before, changed_since, changes_since, commit, repaired, take_back};
 pub use history::{History, DEFAULT as HISTORY};
 pub use roles::{Role, RoleSpec, Roles, RolesSpec};
 pub use refresh::ReadSet;
-pub use task::{Outcome, Task};
+pub use assignment::{Outcome, Assignment};
 pub use repair::{run, SPENT};
 
 /// A step's key: the first word of its name.

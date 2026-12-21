@@ -138,8 +138,8 @@ fn a_failed_second_child_leaves_the_first_joined_and_fails_the_block() {
 #[test]
 fn a_child_that_is_skipped_by_its_when_merges_nothing() {
     let f = fixture(&[("process.yaml", "          sections: [{ text: \"FILE=guide.md\" }]     # the brief names the file this lane writes\n          writes: [guide.md]                        # parallel branches write apart (`rlt check` holds them to it)\n          postcondition: [evaluators/guide-made.sh]\n", ""),
-                      ("process.yaml", "      - agent:\n          id: guide\n          name: Write the guide\n",
-                       "      - when: scripts/never.sh\n        do: { agent: { id: guide, name: Write the guide, sections: [{ text: \"FILE=guide.md\" }], writes: [guide.md], postcondition: [evaluators/guide-made.sh] } }\n"),
+                      ("process.yaml", "      - task:\n          id: guide\n          name: Write the guide\n",
+                       "      - when: scripts/never.sh\n        do: { task: { id: guide, name: Write the guide, sections: [{ text: \"FILE=guide.md\" }], writes: [guide.md], postcondition: [evaluators/guide-made.sh] } }\n"),
                       ("scripts/collect.sh", "cat guide.md slides.md > docs.txt", "cat slides.md > docs.txt"),
                       ("demo/agents/worker.sh", "sleep 2", "sleep 1")]);
     let never = f.process.parent().unwrap().join("scripts/never.sh");
@@ -155,11 +155,11 @@ fn a_child_that_is_skipped_by_its_when_merges_nothing() {
 /// kinds.
 #[test]
 fn a_parallel_atom_refuses_what_a_lane_cannot_do() {
-    let cp = fixture(&[("process.yaml", "      - agent:\n          id: slides\n", "      - { gate: { id: cp-docs, name: Approve, doc: guide.md, question: \"ok?\" } }\n      - agent:\n          id: slides\n")]);
+    let cp = fixture(&[("process.yaml", "      - task:\n          id: slides\n", "      - { gate: { id: cp-docs, name: Approve, doc: guide.md, question: \"ok?\" } }\n      - task:\n          id: slides\n")]);
     let (ok, said) = check(&cp);
     assert!(!ok && said.contains("a gate inside a parallel `par`"), "{said}");
-    let nested = fixture(&[("process.yaml", "      par:\n      - agent:\n          id: guide\n",
-                            "      par:\n      - { id: inner, name: Inner, par: [{ script: { id: deep, name: Deep, run: scripts/collect.sh } }] }\n      - agent:\n          id: guide\n")]);
+    let nested = fixture(&[("process.yaml", "      par:\n      - task:\n          id: guide\n",
+                            "      par:\n      - { id: inner, name: Inner, par: [{ script: { id: deep, name: Deep, run: scripts/collect.sh } }] }\n      - task:\n          id: guide\n")]);
     let (ok, said) = check(&nested);
     assert!(!ok && said.contains("parallel inside the parallel `par` `docs`"), "{said}");
     let none = fixture(&[("process.yaml", "max: 2", "max: 0")]);
@@ -167,7 +167,7 @@ fn a_parallel_atom_refuses_what_a_lane_cannot_do() {
     assert!(!ok && said.contains("`lanes.max` must be at least 1"), "{said}");
     let keys = fixture(&[("process.yaml", "      name: The docs\n", "      name: The docs\n      max: 2\n")]);
     let (ok, said) = check(&keys);
-    assert!(!ok && said.contains("`max` doesn't go with `par`"), "{said}");
+    assert!(!ok && said.contains("`max` goes with `until` on a `par`"), "{said}");
     let empty = fixture(&[("process.yaml", "      lanes: { max: 2 }                # optional: without it, every item runs at once\n", "")]);
     assert!(check(&empty).0, "`lanes:` is optional");
 }
@@ -187,11 +187,11 @@ fn the_children_of_a_parallel_atom_are_numbered_and_listed() {
 #[test]
 fn a_parallel_atom_inside_an_each_gives_every_lane_the_item() {
     let f = fixture(&[
-        ("process.yaml", "      - agent:\n          id: guide\n          name: Write the guide\n          sections: [{ text: \"FILE=guide.md\" }]     # the brief names the file this lane writes\n          writes: [guide.md]                        # parallel branches write apart (`rlt check` holds them to it)\n          postcondition: [evaluators/guide-made.sh]\n      - agent:\n          id: slides\n          name: Write the slides\n          sections: [{ text: \"FILE=slides.md\" }]\n          writes: [slides.md]\n          postcondition: [evaluators/slides-made.sh]\n", ""),
+        ("process.yaml", "      - task:\n          id: guide\n          name: Write the guide\n          sections: [{ text: \"FILE=guide.md\" }]     # the brief names the file this lane writes\n          writes: [guide.md]                        # parallel branches write apart (`rlt check` holds them to it)\n          postcondition: [evaluators/guide-made.sh]\n      - task:\n          id: slides\n          name: Write the slides\n          sections: [{ text: \"FILE=slides.md\" }]\n          writes: [slides.md]\n          postcondition: [evaluators/slides-made.sh]\n", ""),
         ("process.yaml", "    - id: docs\n      name: The docs\n      lanes: { max: 2 }                # optional: without it, every item runs at once\n      par:\n",
          "    - id: units\n      name: The units\n      each: { file: plan.yaml, items: units, key: id }\n      do:\n        id: docs\n        name: The docs\n        par:\n        \
-          - { agent: { id: guide, name: Write the guide, sections: [{ text: \"FILE={{ item }}-guide.md\" }], postcondition: [evaluators/guide-made.sh] } }\n        \
-          - { agent: { id: slides, name: Write the slides, sections: [{ text: \"FILE={{ item }}-slides.md\" }], postcondition: [evaluators/slides-made.sh] } }\n"),
+          - { task: { id: guide, name: Write the guide, sections: [{ text: \"FILE={{ item }}-guide.md\" }], postcondition: [evaluators/guide-made.sh] } }\n        \
+          - { task: { id: slides, name: Write the slides, sections: [{ text: \"FILE={{ item }}-slides.md\" }], postcondition: [evaluators/slides-made.sh] } }\n"),
         ("evaluators/guide-made.sh", "[ -s guide.md ]", "ls *-guide.md >/dev/null 2>&1"),
         ("evaluators/slides-made.sh", "[ -s slides.md ]", "ls *-slides.md >/dev/null 2>&1"),
         ("scripts/collect.sh", "cat guide.md slides.md > docs.txt", "cat a-guide.md a-slides.md b-guide.md b-slides.md > docs.txt"),

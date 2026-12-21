@@ -120,7 +120,7 @@ fn project_with(r: &Root, img: &str, extra_pass: &str, extra_policy: &str) -> (P
              roles: {{ worker: {{ agent: claude, model: \"fake\" }}, ruler: {{ agent: \"claude\", model: \"fake\" }} }}\ndefaults: {{ isolation: \"container\", image: \"{img}\" }}\n\
              invariant: {{ protected: [\"tests/**\"] }}\n\
              atoms: {{ worker: {{}} }}\n\
-             workflow: {{ until: \"done AND reviewed\", do: worker }}\n\
+             workflow: {{ seq: [worker], until: \"done AND reviewed\" }}\n\
              summary: {{ enabled: false }}\n\
              context: [{{ path: \"{kb}\", as: \"kb\" }}]\n\
              isolation_policy: {{ pass_env: [\"RLT_TEST_PASSED\"{extra_pass}], credentials: [\"~/.rlt-test-cred\"]{extra_policy} }}\n",

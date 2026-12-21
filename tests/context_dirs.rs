@@ -81,7 +81,7 @@ fn project(tier: &str, context: &str) -> (tempfile::TempDir, tempfile::TempDir, 
             "\
              roles: {{ worker: {{ agent: claude, model: \"fake\" }} }}\ndefaults: {{ isolation: \"{tier}\" }}\n\
              atoms:\n  worker: {{}}\n\
-             workflow: {{ until: read_kb, do: worker }}\n\
+             workflow: {{ seq: [worker], until: read_kb }}\n\
              summary: {{ enabled: false }}\n{context}"
         ),
     );

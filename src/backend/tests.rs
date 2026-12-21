@@ -136,7 +136,7 @@ fn config_parses_without_a_backend_and_defaults_resolve_at_use_time() {
     let p = dir.join("loop.yaml");
     let copilot_cfg = "roles: { worker: { agent: copilot } }\n\
                        atoms: { work: {} }\n\
-                       workflow: { until: all_goals, do: { seq: [work] } }\n";
+                       workflow: { seq: [work], until: all_goals }\n";
     std::fs::write(&p, copilot_cfg).unwrap();
     let cfg = RelentlessConfig::load(&p, &dir).expect("a full parse must not need a backend");
     assert_eq!(cfg.defaults.agent, "copilot");
@@ -158,7 +158,7 @@ fn config_parses_without_a_backend_and_defaults_resolve_at_use_time() {
     // an EXPLICIT model wins over any backend default, on every backend.
     std::fs::write(&p, "roles: { worker: { agent: copilot, model: pinned } }\n\
                         atoms: { work: {} }\n\
-                        workflow: { until: all_goals, do: { seq: [work] } }\n").unwrap();
+                        workflow: { seq: [work], until: all_goals }\n").unwrap();
     let cfg = RelentlessConfig::load(&p, &dir).unwrap();
     let step = cfg.resolve_atom("work").unwrap();
     assert_eq!(step.model(copilot), "pinned");
@@ -166,7 +166,7 @@ fn config_parses_without_a_backend_and_defaults_resolve_at_use_time() {
 
     // `agent_name` survives for the paths where the workflow file may not exist or may not parse
     // (doctor / plan / evaluator / skills install): absent or agent-less → the default.
-    std::fs::write(&p, "workflow: { until: all_goals, do: { seq: [work] } }\n").unwrap();
+    std::fs::write(&p, "workflow: { seq: [work], until: all_goals }\n").unwrap();
     assert_eq!(RelentlessConfig::agent_name(&p), "claude");
     assert_eq!(RelentlessConfig::agent_name(&dir.join("nope.yaml")), "claude");
     let _ = std::fs::remove_dir_all(&dir);

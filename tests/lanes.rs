@@ -145,9 +145,9 @@ fn a_conflict_fails_the_each_and_names_the_lane_and_the_files() {
 #[test]
 fn a_parallel_each_refuses_a_gate_and_no_room() {
     let with_cp = fixture(
-        &[("      do:\n        agent:\n          id: make\n          name: Make one unit\n",
+        &[("      do:\n        task:\n          id: make\n          name: Make one unit\n",
            "      do:\n        seq:\n        - { gate: { id: cp-unit, name: Approve, doc: summary.txt, question: \"ok?\" } }\n        \
-            - agent:\n            id: make\n            name: Make one unit\n"),
+            - task:\n            id: make\n            name: Make one unit\n"),
            ("          sections: [{ text: \"ITEM={{ item }}\" }]", "            sections: [{ text: \"ITEM={{ item }}\" }]"),
            ("          postcondition: [evaluators/made.sh]", "            postcondition: [evaluators/made.sh]"),
            ("          writes: [\"out/", "            writes: [\"out/")],

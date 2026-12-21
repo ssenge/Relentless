@@ -8,7 +8,7 @@ workflow:
   - id: build
     name: Build
     seq:
-    - agent:                           # the agent is told what to do by prompts/fix.md
+    - task:                           # the agent is told what to do by prompts/fix.md
         id: fix
         name: Fix add.py
         postcondition: [evaluators/tests.sh]   # must be met: a script whose last output line is {"met": …, "rationale": …}

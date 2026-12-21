@@ -1,6 +1,6 @@
 //! Stop-condition parser + value type: consumes tokens and evaluates against the run context.
 
-use super::lex::Tok;
+use super::lex::{accessor, Tok};
 use super::{StopContext, Subset};
 use anyhow::{bail, Result};
 
@@ -166,7 +166,7 @@ impl<'a> Parser<'a> {
         let compared = matches!(self.tokens.get(self.pos + 1), Some(Tok::Op(_)))
             || (self.pos > 0 && matches!(self.tokens.get(self.pos - 1), Some(Tok::Op(_))));
         if let (true, Some(Tok::Ident(name))) = (compared, self.peek().cloned()) {
-            if !name.contains('.') && !matches!(self.tokens.get(self.pos + 1), Some(Tok::LParen)) && self.ctx.evaluator(&name).is_some() {
+            if accessor(&name).is_none() && !matches!(self.tokens.get(self.pos + 1), Some(Tok::LParen)) && self.ctx.evaluator(&name).is_some() {
                 self.pos += 1;
                 return Ok(self.number(&name, "value"));
             }
@@ -241,7 +241,7 @@ impl<'a> Parser<'a> {
 
         // Dotted accessor: the ONLY way to read the number an evaluator emitted. (The bare name is its
         // `met` bool — see `Val::GoalBool`.)
-        if let Some((base, field)) = name.split_once('.') {
+        if let Some((base, field)) = accessor(name) {
             return self.resolve_accessor(base, field);
         }
 

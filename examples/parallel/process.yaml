@@ -18,7 +18,7 @@ workflow:
       each: { file: plan.yaml, items: units, key: id }
       lanes: { max: 4 }                # four lanes at once; the rest start as lanes end
       do:
-        agent:
+        task:
           id: make
           name: Make one unit
           sections: [{ text: "ITEM={{ item }}" }]   # the brief names the unit this lane makes

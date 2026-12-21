@@ -8,7 +8,7 @@ use super::flow::{Flow, When};
 use super::git::changes_since;
 use super::refresh::Refresh;
 use super::review::{cannot_fix, focused, self_checked, stuck, with_rubric, with_task, Earlier};
-use super::task::{Outcome, Task};
+use super::assignment::{Outcome, Assignment};
 use crate::core::model::{Evaluator, Evaluation};
 use crate::driver::{Fatal, AttemptOutcome, Landing, Atom};
 
@@ -80,8 +80,8 @@ enum First {
 impl Flow {
     /// Runs an agent atom (A-26) and says what it came to; a failed atom goes to the repair or ends the run.
     /// A result it gives keeps what the atom was told, so a later call can say how its instructions changed.
-    pub fn task(&self, t: &Task) -> Result<Outcome, Fatal> {
-        let told = super::brief::task(&self.absolute(&t.step)).ok();
+    pub fn assign(&self, t: &Assignment) -> Result<Outcome, Fatal> {
+        let told = super::brief::prompt_of(&self.absolute(&t.step)).ok();
         let changed = told.as_deref().filter(|_| !self.run.reset)
             .and_then(|now| super::instructions::changed(self.project(), &self.key_of(&t.name()), now));
         let outcome = self.carried(t, changed.as_deref())?;
@@ -91,8 +91,8 @@ impl Flow {
         Ok(outcome)
     }
 
-    /// [`Flow::task`] with `changed`, how the atom's instructions changed since its result in place.
-    fn carried(&self, t: &Task, changed: Option<&str>) -> Result<Outcome, Fatal> {
+    /// [`Flow::assign`] with `changed`, how the atom's instructions changed since its result in place.
+    fn carried(&self, t: &Assignment, changed: Option<&str>) -> Result<Outcome, Fatal> {
         let name = t.name();
         if !self.runs(&name)? {
             return Ok(Outcome::NotReached);
@@ -147,7 +147,7 @@ impl Flow {
 
     /// The refresh check of atom `name`, which may refresh over its result at `commit` ([`Flow::refreshing`]). An atom
     /// whose instructions `changed` runs again on its result.
-    fn refresh_or_rerun(&self, t: &Task, name: &str, commit: String, changed: bool) -> Rerun {
+    fn refresh_or_rerun(&self, t: &Assignment, name: &str, commit: String, changed: bool) -> Rerun {
         if changed {
             self.record(name, "stale", false, "its instructions changed since its result: it runs again");
             return Rerun::On(Some(commit));
@@ -211,7 +211,7 @@ impl Flow {
 
     /// Runs the atom's `first` script: what it wrote is committed; when it leaves nothing and the evaluators are
     /// met, the atom is done without a session; otherwise the worker gets what is left.
-    fn first(&self, name: &str, t: &Task, evaluators: &Evaluators) -> Result<First, Fatal> {
+    fn first(&self, name: &str, t: &Assignment, evaluators: &Evaluators) -> Result<First, Fatal> {
         let Some(script) = &t.first else { return Ok(First::None) };
         let evaluation = self.evaluate(script);
         super::git::commit(self.project(), &["."], &format!("{name}: its script"))?;
@@ -236,7 +236,7 @@ impl Flow {
     /// The worker's brief: the task and what leads it, the driver's sections, the critic's rubric (`critic` as
     /// written: the task it would repeat is already above), the checks to run, and the way out when it can't
     /// fix a failure.
-    fn briefed(&self, name: &str, base: &Atom, t: &Task, critic: Option<&Evaluator>, cannot: &std::path::Path)
+    fn briefed(&self, name: &str, base: &Atom, t: &Assignment, critic: Option<&Evaluator>, cannot: &std::path::Path)
                -> Result<Atom, Fatal> {
         let mut step = base.clone();
         for section in &t.sections {

@@ -134,3 +134,21 @@ fn the_twin_keys_are_gone_from_files_and_docs() {
     let found = hits(&files, &old, |_, line| line.to_string());
     assert!(found.is_empty(), "a twin key is back:\n{}", found.join("\n"));
 }
+
+/// The forms before the demo's API (rework stage 3c) do not come back: `agent(..)`/`agent:` as the agent atom (it is
+/// `task`), a condition as a string in Rust (`.until("tests")`: a condition is built from evaluators), the `{ until, max,
+/// do }` node (`until`/`max` are keys of any node), and the demo's old file `demo/workflow.yaml` (it is `demo.yaml`). An
+/// agent CLI is still an `agent:` of a role (`agent: "claude"`) and `Role::agent(..)`.
+#[test]
+fn the_forms_before_task_and_typed_conditions_are_gone_from_what_ships() {
+    let old = Regex::new(concat!(
+        r"(^|[^\w.:])agent\((\x22|[a-z_]{2,}\))",
+        r#"|(^\s*(- )?|[{,]\s*|\\n\s*(- )?|["`]\s*(- )?)agent:\s*(\{|$|\\n|#)"#,
+        r#"|\.(until|keep_if|precondition)\(\x22|(^|[^\w.])when\(\x22"#,
+        r"|\{\s*until:[^{}]*\bdo:|demo/workflow\.yaml",
+    ))
+    .unwrap();
+    let files = shipped(&["src", "tests", "plugin", "examples", "scripts", ".github", "docker", "docs"]);
+    let found = hits(&files, &old, |_, line| line.to_string());
+    assert!(found.is_empty(), "a form before `task` and typed conditions is back:\n{}", found.join("\n"));
+}

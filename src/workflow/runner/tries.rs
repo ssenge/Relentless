@@ -11,7 +11,7 @@ use super::proc::Proc;
 use super::settings::AtomSettings;
 use crate::core::model::{Evaluator, Evaluation};
 use crate::driver::Fatal;
-use crate::workflow::{commit, Outcome, Task, When};
+use crate::workflow::{commit, Outcome, Assignment, When};
 
 /// The start of an unmet try's reason when its tool applied to nothing.
 const NOT_APPLICABLE: &str = "n/a: ";
@@ -24,7 +24,7 @@ pub const DECIDE_MAX: usize = 3;
 /// settings and its repair rounds where a try sets none.
 pub struct Tries<'a> {
     pub ctx: &'a Ctx<'a>,
-    pub base: Task,
+    pub base: Assignment,
     pub critic: Option<Evaluator>,
     pub settings: &'a AtomSettings,
     pub repairs: usize,
@@ -82,7 +82,7 @@ impl Proc {
     /// One attempt on an agent or a tool try.
     fn attempt(&self, l: &Tries, one: &TrySpec, last: Option<&str>, climbs: bool) -> Result<Outcome, Fatal> {
         match one {
-            TrySpec::Agent(r) => self.task(&self.agent_task(l, r, last, climbs)?),
+            TrySpec::Agent(r) => self.assign(&self.agent_assignment(l, r, last, climbs)?),
             TrySpec::Tool { tool } => self.tool_try(l, tool),
             TrySpec::Decide(word) => Err(anyhow!("{}: `{word}` can't be an attempt itself", l.ctx.label).into()),
         }
@@ -166,7 +166,7 @@ impl Proc {
                                 r#"echo '{"met": true, "rationale": "the tools did it, and its checks hold"}'"#)?;
         let task = l.base.clone().first(Evaluator::script(format!("tool-try-{unit}-done"), done.as_str()))
             .critic(critic.clone()).repairs(0).climbs();
-        self.task(&task)
+        self.assign(&task)
     }
 
     /// The atom's after-hooks, then its checks in order: the first unmet one, or the last met.
@@ -201,7 +201,7 @@ impl Proc {
 
     /// The worker's task on agent try `r`: its model, effort and agent over the atom's; its repair rounds; the critic
     /// unless it runs `once`; the earlier attempt's evaluation when there was one.
-    fn agent_task(&self, l: &Tries, r: &AgentTry, last: Option<&str>, climbs: bool) -> Result<Task, Fatal> {
+    fn agent_assignment(&self, l: &Tries, r: &AgentTry, last: Option<&str>, climbs: bool) -> Result<Assignment, Fatal> {
         let mut t = l.base.clone();
         let label = &l.ctx.label;
         if let Some(m) = &r.model {

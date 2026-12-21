@@ -59,6 +59,11 @@ pub(super) fn tokenize(s: &str) -> Result<Vec<Tok>> {
             } else {
                 bail!("unexpected `{c}` in stop condition");
             }
+        } else if c == '.' && b.get(i + 1) == Some(&b'/') {
+            // `./x.md`: a path in the workflow's folder, not a number
+            let start = i;
+            i = word_end(b, i);
+            out.push(Tok::Ident(s[start..i].to_string()));
         } else if c.is_ascii_digit() || c == '.' {
             // A LEADING `.` still starts a number, so the leading-dot float `.5` keeps working.
             // That is what makes the accessor below safe to fold into the identifier charset:
@@ -80,9 +85,7 @@ pub(super) fn tokenize(s: &str) -> Result<Vec<Tok>> {
             // boundary — the panic this guards. Stopping here hands the byte back to the loop head,
             // which errors.
             let start = i;
-            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'.') {
-                i += 1;
-            }
+            i = word_end(b, i);
             let word = &s[start..i];
             match word {
                 "OR" | "or" => out.push(Tok::Or),
@@ -95,4 +98,18 @@ pub(super) fn tokenize(s: &str) -> Result<Vec<Tok>> {
         }
     }
     Ok(out)
+}
+
+/// Where the word at `i` ends: an identifier's characters, and `/` and `-`, which make it a path to an evaluator's file
+/// (`evaluators/readability.md`, `guide-made`).
+fn word_end(b: &[u8], mut i: usize) -> usize {
+    while i < b.len() && (b[i].is_ascii_alphanumeric() || matches!(b[i], b'_' | b'.' | b'/' | b'-')) {
+        i += 1;
+    }
+    i
+}
+
+/// A name's accessor (`coverage.max` → `coverage`, `max`); a path (one with a `/`) has none: its `.` is its extension.
+pub(super) fn accessor(name: &str) -> Option<(&str, &str)> {
+    if name.contains('/') { None } else { name.split_once('.') }
 }

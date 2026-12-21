@@ -219,7 +219,7 @@ fn loop_project(until: &str, evaluators: &str) -> tempfile::TempDir {
     script(d.path(), "rlt/evaluators/lint.sh", NOT_YET);
     std::fs::write(
         d.path().join("rlt/loop.yaml"),
-        format!("roles: {{ worker: {{ agent: claude, model: fake }} }}\natoms:\n  worker: {{}}\nworkflow: {{ until: \"{until}\", do: worker }}\nsummary: {{ enabled: false }}\n{evaluators}"),
+        format!("roles: {{ worker: {{ agent: claude, model: fake }} }}\natoms:\n  worker: {{}}\nworkflow: {{ seq: [worker], until: \"{until}\" }}\nsummary: {{ enabled: false }}\n{evaluators}"),
     )
     .unwrap();
     std::fs::create_dir_all(d.path().join("rlt/state")).unwrap();
@@ -310,7 +310,7 @@ fn a_process_check_can_be_observed_or_inline() {
     use relentless::core::model::Inline;
     use relentless::workflow::runner::format::Program;
     let p = Program::parse(
-        "workflow: { seq: [{ id: p, seq: [{ agent: { id: s, postcondition: [{ run: x.sh, observe: true }, \
+        "workflow: { seq: [{ id: p, seq: [{ task: { id: s, postcondition: [{ run: x.sh, observe: true }, \
          { evaluator: t, inline: { max_blocks: 2 } }, { evaluator: u, inline: true }, y.sh] } }] }] }\n",
     )
     .unwrap();
@@ -327,7 +327,7 @@ fn rlt_process_check_refuses_what_a_check_cannot_be() {
     std::fs::write(
         &file,
         "evaluators: { size: { template: { doc: a.md, from: t.md } } }\n\
-         workflow: { seq: [{ id: p, name: P, seq: [{ agent: { id: a, name: A, postcondition: [{ run: x.sh, observe: true, inline: true }, { evaluator: size, inline: true }] } }] }] }\n",
+         workflow: { seq: [{ id: p, name: P, seq: [{ task: { id: a, name: A, postcondition: [{ run: x.sh, observe: true, inline: true }, { evaluator: size, inline: true }] } }] }] }\n",
     )
     .unwrap();
     let found = relentless::workflow::runner::check::check(&file);
@@ -351,7 +351,7 @@ fn the_marks_of_a_check_survive_the_evaluator_cache() {
         home.join("process.yaml"),
         "roles: { file: tools.yaml }\n\
          run: { evaluator_cache: { ignore: [] } }\n\
-         workflow: { seq: [{ id: p, name: P, seq: [{ agent: { id: work, name: Work, postcondition: [{ run: evaluators/ok.sh, inline: true }, { run: evaluators/bad.sh, observe: true }] } }] }] }\n",
+         workflow: { seq: [{ id: p, name: P, seq: [{ task: { id: work, name: Work, postcondition: [{ run: evaluators/ok.sh, inline: true }, { run: evaluators/bad.sh, observe: true }] } }] }] }\n",
     )
     .unwrap();
     git(d.path(), &["add", "-A"]);
@@ -378,7 +378,7 @@ fn a_check_that_yields_ends_the_atom_and_leaves_an_open_point() {
         home.join("process.yaml"),
         "roles: { file: tools.yaml }\n\
          run: { open_points: open-points.md }\n\
-         workflow: { seq: [{ id: p, name: P, seq: [{ agent: { id: work, name: Work, max: 5, postcondition: [{ run: evaluators/bad.sh, yield_after: 2 }] } }] }] }\n",
+         workflow: { seq: [{ id: p, name: P, seq: [{ task: { id: work, name: Work, max: 5, postcondition: [{ run: evaluators/bad.sh, yield_after: 2 }] } }] }] }\n",
     )
     .unwrap();
     git(d.path(), &["add", "-A"]);

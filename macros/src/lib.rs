@@ -1,14 +1,16 @@
-//! `#[relentless::main]`: `fn main() -> Outcome` as a program's entry. `?` needs `main` to return a `Result`, and Rust's
-//! own exit for a `Result` is 1 for every error; the attribute keeps the function as written (renamed) and adds the real
-//! `main`, which runs it and exits with the run's code (`relentless::driver::current::main`). No dependencies: the
-//! function's tokens are passed through, only its name is changed.
+//! `#[relentless::main]`: `fn main() -> Workflow` (rlt runs the workflow it returns) or `fn main() -> Outcome` (direct
+//! style) as a program's entry. `?` needs `main` to return a `Result`, and Rust's own exit for a `Result` is 1 for every
+//! error; the attribute keeps the function as written (renamed) and adds the real `main`, which runs it (and the workflow
+//! it returns) and exits with the run's code (`relentless::driver::current::main`). No dependencies: the function's
+//! tokens are passed through, only its name is changed.
 
 use proc_macro::{Ident, TokenStream, TokenTree};
 
 /// The name the program's own `main` gets.
 const BODY: &str = "__relentless_main";
 
-/// Runs `fn main() -> Outcome` on the project in the current directory and exits with the run's code.
+/// Runs `fn main() -> Workflow` or `fn main() -> Outcome` on the project in the current directory and exits with the
+/// run's code.
 #[proc_macro_attribute]
 pub fn main(_args: TokenStream, item: TokenStream) -> TokenStream {
     let mut after_fn = false;

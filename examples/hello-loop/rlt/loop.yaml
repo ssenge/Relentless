@@ -39,4 +39,4 @@ notify:
 # `prints_two` evaluator is met.
 workflow:
   until: "prints_two"
-  do: worker
+  seq: [worker]

@@ -9,17 +9,18 @@ use crate::workflow::runner::format::{Check, Dispute, FindingsIds, Parallel, Rev
 use crate::workflow::runner::settings::{Critic, Role};
 use crate::workflow::term::{Condition, Invariant, Slots, Workflow};
 
-/// The head keys: each one a constructor of the same name (`agent(..)`, `seq(..)`, …).
-pub const HEADS: &[&str] = &["agent", "script", "gate", "condition", "exam", "skip", "seq", "until", "when", "choice", "par", "each",
+/// The head keys: each one a constructor of the same name (`task(..)`, `seq(..)`, …).
+pub const HEADS: &[&str] = &["task", "script", "gate", "condition", "exam", "skip", "block", "seq", "when", "choice", "par", "each",
                              "attempt", "import"];
 
-/// The keys given as a constructor's argument, not a builder method: an agent's prompt (`agent("prompts/fix.md")`, a file;
-/// `agent("Fix it.")`, the text), a script's command, a gate's question, an exam's examinee and grader, the
-/// body of `until`/`when`/`each` (`do`, a Rust keyword).
+/// The keys given as a constructor's argument, not a builder method: a task's prompt (`task("prompts/fix.md")`, a file;
+/// `task("Fix it.")`, the text), a script's command, a gate's question, an exam's examinee and grader, the
+/// body of `when`/`each` (`do`, a Rust keyword).
 pub const ARGS: &[&str] = &["prompt", "run", "question", "examinee", "grader", "do"];
 
-/// The calls Rust has and a workflow file has not: they return a value in direct style, which a file has nowhere to put.
-pub const RUST_ONLY: &[&str] = &["choose", "input"];
+/// The calls Rust has and a workflow file has not: `choose` and `input` return a value in direct style, which a file has
+/// nowhere to put; `into` makes a direct-style Rust function an atom of a term, and a file has no function to name.
+pub const RUST_ONLY: &[&str] = &["choose", "input", "into"];
 
 /// One string or several, as a key that takes a list does: `.writes("add.py")`, `.writes(["a.py", "b.py"])`.
 pub trait Strings {
@@ -54,12 +55,14 @@ impl<S: Into<String>> Strings for Vec<S> {
 pub(crate) fn head(w: &Workflow) -> &'static str {
     match w {
         Workflow::Ref(_) => "a named atom",
-        Workflow::Agent(_) => "agent",
+        Workflow::Task(_) => "task",
         Workflow::Script(_) => "script",
         Workflow::Gate(_) => "gate",
         Workflow::Condition(_) => "condition",
         Workflow::Exam(_) => "exam",
         Workflow::Skip(_) => "skip",
+        Workflow::Block(_) => "block",
+        Workflow::Direct(_) => "a Rust function",
         Workflow::Seq { .. } => "seq",
         Workflow::Until { .. } => "until",
         Workflow::When { .. } => "when",
@@ -105,57 +108,57 @@ macro_rules! atom_keys {
 
 atom_keys! {
     /// A condition that must hold before it runs (the condition language); one that does not ends the run.
-    precondition(c: &str) [Agent, Script, Gate, Condition, Exam] |a| a.precondition.push(Condition(c.into()));
+    precondition(c: impl Into<Condition>) [Task, Script, Gate, Condition, Exam] |a| a.precondition.push(c.into());
     /// A check that must hold after it: an evaluator's name, else a command met on exit 0.
-    postcondition(check: &str) [Agent, Script, Gate, Condition, Exam] |a| a.postcondition.push(Check::Command(check.into()));
+    postcondition(check: &str) [Task, Script, Gate, Condition, Exam] |a| a.postcondition.push(Check::Command(check.into()));
     /// What it must keep: conditions that stay met, ratchets, protected paths.
-    invariant(inv: Invariant) [Agent, Script, Gate, Condition, Exam] |a| a.invariant = Some(inv);
+    invariant(inv: Invariant) [Task, Script, Gate, Condition, Exam] |a| a.invariant = Some(inv);
     /// What it writes (globs): its write check fails it when it changes anything else.
-    writes(globs: impl Strings) [Agent, Script, Gate, Condition, Exam] |a| extend(&mut a.writes, globs);
+    writes(globs: impl Strings) [Task, Script, Gate, Condition, Exam] |a| extend(&mut a.writes, globs);
     /// The role it runs as (a name under `roles:`; default `worker`).
-    role(name: &str) [Agent] |a| a.role = Some(name.into());
+    role(name: &str) [Task] |a| a.role = Some(name.into());
     /// Its worker's agent, model and effort.
-    worker(role: Role) [Agent, Exam] |a| a.worker = Some(role);
+    worker(role: Role) [Task, Exam] |a| a.worker = Some(role);
     /// Its critic: `Critic::On(false)`, `Critic::On(true)` or a role.
-    critic(critic: Critic) [Agent, Exam] |a| a.critic = Some(critic);
+    critic(critic: Critic) [Task, Exam] |a| a.critic = Some(critic);
     /// The role's framing: a file in the workflow's folder (one word ending in `.md`), else the text itself.
-    role_prompt(prompt: &str) [Agent] |a| a.role_prompt = Some(prompt.into());
+    role_prompt(prompt: &str) [Task] |a| a.role_prompt = Some(prompt.into());
     /// The critic's rubric: `Review::On(true)` for the conventional file, or its path.
-    review(review: Review) [Agent] |a| a.review = Some(review);
+    review(review: Review) [Task] |a| a.review = Some(review);
     /// One more section of its brief.
-    sections(section: Section) [Agent] |a| a.sections.push(section);
+    sections(section: Section) [Task] |a| a.sections.push(section);
     /// What it may change, in words.
-    constraints(text: &str) [Agent, Script, Exam] |a| a.constraints = Some(text.into());
+    constraints(text: &str) [Task, Script, Exam] |a| a.constraints = Some(text.into());
     /// What a human tells it on every run.
-    note(text: &str) [Agent] |a| a.note = Some(text.into());
+    note(text: &str) [Task] |a| a.note = Some(text.into());
     /// Its worker's tools, by its agent's names.
-    tools(names: impl Strings) [Agent] |a| extend(&mut a.tools, names);
+    tools(names: impl Strings) [Task] |a| extend(&mut a.tools, names);
     /// A command that does the work by libraries before the agent.
-    first(command: &str) [Agent] |a| a.first = Some(command.into());
+    first(command: &str) [Task] |a| a.first = Some(command.into());
     /// How a session that failed for no fault of the work is tried again.
-    retry(retry: RetrySetting) [Agent, Exam] |a| a.retry = Some(retry);
+    retry(retry: RetrySetting) [Task, Exam] |a| a.retry = Some(retry);
     /// The longest one try may run.
-    timeout(d: std::time::Duration) [Agent, Exam] |a| a.timeout = Some(Dur(d.as_secs()));
+    timeout(d: std::time::Duration) [Task, Exam] |a| a.timeout = Some(Dur(d.as_secs()));
     /// Extra arguments of the agent CLI.
-    worker_args(args: impl Strings) [Agent] |a| extend(&mut a.worker_args, args);
+    worker_args(args: impl Strings) [Task] |a| extend(&mut a.worker_args, args);
     /// The forward state file.
-    state(path: &str) [Agent] |a| a.state = Some(path.into());
+    state(path: &str) [Task] |a| a.state = Some(path.into());
     /// Its work stages: nothing is evaluated or merged after it.
-    stage_only(on: bool) [Agent] |a| a.stage_only = on;
+    stage_only(on: bool) [Task] |a| a.stage_only = on;
     /// `Isolation::None`, `Sandbox` or `Container`.
-    isolation(tier: Isolation) [Agent] |a| a.isolation = Some(tier);
+    isolation(tier: Isolation) [Task] |a| a.isolation = Some(tier);
     /// The image of `Isolation::Container`.
-    image(image: &str) [Agent] |a| a.image = Some(image.into());
+    image(image: &str) [Task] |a| a.image = Some(image.into());
     /// Paths it may read but not write.
-    readonly(paths: impl Strings) [Agent] |a| a.readonly.extend(paths.strings());
+    readonly(paths: impl Strings) [Task] |a| a.readonly.extend(paths.strings());
     /// Paths taken back out of `readonly`.
-    writable(paths: impl Strings) [Agent] |a| a.writable.extend(paths.strings());
+    writable(paths: impl Strings) [Task] |a| a.writable.extend(paths.strings());
     /// Named write-deny lists or globs it may not change.
-    deny(globs: impl Strings) [Agent, Script, Gate, Exam] |a| a.deny.extend(globs.strings());
+    deny(globs: impl Strings) [Task, Script, Gate, Exam] |a| a.deny.extend(globs.strings());
     /// Held to the code-quality floor.
-    quality(on: bool) [Agent] |a| a.quality = on;
+    quality(on: bool) [Task] |a| a.quality = on;
     /// A command run when it fails.
-    on_fail(command: &str) [Agent] |a| a.on_fail = Some(command.into());
+    on_fail(command: &str) [Task] |a| a.on_fail = Some(command.into());
     /// The document the human reads before answering.
     doc(path: &str) [Gate] |a| a.doc = Some(path.into());
     /// A command that writes the document.
@@ -188,7 +191,7 @@ impl Workflow {
     /// Its id: what records, `--from` and a gate's `owner` name it by (default: its prompt's or script's file stem).
     pub fn id(mut self, id: &str) -> Workflow {
         *self.slot("id", |w| match w {
-            Workflow::Agent(a) => Some(&mut a.id),
+            Workflow::Task(a) => Some(&mut a.id),
             Workflow::Script(a) => Some(&mut a.id),
             Workflow::Gate(a) => Some(&mut a.id),
             Workflow::Condition(a) => Some(&mut a.id),
@@ -204,7 +207,7 @@ impl Workflow {
     /// What the views call it.
     pub fn name(mut self, name: &str) -> Workflow {
         *self.slot("name", |w| match w {
-            Workflow::Agent(a) => Some(&mut a.name),
+            Workflow::Task(a) => Some(&mut a.name),
             Workflow::Script(a) => Some(&mut a.name),
             Workflow::Gate(a) => Some(&mut a.name),
             Workflow::Condition(a) => Some(&mut a.name),
@@ -220,7 +223,7 @@ impl Workflow {
     /// What it reads (globs; none: everything). On the outermost workflow, what the workflow reads from outside it.
     pub fn reads(mut self, globs: impl Strings) -> Workflow {
         extend(self.slot("reads", |w| match w {
-            Workflow::Agent(a) => Some(&mut a.reads),
+            Workflow::Task(a) => Some(&mut a.reads),
             Workflow::Script(a) => Some(&mut a.reads),
             Workflow::Gate(a) => Some(&mut a.reads),
             Workflow::Condition(a) => Some(&mut a.reads),
@@ -246,7 +249,7 @@ impl Workflow {
     /// What the views show of it.
     pub fn meta(mut self, meta: serde_yaml::Value) -> Workflow {
         *self.slot("meta", |w| match w {
-            Workflow::Agent(a) => Some(&mut a.meta),
+            Workflow::Task(a) => Some(&mut a.meta),
             Workflow::Script(a) => Some(&mut a.meta),
             Workflow::Gate(a) => Some(&mut a.meta),
             Workflow::Condition(a) => Some(&mut a.meta),
@@ -258,10 +261,10 @@ impl Workflow {
         self
     }
 
-    /// The most times it runs: an agent's or an exam's rounds, an `until`'s repeats.
+    /// The most times it runs: an `until`'s repeats, else a task's or an exam's rounds.
     pub fn max(mut self, n: usize) -> Workflow {
         match &mut self {
-            Workflow::Agent(a) => a.max = Some(n),
+            Workflow::Task(a) => a.max = Some(n),
             Workflow::Exam(a) => a.max = Some(n),
             Workflow::Until { max, .. } => *max = Some(n as u32),
             other => doesnt_go("max", other),
@@ -269,13 +272,10 @@ impl Workflow {
         self
     }
 
-    /// Again until `condition` holds (the condition language: `tests AND readability >= 80`): this workflow inside an
-    /// `until`, bounded with `.max(n)`. On a `choice`, the condition a try must meet to be kept.
-    pub fn until(self, condition: &str) -> Workflow {
-        match self {
-            Workflow::Choice { items, .. } => Workflow::Choice { items, until: Some(Condition(condition.into())) },
-            body => super::until(condition, body),
-        }
+    /// This workflow again until `condition` holds (`tests & readability.at_least(80)`), bounded with `.max(n)`: any
+    /// workflow, as the file's `until:` on any node.
+    pub fn until(self, condition: impl Into<Condition>) -> Workflow {
+        Workflow::Until { condition: condition.into(), body: Box::new(self), max: None }
     }
 
     /// What a `when` runs when its condition does not hold.
@@ -288,9 +288,9 @@ impl Workflow {
     }
 
     /// The condition an `attempt` is kept on (instead of its being met).
-    pub fn keep_if(mut self, condition: &str) -> Workflow {
+    pub fn keep_if(mut self, condition: impl Into<Condition>) -> Workflow {
         match &mut self {
-            Workflow::Attempt { keep_if, .. } => *keep_if = Some(Condition(condition.into())),
+            Workflow::Attempt { keep_if, .. } => *keep_if = Some(condition.into()),
             other => doesnt_go("keep_if", other),
         }
         self
@@ -335,7 +335,7 @@ impl Workflow {
     /// The `before` and `after` command lists of an atom or a `seq` (`key` names the one asked for).
     fn commands(&mut self, key: &str) -> (&mut Vec<String>, &mut Vec<String>) {
         match self {
-            Workflow::Agent(a) => (&mut a.before, &mut a.after),
+            Workflow::Task(a) => (&mut a.before, &mut a.after),
             Workflow::Script(a) => (&mut a.before, &mut a.after),
             Workflow::Gate(a) => (&mut a.before, &mut a.after),
             Workflow::Condition(a) => (&mut a.before, &mut a.after),
@@ -380,10 +380,11 @@ mod tests {
     /// A key sets its field; a list key adds; `.until` wraps, and `.max` then bounds the `until`.
     #[test]
     fn keys_set_what_the_file_would_say() {
-        let w = agent("prompts/fix.md").writes("add.py").writes(["b.py"]).until("tests").max(3);
+        let tests = crate::core::model::Evaluator::native("tests", |_| crate::core::model::Evaluation::binary(true));
+        let w = task("prompts/fix.md").writes("add.py").writes(["b.py"]).until(tests).max(3);
         let Workflow::Until { condition, body, max } = w else { panic!("an until") };
         assert_eq!((condition.as_str(), max), ("tests", Some(3)));
-        let Workflow::Agent(a) = *body else { panic!("an agent") };
+        let Workflow::Task(a) = *body else { panic!("a task") };
         assert_eq!(a.writes.unwrap(), ["add.py", "b.py"]);
     }
 

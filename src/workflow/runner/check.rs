@@ -569,7 +569,7 @@ mod tests {
                         roles: { file: tools.yaml }\n\
                         deny: { inputs: [task.md] }\n\
                         repair: { prompt: prompts/tf.md, checks: [scripts/fix.sh], trust: [{ failed_in: verify, reenter: build }] }\n\
-                        workflow: { seq: [{ id: verify, name: Verify, seq: [{ agent: { id: build, name: Build, review: true, deny: [inputs, \"{{ legacy }}/**\"], postcondition: [scripts/check.sh] } }, { each: { file: plan.yaml }, id: units, name: Units, do: { script: { id: merge, name: Merge, run: \"scripts/merge.sh {{ item }} {{ item.scope }}\" } } }, { gate: { id: cp-build, name: OK, prepare: scripts/doc.sh, doc: a.md, question: \"{{ gate.cp-build }}: ok?\", owner: build } }] }] }\n";
+                        workflow: { seq: [{ id: verify, name: Verify, seq: [{ task: { id: build, name: Build, review: true, deny: [inputs, \"{{ legacy }}/**\"], postcondition: [scripts/check.sh] } }, { each: { file: plan.yaml }, id: units, name: Units, do: { script: { id: merge, name: Merge, run: \"scripts/merge.sh {{ item }} {{ item.scope }}\" } } }, { gate: { id: cp-build, name: OK, prepare: scripts/doc.sh, doc: a.md, question: \"{{ gate.cp-build }}: ok?\", owner: build } }] }] }\n";
 
     fn files() -> Vec<(&'static str, &'static str)> {
         vec![("prompts/build.md", "Do {{ legacy }} for {{ step.build }}. ${{ github.sha }}"), ("evaluators/build-review.md", "review"),

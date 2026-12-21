@@ -1,6 +1,6 @@
 //! The workflow file, one form (rework stage 2): run-level settings and `workflow:`, a TERM of the algebra — atoms
-//! (`agent`, `script`, `gate`, `condition`, `exam`, `skip`, or an atom's name) combined by `seq`, `until`, `when`,
-//! `choice`, `par`, `each` and `attempt`, each atom with its contract (precondition, postcondition, invariant, reads,
+//! (`task`, `script`, `gate`, `condition`, `exam`, `skip`, `block`, or an atom's name) combined by `seq`, `when`,
+//! `choice`, `par`, `each` and `attempt`, `until` on any of them, each atom with its contract (precondition, postcondition, invariant, reads,
 //! writes).
 //!
 //! The interpreter is a LOWERING onto the machinery rlt already has: a term of the loop shape (a top-level `until`
@@ -17,7 +17,7 @@ mod to_runner;
 #[cfg(test)]
 mod tests;
 
-pub use atoms::{AgentAtom, ConditionAtom, Contract, ExamAtom, GateAtom, Invariant, ScriptAtom, SkipAtom};
+pub use atoms::{TaskAtom, ConditionAtom, Contract, ExamAtom, GateAtom, Invariant, ScriptAtom, SkipAtom};
 pub use file::WorkflowFile;
 pub use import::{Import, Slots};
 pub use node::{Condition, Conditions, Workflow};
@@ -89,11 +89,13 @@ pub fn dotted(p: &serde_path_to_error::Path) -> String {
     }
 }
 
-/// Which engine runs `f`: the loop engine for a top-level `until` (or no term at all: a file of evaluators), the runner for
-/// a `seq` of phases (each a `seq` with an `id`, or an `import`), the Rust interpreter for every other term.
+/// Which engine runs `f`: the loop engine for a top-level `until` on a `seq` (or a name), the loop shape (or no term at
+/// all: a file of evaluators), the runner for a `seq` of phases (each a `seq` with an `id`, or an `import`), the Rust
+/// interpreter for every other term (an `until` on a task or a `choice` too).
 pub fn shape(f: &WorkflowFile) -> Type {
     match &f.workflow {
-        None | Some(Workflow::Until { .. }) => Type::Loop,
+        None => Type::Loop,
+        Some(Workflow::Until { body, .. }) if matches!(body.as_ref(), Workflow::Ref(_) | Workflow::Seq { .. }) => Type::Loop,
         Some(Workflow::Seq { items, .. }) if items.iter().all(is_phase) => Type::Runner,
         Some(_) => Type::Rust,
     }
@@ -111,7 +113,7 @@ pub fn shape_of_text(text: &str) -> Type {
     }
     let doc: Option<serde_yaml::Value> = serde_yaml::from_str(text).ok();
     match doc.as_ref().and_then(|d| d.get("workflow")) {
-        Some(serde_yaml::Value::Mapping(m)) if !m.contains_key("until") || m.contains_key("choice") => Type::Runner,
+        Some(serde_yaml::Value::Mapping(m)) if !(m.contains_key("until") && m.contains_key("seq")) => Type::Runner,
         Some(serde_yaml::Value::String(_)) => Type::Runner,
         _ => Type::Loop,
     }

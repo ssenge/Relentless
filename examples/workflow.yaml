@@ -69,8 +69,8 @@
 # a Vec of small structs, plus a ~30-line linear walk that calls the SAME session primitive
 # a Rust agent atom runs on.  ONE EXECUTION PRIMITIVE, TWO DRIVERS OVER IT.
 #
-# And an atom of a term is the SAME value in Rust and in a file — `agent("…").id("fix").worker(Role::agent("claude")
-# .model(..))` and `agent: { id: fix, worker: { agent: claude, model: .. } }` are one `Workflow`, every key a builder
+# And an atom of a term is the SAME value in Rust and in a file — `task("…").id("fix").worker(Role::agent("claude")
+# .model(..))` and `task: { id: fix, worker: { agent: claude, model: .. } }` are one `Workflow`, every key a builder
 # method of the same name (`tests/symmetry.rs`). That is why the two paths cannot drift: there is no second definition
 # of what an atom is.
 # ══════════════════════════════════════════════════════════════════════════════════════════════
@@ -212,7 +212,7 @@ evaluators:
 # ─────────────────────────────────────────────────────────────────────────────────────────────
 # workflow — THE TERM: a top-level `until` over a `seq` of atoms, walked top to bottom and wrapping forever
 # until the `until` holds or a ceiling. An entry is an atom's name, or
-#   { until: <condition>, max: <n>, do: <atom name> }   repeat it until the condition holds, at most max times
+#   { seq: [<atom name>], until: <condition>, max: <n> }   repeat it until the condition holds, at most max times
 #
 # CONDITIONS ARE UNQUOTED. YAML indicator characters only matter as the FIRST character of a plain
 # scalar, and no expression in this grammar can start with one — `(` is not an indicator, and there
@@ -280,14 +280,13 @@ notify:
 # decides it is done by RETURNING, so there is nothing to declare. Here the walk would otherwise never stop.
 workflow:
   until: tests_pass AND lint_clean AND load_ok AND p99_ok
-  do:
-    seq:
-      - { until: survey_good >= 85, max: 3, do: survey }
-      - { until: spec_sound, max: 2, do: spec }
-      - implement
-      - { until: tests_pass AND lint_clean, max: 8, do: fix }
-      - harden
-      - document
+  seq:
+    - { seq: [survey], until: survey_good >= 85, max: 3 }
+    - { seq: [spec], until: spec_sound, max: 2 }
+    - implement
+    - { seq: [fix], until: tests_pass AND lint_clean, max: 8 }
+    - harden
+    - document
 
 # ═════════════════════════════════════════════════════════════════════════════════════════════
 # THE HONEST GAP vs examples/workflow.rs — read this before choosing YAML
@@ -366,7 +365,7 @@ workflow:
 #     right default, not a missing feature.
 #     AND THE SECOND-ORDER COST, visible at `spec:` above: because there is exactly one `defaults:`,
 #     every atom that does not belong to its family has to ESCAPE it, and escaping needs an opt-out
-#     value (`model: ""`) rather than simply not opting in. Rust has no such problem — `agent(..)`
+#     value (`model: ""`) rather than simply not opting in. Rust has no such problem — `task(..)`
 #     starts from nothing and a family is a function it is opted INTO (`fn sandboxed(..) -> Workflow`) — so this whole class of
 #     bug (clear-a-default) does not exist on that path. That is a real difference, not a spelling.
 #

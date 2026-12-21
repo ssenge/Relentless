@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use super::atoms::{AgentAtom, Invariant};
+use super::atoms::{TaskAtom, Invariant};
 use super::node::Workflow;
 use crate::core::config::{ContextDir, EvaluatorOverride, Hooks, IsolationPolicy, Limits, Memory, NotifyCfg, SessionIsolation,
                           Summary, Watchdog};
@@ -32,7 +32,7 @@ pub struct WorkflowFile {
     pub defaults: AtomDefaults,
     /// named agent atoms: a term names one by its name
     #[serde(default)]
-    pub atoms: BTreeMap<String, AgentAtom>,
+    pub atoms: BTreeMap<String, TaskAtom>,
     /// what must keep holding over the whole run
     #[serde(default)]
     pub invariant: Invariant,

@@ -26,4 +26,4 @@ limits: { sessions: 6 }
 abort_if: "over_iterations OR consecutive_rollbacks >= 3 OR work_time >= 3600"
 workflow:
   until: "cc_max AND cog_p95 AND dup AND quality"
-  do: worker
+  seq: [worker]

@@ -12,11 +12,11 @@ use relentless::prelude::*;
 #[relentless::main]
 fn main() -> Outcome {
     let try_fix = || {
-        agent("Fix add.py so that `python3 add.py` prints 3 by adding the numbers. Change only add.py.")
+        task("Fix add.py so that `python3 add.py` prints 3 by adding the numbers. Change only add.py.")
             .id("fix").postcondition("tests").postcondition("no_literal")
     };
     match (try_fix() | try_fix() | try_fix()).run() {
-        Err(Fatal::Unmet(_)) => block("none of three tries passed: a human is needed"),
+        Err(Fatal::Unmet(_)) => block("none of three tries passed: a human is needed").run(),
         done => done,
     }
 }

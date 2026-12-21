@@ -80,7 +80,7 @@ fn met(w: &Workflow) -> bool {
 
 /// One worker session named `name`.
 fn work(name: &str) -> Workflow {
-    agent("do a chunk").id(name).worker(Role::agent("claude").model("fake"))
+    task("do a chunk").id(name).worker(Role::agent("claude").model("fake"))
 }
 
 /// The workers' files on `main`.
@@ -111,9 +111,9 @@ fn a_seq_runs_in_order_and_its_first_unmet_item_ends_it() {
 fn when_runs_its_body_or_its_otherwise_by_the_condition() {
     let d = project();
     let _rlt = open(d.path());
-    assert!(met(&when("yes", mark("then", true)).otherwise(mark("else", true))));
-    assert!(met(&when("no", mark("then", true)).otherwise(mark("else", true))));
-    assert!(met(&when("no AND yes", mark("never", false))), "no body to run is met");
+    assert!(met(&when(evaluator("yes"), mark("then", true)).otherwise(mark("else", true))));
+    assert!(met(&when(evaluator("no"), mark("then", true)).otherwise(mark("else", true))));
+    assert!(met(&when(evaluator("no") & evaluator("yes"), mark("never", false))), "no body to run is met");
     assert_eq!(log(d.path()), ["then", "else"]);
 }
 
@@ -124,9 +124,9 @@ fn until_stops_when_its_condition_holds_and_keeps_to_its_max() {
     let dir = d.path().to_path_buf();
     let done = Evaluator::native("done", move |_| Evaluation::binary(log(&dir).len() >= 3));
     let _rlt = Relentless::open(d.path()).unwrap().evaluators([done]).enter();
-    assert!(!met(&mark("count", true).until("done").max(2)));
+    assert!(!met(&mark("count", true).until(evaluator("done")).max(2)));
     assert_eq!(log(d.path()).len(), 2);
-    assert!(met(&until("done", mark("count", true)).max(5)));
+    assert!(met(&mark("count", true).until(evaluator("done")).max(5)));
     assert_eq!(log(d.path()).len(), 3, "it stops as soon as the condition holds");
 }
 
@@ -145,7 +145,7 @@ fn a_choice_keeps_the_first_passing_try_and_rolls_back_the_others() {
 fn an_attempt_whose_keep_if_does_not_hold_is_rolled_back() {
     let d = project();
     let _rlt = open(d.path());
-    assert!(!met(&attempt(work("try")).keep_if("no")));
+    assert!(!met(&attempt(work("try")).keep_if(evaluator("no"))));
     assert_eq!(on_main(d.path()), 0);
     assert!(met(&attempt(work("keep"))));
     assert_eq!(on_main(d.path()), 1);
@@ -177,7 +177,7 @@ fn par_runs_its_items_in_forks_and_merges_them_in_order() {
 fn an_abort_ends_the_whole_term_as_an_err() {
     let d = project();
     let _rlt = open(d.path());
-    let err = (mark("a", true) >> mark("guarded", true).precondition("no") >> mark("b", true)).run().unwrap_err();
+    let err = (mark("a", true) >> mark("guarded", true).precondition(evaluator("no")) >> mark("b", true)).run().unwrap_err();
     assert!(err.to_string().contains("precondition `no`"), "{err}");
     assert_eq!(log(d.path()), ["a"]);
 }
@@ -211,9 +211,9 @@ fn check_reads_a_term_with_the_runs_names() {
     let d = project();
     let _rlt = open(d.path());
     let term = seq([script("plan").writes("plan.md"), script("build").reads("plan.md").writes("build.log"),
-                    until("yes AND ghost", script("make").writes("made.txt")).max(2), script("ship").reads("task.md").writes("ship.log")])
+                    script("make").writes("made.txt").until(evaluator("yes") & evaluator("ghost")).max(2), script("ship").reads("task.md").writes("ship.log")])
         .reads("README");
     let found: Vec<(bool, String)> = term.check().unwrap().into_iter().map(|f| (f.is_error(), f.problem.path)).collect();
-    assert_eq!(found, [(true, "workflow.seq[2].until".to_string()), (true, "workflow.seq[3].script.reads[0]".to_string())]);
+    assert_eq!(found, [(true, "workflow.seq[2].script.until".to_string()), (true, "workflow.seq[3].script.reads[0]".to_string())]);
     assert!(script("ship").reads("task.md").check().unwrap().is_empty(), "an atom's own reads are what it takes from outside");
 }

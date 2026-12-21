@@ -66,7 +66,7 @@ fn project(root: &Path, img: &str) -> PathBuf {
              defaults: {{ isolation: container, image: \"{img}\" }}\n\
              atoms: {{ worker: {{}} }}\n\
              abort_if: over_iterations\n\
-             workflow: {{ until: hello AND notes, do: {{ seq: [worker] }} }}\n\
+             workflow: {{ seq: [worker], until: hello AND notes }}\n\
              summary: {{ enabled: false }}\n\
              evaluators: {{ notes: {{ inline: true }} }}\n"
         ),

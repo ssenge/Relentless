@@ -410,7 +410,7 @@ mod tests {
              summary: { enabled: false }\n\
              atoms: { work: {} }\n\
              limits: { cost: 5.0 }\n\
-             workflow: { until: all_goals, do: { seq: [work] } }\n",
+             workflow: { seq: [work], until: all_goals }\n",
         );
         let err = check(&cfg, &[script_evaluator("g")], Path::new(".")).unwrap_err().to_string();
         assert!(err.contains("limits.cost"), "must name the offending key:\n{err}");
@@ -428,7 +428,7 @@ mod tests {
              summary: { enabled: false }\n\
              atoms: { work: {} }\n\
              limits: { cost: 5.0 }\n\
-             workflow: { until: all_goals, do: { seq: [work] } }\n",
+             workflow: { seq: [work], until: all_goals }\n",
         );
         check(&cfg, &[script_evaluator("g")], Path::new("."))
             .expect("copilot self-caps (--max-ai-credits), so an inert dollar guard only warns");
@@ -443,7 +443,7 @@ mod tests {
              defaults: {{ isolation: \"{iso}\" }}\n\
              summary: {{ enabled: false }}\n\
              atoms: {{ work: {{}} }}\n\
-             workflow: {{ until: all_goals, do: {{ seq: [work] }} }}\n"));
+             workflow: {{ seq: [work], until: all_goals }}\n"));
         let err = check(&yaml("sandbox"), &[script_evaluator("g")], Path::new(".")).unwrap_err().to_string();
         assert!(err.contains("opencode") && err.contains("shared background server"), "{err}");
         assert!(err.contains("isolation: sandbox"), "must name the tier:\n{err}");
@@ -460,7 +460,7 @@ mod tests {
             "roles: { worker: { agent: copilot, model: auto, effort: high }, ruler: { agent: claude } }\n\
              summary: { enabled: false }\n\
              atoms: { work: {} }\n\
-             workflow: { until: all_goals, do: { seq: [work] } }\n",
+             workflow: { seq: [work], until: all_goals }\n",
         );
         let err = check(&bad, &[script_evaluator("g")], Path::new(".")).unwrap_err().to_string();
         assert!(err.contains("model: auto"), "must name the offending pair:\n{err}");
@@ -471,7 +471,7 @@ mod tests {
             "roles: { worker: { agent: copilot, model: auto, effort: \"\" }, ruler: { agent: claude } }\n\
              summary: { enabled: false }\n\
              atoms: { work: {} }\n\
-             workflow: { until: all_goals, do: { seq: [work] } }\n",
+             workflow: { seq: [work], until: all_goals }\n",
         );
         check(&auto_no_effort, &[script_evaluator("g")], Path::new(".")).expect("`auto` with no effort is the default, and works");
 
@@ -479,7 +479,7 @@ mod tests {
             "roles: { worker: { agent: copilot, model: claude-sonnet-4.5, effort: high }, ruler: { agent: claude } }\n\
              summary: { enabled: false }\n\
              atoms: { work: {} }\n\
-             workflow: { until: all_goals, do: { seq: [work] } }\n",
+             workflow: { seq: [work], until: all_goals }\n",
         );
         check(&named_model_with_effort, &[script_evaluator("g")], Path::new(".")).expect("a concrete model may carry an effort");
     }
@@ -494,7 +494,7 @@ mod tests {
             "roles: { worker: { agent: codex }, ruler: { agent: claude } }\n\
              summary: { enabled: true }\n\
              atoms: { work: {} }\n\
-             workflow: { until: all_goals, do: { seq: [work] } }\n",
+             workflow: { seq: [work], until: all_goals }\n",
         );
         check(&cfg, &[llm_evaluator("rubric")], Path::new(".")).expect("the ruler (claude) hosts the one-shot; the codex worker is irrelevant");
     }
@@ -507,7 +507,7 @@ mod tests {
              summary: { enabled: true }\n\
              atoms: { work: {} }\n\
              limits: { cost: 5.0, tokens: 10 }\n\
-             workflow: { until: all_goals, do: { seq: [work] } }\n",
+             workflow: { seq: [work], until: all_goals }\n",
         );
         check(&cfg, &[llm_evaluator("rubric"), script_evaluator("build")], Path::new(".")).expect("claude does it all");
     }
@@ -519,7 +519,7 @@ mod tests {
             "roles: { worker: { agent: codex }, ruler: { agent: claude } }\n\
              summary: { enabled: false }\n\
              atoms: { work: {} }\n\
-             workflow: { until: all_goals, do: { seq: [work] } }\n",
+             workflow: { seq: [work], until: all_goals }\n",
         );
         check(&cfg, &[script_evaluator("g")], Path::new(".")).expect("nothing demanded, nothing refused");
     }
@@ -534,7 +534,7 @@ mod tests {
              summary: { enabled: false }\n\
              atoms: { plan: {}, build: { role: build } }\n\
              limits: { cost: 5.0 }\n\
-             workflow: { until: all_goals, do: { seq: [plan, build] } }\n",
+             workflow: { seq: [plan, build], until: all_goals }\n",
         );
         let err = check(&cfg, &[script_evaluator("g")], Path::new(".")).unwrap_err().to_string();
         assert!(err.contains("build"), "must name the codex STEP:\n{err}");
@@ -555,7 +555,7 @@ mod tests {
              summary: { enabled: false }\n\
              atoms: { b: { role: b }, c: { role: c } }\n\
              limits: { cost: 1.0 }\n\
-             workflow: { until: all_goals, do: { seq: [b] } }\n",
+             workflow: { seq: [b], until: all_goals }\n",
         );
         // b: codex, no dollar reporting, no self-cap → at the limits key; c: copilot auto+effort → at its effort.
         assert_eq!(problem_paths(&cfg), ["limits.cost", "roles.c.effort"]);
@@ -565,11 +565,11 @@ mod tests {
              summary: { enabled: false }\n\
              atoms: { w: {} }\n\
              abort_if: over_cost\n\
-             workflow: { until: all_goals, do: { seq: [w] } }\n",
+             workflow: { seq: [w], until: all_goals }\n",
         );
         assert_eq!(problem_paths(&cfg), ["abort_if"], "no limit set → the expression naming the guard");
         assert_eq!(guard_at(&cfg, false, "cost", "over_cost"), "abort_if");
-        let cfg = cfg_yaml("workflow: { until: over_cost, do: { seq: [] } }\n");
+        let cfg = cfg_yaml("workflow: { seq: [], until: over_cost }\n");
         assert_eq!(guard_at(&cfg, false, "cost", "over_cost"), "workflow.until");
     }
 

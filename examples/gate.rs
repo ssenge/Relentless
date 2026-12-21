@@ -11,7 +11,7 @@
 //!   take over   `gate(q).run()?`             — after the agent's rounds are spent; what it did was kept already
 //!   authorize   `gate(q).run()?`             — the prod deploy: met on "yes", a "no" ends the program
 //!   intervene   (nothing)                    — `rlt send inject|budget|pause|stop`
-//!   + `block(reason)?`: wait for an operator's `rlt send resume`; `rlt.ask(..)`: page a human, keep running.
+//!   + `block(reason).run()`: end the run blocked, with the reason; `rlt.ask(..)`: page a human, keep running.
 //!
 //! NARRATIVE: ship a billing service to production. Half the work is code; the other half is a human with a credit
 //! card, a DNS console and an opinion.
@@ -33,13 +33,13 @@ fn main() -> Outcome {
 
 /// An atom that builds: sandboxed, its tests and evaluators read-only.
 fn build(name: &str, prompt: &str) -> Workflow {
-    agent(prompt).id(name).isolation(Isolation::Sandbox).readonly(["tests/", "rlt/evaluators/"])
+    task(prompt).id(name).isolation(Isolation::Sandbox).readonly(["tests/", "rlt/evaluators/"])
 }
 
 fn drive(rlt: &Relentless) -> Outcome {
     let migrate = build("migrate", "Write and run the schema migration. Commit when green.");
     let implement = build("implement", "Implement charge + refund against the spec. Commit when green.");
-    let deploy = agent("Run ./deploy.sh against the configured environment. Do NOT change infra by hand.").id("deploy");
+    let deploy = task("Run ./deploy.sh against the configured environment. Do NOT change infra by hand.").id("deploy");
     // by name: rlt/evaluators/<name>.sh. ⚠ `progressing` is met when GOOD: a met evaluator that turns unmet is a
     // regression, so a met-when-bad detector (`stalled`) is negated before a program uses it.
     let (tests, lint, migrated, progressing) = (evaluator("tests_pass"), evaluator("lint_clean"), evaluator("migrated"),
@@ -75,7 +75,7 @@ fn drive(rlt: &Relentless) -> Outcome {
     }
 
     // TAKE OVER: three rounds of the agent, then a human; each round was an attempt of its own, so what it did is kept
-    if let Err(Fatal::Unmet(_)) = until("migrated", migrate).max(3).run() {
+    if let Err(Fatal::Unmet(_)) = migrate.until(evaluator("migrated")).max(3).run() {
         while !migrated.met()? {
             gate("3 rounds, migration still red. Take it over and confirm when done?").run()?;
         }
@@ -104,7 +104,7 @@ fn drive(rlt: &Relentless) -> Outcome {
     if tests.met()? && evaluator("smoke_prod").met()? {
         return gate("Prod smoke is green. Sign off on the release?").run();
     }
-    block("prod smoke did not pass — the release is staged, not live")
+    block("prod smoke did not pass — the release is staged, not live").run()
 }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -113,7 +113,7 @@ fn drive(rlt: &Relentless) -> Outcome {
 //   gate(q).run()            -> Outcome            met on "yes"; blocks until answered
 //   gate(q).choose(&opts)    -> Outcome<usize>     blocks; closed answer set, validated by `rlt answer`
 //   gate(q).input()          -> Outcome<String>    blocks; open set — pair it with an evaluator
-//   block(reason)            -> Outcome            blocks until `rlt send resume`
+//   block(reason).run()      -> Outcome            ends the run blocked (exit 3), the reason in its report
 //
 //   Limits { .., wall_time, work_time }   SECONDS. `work_time` excludes human wait — the thing that makes an
 //                                         indefinite block survivable.

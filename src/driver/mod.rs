@@ -9,7 +9,7 @@
 //! that lands it, and leaves the call to the operator.
 //!
 //! [`Atom`] is the session an agent atom runs, lowered from it (as the runner lowers a term to its `Node`s): what
-//! `agent(..)` says, filled with the run's defaults. `Evaluator` and `Evaluation` are the shipped [`crate::core::model`]
+//! `task(..)` says, filled with the run's defaults. `Evaluator` and `Evaluation` are the shipped [`crate::core::model`]
 //! types, one definition of an evaluator whichever path built it.
 
 pub mod current;

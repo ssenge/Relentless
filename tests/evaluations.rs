@@ -78,7 +78,7 @@ fn read_rows(dir: &Path) -> Vec<serde_json::Value> {
 fn base_config() -> &'static str {
     "roles: { worker: { agent: claude, model: fake } }\n\
      atoms: { worker: {} }\n\
-     workflow: { until: feature, do: { seq: [worker] } }\n\
+     workflow: { seq: [worker], until: feature }\n\
      summary: { enabled: false }\n\
      memory: { enabled: false }\n"
 }
@@ -223,7 +223,7 @@ exit 0
         "roles: { worker: { agent: claude, model: fake } }\n\
          atoms: { worker: {} }\n\
          invariant: { conditions: [build_ok] }\n\
-         workflow: { until: feature, do: { seq: [worker] } }\n\
+         workflow: { seq: [worker], until: feature }\n\
          summary: { enabled: false }\n\
          memory: { enabled: false }\n",
     );

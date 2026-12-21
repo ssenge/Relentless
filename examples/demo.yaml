@@ -1,0 +1,12 @@
+# The demo of demo.rs as a YAML workflow: an agent fixes add.py until the tests pass and it reads well, then a human
+# approves; if the fix does not get there, the run stops with a reason. Same words as in Rust: `task` with `prompt`,
+# `until`, `max`; `choice` (Rust `|`, "or else"); `block`; `gate`. Prompts and evaluators are in demo/, the folder of
+# this file's name; `tests` and `readability` are found there by convention (a path works too).
+#   rlt check examples/demo.yaml
+#   rlt run   examples/demo.yaml <project>
+workflow:
+  seq:
+  - choice:
+    - task: { prompt: prompts/fix.md, until: "tests AND readability >= 80", max: 3 }
+    - block: "the fix did not reach the bar in three rounds"
+  - gate: { question: "Approve the change to add.py?" }

@@ -150,7 +150,7 @@ mod tests {
     fn a_clean_document_has_no_unknown_keys() {
         let doc = "roles: { worker: { agent: claude } }\ndefaults: { isolation: sandbox }\nevaluators: { t: { timeout: 9 } }\n\
                    atoms: { w: { readonly: [a] } }\nlimits: { cost: 1.0 }\n\
-                   workflow: { until: t, do: { seq: [w, { until: t, max: 2, do: w }, { agent: { postcondition: [x, { run: y }] } }] } }\n";
+                   workflow: { seq: [w, { seq: [w], until: t, max: 2 }, { task: { postcondition: [x, { run: y }] } }], until: t }\n";
         assert!(paths(doc).is_empty(), "{:?}", paths(doc));
     }
 
@@ -159,7 +159,7 @@ mod tests {
     #[test]
     fn every_unknown_key_is_found_with_its_path() {
         let doc = "bogus: 1\ndefaults: { agnet: claude }\natoms: { w: { evaluator_model: x } }\n\
-                   workflow: { until: t, do: { seq: [w, { until: t, max: 2, do: w, tims: 2 }] } }\n\
+                   workflow: { seq: [w, { seq: [w], until: t, max: 2, tims: 2 }], until: t }\n\
                    notify: { cmd: [], every: 1 }\nlimits: { wall_hours: 8 }\n";
         assert_eq!(
             paths(doc),
@@ -167,7 +167,7 @@ mod tests {
                 "bogus",
                 "defaults.agnet",
                 "atoms.w.evaluator_model",
-                "workflow.do.seq[1].tims",
+                "workflow.seq[1].tims",
                 "notify.every",
                 "limits.wall_hours"
             ]
@@ -186,7 +186,7 @@ mod tests {
     /// A value of the wrong SHAPE is serde's to report; the walker must not invent key errors for it.
     #[test]
     fn a_wrongly_shaped_value_is_not_descended() {
-        assert!(paths("defaults: \"claude\"\nlimits: [1]\nworkflow: { until: t, do: [w] }\n").is_empty());
+        assert!(paths("defaults: \"claude\"\nlimits: [1]\nworkflow: { seq: w, until: t }\n").is_empty());
     }
 
     #[test]

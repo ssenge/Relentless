@@ -14,7 +14,7 @@ use crate::workflow::term::{Condition, Workflow};
 pub(super) fn rebase(w: &mut Workflow, dir: &Path) {
     let r = Rebase(dir);
     match w {
-        Workflow::Agent(a) => {
+        Workflow::Task(a) => {
             for f in [&mut a.prompt, &mut a.role_prompt] {
                 if f.as_deref().is_some_and(crate::core::prompts::is_file) {
                     r.file_opt(f);

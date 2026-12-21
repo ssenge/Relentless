@@ -9,9 +9,9 @@ use relentless::prelude::*;
 
 #[relentless::main]
 fn main() -> Outcome {
-    let fix = agent("Fix add.py so that `python3 add.py` prints 3. Change only add.py.").id("fix");
-    match fix.until("tests").max(5).run() {
-        Err(Fatal::Unmet(_)) => block("add.py is still wrong after five rounds: a human is needed"),
+    let fix = task("Fix add.py so that `python3 add.py` prints 3. Change only add.py.").id("fix");
+    match fix.until(evaluator("tests")).max(5).run() {
+        Err(Fatal::Unmet(_)) => block("add.py is still wrong after five rounds: a human is needed").run(),
         done => done,
     }
 }

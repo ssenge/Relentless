@@ -1214,13 +1214,13 @@ fn a_gate_call_blocks_until_an_answer_arrives_on_the_bus_and_returns_it() {
     h.join().unwrap();
 }
 
-/// A `no` is a legitimate answer, not an error of the run: the gate is not met, and the run goes on.
+/// A `no` is a legitimate answer, not an error of the run: the run ends blocked, saying which question was answered no.
 #[test]
-fn a_denial_leaves_the_gate_unmet_rather_than_failing_the_run() {
+fn a_denial_blocks_the_run_rather_than_failing_it() {
     let tmp = project();
     let _rlt = Relentless::open(tmp.path()).unwrap().enter();
     let h = answer_from_outside(tmp.path(), "bool", "no");
-    assert!(matches!(gate("deploy to prod?").run(), Err(Fatal::Unmet(_))));
+    assert!(matches!(gate("deploy to prod?").run(), Err(Fatal::Blocked(why)) if why.contains("deploy to prod?")));
     h.join().unwrap();
 }
 

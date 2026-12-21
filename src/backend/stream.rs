@@ -168,7 +168,7 @@ fn tool_label(block: &Value) -> String {
         "NotebookEdit" => format!("edit {}", get("notebook_path").unwrap_or_else(|| "?".into())),
         "Grep" => format!("grep {}", truncate(&get("pattern").unwrap_or_default(), 60)),
         "Glob" => format!("glob {}", truncate(&get("pattern").unwrap_or_default(), 60)),
-        "Task" | "Agent" => format!("agent: {}", truncate(&get("description").unwrap_or_default(), 80)),
+        "Task" | "Agent" => format!("task: {}", truncate(&get("description").unwrap_or_default(), 80)),
         n if n.starts_with("mcp__") => {
             // bare tool name, no args: mcp__plugin__tool -> tool
             n.rsplit("__").next().unwrap_or(n).to_string()

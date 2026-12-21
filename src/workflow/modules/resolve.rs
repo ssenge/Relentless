@@ -7,7 +7,7 @@ use super::rebase::rebase;
 use super::{Export, Module, Modules};
 use crate::problem::Problem;
 use crate::workflow::runner::format::Check;
-use crate::workflow::term::{AgentAtom, Import, Workflow};
+use crate::workflow::term::{TaskAtom, Import, Workflow};
 
 impl Modules {
     /// Every `import` of `w` (rooted at `at`, a term of the top-level workflow) resolved in place; why one can't be.
@@ -38,7 +38,7 @@ impl Modules {
             return;
         }
         for (key, child) in w.children_mut() {
-            self.resolve_in(child, &format!("{at}.{key}"), declared, stack, p);
+            self.resolve_in(child, &crate::workflow::term::node::path(at, &key), declared, stack, p);
         }
     }
 
@@ -99,10 +99,10 @@ fn from_file(m: &Module, file: &str, atom: Option<&str>) -> Result<Workflow, Str
 }
 
 /// Each name of an atom in `w` replaced by the atom (its id its name); the name none of `atoms` has, if one.
-fn inline(w: &mut Workflow, atoms: &std::collections::BTreeMap<String, AgentAtom>) -> Result<(), String> {
+fn inline(w: &mut Workflow, atoms: &std::collections::BTreeMap<String, TaskAtom>) -> Result<(), String> {
     if let Workflow::Ref(name) = w {
         let a = atoms.get(name.as_str()).ok_or_else(|| name.clone())?;
-        *w = Workflow::Agent(Box::new(AgentAtom { id: Some(name.clone()), ..a.clone() }));
+        *w = Workflow::named_atom(&TaskAtom { id: Some(name.clone()), ..a.clone() });
         return Ok(());
     }
     for (_, child) in w.children_mut() {
@@ -114,7 +114,7 @@ fn inline(w: &mut Workflow, atoms: &std::collections::BTreeMap<String, AgentAtom
 /// The postcondition of an atom; none for a combinator (whose slot is checked after it as a whole).
 fn postcondition_of(w: &mut Workflow) -> Option<&mut Vec<Check>> {
     Some(match w {
-        Workflow::Agent(a) => &mut a.postcondition,
+        Workflow::Task(a) => &mut a.postcondition,
         Workflow::Script(a) => &mut a.postcondition,
         Workflow::Gate(a) => &mut a.postcondition,
         Workflow::Condition(a) => &mut a.postcondition,

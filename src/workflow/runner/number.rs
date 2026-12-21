@@ -129,7 +129,7 @@ mod tests {
     use super::*;
 
     fn process() -> Program {
-        Program::parse("workflow: { seq: [{ id: one, name: One, seq: [{ condition: { id: a, name: Alpha } }, { script: { id: b, name: Beta, run: x } }, { gate: { id: cp-b, name: B approved, prepare: p, doc: d.md, question: q } }] }, { id: two, name: Two, seq: [{ each: { file: plan.yaml }, id: units, name: Units, do: { seq: [{ agent: { id: build, name: Build } }, { script: { id: merge, name: Merge, run: m } }] } }, { skip: { id: later, name: Later } }, { gate: { id: cp-later, name: Later approved, prepare: p, doc: d2.md, question: q } }] }] }\n").unwrap()
+        Program::parse("workflow: { seq: [{ id: one, name: One, seq: [{ condition: { id: a, name: Alpha } }, { script: { id: b, name: Beta, run: x } }, { gate: { id: cp-b, name: B approved, prepare: p, doc: d.md, question: q } }] }, { id: two, name: Two, seq: [{ each: { file: plan.yaml }, id: units, name: Units, do: { seq: [{ task: { id: build, name: Build } }, { script: { id: merge, name: Merge, run: m } }] } }, { skip: { id: later, name: Later } }, { gate: { id: cp-later, name: Later approved, prepare: p, doc: d2.md, question: q } }] }] }\n").unwrap()
     }
 
     /// Phases and atoms count from 1; an `each` takes no number and its children count in its place; gates

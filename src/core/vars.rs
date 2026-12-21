@@ -120,9 +120,9 @@ mod tests {
         std::fs::write(dir.path().join("r.md"), "---\ninputs: [\"{{ legacy }}/a.txt\"]\n---\nEvaluator {{ legacy }}.\n").unwrap();
         set(vars());
         let step = crate::driver::Atom::new("w").prompt_file(dir.path().join("w.md").display().to_string());
-        assert_eq!(crate::workflow::task(&step).unwrap(), "change new/ only\n");
+        assert_eq!(crate::workflow::prompt_of(&step).unwrap(), "change new/ only\n");
         let bad = crate::driver::Atom::new("b").prompt_file(dir.path().join("bad.md").display().to_string());
-        assert!(crate::workflow::task(&bad).unwrap_err().to_string().contains("unknown variable `{{ nowhere }}`"));
+        assert!(crate::workflow::prompt_of(&bad).unwrap_err().to_string().contains("unknown variable `{{ nowhere }}`"));
         let crate::core::model::EvaluatorKind::Llm { inputs, .. } = crate::core::evaluators::kind_for(&dir.path().join("r.md"))
         else { panic!("an .md is an rubric evaluator") };
         assert_eq!(inputs, ["old/a.txt"]);

@@ -57,7 +57,7 @@ workflow:
     seq:
     - { condition: { id: fetch, name: Fetch, meta: { desc: "Gets the sources", done: "the sources are there" } } }
     - { script: { id: sources, name: Sources, run: scripts/sources.sh, meta: { desc: "Lists them", done: "sources.md names each" } } }
-    - agent:
+    - task:
         id: survey
         name: Survey
         review: true
@@ -74,7 +74,7 @@ workflow:
       each: { file: plan.yaml, list: order }
       do:
         seq:
-        - agent:
+        - task:
             id: construct
             name: Construct
             prompt: prompts/construct.md
@@ -88,7 +88,7 @@ workflow:
   - id: ship
     name: Ship
     seq:
-    - { agent: { id: package, name: Package, postcondition: [evaluators/package.sh], max: 1, on_fail: scripts/cleanup.sh } }
+    - { task: { id: package, name: Package, postcondition: [evaluators/package.sh], max: 1, on_fail: scripts/cleanup.sh } }
     - exam:
         id: docs-exam
         name: Docs exam

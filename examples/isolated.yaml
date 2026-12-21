@@ -37,4 +37,4 @@ limits: { sessions: 20 }
 abort_if: "over_iterations OR consecutive_rollbacks >= 3"
 workflow:
   until: "tests_pass"
-  do: worker
+  seq: [worker]

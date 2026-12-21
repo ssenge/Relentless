@@ -109,7 +109,7 @@ invariant:
   conditions: [vulns]
 workflow:
   until: "worked AND cc_max AND clones AND quality"
-  do: worker
+  seq: [worker]
 summary: { enabled: false }
 isolation_policy: { network: { allow: ["api.anthropic.com"] } }
 EOF

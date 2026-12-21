@@ -131,11 +131,13 @@ impl Relentless {
             Workflow::Seq { head, items } => self.term_seq(head, items),
             Workflow::Until { condition, body, max } => self.term_until(condition, body, *max),
             Workflow::When { condition, body, otherwise } => self.term_when(condition, body, otherwise.as_deref()),
-            Workflow::Choice { items, until } => self.spanning(|r| r.term_choice(items, until.as_ref())),
+            Workflow::Choice { items } => self.spanning(|r| r.term_choice(items)),
             Workflow::Attempt { body, keep_if } => self.spanning(|r| r.term_attempt(body, keep_if.as_ref())),
             Workflow::Par { lanes, items, .. } => self.term_par(lanes.as_ref(), items.iter().map(|i| (BTreeMap::new(), i)).collect()),
             Workflow::Each { lanes, items_source, body, .. } => self.term_each(lanes.as_ref(), items_source, body),
             Workflow::Import(imp) => self.term_import(imp),
+            Workflow::Block(reason) => Err(Fatal::Blocked(reason.clone())),
+            Workflow::Direct(f) => direct(f),
             atom => self.term_atom(atom),
         }
     }
@@ -194,12 +196,12 @@ impl Relentless {
         }
     }
 
-    /// The items in order, each an attempt of its own: the first that is met (and meets `until`, if given) and is kept
-    /// ends it; a try that is not met is rolled back and the next one starts from what the run kept.
-    fn term_choice(&self, items: &[Workflow], until: Option<&Condition>) -> Result<bool, Fatal> {
+    /// The items in order, each an attempt of its own: the first that is met and is kept ends it; a try that is not met is
+    /// rolled back and the next one starts from what the run kept.
+    fn term_choice(&self, items: &[Workflow]) -> Result<bool, Fatal> {
         self.settle()?;
         for item in items {
-            let met = self.run_term(item)? && until.map_or(Ok(true), |c| self.holds(c.as_str(), Ask::Evaluate))?;
+            let met = self.run_term(item)?;
             if !met {
                 self.rollback()?;
             } else if kept(self.attempt()?) {
@@ -335,26 +337,37 @@ impl Relentless {
         }
     }
 
-    /// The evaluator named `name`: one the run declares ([`Relentless::evaluators`]), else its file in the workflow's folder
-    /// (`evaluators/<name>.sh` or `.md`), else in the project's `rlt/evaluators/`.
+    /// The evaluator named `name`: one the run declares ([`Relentless::evaluators`]), else its file ([`file_evaluator`]).
     pub(crate) fn named_evaluator(&self, name: &str) -> Result<Evaluator, Fatal> {
         if let Some(e) = self.named.evaluators.get(name) {
             return Ok(e.clone());
         }
-        // an evaluator file named by its absolute path (a module's, rebased to its folder), named after its stem
-        let path = std::path::Path::new(name);
-        if path.is_absolute() && path.is_file() {
-            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(name);
-            return Ok(match crate::core::evaluators::kind_for(path) {
-                crate::core::model::EvaluatorKind::Llm { path, .. } => Evaluator::rubric(stem, path),
-                _ => Evaluator::script(stem, path),
-            });
-        }
-        match crate::core::evaluators::resolve(name, &self.base(), &self.dir).map_err(Fatal::Other)? {
-            crate::core::model::EvaluatorKind::Llm { path, .. } => Ok(Evaluator::rubric(name, path)),
-            crate::core::model::EvaluatorKind::Script { path } => Ok(Evaluator::script(name, path)),
-            _ => Err(Fatal::from_message(format!("evaluator `{name}`: a file is a script or a rubric"))),
-        }
+        file_evaluator(name, &self.base(), &self.dir)
+    }
+}
+
+/// The evaluator `name` from its file: a path in the workflow's folder `base` (one with a `/` or an extension, or an
+/// absolute one: a module's, rebased to its folder, named after its stem), else `evaluators/<name>.sh` or `.md` in `base`,
+/// else in the `project`'s `rlt/evaluators/`.
+pub(crate) fn file_evaluator(name: &str, base: &std::path::Path, project: &std::path::Path) -> Result<Evaluator, Fatal> {
+    let path = std::path::Path::new(name);
+    let shown = if path.is_absolute() { path.file_stem().and_then(|s| s.to_str()).unwrap_or(name) } else { name };
+    match crate::core::evaluators::resolve_any(name, base, project).map_err(Fatal::Other)? {
+        crate::core::model::EvaluatorKind::Llm { path, .. } => Ok(Evaluator::rubric(shown, path)),
+        crate::core::model::EvaluatorKind::Script { path } => Ok(Evaluator::script(shown, path)),
+        _ => Err(Fatal::from_message(format!("evaluator `{name}`: a file is a script or a rubric"))),
+    }
+}
+
+/// A direct-style function in a term's place, run as it is on the run made current: met when it returns `Ok`, not met
+/// when it was not met; any other ending ends the term.
+fn direct(f: &crate::workflow::term::node::Direct) -> Result<bool, Fatal> {
+    // shortcut: the function runs on the thread's current run, so inside a `par` lane (a fork on another thread) its
+    // `.run()` calls open the default run; make the fork current there when a lane needs one
+    match (f.0)() {
+        Ok(()) => Ok(true),
+        Err(Fatal::Unmet(_)) => Ok(false),
+        Err(e) => Err(e),
     }
 }
 

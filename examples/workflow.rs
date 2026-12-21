@@ -4,7 +4,7 @@
 //! as-is — it names evaluator files and a project that do not exist here.
 //!
 //! What it shows:
-//!   1. NO NODE MODEL. The flow is `for` / `if` / `break` / labeled `continue`; an atom is a `Workflow` (`agent(..)`)
+//!   1. NO NODE MODEL. The flow is `for` / `if` / `break` / labeled `continue`; an atom is a `Workflow` (`task(..)`)
 //!      and `.run()?` runs it. Every atom is an attempt of its own: kept when it is met and nothing regressed.
 //!   2. EVALUATORS BY NAME, asked in direct style: `evaluator("tests_pass").met()?`, `evaluator("survey_good").value()?`.
 //!      They are memoized per atom, so `&&` short-circuits: the slow load test never runs on a red build.
@@ -44,20 +44,20 @@ fn model(default: &str, var: &str) -> String {
 
 /// An atom that reads and writes prose: it never touches source.
 fn reading(name: &str, prompt: &str) -> Workflow {
-    agent(prompt).id(name).worker(Role::agent("claude").effort("high")).isolation(Isolation::Sandbox)
+    task(prompt).id(name).worker(Role::agent("claude").effort("high")).isolation(Isolation::Sandbox)
         .readonly(["src/", "tests/", "rlt/evaluators/"])
 }
 
 /// An atom that touches real source, its tests and evaluators read-only, on `model`.
 fn sandboxed(name: &str, model: &str, prompt: &str) -> Workflow {
-    agent(prompt).id(name).worker(Role::agent("claude").model(model)).isolation(Isolation::Sandbox)
+    task(prompt).id(name).worker(Role::agent("claude").model(model)).isolation(Isolation::Sandbox)
         .readonly(["tests/", "rlt/evaluators/"])
 }
 
 fn drive(rlt: &Relentless, cycles: usize) -> Outcome {
     let survey = reading("survey", "Survey rate-limiting approaches (token bucket, sliding window, GCRA). Cite sources. \
                                     Write the comparison to rlt/state/wiki/survey.md.");
-    let spec = agent("Turn rlt/state/wiki/survey.md into an implementable spec at rlt/state/wiki/spec.md. Assume the survey is \
+    let spec = task("Turn rlt/state/wiki/survey.md into an implementable spec at rlt/state/wiki/spec.md. Assume the survey is \
                       incomplete; say what it missed.")
         .id("spec").worker(Role::agent("claude").model(&model("claude-sonnet-5", "RLT_SAMPLE_REVIEW_MODEL")))
         .isolation(Isolation::Sandbox);
@@ -68,7 +68,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Outcome {
                         "Make the failing tests and lints pass. Do not delete tests.");
     let harden = sandboxed("harden", &model("claude-opus-4-8[1m]", "RLT_SAMPLE_HEAVY_MODEL"),
                            "Review the rate limiter for abuse: clock skew, distributed counters, burst handling. Fix what you find.");
-    let document = agent("Document the rate limiter in docs/ and write a release note.").id("document");
+    let document = task("Document the rate limiter in docs/ and write a release note.").id("document");
 
     // by name: rlt/evaluators/<name>.sh or .md; the load test needs more than the run-level 300 s
     let spec_sound = evaluator("spec_sound");
@@ -89,7 +89,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Outcome {
         rlt.check_limits()?;   // ceilings are opt-in: this is where they fire
 
         // DISCOVER: a survey until it is good enough, at most three
-        match until("survey_good >= 85", survey.clone()).max(3).run() {
+        match survey.clone().until(evaluator("survey_good").at_least(85)).max(3).run() {
             Err(Fatal::Unmet(_)) => {
                 rlt.ask("3 surveys and still thin. Any prior art you want me to start from?");
                 continue 'cycle;
@@ -129,7 +129,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Outcome {
         }
 
         // SHIP: a human approves the release
-        block("rate limiter is green and ready to tag. Approve the release?")?;
+        gate("rate limiter is green and ready to tag. Approve the release?").run()?;
         document.run()?;
         std::fs::write("rlt/state/RELEASE_NOTES.md", rlt.summary())?;
         rlt.log("shipped");

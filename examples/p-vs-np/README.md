@@ -135,7 +135,7 @@ atoms:
     stage_only: true            # stages; the next worker session attempts it
 workflow:
   until: all_goals
-  do: { seq: [{ until: "NOT stalled", max: 4, do: worker }, reconsider] }
+  seq: [{ seq: [worker], until: "NOT stalled", max: 4 }, reconsider]
 ```
 
 ## Porting to another agent

@@ -50,7 +50,7 @@ abort_if: "over_budget{{OVER_COST}} OR over_iterations OR work_time >= 14400"
 # all_goals, count_met, … in the condition language.
 workflow:
   until: "tests_pass"
-  do: worker
+  seq: [worker]
 
 # ── IF THIS FILE EVER STOPS BEING ENOUGH ─────────────────────────────────────────────────────
 # The term above laps in a fixed order. Other terms (`seq` of phases, `when`, `choice`, `par`, `each`, gates) run on

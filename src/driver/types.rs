@@ -34,6 +34,9 @@ pub enum Fatal {
     /// The workflow ran and was not met (an agent's rounds spent with its condition unmet, a gate answered no): what was
     /// not met. The run ends `aborted` (exit 3).
     Unmet(String),
+    /// A `block` ended the run, or a human said no at a gate: why. The run ends `aborted` (exit 3), the reason in its
+    /// report.
+    Blocked(String),
     /// A ceiling fired, the operator ran `rlt stop`, or Ctrl-C landed — the enforcement path.
     /// Carries the outcome the run is latched to; `RunOutcome::exit_code` maps it to a process code.
     Ended(RunOutcome),
@@ -61,7 +64,7 @@ impl Fatal {
     pub fn exit_code(&self) -> u8 {
         match self {
             Fatal::Ended(o) => o.exit_code(),
-            Fatal::Unmet(_) => RunOutcome::Halt.exit_code(),
+            Fatal::Unmet(_) | Fatal::Blocked(_) => RunOutcome::Halt.exit_code(),
             // A real fault, not a run outcome: 1 is correct here and only here.
             Fatal::Io(_) | Fatal::Other(_) | Fatal::Conflict { .. } => 1,
         }
@@ -85,6 +88,7 @@ impl std::fmt::Display for Fatal {
         match self {
             Fatal::Ended(o) => write!(f, "run ended: {o:?} (exit {})", o.exit_code()),
             Fatal::Unmet(why) => write!(f, "not met: {why}"),
+            Fatal::Blocked(why) => write!(f, "blocked: {why}"),
             Fatal::Io(e) => write!(f, "{e}"),
             // `{:#}` is anyhow's single-line context chain — the whole "why", not just the tip.
             Fatal::Other(e) => write!(f, "{e:#}"),
@@ -96,7 +100,7 @@ impl std::fmt::Display for Fatal {
 impl std::error::Error for Fatal {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Fatal::Ended(_) | Fatal::Unmet(_) => None,
+            Fatal::Ended(_) | Fatal::Unmet(_) | Fatal::Blocked(_) => None,
             Fatal::Io(e) => Some(e),
             Fatal::Other(e) => Some(&**e),
             Fatal::Conflict { .. } => None,

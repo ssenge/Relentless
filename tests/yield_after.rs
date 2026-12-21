@@ -77,7 +77,7 @@ fn an_evaluator_that_does_not_yield_counts_as_it_did() {
 fn a_process_check_can_yield() {
     use relentless::workflow::runner::format::Program;
     let p = Program::parse(
-        "workflow: { seq: [{ id: p, seq: [{ agent: { id: s, postcondition: [{ run: x.sh, yield_after: 3 }, { evaluator: t, yield_after: 1 }, y.sh] } }] }] }\n",
+        "workflow: { seq: [{ id: p, seq: [{ task: { id: s, postcondition: [{ run: x.sh, yield_after: 3 }, { evaluator: t, yield_after: 1 }, y.sh] } }] }] }\n",
     )
     .unwrap();
     let step = &p.phases[0].nodes[0];
@@ -94,7 +94,7 @@ fn rlt_process_check_refuses_what_a_yield_cannot_be() {
     let file = d.path().join("process.yaml");
     std::fs::write(
         &file,
-        "workflow: { seq: [{ id: p, name: P, seq: [{ agent: { id: a, name: A, postcondition: [{ run: x.sh, yield_after: 0 }, { run: y.sh, observe: true, yield_after: 2 }, { run: z.sh, yield_after: 2 }] } }] }] }\n",
+        "workflow: { seq: [{ id: p, name: P, seq: [{ task: { id: a, name: A, postcondition: [{ run: x.sh, yield_after: 0 }, { run: y.sh, observe: true, yield_after: 2 }, { run: z.sh, yield_after: 2 }] } }] }] }\n",
     )
     .unwrap();
     let found = relentless::workflow::runner::check::check(&file);

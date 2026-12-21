@@ -97,7 +97,7 @@ fn write_cfg(dir: &Path, seq_extra: &str) {
         "rlt/loop.yaml",
         &format!(
             "roles: {{ worker: {{ agent: claude, model: fake }} }}\natoms:\n  worker: {{}}\n\
-             workflow: {{ until: feature, do: worker }}\n{seq_extra}\
+             workflow: {{ seq: [worker], until: feature }}\n{seq_extra}\
              summary: {{ enabled: false }}\nmemory: {{ enabled: false }}\n"
         ),
     );
@@ -264,7 +264,7 @@ fn a_monotonically_improving_run_trips_neither_detector() {
         "roles: { worker: { agent: claude, model: fake } }\n\
          atoms: { worker: {} }\n\
          abort_if: oscillating OR rollbacks >= 1\n\
-         workflow: { until: a AND b AND c, do: { seq: [worker] } }\n\
+         workflow: { seq: [worker], until: a AND b AND c }\n\
          summary: { enabled: false }\n\
          memory: { enabled: false }\n",
     );

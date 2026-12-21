@@ -9,7 +9,7 @@ fn parse(body: &str) -> anyhow::Result<RelentlessConfig> {
 }
 
 /// A small config that parses — no key is required.
-const MINIMAL: &str = "atoms: { worker: {} }\nworkflow: { until: all_goals, do: { seq: [worker] } }\n";
+const MINIMAL: &str = "atoms: { worker: {} }\nworkflow: { seq: [worker], until: all_goals }\n";
 
 /// THE NEW `sequence.atoms` SHAPE (RUST_API §11.1): serde fields, not a grammar. Both spellings
 /// land on the same struct, `deny_unknown_fields` still names a typo'd entry key, and the retired
@@ -19,7 +19,7 @@ const MINIMAL: &str = "atoms: { worker: {} }\nworkflow: { until: all_goals, do: 
 fn a_sequence_entry_parses_in_both_spellings() {
     let cfg = parse(
         "atoms: { survey: {}, fix: {} }\n\
-         workflow: { until: all_goals, do: { seq: [survey, { until: tests_pass AND lint_clean, max: 8, do: fix }] } }\n",
+         workflow: { seq: [survey, { seq: [fix], until: tests_pass AND lint_clean, max: 8 }], until: all_goals }\n",
     )
     .expect("both entry spellings must parse");
     let (a, b) = (&cfg.sequence.walk[0], &cfg.sequence.walk[1]);
@@ -32,7 +32,7 @@ fn a_sequence_entry_parses_in_both_spellings() {
     // a typo'd key inside an entry must still be REJECTED BY NAME (an untagged enum would report
     // the useless "data did not match any variant" here — this is why the impl is hand-written).
     let err = parse("atoms: { fix: {} }\n\
-                     workflow: { until: all_goals, do: { seq: [{ max: 2, untl: x, do: fix }] } }\n")
+                     workflow: { seq: [{ max: 2, untl: x, do: fix }], until: all_goals }\n")
         .expect_err("a typo'd entry key must be a hard parse error")
         .to_string();
     assert!(err.contains("untl"), "the parse error must name the unknown key, got: {err}");
@@ -40,7 +40,7 @@ fn a_sequence_entry_parses_in_both_spellings() {
     // ⛔ there is NO `if:` on an entry (owner cut, 2026-08-04) — naming one is a parse error, not a
     // silently ignored key.
     let err = parse("atoms: { fix: {} }\n\
-                     workflow: { until: all_goals, do: { seq: [{ if: stalled, do: fix }] } }\n")
+                     workflow: { seq: [{ if: stalled, do: fix }], until: all_goals }\n")
         .expect_err("`if:` was CUT from the schema and must not parse")
         .to_string();
     assert!(err.contains("if"), "got: {err}");
@@ -78,14 +78,14 @@ fn the_retired_ceiling_keys_are_a_hard_error_not_silently_ignored() {
     // and the PRE-UNIFICATION `sequence.budget:` is gone too — an OLD config hard-errors.
     let old = parse("atoms: { worker: {} }\n\
                      sequence: { budget: { total: 5 } }\n\
-                     workflow: { until: all_goals, do: { seq: [worker] } }\n")
+                     workflow: { seq: [worker], until: all_goals }\n")
         .unwrap_err()
         .to_string();
     assert!(old.contains("unknown field `sequence`"), "the pre-unification `sequence.budget:` is retired, got: {old}");
     // …and the unified block IS the new home and must parse (all three keys, null-able).
     parse("atoms: { worker: {} }\n\
            limits: { tokens: 5, cost: 1.5, sessions: 3 }\n\
-           workflow: { until: all_goals, do: { seq: [worker] } }\n")
+           workflow: { seq: [worker], until: all_goals }\n")
         .expect("`limits` is the unified home and must parse");
 }
 
@@ -113,14 +113,14 @@ fn limits_round_trips_with_and_without_wall_hours() {
     // …and it is a real workflow file key, not just a Rust field.
     let cfg = parse("atoms: { worker: {} }\n\
                      limits: { wall_time: 12 }\n\
-                     workflow: { until: all_goals, do: { seq: [worker] } }\n")
+                     workflow: { seq: [worker], until: all_goals }\n")
         .expect("`limits.wall_time` is a valid workflow file key");
     assert_eq!(cfg.sequence.limits.wall_time, Some(12.0));
 
     // the guard the whole config module rests on still bites.
     let typo = parse("atoms: { worker: {} }\n\
                       limits: { wall_hour: 12 }\n\
-                      workflow: { until: all_goals, do: { seq: [worker] } }\n")
+                      workflow: { seq: [worker], until: all_goals }\n")
         .unwrap_err()
         .to_string();
     assert!(typo.contains("unknown field `wall_hour`"), "a typo'd limit must be a hard error, got: {typo}");
@@ -213,13 +213,13 @@ fn the_embedded_new_scaffold_parses_as_a_current_config() {
 #[test]
 fn an_evaluator_key_in_an_atom_body_is_a_hard_error() {
     let err = parse("atoms: { worker: { evaluator: mine } }\n\
-                     workflow: { until: all_goals, do: { seq: [worker] } }\n")
+                     workflow: { seq: [worker], until: all_goals }\n")
         .unwrap_err()
         .to_string();
     assert!(err.contains("unknown field `evaluator`"), "a step may not name an evaluator, got: {err}");
     // a stray recheck-era key in an atom body is likewise refused (deny_unknown catches all of them).
     let err2 = parse("atoms: { worker: { recheck: once_met } }\n\
-                      workflow: { until: all_goals, do: { seq: [worker] } }\n")
+                      workflow: { seq: [worker], until: all_goals }\n")
         .unwrap_err()
         .to_string();
     assert!(err2.contains("unknown field `recheck`"), "got: {err2}");
@@ -232,7 +232,7 @@ fn an_evaluator_key_in_an_atom_body_is_a_hard_error() {
 fn an_atom_takes_normalised_readonly_and_writable_lists() {
     let cfg = parse(
         "atoms: { implement: { isolation: sandbox, readonly: [tests/, rlt/evaluators/, ./src], writable: [tests] } }\n\
-         workflow: { until: all_goals, do: { seq: [implement] } }\n",
+         workflow: { seq: [implement], until: all_goals }\n",
     )
     .expect("readonly/writable are legal step keys");
     let step = cfg.resolve_atom("implement").expect("resolves");
@@ -249,12 +249,12 @@ fn an_atom_takes_normalised_readonly_and_writable_lists() {
 #[test]
 fn a_typod_isolation_list_key_is_still_refused() {
     let err = parse("atoms: { worker: { read_only: [src/] } }\n\
-                     workflow: { until: all_goals, do: { seq: [worker] } }\n")
+                     workflow: { seq: [worker], until: all_goals }\n")
         .unwrap_err()
         .to_string();
     assert!(err.contains("unknown field `read_only`"), "got: {err}");
     let plural = parse("atoms: { worker: { writables: [src/] } }\n\
-                        workflow: { until: all_goals, do: { seq: [worker] } }\n")
+                        workflow: { seq: [worker], until: all_goals }\n")
         .unwrap_err()
         .to_string();
     assert!(plural.contains("unknown field `writables`"), "got: {plural}");
@@ -270,7 +270,7 @@ fn resume_sessions_is_refused_unconditionally() {
     // and inside an atom body
     let step =
         parse("atoms: { worker: { resume_sessions: [1] } }\n\
-               workflow: { until: all_goals, do: { seq: [worker] } }\n")
+               workflow: { seq: [worker], until: all_goals }\n")
             .unwrap_err()
             .to_string();
     assert!(step.contains("unknown field `resume_sessions`"), "got: {step}");
@@ -284,7 +284,7 @@ fn an_atom_overrides_what_it_names_and_inherits_the_rest() {
         "roles: { worker: { agent: claude, model: opus, effort: high }, coder: { agent: codex, model: gpt } }\n\
          defaults: { worker_args: [\"--sandbox\"], state: S.md }\n\
          atoms: { plan: {}, build: { role: coder, stage_only: true } }\n\
-         workflow: { until: all_goals, do: { seq: [plan, build] } }\n",
+         workflow: { seq: [plan, build], until: all_goals }\n",
     )
     .expect("config parses");
 
@@ -325,7 +325,7 @@ fn resolve_atom_merges_isolation_atom_over_defaults_default_none() {
     let cfg = parse(
         "defaults: { isolation: sandbox }\n\
          atoms: { plan: { isolation: none }, build: {} }\n\
-         workflow: { until: all_goals, do: { seq: [plan, build] } }\n",
+         workflow: { seq: [plan, build], until: all_goals }\n",
     )
     .expect("isolation parses on both defaults and a step body");
 
@@ -346,7 +346,7 @@ fn resolve_atom_merges_the_container_tier_and_its_image() {
     let cfg = parse(
         "defaults: { isolation: container, image: \"debian:12\" }\n\
          atoms: { plan: { isolation: sandbox }, build: { image: \"alpine:3.20\" } }\n\
-         workflow: { until: all_goals, do: { seq: [plan, build] } }\n",
+         workflow: { seq: [plan, build], until: all_goals }\n",
     )
     .expect("`container` + `image` parse on both defaults and a step body");
 
@@ -362,7 +362,7 @@ fn agent_names_collects_every_distinct_agent() {
     let cfg = parse(
         "roles: { worker: { agent: claude }, ruler: { agent: claude }, build: { agent: codex }, review: { agent: copilot } }\n\
          atoms: { plan: {}, build: { role: build }, review: { role: review } }\n\
-         workflow: { until: all_goals, do: { seq: [plan, build, review] } }\n",
+         workflow: { seq: [plan, build, review], until: all_goals }\n",
     )
     .unwrap();
     assert_eq!(cfg.agent_names(), vec!["claude", "codex", "copilot"]);
@@ -385,7 +385,7 @@ fn notify_if_and_its_delivery_block_parse_off_sequence() {
 abort_if: over_iterations
 notify_if: stuck >= 85
 notify: { cooldown_sessions: 5, cmd: ["curl -s -d {{reason}} ntfy.sh/my-topic", "echo {{project}} {{session}} {{step}} >> rlt/state/NOTIFY.log"] }
-workflow: { until: all_goals, do: { seq: [worker] } }
+workflow: { seq: [worker], until: all_goals }
 "#,
     )
     .expect("the full notify escalation must parse under `sequence:`");
@@ -410,7 +410,7 @@ fn cooldown_sessions_defaults_to_three_and_an_explicit_zero_survives() {
         "atoms: { worker: {} }\n\
          notify_if: stalled\n\
          notify: { cmd: [\"true\"] }\n\
-         workflow: { until: all_goals, do: { seq: [worker] } }\n",
+         workflow: { seq: [worker], until: all_goals }\n",
     )
     .expect("a notify block may name only `cmd:`");
     assert_eq!(defaulted.sequence.notify.unwrap().cooldown_sessions, 3, "the debounce default is 3");
@@ -419,7 +419,7 @@ fn cooldown_sessions_defaults_to_three_and_an_explicit_zero_survives() {
         "atoms: { worker: {} }\n\
          notify_if: stalled\n\
          notify: { cmd: [\"true\"], cooldown_sessions: 0 }\n\
-         workflow: { until: all_goals, do: { seq: [worker] } }\n",
+         workflow: { seq: [worker], until: all_goals }\n",
     )
     .expect("cooldown_sessions: 0 is legal");
     assert_eq!(eager.sequence.notify.unwrap().cooldown_sessions, 0, "0 means every qualifying cycle, not `use the default`");
@@ -434,7 +434,7 @@ fn an_unknown_key_inside_notify_is_a_hard_error() {
         "atoms: { worker: {} }\n\
          notify_if: stalled\n\
          notify: { cmd: [\"true\"], cooldown: 5 }\n\
-         workflow: { until: all_goals, do: { seq: [worker] } }\n",
+         workflow: { seq: [worker], until: all_goals }\n",
     )
     .unwrap_err()
     .to_string();
@@ -444,7 +444,7 @@ fn an_unknown_key_inside_notify_is_a_hard_error() {
         "atoms: { worker: {} }\n\
          notify_if: stalled\n\
          notify: { cmds: [\"true\"] }\n\
-         workflow: { until: all_goals, do: { seq: [worker] } }\n",
+         workflow: { seq: [worker], until: all_goals }\n",
     )
     .unwrap_err()
     .to_string();
@@ -460,7 +460,7 @@ fn a_notify_block_without_notify_if_is_valid_the_stop_plus_notify_policy() {
         "atoms: { worker: {} }\n\
          abort_if: blocked OR over_iterations\n\
          notify: { cmd: [\"say {{reason}}\"] }\n\
-         workflow: { until: all_goals, do: { seq: [worker] } }\n",
+         workflow: { seq: [worker], until: all_goals }\n",
     )
     .expect("notify: alone must load — it is the stop+notify policy, not a broken escalation");
     assert!(cfg.sequence.notify_if.is_none(), "no live-cycle notification is configured…");

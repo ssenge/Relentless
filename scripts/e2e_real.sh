@@ -97,7 +97,7 @@ EOF
     printf 'summary: { enabled: false }\n'
     printf 'hooks:\n  on_session_start: ["sh ./rec INJECT"]\n  on_session_end: ["sh ./rec ATTEMPT"]\n'
     printf 'limits: { cost: 1.0 }\n'
-    printf 'workflow: { until: "%s", do: worker }\n' "$3"
+    printf 'workflow: { seq: [worker], until: "%s" }\n' "$3"
     printf 'abort_if: "over_cost OR over_iterations"\n'
   } > "$d/rlt/loop.yaml"
   printf '%s' "$4" > "$d/rlt/state/STATE.md"

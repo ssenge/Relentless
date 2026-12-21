@@ -19,7 +19,7 @@ workflow:
         run: scripts/fetch.sh
         reads: [input.txt]
         writes: [a.txt]
-    - agent:
+    - task:
         id: draft
         name: Draft the parts
         reads: [a.txt]

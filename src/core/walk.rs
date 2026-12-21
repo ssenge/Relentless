@@ -46,7 +46,7 @@ impl Walk {
     /// needs a list. It bails rather than indexing into nothing.
     pub fn next_atom(&mut self, eval: &mut impl FnMut(&str) -> Result<bool>) -> Result<String> {
         if self.entries.is_empty() {
-            bail!("the workflow is empty — `rlt run` needs at least one atom in `workflow.do`");
+            bail!("the workflow is empty — `rlt run` needs at least one atom in the `seq` of its `until`");
         }
         loop {
             if self.idx >= self.entries.len() {

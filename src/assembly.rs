@@ -375,7 +375,7 @@ mod tests {
     /// The smallest assemblable config, plus `extra` top-level lines (newline-terminated). The workflow's `until`
     /// is always the evaluator `goal`.
     fn cfg_with(extra: &str) -> RelentlessConfig {
-        let body = format!("atoms: {{ worker: {{}} }}\nworkflow: {{ until: goal, do: {{ seq: [worker] }} }}\n{extra}");
+        let body = format!("atoms: {{ worker: {{}} }}\nworkflow: {{ seq: [worker], until: goal }}\n{extra}");
         crate::workflow::term::loop_config(&body).unwrap_or_else(|e| panic!("test config must parse: {e}\n--- body ---\n{body}"))
     }
 
@@ -383,7 +383,7 @@ mod tests {
     /// would be written inline in YAML. One verified atom (`worker`) is always defined.
     fn cfg_with_atoms(seq_steps: &str) -> RelentlessConfig {
         let body = format!(
-            "atoms: {{ worker: {{}} }}\nworkflow: {{ until: goal, do: {{ seq: {seq_steps} }} }}\n"
+            "atoms: {{ worker: {{}} }}\nworkflow: {{ seq: {seq_steps}, until: goal }}\n"
         );
         crate::workflow::term::loop_config(&body).unwrap_or_else(|e| panic!("test config must parse: {e}\n--- body ---\n{body}"))
     }
@@ -405,8 +405,8 @@ mod tests {
     fn an_all_stage_only_sequence_is_refused_at_startup() {
         let tmp = base_with_evaluators(&["goal"]);
         // the atom alone, and in a `seq`.
-        for steps in ["stage", "{ seq: [stage, stage] }"] {
-            let body = format!("atoms: {{ stage: {{ stage_only: true }} }}\nworkflow: {{ until: goal, do: {steps} }}\n");
+        for steps in ["[stage]", "[stage, stage]"] {
+            let body = format!("atoms: {{ stage: {{ stage_only: true }} }}\nworkflow: {{ seq: {steps}, until: goal }}\n");
             let cfg: RelentlessConfig = crate::workflow::term::loop_config(&body).expect("the fixture must parse");
             let err = assemble_err(&cfg, tmp.path());
             assert!(
@@ -422,7 +422,7 @@ mod tests {
     fn one_verified_atom_anywhere_in_the_sequence_is_enough() {
         let tmp = base_with_evaluators(&["goal"]);
         let body = "atoms: { stage: { stage_only: true }, worker: {} }\n\
-                    workflow: { until: goal, do: { seq: [stage, { until: goal, max: 3, do: worker }] } }\n";
+                    workflow: { seq: [stage, { seq: [worker], until: goal, max: 3 }], until: goal }\n";
         let cfg: RelentlessConfig = crate::workflow::term::loop_config(body).expect("the fixture must parse");
         assemble(&cfg, tmp.path(), tmp.path()).expect("one verified step must be enough");
     }
@@ -433,7 +433,7 @@ mod tests {
     #[test]
     fn an_empty_sequence_assembles_and_neither_refusal_fires() {
         let tmp = base_with_evaluators(&["goal"]);
-        for body in ["", "workflow: { until: all_goals, do: { seq: [] } }\n"] {
+        for body in ["", "workflow: { seq: [], until: all_goals }\n"] {
             let cfg: RelentlessConfig = crate::workflow::term::loop_config(body).expect("an empty sequence must parse");
             let asm = assemble(&cfg, tmp.path(), tmp.path()).expect("an empty sequence is a driver project and must assemble");
             assert!(asm.engine.evaluators.is_empty(), "a driver project declares nothing to rlt — the run-set is EMPTY");
@@ -457,8 +457,8 @@ mod tests {
     fn the_repetition_bounds_are_validated_at_startup() {
         let tmp = base_with_evaluators(&["goal"]);
         for (steps, needle) in [
-            ("[{ until: goal, do: worker }]", "max"),
-            ("[{ until: goal, max: 0, do: worker }]", ">= 1"),
+            ("[{ seq: [worker], until: goal }]", "max"),
+            ("[{ seq: [worker], until: goal, max: 0 }]", ">= 1"),
         ] {
             let err = assemble_err(&cfg_with_atoms(steps), tmp.path());
             assert!(err.contains(needle), "`{steps}` must be refused mentioning `{needle}`, got: {err}");
@@ -471,7 +471,7 @@ mod tests {
     #[test]
     fn an_until_condition_evaluator_joins_the_run_set_but_never_the_dod() {
         let tmp = base_with_evaluators(&["goal", "converged"]);
-        let cfg = cfg_with_atoms("[{ until: \"converged >= 85\", max: 3, do: worker }]");
+        let cfg = cfg_with_atoms("[{ seq: [worker], until: \"converged >= 85\", max: 3 }]");
         let asm = assemble(&cfg, tmp.path(), tmp.path()).expect("an until-condition evaluator must assemble");
         let c = asm
             .engine
@@ -554,7 +554,7 @@ mod tests {
         let err = assemble_err(&cfg_with("oscillation_window: 1\n"), tmp.path());
         assert!(err.contains("oscillation_window"), "{err}");
         let bad = "invariant: { ratchet: { cc: { direction: up, best: true } } }\n";
-        let body = format!("atoms: {{ worker: {{}} }}\nworkflow: {{ until: goal, do: worker }}\n{bad}");
+        let body = format!("atoms: {{ worker: {{}} }}\nworkflow: {{ seq: [worker], until: goal }}\n{bad}");
         assert!(crate::workflow::term::loop_config(&body).is_err(), "deny_unknown_fields: {bad}");
         // a script evaluator states no direction of its own, so leaving it out is refused at startup —
         // at the key to edit (only a metric or score evaluator may leave it to the evaluator).
@@ -611,14 +611,14 @@ mod tests {
                     invariant: { conditions: [lost] }\n\
                     abort_if: \"(\"\n\
                     notify_if: goal\n\
-                    workflow: { until: goal AND missing, do: { seq: [ghost, { until: goal, max: 0, do: worker }, { until: goal, do: worker }] } }\n";
+                    workflow: { seq: [ghost, { seq: [worker], until: goal, max: 0 }, { seq: [worker], until: goal }], until: goal AND missing }\n";
         let cfg: RelentlessConfig = crate::workflow::term::loop_config(body).expect("the fixture must parse");
         assert_eq!(
             refused_paths(&cfg, tmp.path()),
             [
-                "workflow.do.seq[0]",
-                "workflow.do.seq[1].max",
-                "workflow.do.seq[2].until",
+                "workflow.seq[0]",
+                "workflow.seq[1].max",
+                "workflow.seq[2].until",
                 "workflow.until",
                 "invariant.conditions[0]",
                 "notify_if",
@@ -632,7 +632,7 @@ mod tests {
     #[test]
     fn a_refusal_keeps_the_resolved_evaluators_and_renders_every_problem() {
         let tmp = base_with_evaluators(&["goal"]);
-        let cfg = cfg_with_atoms("[ghost, { until: goal, max: 0, do: worker }]");
+        let cfg = cfg_with_atoms("[ghost, { seq: [worker], until: goal, max: 0 }]");
         match build(&cfg, tmp.path(), tmp.path()) {
             Ok(_) => panic!("must refuse"),
             Err(r) => assert_eq!(r.evaluators.iter().map(|j| j.name.as_str()).collect::<Vec<_>>(), ["goal"]),

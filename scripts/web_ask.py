@@ -30,7 +30,7 @@ def port():
 (P/"rlt/evaluators/never.sh").write_text('#!/bin/sh\nprintf %s \'{"met":false}\'\n'); os.chmod(P/"rlt/evaluators/never.sh", 0o755)
 (P/"rlt/loop.yaml").write_text(
     "roles: { worker: { agent: claude, model: fake } }\natoms: { worker: {} }\n"
-    "workflow: { until: never, do: worker }\nsummary: { enabled: false }\n")
+    "workflow: { seq: [worker], until: never }\nsummary: { enabled: false }\n")
 (P/"bin/claude").write_text('#!/bin/sh\nfor a in "$@"; do [ "$a" = "--version" ] && { echo "fake 0.0.0"; exit 0; }; done\n'
                             'printf %s \'{"type":"result","is_error":false,"result":"x","usage":{"output_tokens":1}}\'\n')
 os.chmod(P/"bin/claude", 0o755)

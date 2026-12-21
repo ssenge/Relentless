@@ -71,12 +71,20 @@ pub fn config_base(dir: &Path) -> PathBuf {
     dir.join(CONFIG_DIR)
 }
 
-/// Where a workflow file's inputs (prompt files, evaluators, rubrics, metric definitions) resolve first: the
-/// file's own folder, absolute — an evaluator runs from the project root, where a relative `rlt/evaluators/x.sh`
-/// named from elsewhere would name nothing. A file in `<project>/rlt/` makes it [`config_base`].
-pub fn inputs_base(file: &Path) -> PathBuf {
+/// The folder of a workflow's name beside it (`examples/demo.yaml` or `examples/demo.rs` → `examples/demo/`), absolute,
+/// when there is one: where its prompt files and evaluators are, one rule for a workflow file and a Rust program.
+pub fn workflow_folder(file: &Path) -> Option<PathBuf> {
     let file = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
-    file.parent().map(Path::to_path_buf).unwrap_or_default()
+    Some(file.with_extension("")).filter(|d| d.is_dir() && file.extension().is_some())
+}
+
+/// Where a workflow file's inputs (prompt files, evaluators, rubrics, metric definitions) resolve first: the folder of
+/// its name ([`workflow_folder`]), else the file's own folder; absolute — an evaluator runs from the project root,
+/// where a relative `rlt/evaluators/x.sh` named from elsewhere would name nothing. A file in `<project>/rlt/` makes it
+/// [`config_base`].
+pub fn inputs_base(file: &Path) -> PathBuf {
+    let absolute = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
+    workflow_folder(file).unwrap_or_else(|| absolute.parent().map(Path::to_path_buf).unwrap_or_default())
 }
 
 /// The WORKER-WRITABLE runtime-state root: `<dir>/rlt/state`. Gitignored. The worker curates its

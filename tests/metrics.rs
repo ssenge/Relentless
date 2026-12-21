@@ -216,7 +216,7 @@ fn five_metric_evaluators_share_one_measurement_per_session() {
     let p = Project::new(&["cp '{BIN}/r7.json' fake-report.json"], true);
     write(&p.dir, "fake-report.json", &report(6.0).to_string());
     p.stage_report("r7.json", &report(7.0));
-    p.config(FIVE, "invariant: { conditions: [cc_p95, cog, dup, secrets, vulns] }\nworkflow: { until: feature, do: worker }\n");
+    p.config(FIVE, "invariant: { conditions: [cc_p95, cog, dup, secrets, vulns] }\nworkflow: { seq: [worker], until: feature }\n");
     p.commit();
 
     let (code, out) = p.rlt(&["run", "rlt/loop.yaml", "--max-sessions", "1"]);
@@ -254,7 +254,7 @@ fn a_ratcheted_metric_evaluator_rolls_back_a_worse_p95() {
     write(&p.dir, "fake-report.json", &report(6.0).to_string());
     p.stage_report("r9.json", &report(9.0));
     p.stage_report("r5.json", &report(5.0));
-    p.config(FIVE, "invariant: { ratchet: { cc_p95: { tolerance: 0.5 } } }\nworkflow: { until: feature, do: worker }\n");
+    p.config(FIVE, "invariant: { ratchet: { cc_p95: { tolerance: 0.5 } } }\nworkflow: { seq: [worker], until: feature }\n");
     p.commit();
 
     let (code, out) = p.rlt(&["run", "rlt/loop.yaml", "--max-sessions", "2"]);
@@ -282,7 +282,7 @@ fn a_skipped_analyzer_makes_the_evaluator_error_not_pass() {
     r["analyzers"][5] = analyzer("trivy", "trivy", "skipped", "no applicable files", &["dependencies"]);
     r["metrics"] = json!(r["metrics"].as_array().unwrap()[..5].to_vec());
     write(&p.dir, "fake-report.json", &r.to_string());
-    p.config(FIVE, "workflow: { until: vulns, do: worker }\n");
+    p.config(FIVE, "workflow: { seq: [worker], until: vulns }\n");
     p.commit();
 
     let (code, out) = p.rlt(&["run", "rlt/loop.yaml", "--max-sessions", "1"]);
@@ -305,25 +305,25 @@ fn a_skipped_analyzer_makes_the_evaluator_error_not_pass() {
 #[test]
 fn metric_evaluators_refuse_at_startup_without_a_compatible_swe_metrics() {
     let p = Project::new(&["true"], false);
-    p.config("  slow: { timeout: 900 }\n", "workflow: { until: feature, do: worker }\n");
+    p.config("  slow: { timeout: 900 }\n", "workflow: { seq: [worker], until: feature }\n");
     let (code, out) = p.rlt(&["check", "rlt/loop.yaml"]);
     assert_eq!(code, Some(0), "no metric evaluator, no swe-metrics needed:\n{out}");
 
-    p.config(FIVE, "workflow: { until: feature AND cc_p95, do: worker }\n");
+    p.config(FIVE, "workflow: { seq: [worker], until: feature AND cc_p95 }\n");
     let (code, out) = p.rlt(&["check", "rlt/loop.yaml", "--json"]);
     assert_eq!(code, Some(1), "{out}");
     assert!(out.contains("\"path\": \"evaluators.cc_p95\"") && out.contains("not on PATH"), "{out}");
 
     let p = Project::new(&["true"], true);
     write(&p.bin, "schema-id-report", "swe-metrics/report/v2");
-    p.config(FIVE, "workflow: { until: feature AND cc_p95, do: worker }\n");
+    p.config(FIVE, "workflow: { seq: [worker], until: feature AND cc_p95 }\n");
     let (code, out) = p.rlt(&["check", "rlt/loop.yaml"]);
     assert_eq!(code, Some(1), "{out}");
     assert!(out.contains("swe-metrics/report/v2") && out.contains("swe-metrics/report/v1"), "{out}");
 
     let p = Project::new(&["true"], true);
     write(&p.bin, "default-score.json", &score(json!(null), "1", json!([]), &[]).to_string());
-    p.config("  q: { score: { definition: \"swe-default\", version: \"2\" }, min: 80 }\n", "workflow: { until: q, do: worker }\n");
+    p.config("  q: { score: { definition: \"swe-default\", version: \"2\" }, min: 80 }\n", "workflow: { seq: [worker], until: q }\n");
     let (code, out) = p.rlt(&["check", "rlt/loop.yaml", "--json"]);
     assert_eq!(code, Some(1), "{out}");
     assert!(out.contains("evaluators.q.score") && out.contains("version \\\"1\\\""), "{out}");
@@ -339,7 +339,7 @@ fn a_score_evaluator_scores_against_the_incumbent_and_fails_closed() {
     let capped = json!([{"metric": "secrets.findings", "passed": false, "value": 2.0, "max": 0, "cap": 40.0, "status": "ok"}]);
     write(&p.dir, "fake-score.json", &score(json!(40.0), "2", capped, &[]).to_string());
     write(&p.bin, "null-score.json", &score(json!(null), "2", json!([]), &["component coverage: cobertura failed"]).to_string());
-    p.config("  quality: { score: { definition: \"swe-default\", version: \"2\" }, min: 80 }\n", "invariant: { conditions: [quality] }\nworkflow: { until: feature, do: worker }\n");
+    p.config("  quality: { score: { definition: \"swe-default\", version: \"2\" }, min: 80 }\n", "invariant: { conditions: [quality] }\nworkflow: { seq: [worker], until: feature }\n");
     p.commit();
 
     let (code, out) = p.rlt(&["run", "rlt/loop.yaml", "--max-sessions", "1"]);
@@ -367,7 +367,7 @@ fn a_changed_scope_measures_since_the_base_branch() {
     p.config(
         "  cc: { metric: { id: \"complexity.cyclomatic\", stat: \"p95\", tool: \"lizard\" }, max: 10 }\n  \
          new_cc: { metric: { id: \"complexity.cyclomatic\", stat: \"p95\", tool: \"lizard\", scope: \"changed\" }, max: 10 }\n",
-        "invariant: { conditions: [cc, new_cc] }\nworkflow: { until: feature, do: worker }\n",
+        "invariant: { conditions: [cc, new_cc] }\nworkflow: { seq: [worker], until: feature }\n",
     );
     p.commit();
     let (code, out) = p.rlt(&["run", "rlt/loop.yaml", "--max-sessions", "1"]);
@@ -401,7 +401,7 @@ fn a_vacuous_changed_scope_pass_is_met_but_no_improvement() {
     write(&p.dir, "fake-report.json", &report(6.0).to_string());
     write(&p.dir, "fake-changed.json", &changed_report(1, ("ran", ""), Some(9.0)).to_string());
     p.stage_report("docs-only.json", &changed_report(1, ("skipped", "no applicable files"), None));
-    p.config(NEW_CC, "merge_requires_improvement: true\nworkflow: { until: feature AND new_cc, do: worker }\n");
+    p.config(NEW_CC, "merge_requires_improvement: true\nworkflow: { seq: [worker], until: feature AND new_cc }\n");
     p.commit();
     let (code, out) = p.rlt(&["run", "rlt/loop.yaml", "--max-sessions", "1"]);
     assert_eq!(code, Some(4), "{out}");
@@ -421,7 +421,7 @@ fn a_failed_or_otherwise_skipped_analyzer_in_the_changed_scope_still_errors() {
         let p = Project::new(&["true"], true);
         write(&p.dir, "fake-report.json", &report(6.0).to_string());
         write(&p.dir, "fake-changed.json", &changed_report(files, (status, reason), None).to_string());
-        p.config(NEW_CC, "invariant: { conditions: [new_cc] }\nworkflow: { until: feature, do: worker }\n");
+        p.config(NEW_CC, "invariant: { conditions: [new_cc] }\nworkflow: { seq: [worker], until: feature }\n");
         p.commit();
         let (_, out) = p.rlt(&["run", "rlt/loop.yaml", "--max-sessions", "1"]);
         for (_, _, value, met, err) in p.rows("new_cc") {
@@ -452,7 +452,7 @@ fn tools_disagreeing_under_combine_all_are_no_improvement() {
         p.stage_report("split.json", &two(8.0, 7.0)); // lizard better, radon worse; the worst 10 → 8
         p.config(
             &format!("  cc: {{ metric: {{ id: \"complexity.cyclomatic\", stat: \"p95\", combine: \"{combine}\" }}, max: 20 }}\n"),
-            "invariant: { ratchet: { cc: {} } }\nmerge_requires_improvement: true\nworkflow: { until: feature, do: worker }\n",
+            "invariant: { ratchet: { cc: {} } }\nmerge_requires_improvement: true\nworkflow: { seq: [worker], until: feature }\n",
         );
         p.commit();
         let (_, out) = p.rlt(&["run", "rlt/loop.yaml", "--max-sessions", "1"]);
@@ -468,7 +468,7 @@ fn tools_disagreeing_under_combine_all_are_no_improvement() {
 fn a_ratchet_against_the_metrics_direction_errors() {
     let p = Project::new(&["true"], true);
     write(&p.dir, "fake-report.json", &report(6.0).to_string());
-    p.config("  dup: { metric: { id: \"duplication.percent\" }, min: 0 }\n", "invariant: { ratchet: { dup: {} } }\nworkflow: { until: feature, do: worker }\n");
+    p.config("  dup: { metric: { id: \"duplication.percent\" }, min: 0 }\n", "invariant: { ratchet: { dup: {} } }\nworkflow: { seq: [worker], until: feature }\n");
     p.commit();
     let (code, out) = p.rlt(&["run", "rlt/loop.yaml", "--max-sessions", "1"]);
     assert_eq!(code, Some(1), "the baseline pass errors and there is no seed — refused before session 1:\n{out}");
@@ -516,7 +516,7 @@ fn the_real_changed_scope_is_vacuous_without_changed_code_and_measured_with_it()
     );
     write(&p.dir, "calc.py", "def add(a, b):\n    return a + b\n");
     write(&p.dir, "README.md", "# Fixture\n");
-    p.config(NEW_CC, "invariant: { conditions: [new_cc] }\nworkflow: { until: feature, do: worker }\n");
+    p.config(NEW_CC, "invariant: { conditions: [new_cc] }\nworkflow: { seq: [worker], until: feature }\n");
     p.commit();
     let (code, out) = run_real(&p, "2");
     assert_eq!(code, Some(4), "{out}");
@@ -554,7 +554,7 @@ fn the_real_swe_metrics_measures_a_fixture_with_known_values() {
          clones: { metric: { id: \"duplication.clones\" }, max: 0 }\n  \
          dup_pct: { metric: { id: \"duplication.percent\" }, max: 50 }\n  \
          quality: { score: { definition: \"swe-default\", version: \"0.4\" }, min: 0 }\n",
-        "invariant: { conditions: [cc_max, cc_p95, clones, dup_pct, quality] }\nworkflow: { until: feature, do: worker }\n",
+        "invariant: { conditions: [cc_max, cc_p95, clones, dup_pct, quality] }\nworkflow: { seq: [worker], until: feature }\n",
     );
     p.commit();
     let (code, text) = run_real(&p, "1");

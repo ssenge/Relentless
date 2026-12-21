@@ -1,4 +1,4 @@
-//! The atoms of a workflow term: an agent's work, a script, a human's gate, a condition made true outside the run, an
+//! The atoms of a workflow term: an agent's work (a task), a script, a human's gate, a condition made true outside the run, an
 //! exam, and a skipped place. Each carries its [`Contract`] (precondition, postcondition, invariant, reads, writes) as
 //! keys of its own body, so a typo is refused by name. Which keys an engine can run is the lowering's business
 //! (`to_loop`, `to_runner`), never the parser's.
@@ -42,10 +42,11 @@ pub struct Invariant {
     pub protected: Vec<String>,
 }
 
-/// An agent's work: a fresh session of its role's agent, verified by its postcondition, up to `max` rounds.
+/// An agent's work, the task: a fresh session of its role's agent, verified by its postcondition, up to `max` rounds; with
+/// `until`, again until that condition holds, at most `max` times.
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct AgentAtom {
+pub struct TaskAtom {
     /// the atom's id (in a seq of phases; a named atom's id is its name)
     pub id: Option<String>,
     /// what the views call it
@@ -62,8 +63,10 @@ pub struct AgentAtom {
     pub reads: Option<Vec<String>>,
     /// what it writes
     pub writes: Option<Vec<String>>,
-    /// the most rounds of work until its postcondition holds
+    /// the most rounds of work until its postcondition holds; with `until`, the most times it runs
     pub max: Option<usize>,
+    /// again until this condition holds (bounded by `max`)
+    pub until: Option<Condition>,
     /// the role it runs as (a name under `roles:`)
     pub role: Option<String>,
     /// its worker's agent, model and effort
@@ -136,6 +139,10 @@ pub struct ScriptAtom {
     pub name: Option<String>,
     /// the command, from the workflow file's folder
     pub run: Option<String>,
+    /// again until this condition holds (bounded by `max`)
+    pub until: Option<Condition>,
+    /// the most times `until` runs it
+    pub max: Option<usize>,
     #[serde(default)]
     pub precondition: Vec<Condition>,
     #[serde(default)]
@@ -196,6 +203,10 @@ pub struct GateAtom {
 pub struct ConditionAtom {
     pub id: Option<String>,
     pub name: Option<String>,
+    /// asked again until this condition holds (bounded by `max`)
+    pub until: Option<Condition>,
+    /// the most times `until` asks it
+    pub max: Option<usize>,
     #[serde(default)]
     pub precondition: Vec<Condition>,
     #[serde(default)]
@@ -227,8 +238,10 @@ pub struct ExamAtom {
     pub fresh: Vec<String>,
     pub findings_ids: Option<FindingsIds>,
     pub dispute: Option<Dispute>,
-    /// the most rounds of repair until its postcondition holds
+    /// the most rounds of repair until its postcondition holds; with `until`, the most times it runs
     pub max: Option<usize>,
+    /// again until this condition holds (bounded by `max`)
+    pub until: Option<Condition>,
     #[serde(default)]
     pub precondition: Vec<Condition>,
     #[serde(default)]
@@ -275,14 +288,15 @@ macro_rules! contract {
         }
     )*};
 }
-contract!(AgentAtom, ScriptAtom, GateAtom, ConditionAtom, ExamAtom);
+contract!(TaskAtom, ScriptAtom, GateAtom, ConditionAtom, ExamAtom);
 
-impl AgentAtom {
+impl TaskAtom {
     /// The keys this atom sets, as the file spells them.
     pub fn keys(&self) -> Vec<&'static str> {
         let on = [("id", self.id.is_some()), ("name", self.name.is_some()), ("precondition", !self.precondition.is_empty()),
                   ("postcondition", !self.postcondition.is_empty()), ("invariant", self.invariant.is_some()),
                   ("reads", self.reads.is_some()), ("writes", self.writes.is_some()), ("max", self.max.is_some()),
+                  ("until", self.until.is_some()),
                   ("role", self.role.is_some()), ("worker", self.worker.is_some()), ("critic", self.critic.is_some()),
                   ("prompt", self.prompt.is_some()), ("role_prompt", self.role_prompt.is_some()),
                   ("review", self.review.is_some()), ("sections", !self.sections.is_empty()),

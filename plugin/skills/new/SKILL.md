@@ -237,7 +237,7 @@ same whitelisted condition grammar over evaluator **names** (NOT arbitrary code)
     so the kernel refuses the write. Under the default `isolation: none` it is a protocol boundary
     only — the worker can reach it and the ledger has no integrity check.
   - **Do not reuse one detector across clauses.** `notify_if: "stalled"` next to a
-    `{ until: "NOT stalled", max: 3, do: worker }` entry pages the human at the attempt of the session
+    `{ seq: [worker], until: "NOT stalled", max: 3 }` entry pages the human at the attempt of the session
     that just ran, one full cycle before the recovery atom is dispatched. Either drop the `until:`
     bound, or give `notify_if` the stricter detector (`stuck >= 85`).
   - **Only propose a detector that resolves.** `stalled` is shipped; `stuck` and `blocked` are evaluators
@@ -264,9 +264,9 @@ for more when the run risks going down a rabbit hole.
   generic ROLE framing composed *above* `prompt:` (e.g. a red-team "reconsider" atom). `stage_only:
   true` means no evaluators run after that atom, so nothing merges — its work **stages**, and the next
   verified atom attempts the whole span.
-- **`workflow: { until: <condition>, do: { seq: [entries] } }`** — the entries, each one of:
+- **`workflow: { seq: [entries], until: <condition> }`** — the entries, each one of:
   - `NAME` — run that atom once per lap (to run it N times, name it N times)
-  - `{ until: <condition>, max: N, do: NAME }` — repeat it until the condition holds, at most N times;
+  - `{ seq: [NAME], until: <condition>, max: N }` — repeat it until the condition holds, at most N times;
     the condition is the Step-4 grammar (e.g. `until: "NOT stalled"`), checked AFTER each dispatch
 
   The bound is mandatory — rlt refuses an unbounded or zero repetition at startup. There is **no `when:`** in
@@ -294,10 +294,9 @@ atoms:
     stage_only: true              # stages; the next worker session attempts it
 workflow:
   until: all_goals
-  do:
-    seq:
-      - { until: "NOT stalled", max: 4, do: worker }   # up to 4 tries, stop early if it's moving
-      - reconsider                                     # reached only when 4 tries stayed stalled
+  seq:
+    - { seq: [worker], until: "NOT stalled", max: 4 }   # up to 4 tries, stop early if it's moving
+    - reconsider                                     # reached only when 4 tries stayed stalled
 ```
 
 `stalled` is the library evaluator (it reads the evaluation history). Naming it in an `until:` puts the
@@ -403,7 +402,7 @@ abort_if: "<ceiling expression>"         # see Step 4
 # ratelimit_backoff_secs: 1800           # claude + codex; copilot cannot flag a rate-limit
 workflow:
   until: "<expression over evaluator names>"
-  do: worker
+  seq: [worker]
 summary: { enabled: true, min_interval_secs: 300 }     # runs on the role `ruler` (no model: here)
 # hooks + prompt_includes: ONLY if Step 4.7 wired tools the user confirmed
 ```

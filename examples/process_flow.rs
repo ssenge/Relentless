@@ -5,7 +5,7 @@
 //!     cargo run --example process_flow          (the approval waits for `rlt answer`)
 
 use relentless::prelude::*;
-use relentless::workflow::{self, Flow, Roles, Run, Task};
+use relentless::workflow::{self, Flow, Roles, Run, Assignment};
 use std::path::Path;
 
 fn main() -> std::process::ExitCode {
@@ -18,11 +18,11 @@ fn drive() -> Result<(), Fatal> {
     let roles = Roles::load("tools.yaml".as_ref(), &["worker", "critic"])?;     // which agent works, which one reviews
     let flow = Flow::new(Relentless::open_with(".", Opts::default())?, Run::from_args(&args)?).history("reports/steps.jsonl");
 
-    let fix = Task::new(roles.atom("worker", "1 Fix add.py", home.join("prompts/fix.md").display().to_string()))
+    let fix = Assignment::new(roles.atom("worker", "1 Fix add.py", home.join("prompts/fix.md").display().to_string()))
         .check(Evaluator::script("tests", home.join("evaluators/tests.sh")))       // must be met
         .critic(roles.evaluator("critic", "fix-review", home.join("evaluators/fix-review.md")))   // a second agent reviews
         .repairs(2);
-    flow.task(&fix)?;
+    flow.assign(&fix)?;
     flow.approval("2 Approve", "add.py", "Approve the fix to add.py?", "decisions.md", &[])?;   // a human decides
     Ok(())
 }

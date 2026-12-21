@@ -96,7 +96,7 @@ fn a_misspelled_key_fails_both_the_schema_and_the_parser() {
         "projet: \"p\"\n",
         "defaults: { agnet: \"claude\" }\n",
         "atoms: { w: { evaluator_model: x } }\n",
-        "workflow: { until: all_goals, do: { seq: [{ tims: 2, do: w }] } }\n",
+        "workflow: { seq: [{ tims: 2, do: w }], until: all_goals }\n",
         "limits: { token: 5 }\n",
         "evaluators: { cc: { metric: { idd: \"a.b\" }, max: 1 } }\n",
         "evaluators: { q: { score: { definition: \"swe-default\", version: \"2\", name: \"x\" } } }\n",

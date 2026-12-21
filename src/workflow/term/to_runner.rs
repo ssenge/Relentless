@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use super::atoms::{AgentAtom, ConditionAtom, Contract, ExamAtom, GateAtom, Invariant, ScriptAtom, SkipAtom};
+use super::atoms::{TaskAtom, ConditionAtom, Contract, ExamAtom, GateAtom, Invariant, ScriptAtom, SkipAtom};
 use super::file::{AtomDefaults, WorkflowFile};
 use super::import::Import;
 use super::node::{SeqHead, Workflow};
@@ -165,14 +165,14 @@ impl Lower<'_> {
     fn node(&mut self, at: &str, t: &Workflow) -> Option<Node> {
         match t {
             Workflow::Ref(name) => self.named(at, name),
-            Workflow::Agent(a) => self.agent(&format!("{at}.agent"), a),
+            Workflow::Task(a) => self.agent(&format!("{at}.task"), a),
             Workflow::Script(s) => Some(self.script(&format!("{at}.script"), s)),
             Workflow::Gate(g) => Some(self.gate(&format!("{at}.gate"), g)),
             Workflow::Condition(c) => Some(self.condition(&format!("{at}.condition"), c)),
             Workflow::Exam(e) => Some(self.exam(&format!("{at}.exam"), e)),
             Workflow::Skip(s) => Some(self.skip(&format!("{at}.skip"), s)),
             Workflow::When { condition, body, otherwise } => self.when(at, condition, body, otherwise.is_some()),
-            Workflow::Choice { items, until } => self.choice(at, items, until.is_some()),
+            Workflow::Choice { items } => self.choice(at, items),
             Workflow::Each { id, name, lanes, items_source, body } => {
                 let mut s = self.container(at, id, name, Kind::Each)?;
                 (s.items, s.parallel) = (Some(items_source.clone()), lanes.clone());
@@ -191,6 +191,8 @@ impl Lower<'_> {
             Workflow::Seq { .. } => self.none(at, "a `seq` inside a phase (list its atoms in the phase, or make it an `each` or a `par`)"),
             Workflow::Until { .. } => self.none(at, "`until` on the runner (an atom's `max` repeats it until its postcondition holds)"),
             Workflow::Attempt { .. } => self.none(at, "`attempt` on the runner"),
+            Workflow::Block(_) => self.none(at, "`block` on the runner (a gate's no halts it)"),
+            Workflow::Direct(_) => self.none(at, "a Rust function on the runner"),
             Workflow::Import(imp) => {
                 let t = self.imported(at, imp)?;
                 self.node(&format!("{at}.import"), t)
@@ -220,7 +222,7 @@ impl Lower<'_> {
         if a.id.as_deref().is_some_and(|id| id != name) {
             return self.none(&format!("atoms.{name}.id"), "a named atom's id is its name");
         }
-        let a = AgentAtom { id: Some(name.to_string()), ..a.clone() };
+        let a = TaskAtom { id: Some(name.to_string()), ..a.clone() };
         self.agent(&format!("atoms.{name}"), &a)
     }
 
@@ -266,7 +268,7 @@ impl Lower<'_> {
             .collect()
     }
 
-    fn agent(&mut self, at: &str, a: &AgentAtom) -> Option<Node> {
+    fn agent(&mut self, at: &str, a: &TaskAtom) -> Option<Node> {
         const NOT: [&str; 9] = ["role", "role_prompt", "worker_args", "state", "stage_only", "isolation",
                                  "image", "readonly", "writable"];
         let keys: Vec<(String, bool)> = a.keys().into_iter().map(|k| (format!("{at}.{k}"), NOT.contains(&k))).collect();
@@ -343,20 +345,17 @@ impl Lower<'_> {
         Some(s)
     }
 
-    /// A `choice` of tries of one agent atom: the atom and its tries, first to last. The first try is the atom; each
+    /// A `choice` of tries of one task: the atom and its tries, first to last. The first try is the atom; each
     /// later one names the same `id` and sets only its `worker` and `max`.
-    fn choice(&mut self, at: &str, items: &[Workflow], until: bool) -> Option<Node> {
-        if until {
-            return self.none(&format!("{at}.until"), "a `choice`'s own `until` (each try ends when the atom's postcondition holds)");
-        }
-        let tries: Vec<&AgentAtom> = items.iter().filter_map(|t| if let Workflow::Agent(a) = t { Some(a.as_ref()) } else { None }).collect();
+    fn choice(&mut self, at: &str, items: &[Workflow]) -> Option<Node> {
+        let tries: Vec<&TaskAtom> = items.iter().filter_map(|t| if let Workflow::Task(a) = t { Some(a.as_ref()) } else { None }).collect();
         if tries.is_empty() || tries.len() != items.len() {
-            return self.none(at, "a `choice` on the runner is tries of one agent atom (`agent:` items)");
+            return self.none(at, "a `choice` on the runner is tries of one task (`task:` items)");
         }
-        let mut s = self.agent(&format!("{at}.choice[0].agent"), tries[0])?;
+        let mut s = self.agent(&format!("{at}.choice[0].task"), tries[0])?;
         let mut specs = vec![TrySpec::Agent(AgentTry::default())];
         for (i, t) in tries.iter().enumerate().skip(1) {
-            let here = format!("{at}.choice[{i}].agent");
+            let here = format!("{at}.choice[{i}].task");
             if t.id != tries[0].id {
                 self.p.push(Problem::new(format!("{here}.id"), "every try of a `choice` names the first one's `id`"));
             }

@@ -4,7 +4,7 @@
 //! sibling `examples/workflow.rs` it is not meant to be RUN as-is — the evaluator files it names are
 //! illustrative — but every call and type below is compiler-checked against the shipped API.
 //!
-//! Flow is `for`/`if`/`continue`; an atom is a `Workflow` (`agent(..)`), run with `.run()?`, an attempt of its own.
+//! Flow is `for`/`if`/`continue`; an atom is a `Workflow` (`task(..)`), run with `.run()?`, an attempt of its own.
 //!
 //! NOT HYPOTHETICAL. rlt's `isolation: container` tier was built by rlt driving its own source in a
 //! real overnight run. Every hazard in the table at the bottom was actually present.
@@ -69,7 +69,7 @@ fn model(default: &str, var: &str) -> String {
 /// An atom that edits rlt's OWN source on `model`: its tests and evaluators read-only. ⚠ `readonly` binds only under
 /// `sandbox`/`container`, so the tier is not optional here.
 fn sandboxed(name: &str, model: &str, prompt: &str) -> Workflow {
-    agent(prompt).id(name).worker(Role::agent("claude").model(model)).isolation(Isolation::Sandbox)
+    task(prompt).id(name).worker(Role::agent("claude").model(model)).isolation(Isolation::Sandbox)
         .readonly(["tests/", "rlt/evaluators/"])
 }
 
@@ -77,12 +77,12 @@ fn drive(rlt: &Relentless, cycles: usize) -> Outcome {
     let (review, heavy, grind) = (model("claude-sonnet-5", "RLT_SAMPLE_REVIEW_MODEL"),
                                   model("claude-opus-4-8[1m]", "RLT_SAMPLE_HEAVY_MODEL"),
                                   model("claude-sonnet-5", "RLT_SAMPLE_GRIND_MODEL"));
-    let select = agent("Read internal/ROADMAP.md and rlt/private/LOG.md. Pick the single highest-value unstarted item \
+    let select = task("Read internal/ROADMAP.md and rlt/private/LOG.md. Pick the single highest-value unstarted item \
                         completable in one overnight run. Write the choice and your reasoning to rlt/state/wiki/next.md. \
                         Do NOT edit source.")
         .id("select").worker(Role::agent("claude").effort("high")).isolation(Isolation::Sandbox)
         .readonly(["src/", "tests/", "rlt/evaluators/"]);
-    let design = agent("Turn rlt/state/wiki/next.md into an implementation contract another session will build from without \
+    let design = task("Turn rlt/state/wiki/next.md into an implementation contract another session will build from without \
                         your context. Ground every claim in code anchors you have read.")
         .id("design").worker(Role::agent("claude").model(&review).effort("high"));
     let implement = sandboxed("implement", &heavy, "Implement the contract in the design doc. Add tests alongside.")
@@ -92,9 +92,9 @@ fn drive(rlt: &Relentless, cycles: usize) -> Outcome {
                                      "Write an evaluator under rlt/evaluators/ that fails if this feature regresses. Exit 0 = met. \
                                       Do not touch src/.")
         .readonly("src/").writable("rlt/evaluators/");
-    let reconsider = agent("Assume the current approach is wrong. Name 2-3 alternatives and pick one.")
+    let reconsider = task("Assume the current approach is wrong. Name 2-3 alternatives and pick one.")
         .id("reconsider").worker(Role::agent("claude").model(&review));
-    let land = agent("Mark the item done in internal/ROADMAP.md, write a release note, tag the build.").id("land");
+    let land = task("Mark the item done in internal/ROADMAP.md, write a release note, tag the build.").id("land");
 
     // EVALUATE — cheapest first: `&&` short-circuits, so the ~10-minute e2e never runs on a red build
     let (builds, lint, tests) = (evaluator("build_ok"), evaluator("lint_clean"), evaluator("cargo_test"));
@@ -120,7 +120,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Outcome {
 
         // SELECT and DESIGN: three drafts at most, graded by the ruler
         select.run()?;
-        match until("design_sound >= 85", design.clone()).max(3).run() {
+        match design.clone().until(evaluator("design_sound").at_least(85)).max(3).run() {
             Err(Fatal::Unmet(_)) => {
                 rlt.info("3 drafts and still vague — picking a different roadmap item next cycle");
                 continue 'cycle;
@@ -164,7 +164,7 @@ fn drive(rlt: &Relentless, cycles: usize) -> Outcome {
 
         // LAND: an evaluator for the feature, a human's go, the tag. The running binary is the PREVIOUS generation.
         author_evaluator.run()?;
-        block("generation is green end-to-end. Tag it as the next rlt?")?;
+        gate("generation is green end-to-end. Tag it as the next rlt?").run()?;
         land.run()?;
         if !(builds.met()? && tests.met()?) {
             rlt.info("authoring the evaluator or tagging broke the tree — this generation is not landable");

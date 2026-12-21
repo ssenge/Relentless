@@ -84,6 +84,30 @@ pub fn ensure_library() -> Result<()> {
     Ok(())
 }
 
+/// Whether an evaluator's name is a path to its file (it has a `/` or an extension) rather than a name to look up.
+pub fn is_path(name: &str) -> bool {
+    name.contains('/') || Path::new(name).extension().is_some()
+}
+
+/// `name` as a condition writes it: a path without a `/` (`readability.md`) gets `./`, so the condition language reads
+/// it as one path (a `.` alone would start an accessor).
+pub fn condition_name(name: &str) -> String {
+    if is_path(name) && !name.contains('/') { format!("./{name}") } else { name.to_string() }
+}
+
+/// Resolve an evaluator's name or path: a path ([`is_path`]) is its file in `config_base` (or absolute), a name is
+/// looked up by [`resolve`].
+pub fn resolve_any(name: &str, config_base: &Path, project: &Path) -> Result<EvaluatorKind> {
+    if !is_path(name) {
+        return resolve(name, config_base, project);
+    }
+    let path = config_base.join(name);
+    if !path.is_file() {
+        bail!("no evaluator file `{name}` — {} is no file", path.display());
+    }
+    Ok(kind_for(&path))
+}
+
 /// Resolve an evaluator NAME to its runnable [`EvaluatorKind`], searching [`search_dirs`] in order, `.sh`
 /// before `.md` in each. HARD ERROR listing what exists if nothing resolves (§5.1 atom 4).
 pub fn resolve(name: &str, config_base: &Path, project: &Path) -> Result<EvaluatorKind> {

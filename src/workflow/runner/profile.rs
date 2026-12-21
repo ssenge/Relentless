@@ -601,7 +601,7 @@ mod tests {
         std::fs::create_dir_all(&project).unwrap();
         std::fs::write(home.join("prompts/work.md"), "do it").unwrap();
         std::fs::write(home.join("evaluators/work-review.md"), "rate it").unwrap();
-        std::fs::write(home.join("process.yaml"), "workflow: { seq: [{ id: a, name: A, seq: [{ agent: { id: work, name: Work, review: true } }, { script: { id: tool, name: Tool, run: x.sh } }, { agent: { id: bare, name: Bare } }] }] }\n").unwrap();
+        std::fs::write(home.join("process.yaml"), "workflow: { seq: [{ id: a, name: A, seq: [{ task: { id: work, name: Work, review: true } }, { script: { id: tool, name: Tool, run: x.sh } }, { task: { id: bare, name: Bare } }] }] }\n").unwrap();
         let run = Run::open(&home.join("process.yaml"), &project).unwrap();
         let mut r = vec![json!({"id": "work"}), json!({"id": "tool"}), json!({"id": "bare"})];
         add_prompts(&run, &mut r);

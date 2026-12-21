@@ -11,13 +11,13 @@ pub fn with_section(step: &Atom, section: &str) -> Result<Atom, Fatal> {
     if section.trim().is_empty() {
         return Ok(step.clone());
     }
-    Ok(step.clone().prompt(format!("{}\n\n{section}\n", task(step)?)))
+    Ok(step.clone().prompt(format!("{}\n\n{section}\n", prompt_of(step)?)))
 }
 
 /// The atom's own task with `section` before it, and `section` as the atom's news: a session that continues
 /// the atom's own gets it in its opening message too.
 pub fn with_lead(step: &Atom, section: &str) -> Result<Atom, Fatal> {
-    Ok(step.clone().prompt(format!("{section}\n\n{}\n", task(step)?)).news(section))
+    Ok(step.clone().prompt(format!("{section}\n\n{}\n", prompt_of(step)?)).news(section))
 }
 
 /// The brief's section on the work stopped sessions of step `step` left (none when they left nothing to take): the
@@ -40,7 +40,7 @@ pub fn stopped_section(dir: &std::path::Path, step: &str) -> String {
 }
 
 /// The atom's brief as it stands: its prompt, or its prompt file read now.
-pub fn task(step: &Atom) -> Result<String, Fatal> {
+pub fn prompt_of(step: &Atom) -> Result<String, Fatal> {
     match &step.prompt_file {
         Some(file) => {
             let text = std::fs::read_to_string(file).map_err(|e| anyhow!("reading {file}: {e}"))?;

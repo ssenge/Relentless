@@ -5,9 +5,9 @@ use super::roles::Role;
 use crate::core::model::Evaluator;
 use crate::driver::Atom;
 
-/// An agent atom for [`super::Flow::task`]: built with [`Task::new`] and the setters below.
+/// An agent atom for [`super::Flow::assign`]: built with [`Assignment::new`] and the setters below.
 #[derive(Clone)]
-pub struct Task {
+pub struct Assignment {
     /// the atom's name in the flow (its key is the first word); none: the worker atom's own name.
     pub name: Option<String>,
     /// the worker's atom: its agent and task.
@@ -35,64 +35,64 @@ pub struct Task {
     pub voices: Vec<Role>,
 }
 
-impl Task {
+impl Assignment {
     /// The worker's atom, with no evaluators, no repairs and nothing else.
-    pub fn new(step: Atom) -> Task {
-        Task { name: None, step, sections: vec![], checks: vec![], critic: None, critic_context: String::new(), repairs: 0,
+    pub fn new(step: Atom) -> Assignment {
+        Assignment { name: None, step, sections: vec![], checks: vec![], critic: None, critic_context: String::new(), repairs: 0,
                first: None, inputs: None, outputs: None, climbs: false, voices: vec![] }
     }
 
     /// The atom's name in the flow, when it isn't the worker atom's own (e.g. `"2.2 Derive goals"` for a
     /// worker atom named after its role).
-    pub fn named(mut self, name: impl Into<String>) -> Task {
+    pub fn named(mut self, name: impl Into<String>) -> Assignment {
         self.name = Some(name.into());
         self
     }
 
     /// A section of the worker's brief after the task, unseen by the critic.
-    pub fn section(mut self, text: impl Into<String>) -> Task {
+    pub fn section(mut self, text: impl Into<String>) -> Assignment {
         self.sections.push(text.into());
         self
     }
 
     /// One more check, after the ones set.
-    pub fn check(mut self, evaluator: Evaluator) -> Task {
+    pub fn check(mut self, evaluator: Evaluator) -> Assignment {
         self.checks.push(evaluator);
         self
     }
 
     /// The critic.
-    pub fn critic(mut self, evaluator: Evaluator) -> Task {
+    pub fn critic(mut self, evaluator: Evaluator) -> Assignment {
         self.critic = Some(evaluator);
         self
     }
 
     /// What the critic gets below its rubric besides the worker's task.
-    pub fn critic_context(mut self, text: impl Into<String>) -> Task {
+    pub fn critic_context(mut self, text: impl Into<String>) -> Assignment {
         self.critic_context = text.into();
         self
     }
 
     /// Repair rounds after the first session.
-    pub fn repairs(mut self, n: usize) -> Task {
+    pub fn repairs(mut self, n: usize) -> Assignment {
         self.repairs = n;
         self
     }
 
     /// The script that does what it can before the worker.
-    pub fn first(mut self, script: Evaluator) -> Task {
+    pub fn first(mut self, script: Evaluator) -> Assignment {
         self.first = Some(script);
         self
     }
 
     /// What the atom reads.
-    pub fn inputs<I: IntoIterator<Item = S>, S: Into<String>>(mut self, paths: I) -> Task {
+    pub fn inputs<I: IntoIterator<Item = S>, S: Into<String>>(mut self, paths: I) -> Assignment {
         self.inputs = Some(paths.into_iter().map(Into::into).collect());
         self
     }
 
     /// What the atom writes.
-    pub fn outputs<I: IntoIterator<Item = S>, S: Into<String>>(mut self, paths: I) -> Task {
+    pub fn outputs<I: IntoIterator<Item = S>, S: Into<String>>(mut self, paths: I) -> Assignment {
         self.outputs = Some(paths.into_iter().map(Into::into).collect());
         self
     }
@@ -104,13 +104,13 @@ impl Task {
 
 
     /// An unmet end returns to the caller (who climbs to a next attempt) instead of failing into the repair.
-    pub fn climbs(mut self) -> Task {
+    pub fn climbs(mut self) -> Assignment {
         self.climbs = true;
         self
     }
 
     /// Agents that discuss the task before the worker carries it out, until none changes its position.
-    pub fn voices<I: IntoIterator<Item = Role>>(mut self, roles: I) -> Task {
+    pub fn voices<I: IntoIterator<Item = Role>>(mut self, roles: I) -> Assignment {
         self.voices = roles.into_iter().collect();
         self
     }
@@ -135,6 +135,6 @@ pub enum Outcome {
     /// the checks are met, the critic still sees this point after its repair round; the work is kept, and
     /// the point is for the humans at the next approval.
     Accepted(String),
-    /// a task that [`Task::climbs`] ended unmet, its work kept: why, for the caller's next attempt.
+    /// a task that [`Assignment::climbs`] ended unmet, its work kept: why, for the caller's next attempt.
     Unmet(String),
 }

@@ -63,23 +63,23 @@ fn problem_paths(v: &Value) -> Vec<String> {
 
 const GOOD: &str = "summary: { enabled: false }\n\
                     atoms: { worker: {} }\n\
-                    workflow: { until: goal, do: { seq: [worker] } }\n";
+                    workflow: { seq: [worker], until: goal }\n";
 
 /// One fault per config, each from a different startup stage.
 const BAD_KEY: &str = "defaults: { agnet: claude }\n\
                        summary: { enabled: false }\n\
                        atoms: { worker: {} }\n\
-                       workflow: { until: goal, do: { seq: [worker] } }\n";
+                       workflow: { seq: [worker], until: goal }\n";
 const BAD_EVALUATOR: &str = "summary: { enabled: false }\n\
                              atoms: { worker: {} }\n\
-                             workflow: { until: ghost, do: { seq: [worker] } }\n";
+                             workflow: { seq: [worker], until: ghost }\n";
 const BAD_TIER: &str = "summary: { enabled: false }\n\
                         atoms: { worker: { isolation: sandbox } }\n\
-                        workflow: { until: goal, do: { seq: [worker] } }\n";
+                        workflow: { seq: [worker], until: goal }\n";
 const ALL_THREE: &str = "defaults: { agnet: claude }\n\
                          summary: { enabled: false }\n\
                          atoms: { worker: { isolation: sandbox } }\n\
-                         workflow: { until: ghost, do: { seq: [worker] } }\n";
+                         workflow: { seq: [worker], until: ghost }\n";
 
 /// THE acceptance criterion: an invalid key, an unknown evaluator and an unavailable sandbox are
 /// returned together, each at its path — and nothing ran to find them.

@@ -17,13 +17,13 @@ workflow:
       name: The docs
       lanes: { max: 2 }                # optional: without it, every item runs at once
       par:
-      - agent:
+      - task:
           id: guide
           name: Write the guide
           sections: [{ text: "FILE=guide.md" }]     # the brief names the file this lane writes
           writes: [guide.md]                        # parallel branches write apart (`rlt check` holds them to it)
           postcondition: [evaluators/guide-made.sh]
-      - agent:
+      - task:
           id: slides
           name: Write the slides
           sections: [{ text: "FILE=slides.md" }]

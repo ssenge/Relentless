@@ -17,7 +17,7 @@
 mod fork;
 mod interpret;
 
-pub(crate) use interpret::{atom_name, foreign_keys};
+pub(crate) use interpret::{atom_name, file_evaluator, foreign_keys};
 
 use crate::core::asks::AskCase;
 use super::locked::{Locked, Slot};

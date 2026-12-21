@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use super::brief::{with_lead, with_section};
 use super::flow::Flow;
 use super::roles::Role;
-use super::task::Task;
+use super::assignment::Assignment;
 use crate::driver::{Fatal, Atom};
 
 /// Rounds in which the voices revise their positions: where they still disagree after them, the worker decides.
@@ -18,7 +18,7 @@ const ROUNDS: usize = 3;
 impl Flow {
     /// `step` with the discussion of its task by `t`'s voices in its brief; without voices, `step` as it is.
     /// The voices read the task as the worker does, with its sections, but not how it is reviewed.
-    pub(crate) fn discussed(&self, name: &str, step: &Atom, t: &Task) -> Result<Atom, Fatal> {
+    pub(crate) fn discussed(&self, name: &str, step: &Atom, t: &Assignment) -> Result<Atom, Fatal> {
         let voices = &t.voices;
         if voices.is_empty() {
             return Ok(step.clone());

@@ -7,7 +7,7 @@ use common::Bounded;
 use std::path::Path;
 use std::process::{Command, Output};
 
-const LOOP: &str = "atoms: { w: {} }\nworkflow: { until: g, do: { seq: [w] } }\nsummary: { enabled: false }\n";
+const LOOP: &str = "atoms: { w: {} }\nworkflow: { seq: [w], until: g }\nsummary: { enabled: false }\n";
 const PROCESS: &str = "workflow: { seq: [{ id: p, name: P, seq: [{ script: { id: s, name: S, run: s.sh } }] }] }\n";
 
 /// A folder holding a workflow file (with its evaluator beside it) and a workflow file (with its script).

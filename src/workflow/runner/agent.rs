@@ -15,7 +15,7 @@ use super::{bases, inputs, rerun, standing};
 use crate::core::model::Evaluator;
 use crate::driver::{Fatal, Atom};
 use crate::metrics::{Scope, ScoreEvaluator};
-use crate::workflow::{Outcome, Task};
+use crate::workflow::{Outcome, Assignment};
 
 /// Repair rounds of an atom that sets none.
 const REPAIRS: usize = 2;
@@ -37,7 +37,7 @@ impl Proc {
             extras.push(guide);
         }
         if !extras.is_empty() {
-            let text = crate::workflow::task(&step)?;
+            let text = crate::workflow::prompt_of(&step)?;
             step = step.prompt(format!("{text}\n\n{}", extras.join("\n\n")));
         }
         for check in &ctx.step.checks {
@@ -50,7 +50,7 @@ impl Proc {
             (Some(path), false) => Some(s.critic_of(roles.evaluator("critic", &format!("{}-review", ctx.key), path.clone()))?),
             _ => None,
         };
-        let mut base = self.build_task(ctx, &s.worker_of(step)?, &s)?.critic_context(self.critic_brief(ctx, &s)?);
+        let mut base = self.build_assignment(ctx, &s.worker_of(step)?, &s)?.critic_context(self.critic_brief(ctx, &s)?);
         for check in &checks {
             base = base.check(self.cached(check)?);
         }
@@ -154,9 +154,9 @@ impl Proc {
     }
 
     /// The atom as rlt runs it: its brief's standing sections, its script first, and what it reads.
-    fn build_task(&self, ctx: &Ctx, step: &Atom, s: &AtomSettings) -> Result<Task, Fatal> {
+    fn build_assignment(&self, ctx: &Ctx, step: &Atom, s: &AtomSettings) -> Result<Assignment, Fatal> {
         let brief = &self.shared.spec.run.brief;
-        let mut task = Task::new(step.clone()).named(&ctx.label);
+        let mut task = Assignment::new(step.clone()).named(&ctx.label);
         if let Some(spec) = &brief.inputs {
             task = task.section(inputs::section(&self.project, spec, &s.inputs.clone().unwrap_or_default()));
         }

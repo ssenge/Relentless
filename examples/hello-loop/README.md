@@ -183,7 +183,7 @@ limits: { tokens: 2000000 }          # output-token ceiling → over_budget. Wor
 abort_if: "over_budget OR work_time >= 1800"     # give up after 30 min (SECONDS) or the token ceiling
 workflow:                          # the Definition of Done: the suite is green
   until: "tests_pass"
-  do: worker
+  seq: [worker]
 ```
 
 The three ceilings — tokens, cost, sessions — are unified under **`limits:`** now. A stray

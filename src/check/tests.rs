@@ -37,11 +37,11 @@ fn every_stage_reports_in_one_pass() {
         "roles: { w: { agent: robot } }\n\
          defaults: { agnet: claude }\n\
          atoms: { w: { role: w, evaluator_x: 1 } }\n\
-         workflow: { until: ghost, do: { seq: [w, { until: goal, do: w }] } }\n",
+         workflow: { seq: [w, { seq: [w], until: goal }], until: ghost }\n",
         &["goal"],
     );
     let ps = paths(&v);
-    for want in ["defaults.agnet", "atoms.w.evaluator_x", "workflow.do.seq[1].until", "workflow.until", "roles"] {
+    for want in ["defaults.agnet", "atoms.w.evaluator_x", "workflow.seq[1].until", "workflow.until", "roles"] {
         assert!(ps.contains(&want), "missing `{want}` in {ps:?}");
     }
     let robot = v.problems.iter().find(|p| p.path == "roles").unwrap();
@@ -57,7 +57,7 @@ fn every_stage_reports_in_one_pass() {
 #[test]
 fn type_errors_beside_unknown_keys_are_all_reported() {
     let v = check(
-        "bogus: 1\nevaluator: { timeout: \"soon\" }\nheartbeat_secs: \"often\"\natoms: { w: {} }\nworkflow: { until: ghost, do: w }\n",
+        "bogus: 1\nevaluator: { timeout: \"soon\" }\nheartbeat_secs: \"often\"\natoms: { w: {} }\nworkflow: { seq: [w], until: ghost }\n",
         &[],
     );
     assert_eq!(&paths(&v)[..4], ["bogus", "evaluator.timeout", "heartbeat_secs", "workflow.until"]);
@@ -101,7 +101,7 @@ fn a_removed_key_stops_the_check_with_the_migration_message() {
 
 #[test]
 fn a_valid_config_assembles_and_reports_ok_json() {
-    let v = check("summary: { enabled: false }\natoms: { w: {} }\nworkflow: { until: goal, do: { seq: [w] } }\n", &["goal"]);
+    let v = check("summary: { enabled: false }\natoms: { w: {} }\nworkflow: { seq: [w], until: goal }\n", &["goal"]);
     // the agent CLI may be absent on this host; that is the ONLY problem a valid config may have.
     assert!(v.problems.iter().all(|p| p.path == "roles.worker.agent"), "{:?}", v.problems);
     assert_eq!(v.assembly.as_ref().map(|a| a.engine.evaluators.len()), Some(1));
@@ -136,6 +136,6 @@ fn remove_at_follows_keys_and_indices_and_ignores_dead_ends() {
 
 #[test]
 fn removed_key_path_falls_back_to_the_file() {
-    let doc: Yaml = serde_yaml::from_str("workflow: { until: x, do: { seq: [] } }\n").unwrap();
+    let doc: Yaml = serde_yaml::from_str("workflow: { seq: [], until: x }\n").unwrap();
     assert_eq!(removed_key_path(&doc), "");
 }

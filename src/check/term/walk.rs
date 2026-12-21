@@ -37,9 +37,11 @@ impl<'a> Walk<'a> {
             Workflow::Seq { items, .. } => {
                 items.iter().enumerate().fold(avail, |now, (i, t)| self.term(&format!("{at}.seq[{i}]"), t, now))
             }
+            // an `until` is a key of its node: inside an atom's mapping, beside a combinator's head
             Workflow::Until { condition, body, .. } => {
-                self.combinator_condition(&format!("{at}.until"), condition.as_str());
-                self.term(&format!("{at}.do"), body, avail)
+                let key = contract_of(body).map_or(String::new(), |(k, _)| format!(".{k}"));
+                self.combinator_condition(&format!("{at}{key}.until"), condition.as_str());
+                self.term(at, body, avail)
             }
             Workflow::When { condition, body, otherwise } => {
                 let all = condition.all();
@@ -54,10 +56,7 @@ impl<'a> Walk<'a> {
                 };
                 meet(&then, &other)
             }
-            Workflow::Choice { items, until } => {
-                if let Some(c) = until {
-                    self.combinator_condition(&format!("{at}.until"), c.as_str());
-                }
+            Workflow::Choice { items } => {
                 let afters: Vec<Vec<String>> =
                     items.iter().enumerate().map(|(i, t)| self.term(&format!("{at}.choice[{i}]"), t, avail.clone())).collect();
                 afters.into_iter().reduce(|a, b| meet(&a, &b)).unwrap_or(avail)
@@ -220,6 +219,8 @@ impl<'a> Walk<'a> {
             Workflow::When { body, otherwise, .. } => std::iter::once(body.as_ref()).chain(otherwise.as_deref()).collect(),
             Workflow::Until { body, .. } | Workflow::Each { body, .. } | Workflow::Attempt { body, .. } => vec![body.as_ref()],
             Workflow::Import(imp) => vec![imp.resolved.as_deref()?],
+            // a Rust function may write anything
+            Workflow::Direct(_) => return None,
             _ => vec![],
         };
         let mut all = vec![];
@@ -230,10 +231,10 @@ impl<'a> Walk<'a> {
     }
 }
 
-/// An atom's key in its node (`agent`, …; empty for a Rust function) and its contract; none for a skip or a combinator.
+/// An atom's key in its node (`task`, …) and its contract; none for a skip, a block, a Rust function or a combinator.
 pub(super) fn contract_of(w: &Workflow) -> Option<(&'static str, Contract)> {
     Some(match w {
-        Workflow::Agent(a) => ("agent", a.contract()),
+        Workflow::Task(a) => ("task", a.contract()),
         Workflow::Script(a) => ("script", a.contract()),
         Workflow::Gate(a) => ("gate", a.contract()),
         Workflow::Condition(a) => ("condition", a.contract()),

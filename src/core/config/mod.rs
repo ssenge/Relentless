@@ -462,14 +462,14 @@ pub struct Sequence {
     /// tolerance. A session that improved nothing is not merged and is recorded `no_improvement` —
     /// not a regression (it never counts for `rollbacks`), but it does count for `stalled`.
     pub merge_requires_improvement: bool,
-    /// where each entry of `steps` is in the workflow file (`workflow.do.seq[1]`), for the problems about it.
+    /// where each entry of `steps` is in the workflow file (`workflow.seq[1]`), for the problems about it.
     pub paths: Vec<String>,
 }
 
 impl Sequence {
     /// Where entry `i` is in the workflow file.
     pub fn entry_path(&self, i: usize) -> String {
-        self.paths.get(i).cloned().unwrap_or_else(|| format!("workflow.do.seq[{i}]"))
+        self.paths.get(i).cloned().unwrap_or_else(|| format!("workflow.seq[{i}]"))
     }
 }
 

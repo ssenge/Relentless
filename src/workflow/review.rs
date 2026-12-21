@@ -5,7 +5,7 @@ use std::path::Path;
 
 use anyhow::anyhow;
 
-use super::brief::{task, with_section};
+use super::brief::{prompt_of, with_section};
 use super::flow::Flow;
 use crate::core::model::{Evaluator, EvaluatorKind};
 use crate::driver::{Fatal, Atom};
@@ -38,7 +38,7 @@ pub(crate) fn with_rubric(step: &Atom, critic: &Evaluator) -> Result<Atom, Fatal
 pub(crate) fn with_task(flow: &Flow, critic: &Evaluator, context: &str, step: &Atom) -> Result<Evaluator, Fatal> {
     rewritten(flow, critic, &format!("{}-rubric.md", critic.name), |rubric| Ok(format!(
         "{rubric}\n\n{context}\n\n## The worker's task\n\nWhat the worker was asked, with the policy it follows. \
-         Evaluator the result against it; it is context, not a list of points.\n\n{}\n", task(step)?)))
+         Evaluator the result against it; it is context, not a list of points.\n\n{}\n", prompt_of(step)?)))
 }
 
 /// The critic's re-review: its rubric narrowed to its earlier points and the worker's disputes.

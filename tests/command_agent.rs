@@ -39,7 +39,7 @@ fn project() -> tempfile::TempDir {
         "roles: { worker: { agent: my-cli } }\n\
          agents: { my-cli: { command: [sh, \"{workdir}/agent.sh\", \"{brief_file}\"], output: text } }\n\
          atoms: { worker: {} }\n\
-         workflow: { until: worked, do: { seq: [worker] } }\n\
+         workflow: { seq: [worker], until: worked }\n\
          summary: { enabled: false }\n",
     )
     .unwrap();

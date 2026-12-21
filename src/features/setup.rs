@@ -158,7 +158,7 @@ mod tests {
         let load = |iso: &str| -> RelentlessConfig {
             crate::workflow::term::loop_config(&format!(
                 "atoms: {{ worker: {{ isolation: \"{iso}\" }} }}\n\
-                 workflow: {{ until: ok, do: {{ seq: [worker] }} }}\n"
+                 workflow: {{ seq: [worker], until: ok }}\n"
             ))
             .expect("fixture config parses")
         };

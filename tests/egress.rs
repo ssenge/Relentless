@@ -204,7 +204,7 @@ fn yaml(tier: &str, allow: &str) -> String {
     format!(
         "defaults: {{ isolation: \"{tier}\" }}\n\
          atoms: {{ w: {{}} }}\n\
-         workflow: {{ until: ok, do: {{ seq: [w] }} }}\n\
+         workflow: {{ seq: [w], until: ok }}\n\
          summary: {{ enabled: false }}\n\
          isolation_policy: {{ network: {{ allow: [{allow}] }} }}\n"
     )

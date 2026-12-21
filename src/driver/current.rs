@@ -34,13 +34,27 @@ impl Drop for Current {
 }
 
 impl Relentless {
-    /// Make this run the one this thread's workflows run on (`agent(..).run()`, `evaluator(..).met()`), until the
+    /// Make this run the one this thread's workflows run on (`task(..).run()`, `evaluator(..).met()`), until the
     /// [`Current`] it returns is dropped.
     pub fn enter(self) -> Current {
         let run = Arc::new(self);
         CURRENT.with(|c| c.borrow_mut().push(run.clone()));
         Current(run)
     }
+}
+
+/// `f` on this thread's run if there is one already (made current, or opened by default); none is opened for it.
+pub(crate) fn existing<T>(f: impl FnOnce(&Relentless) -> T) -> Option<T> {
+    let run = CURRENT.with(|c| c.borrow().last().cloned()).or_else(|| OPENED.with(|o| o.borrow().clone()))?;
+    Some(f(&run))
+}
+
+/// The evaluator `name` as a run in the current directory would resolve it from its files ([`main`]'s workflow folder,
+/// else the project's `rlt/`), with no run opened: a workflow built before it runs names its evaluators so.
+pub(crate) fn unopened_evaluator(name: &str) -> Result<crate::core::model::Evaluator, Fatal> {
+    let project = std::path::Path::new(".");
+    let folder = FOLDER.with(|f| f.borrow().clone()).filter(|f| f.is_dir()).unwrap_or_else(|| crate::paths::config_base(project));
+    super::facade::file_evaluator(name, &folder, project)
 }
 
 /// `f` on this thread's run; with none made current, the project in the current directory is opened for it.
@@ -68,19 +82,39 @@ fn opened() -> Result<Arc<Relentless>, Fatal> {
 }
 
 thread_local! {
-    /// The folder of the Rust workflow [`main`] runs: its source file's name without `.rs`.
+    /// The folder of the Rust workflow [`main`] runs: the folder of its name beside it ([`crate::paths::workflow_folder`]).
     static FOLDER: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
 }
 
-/// The body of `#[relentless::main]`: runs the program's `main` (`source` is its file) and turns how it ended into the
-/// run's ending and the process's exit code: met 0, not met 3, a ceiling or a stop the run's own code, an error 1.
+/// What a program's `main` returns under `#[relentless::main]`: how it ended ([`crate::algebra::Outcome`], direct
+/// style), or the workflow rlt runs ([`crate::algebra::Workflow`]).
+pub trait Ending {
+    /// How it ended: the outcome itself, or the workflow run.
+    fn ending(self) -> crate::algebra::Outcome;
+}
+
+impl Ending for crate::algebra::Outcome {
+    fn ending(self) -> crate::algebra::Outcome {
+        self
+    }
+}
+
+impl Ending for crate::algebra::Workflow {
+    fn ending(self) -> crate::algebra::Outcome {
+        self.run()
+    }
+}
+
+/// The body of `#[relentless::main]`: runs the program's `main` (`source` is its file), and the workflow it returns, and
+/// turns how it ended into the run's ending and the process's exit code: met 0, not met or blocked 3, a ceiling or a
+/// stop the run's own code, an error 1.
 #[doc(hidden)]
-pub fn main(source: &str, body: fn() -> crate::algebra::Outcome) -> std::process::ExitCode {
-    FOLDER.with(|f| *f.borrow_mut() = Some(std::path::Path::new(source).with_extension("")));
-    let outcome = body();
+pub fn main<E: Ending>(source: &str, body: fn() -> E) -> std::process::ExitCode {
+    FOLDER.with(|f| *f.borrow_mut() = crate::paths::workflow_folder(std::path::Path::new(source)));
+    let outcome = body().ending();
     let run = OPENED.with(|o| o.borrow_mut().take());
     CURRENT.with(|c| c.borrow_mut().clear());
-    if let (Err(Fatal::Unmet(why)), Some(run)) = (&outcome, &run) {
+    if let (Err(Fatal::Unmet(why) | Fatal::Blocked(why)), Some(run)) = (&outcome, &run) {
         run.finish_with(RunOutcome::Halt, why.clone());
     }
     // the run ends here, its report written, before an error corrects it
@@ -94,7 +128,7 @@ pub fn exit(outcome: crate::algebra::Outcome) -> std::process::ExitCode {
     let Err(e) = outcome else { return std::process::ExitCode::SUCCESS };
     match &e {
         Fatal::Ended(_) => {}
-        Fatal::Unmet(why) => eprintln!("not met: {why}"),
+        Fatal::Unmet(_) | Fatal::Blocked(_) => eprintln!("{e}"),
         _ => {
             eprintln!("error: {e}");
             if let Err(w) = crate::report::amend_to_error(&format!("{e}")) {

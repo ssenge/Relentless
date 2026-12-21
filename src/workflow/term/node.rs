@@ -1,22 +1,26 @@
 //! The term of a workflow file: [`Workflow`], its atoms and combinators, and how a YAML node reads into one. A node is
-//! an atom's name (a string), or a mapping with exactly one head key (`agent`, `script`, `gate`, `condition`, `exam`,
-//! `skip`, `seq`, `until`, `when`, `choice`, `par`, `each`, `attempt`, `import`) and the keys that go with that head. Every
-//! refusal names the key, and `serde_path_to_error` names the node, so `rlt check` points at the place.
+//! an atom's name (a string), or a mapping with exactly one head key (`task`, `script`, `gate`, `condition`, `exam`,
+//! `skip`, `block`, `seq`, `when`, `choice`, `par`, `each`, `attempt`, `import`) and the keys that go with that head.
+//! `until` (+ `max`) goes on any node: inside an atom's mapping (`task: { prompt, until, max }`), beside a combinator's
+//! head (`seq: [..]` with `until:`); it reads into [`Workflow::Until`] around the node. Every refusal names the key, and
+//! `serde_path_to_error` names the node, so `rlt check` points at the place.
 
 use schemars::JsonSchema;
 use serde::Deserialize;
 
 use std::collections::BTreeMap;
 
-use super::atoms::{AgentAtom, ConditionAtom, ExamAtom, GateAtom, ScriptAtom, SkipAtom};
+use super::atoms::{TaskAtom, ConditionAtom, ExamAtom, GateAtom, ScriptAtom, SkipAtom};
 use super::import::{Import, Slots};
 use crate::workflow::runner::format::{Items, Parallel};
 
 /// A condition: an expression in the condition language of `abort_if` (`tests_pass AND lint_clean`,
-/// `coverage >= 80`); a bare evaluator name means "this evaluator is met", compared to a number its value.
+/// `coverage >= 80`); a bare evaluator name means "this evaluator is met", compared to a number its value; a name with a
+/// `/` (`evaluators/readability.md`) is an evaluator's file in the workflow's folder. A file writes it as text; Rust
+/// builds it from evaluators (`tests & readability.at_least(80)`, [`crate::algebra`]).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(transparent)]
-pub struct Condition(pub String);
+pub struct Condition(pub(crate) String);
 
 impl Condition {
     /// The expression as written.
@@ -60,20 +64,24 @@ pub struct SeqHead {
 pub enum Workflow {
     /// the name of an atom under `atoms:`
     Ref(String),
-    Agent(Box<AgentAtom>),
+    Task(Box<TaskAtom>),
     Script(Box<ScriptAtom>),
     Gate(Box<GateAtom>),
     Condition(Box<ConditionAtom>),
     Exam(Box<ExamAtom>),
     Skip(Box<SkipAtom>),
+    /// the run ends blocked, with this reason
+    Block(String),
+    /// a direct-style Rust function (`fn() -> Outcome`) in a term's place: an opaque atom, Rust's only
+    Direct(Direct),
     /// the items in order; with an `id` and a `name`, a phase
     Seq { head: SeqHead, items: Vec<Workflow> },
     /// the body again and again until the condition holds, at most `max` times
     Until { condition: Condition, body: Box<Workflow>, max: Option<u32> },
     /// the body when the conditions hold, else `otherwise`
     When { condition: Conditions, body: Box<Workflow>, otherwise: Option<Box<Workflow>> },
-    /// the items in order, each an attempt, until one meets `until` (or its own postcondition): the choice
-    Choice { items: Vec<Workflow>, until: Option<Condition> },
+    /// the items in order, each an attempt, until one is met: the choice
+    Choice { items: Vec<Workflow> },
     /// the items at once, as lanes
     Par { id: Option<String>, name: Option<String>, lanes: Option<Parallel>, items: Vec<Workflow> },
     /// the body once per item of a list
@@ -84,12 +92,23 @@ pub enum Workflow {
     Import(Box<Import>),
 }
 
+/// A direct-style Rust function in a term's place (`my_check.into()`): an opaque atom, run as it is; met when it returns
+/// `Ok`. Rust's only: a file has no function to name.
+#[derive(Clone)]
+pub struct Direct(pub std::sync::Arc<dyn Fn() -> crate::algebra::Outcome + Send + Sync>);
+
+impl std::fmt::Debug for Direct {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a Rust function")
+    }
+}
+
 /// A term node as a mapping: every key any head takes; [`Workflow::from_map`] checks which go together.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NodeMap {
-    /// an agent's work, verified by its postcondition
-    pub agent: Option<AgentAtom>,
+    /// an agent's work (a task), verified by its postcondition
+    pub task: Option<TaskAtom>,
     /// a command run in the project
     pub script: Option<ScriptAtom>,
     /// a human's decision
@@ -100,9 +119,11 @@ pub struct NodeMap {
     pub exam: Option<ExamAtom>,
     /// a place kept in the order, not run
     pub skip: Option<SkipAtom>,
+    /// the run ends blocked, with this reason
+    pub block: Option<String>,
     /// workflows in order
     pub seq: Option<Vec<Workflow>>,
-    /// repeat `do` until this condition holds (with `do`), or end a `choice` when it holds
+    /// this node again until the condition holds (an atom's `until` is inside its mapping)
     pub until: Option<Condition>,
     /// run `do` when these conditions hold
     pub when: Option<Conditions>,
@@ -121,12 +142,12 @@ pub struct NodeMap {
     pub with: BTreeMap<String, String>,
     /// an `import`'s slots: the export's parameters, filled here (`postcondition:` adds to its postcondition)
     pub slots: Option<Slots>,
-    /// the body of `until`, `when` and `each`
+    /// the body of `when` and `each`
     #[serde(rename = "do")]
     pub body: Option<Box<Workflow>>,
     /// what `when` runs when its conditions do not hold
     pub otherwise: Option<Box<Workflow>>,
-    /// the most times `until` runs its body
+    /// the most times `until` runs the node
     pub max: Option<u32>,
     /// the condition an `attempt` is kept on
     pub keep_if: Option<Condition>,
@@ -151,16 +172,15 @@ pub struct NodeMap {
 }
 
 /// The head keys, in the order a message lists them.
-const HEADS: [&str; 14] = ["agent", "script", "gate", "condition", "exam", "skip", "seq", "until", "when", "choice", "par", "each", "attempt",
-                           "import"];
+const HEADS: [&str; 14] = ["task", "script", "gate", "condition", "exam", "skip", "block", "seq", "when", "choice", "par", "each",
+                           "attempt", "import"];
 
 impl NodeMap {
-    /// The head keys present: `until` is a head only without `choice` (where it is the choice's condition).
+    /// The head keys present.
     fn heads(&self) -> Vec<&'static str> {
-        let on = [self.agent.is_some(), self.script.is_some(), self.gate.is_some(), self.condition.is_some(),
-                  self.exam.is_some(), self.skip.is_some(), self.seq.is_some(), self.until.is_some() && self.choice.is_none(),
-                  self.when.is_some(), self.choice.is_some(), self.par.is_some(), self.each.is_some(), self.attempt.is_some(),
-                  self.import.is_some()];
+        let on = [self.task.is_some(), self.script.is_some(), self.gate.is_some(), self.condition.is_some(),
+                  self.exam.is_some(), self.skip.is_some(), self.block.is_some(), self.seq.is_some(), self.when.is_some(),
+                  self.choice.is_some(), self.par.is_some(), self.each.is_some(), self.attempt.is_some(), self.import.is_some()];
         HEADS.iter().zip(on).filter(|(_, on)| *on).map(|(h, _)| *h).collect()
     }
 
@@ -169,25 +189,71 @@ impl NodeMap {
         let on = [("do", self.body.is_some()), ("otherwise", self.otherwise.is_some()), ("max", self.max.is_some()),
                   ("keep_if", self.keep_if.is_some()), ("id", self.id.is_some()), ("name", self.name.is_some()),
                   ("before", !self.before.is_empty()), ("after", !self.after.is_empty()), ("meta", self.meta.is_some()),
-                  ("lanes", self.lanes.is_some()), ("until", self.until.is_some() && self.choice.is_some()),
+                  ("lanes", self.lanes.is_some()), ("until", self.until.is_some()),
                   ("with", !self.with.is_empty()), ("slots", self.slots.is_some()), ("reads", self.reads.is_some())];
         on.iter().filter(|(_, on)| *on).map(|(k, _)| *k).collect()
     }
 }
 
-/// The keys that go with a head, and the ones it needs.
+/// The keys that go with a head, and the ones it needs. Every combinator takes `until` and `max`; an atom takes them
+/// inside its own mapping.
 fn takes(head: &str) -> (&'static [&'static str], &'static [&'static str]) {
     match head {
-        "seq" => (&["id", "name", "before", "after", "meta", "reads"], &[]),
-        "until" => (&["do", "max"], &["do"]),
-        "when" => (&["do", "otherwise"], &["do"]),
-        "choice" => (&["until"], &[]),
-        "par" => (&["id", "name", "lanes"], &[]),
-        "each" => (&["do", "id", "name", "lanes"], &["do"]),
-        "attempt" => (&["keep_if"], &[]),
-        "import" => (&["with", "slots"], &[]),
+        "seq" => (&["id", "name", "before", "after", "meta", "reads", "until", "max"], &[]),
+        "when" => (&["do", "otherwise", "until", "max"], &["do"]),
+        "choice" => (&["until", "max"], &[]),
+        "par" => (&["id", "name", "lanes", "until", "max"], &[]),
+        "each" => (&["do", "id", "name", "lanes", "until", "max"], &["do"]),
+        "attempt" => (&["keep_if", "until", "max"], &[]),
+        "import" => (&["with", "slots", "until", "max"], &[]),
         _ => (&[], &[]),
     }
+}
+
+/// `w` again until `until` holds, at most `max` times; without `until`, `w` (a `max` alone is refused before).
+fn repeated(w: Workflow, until: Option<Condition>, max: Option<u32>) -> Workflow {
+    match until {
+        Some(condition) => Workflow::Until { condition, body: Box::new(w), max },
+        None => w,
+    }
+}
+
+/// An atom's own `until` and `max`, taken out of it: `Some` when it has an `until` (its `max` then bounds the repeat).
+fn take_until(until: &mut Option<Condition>, max: &mut Option<usize>) -> Option<(Condition, Option<u32>)> {
+    let c = until.take()?;
+    Some((c, max.take().map(|n| n as u32)))
+}
+
+/// An atom with `until` (inside its mapping) as the [`Workflow::Until`] around it; any other workflow as it is. A
+/// script's or a condition's `max` without `until` is refused (an agent's and an exam's `max` are their own rounds).
+pub fn hoisted(mut w: Workflow) -> Result<Workflow, String> {
+    let lone_max = |head: &str| format!("`max` goes with `until` on a `{head}`");
+    let taken = match &mut w {
+        Workflow::Task(a) => take_until(&mut a.until, &mut a.max),
+        Workflow::Exam(a) => take_until(&mut a.until, &mut a.max),
+        Workflow::Script(a) if a.until.is_none() && a.max.is_some() => return Err(lone_max("script")),
+        Workflow::Condition(a) if a.until.is_none() && a.max.is_some() => return Err(lone_max("condition")),
+        Workflow::Script(a) => take_until(&mut a.until, &mut a.max),
+        Workflow::Condition(a) => take_until(&mut a.until, &mut a.max),
+        _ => None,
+    };
+    Ok(match taken {
+        Some((c, max)) => repeated(w, Some(c), max),
+        None => w,
+    })
+}
+
+impl Workflow {
+    /// A named atom (`atoms:`) as a term: the task, inside the `until` it says.
+    pub fn named_atom(a: &TaskAtom) -> Workflow {
+        hoisted(Workflow::Task(Box::new(a.clone()))).expect("a task's `max` alone is its rounds")
+    }
+}
+
+/// `key` under `at`: the path of a term right inside the one at `at` (an empty key: the same node, as the body of an
+/// `until` written as a key of its node).
+pub fn path(at: &str, key: &str) -> String {
+    if key.is_empty() { at.to_string() } else { format!("{at}.{key}") }
 }
 
 impl Workflow {
@@ -211,25 +277,29 @@ impl Workflow {
         if let Some(k) = needed.iter().find(|k| !present.contains(k)) {
             return Err(format!("`{head}` needs `{k}`"));
         }
-        Ok(Self::build(head, m))
+        if m.max.is_some() && m.until.is_none() {
+            return Err(format!("`max` goes with `until` on a `{head}`"));
+        }
+        let (until, max) = (m.until.clone(), m.max);
+        Ok(repeated(hoisted(Self::build(head, m))?, until, max))
     }
 
     /// The term of a mapping already checked by [`Self::from_map`].
     fn build(head: &str, m: NodeMap) -> Workflow {
-        let NodeMap { agent, script, gate, condition, exam, skip, seq, until, when, choice, par, each, attempt, import, with, slots,
-                      body, otherwise, max, keep_if, id, name, before, after, meta, lanes, reads } = m;
+        let NodeMap { task, script, gate, condition, exam, skip, block, seq, when, choice, par, each, attempt, import, with, slots,
+                      body, otherwise, keep_if, id, name, before, after, meta, lanes, reads, .. } = m;
         let body = || body.expect("checked: the head needs `do`");
         match head {
-            "agent" => Workflow::Agent(Box::new(agent.unwrap_or_default())),
+            "task" => Workflow::Task(Box::new(task.unwrap_or_default())),
             "script" => Workflow::Script(Box::new(script.unwrap_or_default())),
             "gate" => Workflow::Gate(Box::new(gate.unwrap_or_default())),
             "condition" => Workflow::Condition(Box::new(condition.unwrap_or_default())),
             "exam" => Workflow::Exam(Box::new(exam.unwrap_or_default())),
             "skip" => Workflow::Skip(Box::new(skip.unwrap_or_default())),
+            "block" => Workflow::Block(block.expect("the head")),
             "seq" => Workflow::Seq { head: SeqHead { id, name, before, after, meta, reads }, items: seq.unwrap_or_default() },
-            "until" => Workflow::Until { condition: until.expect("the head"), body: body(), max },
             "when" => Workflow::When { condition: when.expect("the head"), body: body(), otherwise },
-            "choice" => Workflow::Choice { items: choice.unwrap_or_default(), until },
+            "choice" => Workflow::Choice { items: choice.unwrap_or_default() },
             "par" => Workflow::Par { id, name, lanes, items: par.unwrap_or_default() },
             "each" => Workflow::Each { body: body(), id, name, lanes, items_source: each.expect("the head") },
             "import" => Workflow::Import(Box::new(Import { name: import.expect("the head"), with, slots: slots.unwrap_or_default(),
@@ -240,8 +310,8 @@ impl Workflow {
 }
 
 impl Workflow {
-    /// The terms right inside this one, each with its key as a path segment (`seq[0]`, `do`, `otherwise`); an import's resolved
-    /// term is not among them (it is its module's).
+    /// The terms right inside this one, each with its key as a path segment (`seq[0]`, `do`, `otherwise`; an `until`'s body
+    /// the empty key, the same node, [`path`]); an import's resolved term is not among them (it is its module's).
     pub fn children_mut(&mut self) -> Vec<(String, &mut Workflow)> {
         fn list<'a>(key: &str, items: &'a mut [Workflow]) -> Vec<(String, &'a mut Workflow)> {
             items.iter_mut().enumerate().map(|(i, t)| (format!("{key}[{i}]"), t)).collect()
@@ -250,7 +320,8 @@ impl Workflow {
             Workflow::Seq { items, .. } => list("seq", items),
             Workflow::Choice { items, .. } => list("choice", items),
             Workflow::Par { items, .. } => list("par", items),
-            Workflow::Until { body, .. } | Workflow::Each { body, .. } => vec![("do".into(), body.as_mut())],
+            Workflow::Until { body, .. } => vec![(String::new(), body.as_mut())],
+            Workflow::Each { body, .. } => vec![("do".into(), body.as_mut())],
             Workflow::Attempt { body, .. } => vec![("attempt".into(), body.as_mut())],
             Workflow::When { body, otherwise, .. } => {
                 let mut v = vec![("do".to_string(), body.as_mut())];
@@ -275,7 +346,7 @@ impl<'de> Deserialize<'de> for Workflow {
         impl<'de> serde::de::Visitor<'de> for V {
             type Value = Workflow;
             fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("an atom's name, or a term (`agent`, `script`, `gate`, `seq`, `until`, …)")
+                f.write_str("an atom's name, or a term (`task`, `script`, `gate`, `seq`, `choice`, …)")
             }
             fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Workflow, E> {
                 Ok(Workflow::Ref(v.to_string()))
@@ -297,9 +368,9 @@ impl JsonSchema for Workflow {
     fn json_schema(g: &mut schemars::SchemaGenerator) -> schemars::Schema {
         let map = g.subschema_for::<NodeMap>();
         schemars::json_schema!({
-            "description": "A term: an atom's name under `atoms:`, or a mapping with exactly one of `agent`, `script`, `gate`, \
-                            `condition`, `exam`, `skip`, `seq` (+ `reads`), `until` (+ `do`, `max`), `when` (+ `do`, `otherwise`), `choice` (+ `until`), \
-                            `par`, `each` (+ `do`), `attempt` (+ `keep_if`), `import` (+ `with`, `slots`).",
+            "description": "A term: an atom's name under `atoms:`, or a mapping with exactly one of `task`, `script`, `gate`, \
+                            `condition`, `exam`, `skip`, `block`, `seq` (+ `reads`), `when` (+ `do`, `otherwise`), `choice`, \
+                            `par`, `each` (+ `do`), `attempt` (+ `keep_if`), `import` (+ `with`, `slots`); `until` (+ `max`) on any of them.",
             "anyOf": [{ "type": "string" }, map]
         })
     }

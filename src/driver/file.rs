@@ -41,7 +41,7 @@ pub fn problems(path: &Path, project: &Path) -> (Vec<Problem>, Vec<Problem>) {
         refused(&mut p, "workflow", w);
     }
     for (name, a) in &f.atoms {
-        refused(&mut p, &format!("atoms.{name}"), &Workflow::Agent(Box::new(a.clone())));
+        refused(&mut p, &format!("atoms.{name}"), &Workflow::Task(Box::new(a.clone())));
     }
     let (errors, warnings) = crate::check::term::split(crate::check::term::file(path, project));
     p.extend(errors);
@@ -56,7 +56,7 @@ fn refused(p: &mut Vec<Problem>, at: &str, w: &Workflow) {
         p.push(Problem::new(format!("{at}.{head}.{k}"), "not interpretable yet: the Rust interpreter takes no such key (the runner's)"));
     }
     for (key, child) in w.children_mut() {
-        refused(p, &format!("{at}.{key}"), child);
+        refused(p, &crate::workflow::term::node::path(at, &key), child);
     }
 }
 
@@ -95,7 +95,7 @@ pub fn run(path: &Path, project: &Path, resume: bool) -> ExitCode {
         Some(w) => w.run(),
         None => Ok(()),
     };
-    if let Err(Fatal::Unmet(why)) = &outcome {
+    if let Err(Fatal::Unmet(why) | Fatal::Blocked(why)) = &outcome {
         rlt.finish_with(crate::plugin::RunOutcome::Halt, why.clone());
     }
     drop(rlt);
@@ -107,7 +107,7 @@ pub fn run(path: &Path, project: &Path, resume: bool) -> ExitCode {
 fn configured(f: &WorkflowFile, path: &Path, project: &Path, resume: bool) -> Result<Relentless, Fatal> {
     let mut r = Relentless::open_with(project, super::Opts { resume })?
         .folder(crate::paths::inputs_base(path))
-        .atoms(f.atoms.iter().map(|(n, a)| (n.clone(), Workflow::Agent(Box::new(a.clone())))))
+        .atoms(f.atoms.iter().map(|(n, a)| (n.clone(), Workflow::named_atom(a))))
         .vars(f.vars.clone())
         .user_settings(f.user_settings)
         .on_regression(if f.invariant.no_regression == Some(false) { OnRegression::Annotate } else { OnRegression::Rollback });

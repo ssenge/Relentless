@@ -1,5 +1,6 @@
-//! The atoms of a term on the facade: an agent's work (`rlt.run`, repeated up to its `max` until its postcondition holds),
-//! a script (a command, met by its exit code, what it wrote committed), a gate (a human's yes), a condition (its
+//! The atoms of a term on the facade: a task, an agent's work (`rlt.run`, repeated up to its `max` until its postcondition
+//! holds), a script (a command, met by its exit code, what it wrote committed), a gate (a human's yes; a no blocks the
+//! run), a condition (its
 //! postcondition read now), an exam (an examinee, a grader, a repairer) and a skip. Each checks its
 //! precondition first: one that does not hold ends the run with the reason. After its work, the rest of its contract
 //! ([`crate::core::contract`]): its postcondition, its write check (what it changed is inside its `writes`) and its
@@ -10,7 +11,7 @@ use crate::core::model::{CommandEvaluator, Evaluator};
 use crate::driver::{Atom, Fatal};
 use crate::workflow::runner::format::Check;
 use crate::core::contract;
-use crate::workflow::term::{AgentAtom, Condition, Contract, ExamAtom, GateAtom, Invariant, ScriptAtom, Workflow};
+use crate::workflow::term::{TaskAtom, Condition, Contract, ExamAtom, GateAtom, Invariant, ScriptAtom, Workflow};
 
 /// Where an atom's contract started: HEAD and the files already changed then (when it declares `writes`), and its
 /// invariant's evaluations at its start.
@@ -33,7 +34,7 @@ fn refuse(name: &str, keys: &[(&str, bool)]) -> Result<(), Fatal> {
 /// with whether it is set.
 pub(crate) fn foreign_keys(w: &Workflow) -> Vec<(&'static str, bool)> {
     match w {
-        Workflow::Agent(a) => vec![("critic", a.critic.is_some()), ("review", a.review.is_some()), ("sections", !a.sections.is_empty()),
+        Workflow::Task(a) => vec![("critic", a.critic.is_some()), ("review", a.review.is_some()), ("sections", !a.sections.is_empty()),
                                    ("constraints", a.constraints.is_some()), ("note", a.note.is_some()), ("first", a.first.is_some()),
                                    ("worker_args", a.worker_args.is_some()), ("stage_only", a.stage_only), ("deny", !a.deny.is_empty()),
                                    ("quality", a.quality), ("on_fail", a.on_fail.is_some())],
@@ -57,7 +58,7 @@ fn stem(text: &str) -> Option<String> {
 pub(crate) fn atom_name(w: &Workflow) -> Option<String> {
     let given = |id: &Option<String>, name: &Option<String>| id.clone().or_else(|| name.clone());
     match w {
-        Workflow::Agent(a) => given(&a.id, &a.name).or_else(|| crate::core::prompts::split(&a.prompt).1.as_deref().and_then(stem)),
+        Workflow::Task(a) => given(&a.id, &a.name).or_else(|| crate::core::prompts::split(&a.prompt).1.as_deref().and_then(stem)),
         Workflow::Script(a) => given(&a.id, &a.name).or_else(|| a.run.as_deref().and_then(stem)),
         Workflow::Gate(a) => given(&a.id, &a.name),
         Workflow::Condition(a) => given(&a.id, &a.name).or_else(|| a.postcondition.first().and_then(|c| c.command()).and_then(stem)),
@@ -95,7 +96,7 @@ impl Relentless {
         let name = name_of(w, crate::algebra::head(w));
         refuse(&name, &foreign_keys(w))?;
         match w {
-            Workflow::Agent(a) => {
+            Workflow::Task(a) => {
                 self.term_precondition(&name, &a.precondition)?;
                 self.term_agent(&name, a)
             }
@@ -238,7 +239,7 @@ impl Relentless {
         self.term_around(name, &s.before, &s.after, |r| r.term_command(name, run))
     }
 
-    /// A gate: its document prepared, then the human's yes or no.
+    /// A gate: its document prepared, then the human's yes, or a no, which ends the run blocked.
     fn term_gate(&self, name: &str, g: &GateAtom) -> Result<bool, Fatal> {
         if let Some(p) = &g.prepare {
             if !self.term_command(&format!("{name}-prepare"), p)? {
@@ -250,11 +251,14 @@ impl Relentless {
             Some(doc) => format!("{question} (read {doc})"),
             None => question,
         };
-        self.term_around(name, &g.before, &g.after, |r| r.gate_bool(&question))
+        self.term_around(name, &g.before, &g.after, |r| match r.gate_bool(&question)? {
+            true => Ok(true),
+            false => Err(Fatal::Blocked(format!("`{name}`: the answer to \"{question}\" was no"))),
+        })
     }
 
     /// An agent's work: a fresh session, again until its postcondition holds, at most `max` sessions (default one).
-    fn term_agent(&self, name: &str, a: &AgentAtom) -> Result<bool, Fatal> {
+    fn term_agent(&self, name: &str, a: &TaskAtom) -> Result<bool, Fatal> {
         let atom = to_atom(name, a, &self.base(), || self.run_roles())?;
         let rounds = a.max.unwrap_or(1).max(1);
         let contract = a.contract();
@@ -299,7 +303,7 @@ impl Relentless {
 
 /// The session an agent atom runs ([`Atom`]): its worker, prompts (their files in the workflow's folder `base`), tools and
 /// confinement; its `role` (default: none, the default agent) one of the run's roles, its own `worker` over it.
-fn to_atom(name: &str, a: &AgentAtom, base: &std::path::Path, roles: impl FnOnce() -> anyhow::Result<crate::workflow::Roles>) -> Result<Atom, Fatal> {
+fn to_atom(name: &str, a: &TaskAtom, base: &std::path::Path, roles: impl FnOnce() -> anyhow::Result<crate::workflow::Roles>) -> Result<Atom, Fatal> {
     let mut atom = Atom::new(name).readonly(&a.readonly).writable(&a.writable);
     if let Some(role) = &a.role {
         let roles = roles().map_err(Fatal::Other)?;
