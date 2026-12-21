@@ -39,7 +39,10 @@ curl -fsSL https://raw.githubusercontent.com/ssenge/Relentless/main/scripts/inst
 # B) prebuilt binary — grab it from Releases (macOS Apple Silicon, Linux x86_64)
 #    https://github.com/ssenge/Relentless/releases
 
-# C) from source — needs the Rust toolchain
+# C) from crates.io — needs the Rust toolchain; installs `rlt` into ~/.cargo/bin
+cargo install relentless-engine
+
+# D) from source
 cargo build --release && sudo cp target/release/rlt /usr/local/bin/
 ```
 

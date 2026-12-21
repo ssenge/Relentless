@@ -1,12 +1,19 @@
 [package]
-name = "relentless"
-version = "0.8.3"
+name = "relentless-engine"
+version = "0.8.4"
 edition = "2021"
-description = "Relentless: the agentic workflow engine that doesn't stop until the job is truly done"
+description = "Relentless: algebraic workflows for agents. Coding agents do the work, evaluators decide when it is done."
 authors = ["Sebastian Senge"]
 license = "MIT"
 repository = "https://github.com/ssenge/Relentless"
+homepage = "https://github.com/ssenge/Relentless"
+documentation = "https://docs.rs/relentless-engine"
+readme = "README.md"
+keywords = ["agents", "workflow", "llm", "automation", "ai"]
+categories = ["command-line-utilities", "development-tools"]
 default-run = "rlt"
+# What the published crate holds: the code and the files it embeds (plugin/, docker/), nothing else.
+include = ["/src/**/*.rs", "/src/exec/defaults/**", "/plugin/**", "/docker/**", "/scripts/install.sh", "/README.md", "/LICENSE", "/CHANGELOG.md"]
 
 # The loop is a library (`relentless`) so integration tests in tests/ can drive the pure cores
 # directly; the binary is a thin CLI over it.
@@ -22,7 +29,7 @@ path = "src/main.rs"
 members = ["macros"]
 
 [dependencies]
-relentless-macros = { path = "macros", version = "0.8.3" }  # `#[relentless::main]`
+relentless-macros = { package = "relentless-engine-macros", path = "macros", version = "0.8.4" }  # `#[relentless::main]`
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }  # evaluation JSON (evaluator contract) + dashboard state; key order kept so `rlt schema` lists fields as declared
 serde_yaml = "0.9"        # the workflow files (a loop, a process)

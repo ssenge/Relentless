@@ -20,7 +20,7 @@
 # mounts the host's trivy cache read-only into the container (docs/WORKFLOW_FILES.md → "The swe-metrics evaluators' image").
 FROM python:3.12-slim-bookworm
 
-# what scripts/install-tools.sh needs (curl, tar, unzip, xz, python3 with venv) and git.
+# what `swe-metrics install-tools` and the tools need: certificates and git (downloads and archives are handled in Python).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git unzip xz-utils \
  && rm -rf /var/lib/apt/lists/*
@@ -36,10 +36,9 @@ RUN python3 -m venv /opt/swe-metrics/venv \
  && /opt/swe-metrics/venv/bin/pip install --no-cache-dir --disable-pip-version-check /opt/swe-metrics/src \
  && ln -s /opt/swe-metrics/venv/bin/swe-metrics /usr/local/bin/swe-metrics
 
-# every external tool, exactly as pinned (and checksum-verified) in the checkout's tools.lock.
-RUN HOME=/tmp/build-home /opt/swe-metrics/src/scripts/install-tools.sh \
-      --prefix /opt/swe-metrics/tools --bin-dir /usr/local/bin \
- && /opt/swe-metrics/src/scripts/install-tools.sh --prefix /opt/swe-metrics/tools --bin-dir /usr/local/bin --check \
+# every external tool swe-metrics uses, at its latest release (swe-metrics install-tools).
+RUN HOME=/tmp/build-home swe-metrics install-tools --prefix /opt/swe-metrics/tools --bin-dir /usr/local/bin \
+ && swe-metrics install-tools --prefix /opt/swe-metrics/tools --bin-dir /usr/local/bin --check \
  && rm -rf /tmp/build-home /root/.cache /root/.npm
 
 # a uid with no passwd entry (rlt runs as the project owner) must not crash a node tool.

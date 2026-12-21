@@ -1044,8 +1044,7 @@ defaults: { isolation: "container", image: "rlt-claude" }
 
 Metric and score evaluators run `swe-metrics` in `evaluator.image`. The reference image
 [`docker/swe-metrics`](../docker/swe-metrics/Dockerfile) holds swe-metrics and every tool it runs,
-exactly as its `tools.lock` pins them (installed by its own `scripts/install-tools.sh`, checksums
-verified), for any uid. swe-metrics is installed **from a git checkout of it** — it is not published —
+each at its latest release (installed by `swe-metrics install-tools`), for any uid. swe-metrics is installed **from a git checkout of it** — it is not published —
 by a build script that makes the context out of ONE commit (`git archive`: no uncommitted changes, no
 local venv), records it in the image label `org.opencontainers.image.revision`, and works with docker
 (BuildKit or not) and podman:

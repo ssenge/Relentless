@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="assets/logo.png" width="170" alt="Relentless: a macaw inside a loop arrow"><br>
+  <img src="https://raw.githubusercontent.com/ssenge/Relentless/main/assets/logo.png" width="170" alt="Relentless: a macaw inside a loop arrow"><br>
   Relentless
 </h1>
 
@@ -20,7 +20,7 @@ decide only where they must, at **gates**. A workflow is written in Rust, the ge
 the special case; both are the same thing: a **term** of atoms and combinators.
 
 <p align="center">
-  <img src="assets/intro.png" width="860" alt="Relentless keeps a loop going: agents do the work, evaluators decide when it is done and send it back with the reason when it is not, and humans decide only where they must">
+  <img src="https://raw.githubusercontent.com/ssenge/Relentless/main/assets/intro.png" width="860" alt="Relentless keeps a loop going: agents do the work, evaluators decide when it is done and send it back with the reason when it is not, and humans decide only where they must">
 </p>
 
 ## Why
@@ -195,6 +195,8 @@ there are no cycles; `rlt check` enforces both.
 ## Install
 
 ```bash
+cargo install relentless-engine     # from crates.io: the `rlt` binary
+# or a prebuilt binary (Apple Silicon, Linux x86_64):
 curl -fsSL https://raw.githubusercontent.com/ssenge/Relentless/main/scripts/install.sh | sh
 rlt doctor     # the agents are on PATH; `rlt doctor <file>` also checks what a workflow file asks of them
 ```

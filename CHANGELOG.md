@@ -2,7 +2,7 @@
 
 Notable changes to Relentless (called AgenticGoGo, binary `agg`, up to 0.0.51; the entries below 0.1.0 keep the old names). Newest first; each entry names the config keys and interfaces it touches.
 
-## Unreleased
+## 0.8.4 — 2026-12-21 (first release on crates.io as `relentless-engine`)
 
 ### Changed: one executor; the loop engine and the runner are gone (rework stage 11)
 Every workflow — a term built in Rust (`w.run()`) or a workflow file (`rlt run <file>`) — runs on ONE executor

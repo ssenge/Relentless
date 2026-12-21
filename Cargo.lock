@@ -1143,8 +1143,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
-name = "relentless"
-version = "0.8.3"
+name = "relentless-engine"
+version = "0.8.4"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -1156,7 +1156,7 @@ dependencies = [
  "nix",
  "ratatui",
  "regex",
- "relentless-macros",
+ "relentless-engine-macros",
  "schemars",
  "serde",
  "serde_json",
@@ -1169,8 +1169,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "relentless-macros"
-version = "0.8.3"
+name = "relentless-engine-macros"
+version = "0.8.4"
 
 [[package]]
 name = "rustix"

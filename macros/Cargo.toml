@@ -1,11 +1,16 @@
 [package]
-name = "relentless-macros"
-version = "0.8.3"
+name = "relentless-engine-macros"
+version = "0.8.4"
 edition = "2021"
-description = "Relentless: `#[relentless::main]`"
+description = "The `#[relentless::main]` attribute of relentless-engine (use that crate, not this one)."
 authors = ["Sebastian Senge"]
 license = "MIT"
 repository = "https://github.com/ssenge/Relentless"
+homepage = "https://github.com/ssenge/Relentless"
+documentation = "https://docs.rs/relentless-engine"
+keywords = ["agents", "workflow", "llm"]
+categories = ["development-tools"]
+include = ["/src/**/*.rs", "/Cargo.toml"]
 
 [lib]
 proc-macro = true
